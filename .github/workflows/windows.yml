@@ -1,0 +1,68 @@
+name: Windows release build
+
+# Maintainer-initiated builds only. This job cannot sign or publish releases.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: powershell
+    env:
+      GOTOOLCHAIN: local
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Prepare SDL and verify the Windows toolchain
+        run: |
+          git -c core.autocrlf=false submodule update --init --depth 1 deps/SDL
+          if ($LASTEXITCODE) { throw 'Could not check out SDL' }
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm-mingw.zip'
+          $name = 'llvm-mingw-20261202-ucrt-x86_64'
+          curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o $archive "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$name.zip"
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $archive).Hash -ne '89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158') {
+            throw 'LLVM-MinGW failed verification'
+          }
+          tar.exe -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'LLVM-MinGW extraction failed' }
+          $inno = Join-Path (Get-Item 'Env:ProgramFiles(x86)').Value 'Inno Setup 6'
+          if (!(Test-Path -LiteralPath "$inno\ISCC.exe")) { throw 'Inno Setup 6 is required' }
+          "$env:RUNNER_TEMP\$name\bin", $inno | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Test the receiver, app and installer
+        run: |
+          Get-Command go, cmake, ninja, x86_64-w64-mingw32-clang, ISCC.exe
+          .\installer\tests\Test-TritonReconnect.ps1
+          .\installer\Test-CheckFiles.ps1
+          .\installer\Test-Driver.ps1
+          .\installer\Build.ps1 -Dev
+
+      - name: Build the unsigned app and installer from the checked-out revision
+        run: |
+          .\installer\Build.ps1
+          .\installer\Source.ps1
+          if (git status --porcelain --ignore-submodules=none) { throw 'Unexpected source changes' }
+          Get-FileHash -LiteralPath dist\PadRelay.exe, dist\PadRelay-Setup-x64.exe | Format-List
+
+      - name: Save the two unsigned PadRelay binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PadRelay-unsigned-x64
+          path: |
+            dist/PadRelay.exe
+            dist/PadRelay-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 14
