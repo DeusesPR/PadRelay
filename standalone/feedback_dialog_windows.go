@@ -53,8 +53,8 @@ func feedbackTemplate(hasSets bool) []byte { return feedbackLayout(hasSets).temp
 func feedbackLayout(hasSets bool) dialogLayout {
 	const button, combo = 0x1000b, 0x00210213
 	controls := []dialogControl{
-		{brandLabel, 0x82, 0x280, 48, 0, 121, 36, "Feedback"},
-		{layoutPath, 0x82, 0x4282, 169, 0, 185, 36, ""},
+		{brandLabel, 0x82, 0x280, 48, 0, 170, 36, "Vibration & alerts"},
+		{layoutPath, 0x82, 0x4282, 218, 0, 136, 36, ""},
 		{windowClose, 0x80, 0xb, 367, 4, 27, 27, "Close"},
 		{feedbackGameLabel, 0x82, 0x280, 18, 47, 111, 21, "Game vibration"},
 		{feedbackGame, 0x85, combo, 136, 47, 145, 128, ""},
@@ -91,7 +91,7 @@ func feedbackLayout(hasSets bool) dialogLayout {
 		dialogControl{cancelButton, 0x80, button, 216, foot + 11, 60, 23, "Cancel"},
 		dialogControl{saveButton, 0x80, button, 280, foot + 11, 102, 23, "Use settings"},
 	)
-	return dialogLayout{"PadRelay  •  Feedback", 400, foot + 45, 400, 37, foot, controls}
+	return dialogLayout{"PadRelay  •  Vibration & alerts", 400, foot + 45, 400, 37, foot, controls}
 }
 
 func (e *editor) openFeedback() {
@@ -131,7 +131,7 @@ func (e *editor) openFeedback() {
 			to.Vibration, to.PulseMS = from.Vibration, from.PulseMS
 		}
 		if e.set > 0 {
-			e.text(setFeedback, "Feedback    ·    "+p.Sets[e.set-1].feedbackSummary())
+			e.text(setFeedback, p.Sets[e.set-1].feedbackButtonText())
 		}
 		e.syncDraft()
 	}
@@ -141,7 +141,7 @@ func (e *editor) openFeedback() {
 func (f *feedbackForm) init() {
 	f.style = newEditorStyle(f.hwnd.Load(), feedbackLayout(len(f.draft.Sets) > 0))
 	f.text(layoutPath, f.draft.displayName())
-	f.text(statusLabel, "Save changes in the editor to apply these settings.")
+	f.text(statusLabel, "Save in the editor to apply these settings.")
 	combo := func(id int, options ...string) {
 		for _, v := range options {
 			f.add(id, v)

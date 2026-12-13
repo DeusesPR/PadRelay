@@ -18,8 +18,6 @@ import (
 	"github.com/Alia5/VIIPER/padrelayembed"
 	"github.com/Alia5/VIIPER/usb"
 	"github.com/Alia5/VIIPER/usbip"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
 	"padrelay.local/padrelay/input"
@@ -88,7 +86,6 @@ func TestRelayPerformance(t *testing.T) {
 				})
 			}
 		}
-		systemBefore, freeBefore := systemSample(t)
 		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -155,12 +152,6 @@ func TestRelayPerformance(t *testing.T) {
 		elapsed := time.Since(start)
 		cpu := processCPU(t) - cpuStart
 		runtime.ReadMemStats(&after)
-		systemAfter, freeAfter := systemSample(t)
-		busy := systemAfter.User - systemBefore.User + systemAfter.System - systemBefore.System
-		total := busy + systemAfter.Idle - systemBefore.Idle
-		if total <= 0 {
-			t.Fatal("could not measure system load")
-		}
 		proc := &process.Process{Pid: int32(os.Getpid())}
 		mem, err := proc.MemoryInfo()
 		if err != nil {
@@ -202,8 +193,8 @@ func TestRelayPerformance(t *testing.T) {
 		}
 		slow, _ := slices.BinarySearch(deliveries, time.Millisecond)
 		late, _ := slices.BinarySearch(deliveries, 4*time.Millisecond)
-		t.Logf("relay %s wall_ms=%d cpu_ms=%.3f core_pct=%.4f rss_bytes=%d private_bytes=%d heap_bytes=%d allocated_bytes=%d events=%d p50_ns=%d p95_ns=%d p99_ns=%d max_ns=%d edges=%d read50_ns=%d read95_ns=%d read99_ns=%d readmax_ns=%d read_ge_1ms=%d read_ge_4ms=%d catchups=%d max_late_ns=%d system_pct=%.2f available_start_mib=%d available_end_mib=%d",
-			name, elapsed.Milliseconds(), float64(cpu)/1e6, 100*float64(cpu)/float64(elapsed), mem.RSS, mem.VMS, after.HeapAlloc, after.TotalAlloc-before.TotalAlloc, len(times), percentile(times, 50), percentile(times, 95), percentile(times, 99), percentile(times, 100), len(deliveries), percentile(deliveries, 50), percentile(deliveries, 95), percentile(deliveries, 99), percentile(deliveries, 100), len(deliveries)-slow, len(deliveries)-late, catchups, longestDelay, 100*busy/total, freeBefore, freeAfter)
+		t.Logf("relay %s wall_ms=%d cpu_ms=%.3f core_pct=%.4f rss_bytes=%d private_bytes=%d heap_bytes=%d allocated_bytes=%d events=%d p50_ns=%d p95_ns=%d p99_ns=%d max_ns=%d edges=%d read50_ns=%d read95_ns=%d read99_ns=%d readmax_ns=%d read_ge_1ms=%d read_ge_4ms=%d catchups=%d max_late_ns=%d",
+			name, elapsed.Milliseconds(), float64(cpu)/1e6, 100*float64(cpu)/float64(elapsed), mem.RSS, mem.VMS, after.HeapAlloc, after.TotalAlloc-before.TotalAlloc, len(times), percentile(times, 50), percentile(times, 95), percentile(times, 99), percentile(times, 100), len(deliveries), percentile(deliveries, 50), percentile(deliveries, 95), percentile(deliveries, 99), percentile(deliveries, 100), len(deliveries)-slow, len(deliveries)-late, catchups, longestDelay)
 		if active && percentile(times, 99) == 0 {
 			t.Fatal("insufficient timer resolution")
 		}
@@ -249,21 +240,6 @@ func TestRelayPerformance(t *testing.T) {
 	}
 	run("connected4", false)
 	run("active4", true)
-}
-
-// Record test conditions outside the process timer. Aggregate CPU usage
-// and available RAM help distinguish background contention across runs.
-func systemSample(t *testing.T) (cpu.TimesStat, uint64) {
-	t.Helper()
-	times, err := cpu.Times(false)
-	if err != nil || len(times) != 1 {
-		t.Fatalf("read system CPU counters: %v", err)
-	}
-	memory, err := mem.VirtualMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return times[0], memory.Available >> 20
 }
 
 func processCPU(t *testing.T) time.Duration {

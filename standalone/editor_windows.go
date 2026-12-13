@@ -32,7 +32,6 @@ const (
 	addGameButton
 	removeGameButton
 	_
-	stageLabel
 	outputList
 	behaviorList
 	rateEdit
@@ -67,11 +66,6 @@ const (
 	thresholdEdit
 	activationLabel
 	activationList
-	quickLabel
-	quickA
-	quickB
-	quickX
-	quickY
 	summaryLabel
 	doneButton
 	setList
@@ -131,10 +125,14 @@ const (
 	windowExpand
 	testSetLabel
 	testSetList
+	testShortcutButton
 	bothButton
 	mapBackView
 	guideButton
 	playerPicker
+	profileHeading
+	setHeading
+	viewHeading
 )
 
 const (
@@ -168,7 +166,7 @@ const (
 )
 
 // askSaveChoice shows the unsaved-changes prompt and returns IDYES (save),
-// IDNO (discard) or IDCANCEL. Tests replace it so they never block.
+// IDNO (continue without saving) or IDCANCEL. Tests replace it so they never block.
 var askSaveChoice = func(hwnd uintptr, text string) int {
 	title, _ := windows.UTF16PtrFromString("PadRelay")
 	body, err := windows.UTF16PtrFromString(text)
@@ -202,9 +200,12 @@ type editor struct {
 	fullThumb  bool
 	picking    bool
 	shortcutPicker
+	statusText         string
 	players            *playerList
 	welcome            bool
 	activating         bool
+	creatingSet        bool
+	previousSet        int
 	listening          bool
 	ctx                context.Context
 	hwnd               atomic.Uintptr
@@ -221,6 +222,7 @@ type editor struct {
 	set, group         int
 	modifiers          []string
 	positionText       string
+	panel              buttonPanel
 	button             int
 	axis               int
 	part, page         int
@@ -243,6 +245,7 @@ func editProfiles(ctx context.Context, profiles profileSet, updates chan<- struc
 		return err
 	}
 	state := &editor{ctx: ctx, welcome: guidePending(), profiles: profiles, updateRequests: updates, save: save, onMinimize: onMinimize}
+	state.testView.play = playTestCue
 	handle := cgo.NewHandle(state)
 	defer handle.Delete()
 	stop := context.AfterFunc(ctx, func() {
@@ -291,6 +294,10 @@ func profileDialog(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 	}
 	switch msg {
+	case 0x112: // WM_SYSCOMMAND
+		if wParam&0xfff0 == 0xf020 && !e.confirmMinimize() { // SC_MINIMIZE
+			return 1
+		}
 	case mapWMSize:
 		e.setMinimized(wParam == 1)
 	case 0x0006, 0x000a: // WM_ACTIVATE, WM_ENABLE (including modal dialogs)
@@ -370,10 +377,11 @@ func (e *editor) init() {
 	e.style = newEditorStyle(hwnd, profileLayout())
 	e.style.shortcuts()
 	e.style.test = &e.testView
-	e.visible(false, playerPicker, testPanel, testSetList, testSetLabel, returnToEdit, revertButton)
+	e.visible(false, playerPicker, testPanel, testSetList, testSetLabel, testShortcutButton, returnToEdit, revertButton, saveAndPlay)
 	e.style.styleCheckboxes()
 	e.installSliders()
 
+	e.initActions()
 	e.send(nameEdit, 0xc5, 24, 0)
 	for _, a := range actions {
 		label := strings.TrimSuffix(a.label, " (full press)")
@@ -383,8 +391,8 @@ func (e *editor) init() {
 		e.add(alsoList, label)
 	}
 	e.add(secondList, "None")
-	e.add(switchList, "Only while held")
-	e.add(switchList, "Toggle on / off")
+	e.add(switchList, "While held")
+	e.add(switchList, "Toggle")
 	for _, s := range sources {
 		if canActivate(s) {
 			e.modifiers = append(e.modifiers, s.id)
@@ -392,7 +400,7 @@ func (e *editor) init() {
 			e.add(secondList, s.label)
 		}
 	}
-	for _, s := range []string{"While pressed", "Toggle", "Rapid", "Rapid (toggle)", "Tap", "Long press", "Double press", "On press", "On release", "On press and release"} {
+	for _, s := range []string{"Normal", "Toggle", "Rapid", "Rapid (toggle)", "Tap", "Long press", "Double press", "On press", "On release", "On press and release"} {
 		e.add(behaviorList, s)
 	}
 	for _, s := range []string{"Linear", "Precision", "Aggressive"} {
@@ -573,8 +581,8 @@ func (e *editor) refresh(force bool) {
 	connectionChanged := e.connected != connected
 	e.mask, e.connected = mask, connected
 	status := ""
-	if connected {
-		status = "Game input paused"
+	if connected && !e.testing {
+		status = "Paused while editing"
 		if mask != 0 {
 			var names []string
 			for i, s := range sources {
@@ -603,7 +611,7 @@ func (e *editor) refresh(force bool) {
 		}
 	}
 	if e.testing {
-		status = "Game input paused"
+		status = "Paused while editing"
 		if !connected {
 			status = "Offline test"
 		}
@@ -624,7 +632,10 @@ func (e *editor) refresh(force bool) {
 			editorInvalidateRect.Call(panel, 0, 0)
 		}
 	}
-	e.text(statusLabel, status)
+	if status != e.statusText {
+		e.text(statusLabel, status)
+		e.statusText = status
+	}
 	if connectionChanged || outputChanged || force {
 		e.footer()
 	}
@@ -648,6 +659,7 @@ func (e *editor) choose(n, page int) {
 	p := parts[n]
 	e.rear = p.side(e.rear)
 	e.part, e.page = n, page
+	e.text(doneButton, "Back to map")
 	if !e.detail || e.activating {
 		e.setDetail(true)
 	}
@@ -658,8 +670,11 @@ func (e *editor) choose(n, page int) {
 	e.show(positionLabel, len(p.pages) > 1)
 	e.show(summaryLabel, len(p.pages) == 1)
 	title := p.name
-	if len(p.name) == 1 || p.id == "l4" || p.id == "r4" || p.id == "l5" || p.id == "r5" {
+	if len(p.name) == 1 {
 		title += " button"
+	}
+	if p.id == "l4" || p.id == "r4" || p.id == "l5" || p.id == "r5" {
+		title += " rear paddle"
 	}
 	e.text(titleLabel, title)
 	e.text(axisLabelID, "Movement output")
@@ -670,37 +685,19 @@ func (e *editor) choose(n, page int) {
 	analog := e.axis >= 0
 	e.visible(false, outputList, outputLabel, behaviorLabel, behaviorList, rateLabel, rateEdit, speedSlider, delaySlider, axisLabelID, axisTargetList, curveLabel, curveList, deadzoneEdit, deadzoneLabel, sensitivityEdit, sensitivityLabel, invertXCheck, invertYCheck, thresholdEdit, thresholdLabel, activationList, activationLabel)
 	if analog {
-		e.visible(false, quickLabel, quickA, quickB, quickX, quickY)
 		e.visible(true, axisLabelID, axisTargetList, curveLabel, curveList, deadzoneEdit, deadzoneLabel, sensitivityEdit, sensitivityLabel)
 		e.loadAxis()
 	} else {
-		e.visible(true, groupXbox, groupKey, groupMouse, groupNone)
 		e.loadButton()
 	}
 	if p.id == "lt" || p.id == "rt" {
 		a := e.current().axis(leftTrigger + int(truth(p.id == "rt")))
 		e.text(axisLabelID, "Analog output")
-		e.visible(true, thresholdEdit, thresholdLabel, softLabel, softEdit)
+		e.visible(analog, thresholdEdit, thresholdLabel, softLabel, softEdit)
 		e.text(softEdit, strconv.Itoa(a.softThreshold()))
 		e.text(thresholdEdit, strconv.Itoa(a.Threshold))
 		e.fullThumb = page == 2
-		e.show(triggerTravel, true)
-		e.text(stageLabel, "Analog output    ·    "+axisLabel(a.Target))
-	}
-	if len(p.pages) == 1 {
-		e.show(stageLabel, true)
-		e.text(stageLabel, "Map to")
-		for _, set := range e.profiles.at(e.profile).Sets {
-			if set.Hold == p.id || set.Second == p.id {
-				e.text(stageLabel, "Tap mapping   ·   Hold for "+set.Name)
-				if set.Second == "" && set.HoldMS == 0 {
-					e.text(stageLabel, "Reserved for "+set.Name)
-					e.visible(false, groupXbox, groupKey, groupMouse, groupNone, alsoList, alsoLabel, outputList, outputLabel, behaviorList, behaviorLabel, rateEdit, rateLabel, delayEdit, delayLabel, speedSlider, delaySlider, captureButton, quickLabel, quickA, quickB, quickX, quickY, resetButton)
-					e.text(summaryLabel, set.description())
-					e.text(helpLabel, "Select "+set.Name+" and choose Shortcut to change these buttons.")
-				}
-			}
-		}
+		e.show(triggerTravel, analog)
 	}
 	e.refresh(true)
 }
@@ -716,42 +713,6 @@ func (e *editor) loadProfiles() {
 	e.loadSets()
 }
 
-func (e *editor) loadButton() {
-	b := e.current().binding(e.button)
-	selected := actionIndex[b.Output]
-	e.setGroup(actionGroup(actions[selected]))
-	e.send(behaviorList, cbSetCurSel, uintptr(slices.Index(buttonModes, b.Mode)), 0)
-	if b.Rate == 0 {
-		b.Rate = defaultRate
-	}
-	e.text(rateEdit, strconv.Itoa(b.Rate))
-	if b.Delay == 0 {
-		b.Delay = defaultDelay
-	}
-	e.text(delayEdit, strconv.Itoa(b.Delay))
-	e.send(alsoList, cbSetCurSel, uintptr(actionIndex[b.Also]), 0)
-	e.loadOutputs(selected)
-}
-
-func (e *editor) loadOutputs(selected int) {
-	group := e.group
-	e.outputs = e.outputs[:0]
-	e.send(outputList, cbResetContent, 0, 0)
-	for i, a := range actions {
-		if actionGroup(a) != group {
-			continue
-		}
-		e.outputs = append(e.outputs, i)
-		e.add(outputList, strings.TrimSuffix(strings.TrimPrefix(a.label, "Keyboard "), " (full press)"))
-	}
-	e.send(outputList, cbSetCurSel, uintptr(max(0, slices.Index(e.outputs, selected))), 0)
-	e.show(captureButton, group == 1)
-	e.visible(group != 3, alsoList, alsoLabel, outputLabel, outputList, behaviorLabel, behaviorList)
-	e.visible(group == 3, quickLabel, quickA, quickB, quickX, quickY)
-	e.show(outputLabel, group != 1 && group != 3)
-	e.updateRate()
-}
-
 func (e *editor) summary() {
 	if len(parts[e.part].pages) != 1 {
 		return
@@ -760,75 +721,7 @@ func (e *editor) summary() {
 		e.text(summaryLabel, "Motion   →   "+axisLabel(axisSources[e.axis].targets[e.selection(axisTargetList)]))
 		return
 	}
-	if n := e.selection(outputList); n >= 0 && n < len(e.outputs) {
-		a := actions[e.outputs[n]]
-		label := strings.TrimSuffix(a.label, " (full press)")
-		if n := e.selection(alsoList); n > 0 && a.kind != outputNone {
-			label += " and " + strings.TrimSuffix(actions[n].label, " (full press)")
-		}
-		source := parts[e.part].name
-		if a.kind == outputNone {
-			e.text(summaryLabel, source+" is unassigned.")
-		} else {
-			e.text(summaryLabel, source+" is mapped to "+label+".")
-		}
-	}
-}
-
-func (e *editor) updateRate() {
-	e.summary()
-	mode := e.selection(behaviorList)
-	assigned := e.group != 3
-	e.visible(assigned && (mode == 2 || mode == 3), rateLabel, rateEdit, speedSlider)
-	e.visible(assigned && mode >= 4 && mode <= 6, delayLabel, delayEdit, delaySlider)
-	if mode == 6 {
-		e.text(delayLabel, "Press interval (ms)")
-	} else if mode == 4 {
-		e.text(delayLabel, "Maximum tap time (ms)")
-	} else {
-		e.text(delayLabel, "Hold time (ms)")
-	}
-	help := ""
-	switch mode {
-	case 7:
-		help = "Triggers once, even if you keep holding."
-	case 8:
-		help = "Triggers when you let go."
-	case 9:
-		help = "Triggers once on press and again on release."
-	case 1:
-		help = "Press once to hold. Press again to release."
-	case 2:
-		help = "Hold to repeat. Release to stop."
-	case 4:
-		help = "Let go within the tap time. Longer holds do nothing."
-	case 6:
-		help = "Set the time between the two presses."
-	case 5:
-		help = "The action starts after the hold time."
-	case 3:
-		help = "Press once to repeat. Press again to stop."
-	}
-	if !assigned {
-		help = "Choose an Xbox button or a different input type."
-	}
-	p := e.current()
-	if target := p.Axes[parts[e.part].pages[0]].Target; e.page >= 3 && target != targetDPad && target != targetClickPad {
-		help = "Choose Direction buttons under Move to use this direction."
-	}
-	if id := parts[e.part].id; id == "lt" || id == "rt" {
-		analog := p.axis(leftTrigger+int(truth(id == "rt"))).Target != targetOff
-		switch {
-		case assigned && analog:
-			help = "Turn off Analog output to use only this action."
-		case !assigned && analog:
-			help = "Analog is on. Choose a button to add an action."
-		case !assigned:
-			help = "Choose a button for this pull."
-		}
-	}
-	e.text(helpLabel, help)
-	e.placeButtonHelp(assigned && mode >= 2 && mode <= 6)
+	e.text(summaryLabel, e.buttonSummary())
 }
 
 func (e *editor) loadAxis() {
@@ -875,9 +768,7 @@ func axisLabel(target axisTarget) string {
 	switch target {
 	case targetLeftStick:
 		return "Xbox left stick"
-
 	case targetRightStick:
-
 		return "Xbox right stick"
 	case targetLeftTrig:
 		return "Xbox LT"
@@ -896,7 +787,6 @@ func axisLabel(target axisTarget) string {
 
 func (e *editor) commitPage() error {
 	if e.testing {
-
 		return nil
 	}
 	if e.activating {
@@ -932,10 +822,13 @@ func (e *editor) connectionHelp() {
 		"USB-C  •  Plug it straight into the PC with a data cable. Look for a green light.\n\n" +
 		"Paired puck  •  Plug the puck into the PC. Hold A + R1 + Steam until the light turns white.\n\n" +
 		"Bluetooth  •  Hold B + R1 + Steam through the second chime. When the light flashes blue, add Steam Ctrl in Windows Bluetooth settings.\n\n" +
+
 		"PadRelay connects automatically. If it can’t find the controller, exit Steam and try USB-C."
-	if e.connected {
+
+	if e.connected && e.outputStatus == outputUnavailable {
 		heading = "Xbox output is offline"
 		message = "PadRelay can read your controller, but Windows couldn’t connect the virtual Xbox controller. You can still edit and test controls.\n\nPadRelay will keep trying. If you just installed the USB/IP driver, restart Windows. If the problem continues, run PadRelay Setup again to check the driver."
+
 	}
 	title, _ := windows.UTF16PtrFromString(heading)
 	body, _ := windows.UTF16PtrFromString(message)
@@ -950,9 +843,18 @@ func (e *editor) leave(switching bool) bool {
 	return e.confirmLeave(action)
 }
 
-// All ways out of the editor use the same Save, Discard or Keep editing
-// choice. Logoff, shutdown and context cancellation never wait on a prompt.
 func (e *editor) confirmLeave(action string) bool {
+	return e.confirmDraft("Save your changes before you " + action + "?\n\nYes saves them. No discards them. Cancel keeps you in the editor.")
+}
+
+// Ask on an explicit minimize request. WM_SIZE itself is only a notification,
+// also sent when Windows hides the desktop, and must never open a prompt.
+func (e *editor) confirmMinimize() bool {
+	return e.confirmDraft("Save changes before minimizing?\n\nYes applies your changes. No keeps your draft and plays with the last saved controls. Cancel returns to editing.")
+}
+
+// Logoff, shutdown and context cancellation never wait on a prompt.
+func (e *editor) confirmDraft(question string) bool {
 	if e.ending.Load() || e.ctx.Err() != nil {
 		return true
 	}
@@ -964,7 +866,7 @@ func (e *editor) confirmLeave(action string) bool {
 	if e.commitPage() == nil && !e.hasChanges() {
 		return true
 	}
-	switch askSaveChoice(e.hwnd.Load(), "Save your changes before you "+action+"?\n\nYes saves them. No discards them. Cancel keeps you in the editor.") {
+	switch askSaveChoice(e.hwnd.Load(), question) {
 	case 6: // IDYES
 		return e.saveChanges()
 	case 7: // IDNO
@@ -1028,11 +930,17 @@ func (e *editor) applyFields() error {
 		}
 	}
 	if e.axis < 0 {
-		output, mode := e.selection(outputList), e.selection(behaviorList)
-		if output < 0 || output >= len(e.outputs) || mode < 0 {
-			return errors.New("Choose an output and behavior.")
+		if e.panel.reserved {
+			return nil
 		}
-		b := binding{Output: actions[e.outputs[output]].id, Mode: buttonModes[mode], Rate: defaultRate}
+		mode := e.selection(behaviorList)
+		if mode < 0 || mode >= len(buttonModes) {
+			return errors.New("Choose how to press the button.")
+		}
+		b := binding{Output: actions[e.panel.choice].id, Mode: buttonModes[mode], Rate: defaultRate}
+		if trigger {
+			options.Target = e.panel.travel
+		}
 		if b.Output == "" {
 			b.Mode = modeHeld
 		}
@@ -1139,14 +1047,18 @@ func (e *editor) command(id, notification int) uintptr {
 	}
 	if notification == selectChanged {
 		switch id {
-		case outputList, alsoList:
+		case outputList:
+			if n := e.selection(outputList); n > 0 && n < len(e.outputs) {
+				e.assignAction(e.outputs[n])
+			} else {
+				e.send(outputList, cbSetCurSel, uintptr(max(0, slices.Index(e.outputs, e.panel.choice))), 0)
+			}
+			return 1
+		case alsoList:
 			e.updateRate()
 			return 1
 		case axisTargetList:
 			e.summary()
-			if e.axis == leftTrigger || e.axis == rightTrigger {
-				e.text(stageLabel, "Analog output    ·    "+axisLabel(axisSources[e.axis].targets[e.selection(axisTargetList)]))
-			}
 			return 1
 		case behaviorList:
 			e.updateRate()
@@ -1155,6 +1067,7 @@ func (e *editor) command(id, notification int) uintptr {
 			if e.testing && e.tester != nil {
 				e.releasePresses()
 				e.tester.chooseExample(e.selection(testSetList))
+				e.updateShortcutButton()
 				e.updateTest()
 				e.refresh(true)
 			}
@@ -1164,6 +1077,9 @@ func (e *editor) command(id, notification int) uintptr {
 			return 0
 		}
 	} else if notification == 0 {
+		if e.buttonCommand(id) {
+			return 1
+		}
 		switch id {
 		case guideButton:
 			e.openGuide(false)
@@ -1177,7 +1093,7 @@ func (e *editor) command(id, notification int) uintptr {
 		case feedbackButton, setFeedback:
 			e.openFeedback()
 			return 1
-		case playButton:
+		case playButton, saveAndPlay:
 			if !e.connected || e.outputStatus == outputUnavailable {
 				e.connectionHelp()
 				return 1
@@ -1185,9 +1101,12 @@ func (e *editor) command(id, notification int) uintptr {
 			if e.outputStatus == outputStarting {
 				return 1
 			}
+			if id == saveAndPlay && !e.saveChanges() {
+				return 1
+			}
 			return e.style.windowAction(windowMinimize)
 		case revertButton:
-			if e.confirmDiscard("Undo all unsaved changes to your profiles?") {
+			if e.confirmDiscard("Discard all changes since the last save, including edits to other games?") {
 				e.revertChanges()
 			}
 			return 1
@@ -1197,6 +1116,15 @@ func (e *editor) command(id, notification int) uintptr {
 		case testButton:
 			if !e.testing && e.apply() {
 				e.enterTest()
+			}
+			return 1
+		case testShortcutButton:
+			if e.tester != nil {
+				e.releasePresses()
+				e.tester.tryShortcut(time.Now())
+				e.updateShortcutButton()
+				e.updateTest()
+				e.refresh(true)
 			}
 			return 1
 		case returnToEdit:
@@ -1231,8 +1159,15 @@ func (e *editor) command(id, notification int) uintptr {
 			}
 			return 1
 		case windowClose, windowMinimize, windowExpand:
+			if id == windowMinimize && !e.confirmMinimize() {
+				return 1
+			}
 			return e.style.windowAction(id)
 		case cancelButton:
+			if e.creatingSet {
+				e.cancelNewSet()
+				return 1
+			}
 			if e.picking {
 				e.stopPick()
 				e.refresh(true)
@@ -1242,40 +1177,31 @@ func (e *editor) command(id, notification int) uintptr {
 				e.exitTest(true)
 				return 1
 			}
-			if e.detail && !e.activating {
+			if e.detail {
 				if e.apply() {
 					e.overview()
 				}
 				return 1
 			}
 			return e.closeDraft()
-		case groupXbox, groupKey, groupMouse, groupNone:
-			if e.group != id-groupXbox {
-				e.setGroup(id - groupXbox)
-				selected := -1
-				if e.group == 0 {
-					selected = actionIndex[parts[e.part].id]
-					if selected == 0 {
-						selected = -1
-					}
-				}
-				e.loadOutputs(selected)
-			}
-			return 1
 		case captureButton:
 			e.capture()
 			return 1
-		case quickA, quickB, quickX, quickY:
-			e.setGroup(0)
-			e.loadOutputs(actionIndex[[]string{"a", "b", "x", "y"}[id-quickA]])
-			return 1
 		case resetButton:
+			if e.creatingSet {
+				e.cancelNewSet()
+				return 1
+			}
 			bindings, axes := e.edits()
 			key := parts[e.part].pages[e.page]
 			if e.axis >= 0 {
 				delete(axes, key)
 			} else {
+				_, mapped := bindings[key]
 				delete(bindings, key)
+				if mapped && e.panel.trigger >= 0 {
+					e.resetTriggerTravel(axes)
+				}
 			}
 			e.choose(e.part, e.page)
 			return 1
@@ -1340,9 +1266,9 @@ func (e *editor) command(id, notification int) uintptr {
 	case gyroButton:
 		e.choose(slices.IndexFunc(parts, func(p part) bool { return p.id == "gyro" }), 0)
 	case addGameButton:
-		paths, title := e.pickInstalledGame()
+		paths, title, start := e.pickGameSource()
 		if len(paths) > 0 {
-			e.profile = e.profiles.addGamePaths(e.profile, paths, title)
+			e.profile = e.profiles.addGamePaths(start, paths, title)
 			e.detail = false
 			e.loadProfiles()
 		}
@@ -1448,32 +1374,35 @@ func profileLayout() dialogLayout {
 	)
 	controls := []dialogControl{
 		{brandLabel, label, 0x280, 48, 0, 69, 36, "PadRelay"},
-		{editorHome, button, push, 122, 0, 80, 36, "Controller"},
-		{testButton, button, push, 202, 0, 46, 36, "Test"},
-		{layoutsButton, button, push, 248, 0, 65, 36, "Layouts"},
-		{guideButton, button, push, 313, 0, 53, 36, "Guide"},
+		{editorHome, button, push, 122, 0, 50, 36, "Edit"},
+		{testButton, button, push, 172, 0, 46, 36, "Test"},
+		{layoutsButton, button, push, 218, 0, 99, 36, "Layouts & sharing"},
+		{guideButton, button, push, 317, 0, 49, 36, "Guide"},
 		{playerPicker, combo, dropdown, 379, 8, 76, 105, ""},
 		{statusLabel, label, 0x4282, 368, 0, 97, 36, ""},
 		{signalLabel, button, 0xb, 468, 6, 130, 24, "Connection, signal and controller battery"},
 		{windowMinimize, button, push, 610, 4, 27, 27, "Minimize"},
 		{windowExpand, button, push, 638, 4, 27, 27, "Expand"},
 		{windowClose, button, push, 667, 4, 27, 27, "Close"},
-		{profileList, combo, dropdown, 18, 48, 144, 154, ""},
-		{addGameButton, button, push, 162, 48, 77, 21, "Add game"},
-		{removeGameButton, button, push, 240, 48, 23, 21, "Remove game profile"},
-		{setList, combo, dropdown, 268, 48, 110, 146, ""},
-		{newSet, button, push, 378, 48, 68, 21, "New set"},
-		{activationButton, button, push, 449, 48, 65, 21, "Shortcut"},
-		{bothButton, button, push, 518, 48, 36, 21, "Both"},
-		{frontButton, button, push, 554, 48, 38, 21, "Front"},
-		{rearButton, button, push, 592, 48, 36, 21, "Back"},
-		{gyroButton, button, push, 634, 48, 52, 21, "Gyro"},
+		{profileHeading, label, 0x280, 19, 38, 214, 14, "Game profile"},
+		{setHeading, label, 0x280, 269, 38, 220, 14, "Editing set"},
+		{viewHeading, label, 0x280, 519, 38, 150, 14, "Controller view"},
+		{profileList, combo, dropdown, 18, 53, 144, 154, ""},
+		{addGameButton, button, push, 162, 53, 77, 21, "Add game"},
+		{removeGameButton, button, push, 240, 53, 23, 21, "Remove game profile"},
+		{setList, combo, dropdown, 268, 53, 110, 146, ""},
+		{newSet, button, push, 378, 53, 68, 21, "New set"},
+		{activationButton, button, push, 449, 53, 65, 21, "Shortcut"},
+		{bothButton, button, push, 518, 53, 36, 21, "Both"},
+		{frontButton, button, push, 554, 53, 38, 21, "Front"},
+		{rearButton, button, push, 592, 53, 36, 21, "Back"},
+		{gyroButton, button, push, 634, 53, 52, 21, "Gyro"},
 		{mapView, label, 0x100, 0, editorToolbar, editorWidth / 2, editorBottom - editorToolbar, ""},
 		{mapBackView, label, 0x100, editorWidth / 2, editorToolbar, editorWidth / 2, editorBottom - editorToolbar, ""},
 
 		{titleLabel, label, 0x4280, 482, 91, 145, 22, ""},
 		{positionLabel, label, 2, 627, 95, 57, 14, ""},
-		{summaryLabel, label, 0x80, 482, 116, 202, 24, ""},
+		{summaryLabel, label, 0x80, 482, 114, 202, 18, ""},
 		{tabFirst, button, push, 482, 116, 67, 20, "Move"},
 		{tabSecond, button, push, 549, 116, 67, 20, "Click"},
 		{tabThird, button, push, 616, 116, 68, 20, "Touch"},
@@ -1481,28 +1410,14 @@ func profileLayout() dialogLayout {
 		{tabDown, button, push, 532, 139, 51, 18, "Down"},
 		{tabLeft, button, push, 583, 139, 50, 18, "Left"},
 		{tabRight, button, push, 633, 139, 51, 18, "Right"},
-		{stageLabel, label, 0x4080, 482, 143, 202, 13, ""},
 		{triggerTravel, label, slider, 482, 139, 202, 19, "Trigger thresholds"},
-		{groupXbox, button, push, 482, 162, 45, 20, "Xbox"},
-		{groupKey, button, push, 527, 162, 65, 20, "Keyboard"},
-		{groupMouse, button, push, 592, 162, 52, 20, "Mouse"},
-		{groupNone, button, push, 644, 162, 40, 20, "Off"},
-		{quickLabel, label, 0, 482, 196, 202, 13, "Quick Xbox buttons"},
-		{quickA, button, push, 482, 213, 46, 26, "A"},
-		{quickB, button, push, 534, 213, 46, 26, "B"},
-		{quickX, button, push, 586, 213, 46, 26, "X"},
-		{quickY, button, push, 638, 213, 46, 26, "Y"},
-		{outputLabel, label, 0, 482, 188, 94, 12, "Action"},
-		{captureButton, button, push, 482, 184, 97, 18, "Press a key…"},
-		{outputList, combo, dropdown, 482, 202, 97, 150, ""},
-		{alsoLabel, label, 0, 587, 188, 97, 12, "Second action"},
-		{alsoList, combo, dropdown, 587, 202, 97, 150, ""},
-		{behaviorLabel, label, 0, 482, 227, 202, 12, "Behavior"},
-		{behaviorList, combo, dropdown, 482, 240, 202, 150, ""},
+	}
+	controls = append(controls, actionControls()...)
+	controls = append(controls, []dialogControl{
 		{rateLabel, label, 0, 482, 268, 87, 13, "Presses per second"},
 		{speedSlider, label, slider, 569, 264, 72, 19, "Presses per second"},
 		{rateEdit, edit, number, 650, 267, 30, 12, ""},
-		{delayLabel, label, 0, 482, 268, 108, 13, "Hold time (ms)"},
+		{delayLabel, label, 0, 482, 268, 108, 13, "Delay (ms)"},
 		{delaySlider, label, slider, 592, 264, 43, 19, "Time in milliseconds"},
 		{delayEdit, edit, number, 644, 267, 36, 12, ""},
 		{softLabel, label, 0, 482, 293, 55, 13, "Soft pull (%)"},
@@ -1524,7 +1439,7 @@ func profileLayout() dialogLayout {
 		{activationLabel, label, 0, 482, 301, 202, 12, "Activate with"},
 		{activationList, combo, dropdown, 482, 314, 202, 122, ""},
 
-		{nameLabel, label, 0, 482, 117, 95, 12, "Action set name"},
+		{nameLabel, label, 0, 482, 117, 95, 12, "Set name"},
 		{nameEdit, edit, tab | 0x80, 486, 135, 128, 12, ""},
 		{deleteSet, button, push, 623, 131, 61, 20, "Delete set"},
 		{holdLabel, button, push, 482, 155, 97, 19, "First button"},
@@ -1532,27 +1447,29 @@ func profileLayout() dialogLayout {
 		{secondLabel, button, push, 587, 155, 97, 19, "Second (optional)"},
 		{secondList, combo, dropdown, 587, 176, 97, 152, ""},
 		{shortcutHint, label, 0x80, 482, 199, 202, 25, ""},
-		{switchLabel, label, 0, 482, 227, 202, 13, "Switch behavior"},
+		{switchLabel, label, 0, 482, 227, 202, 13, "How to switch"},
 		{switchList, combo, dropdown, 482, 240, 202, 70, ""},
-		{holdTimeLabel, label, 0, 482, 268, 78, 13, "Hold time (ms)"},
+		{holdTimeLabel, label, 0, 482, 268, 78, 13, "Delay (ms)"},
 		{holdSlider, label, slider, 561, 264, 74, 19, "Hold time in milliseconds"},
 		{holdEdit, edit, number, 644, 267, 36, 12, ""},
-		{setFeedback, button, push, 482, 288, 202, 21, "Feedback"},
+		{setFeedback, button, push, 482, 288, 202, 21, "Switch alert"},
 
 		{resetButton, button, push, 482, 342, 102, 21, "Reset mapping"},
 		{doneButton, button, push, 596, 342, 88, 21, "Back to map"},
 		{testPanel, label, tab | 0x80, 467, 81, 233, 254, "Controller test results"},
-		{testSetLabel, label, 0x280, 174, 48, 64, 21, "On-screen set"},
-		{testSetList, combo, dropdown, 239, 48, 99, 148, ""},
+		{testSetLabel, label, 0x280, 269, 38, 170, 14, "Set to test"},
+		{testSetList, combo, dropdown, 268, 53, 133, 148, ""},
+		{testShortcutButton, button, push, 406, 53, 104, 21, "Hold shortcut"},
 		{returnToEdit, button, push, 482, 341, 202, 22, "Back to editing"},
-		{feedbackButton, button, push, 18, 383, 81, 23, "Feedback"},
-		{updatesButton, button, push, 105, 383, 77, 23, "Updates"},
-		{pickButton, button, push, 188, 383, 96, 23, "Press to edit"},
+		{feedbackButton, button, push, 18, 383, 104, 23, "Vibration & alerts"},
+		{updatesButton, button, push, 128, 383, 71, 23, "Updates"},
+		{pickButton, button, push, 205, 383, 94, 23, "Press to edit"},
 		{setHint, label, 0x4280, 211, 383, 247, 23, ""},
 		{revertButton, button, push, 467, 383, 98, 23, "Undo changes"},
 		{playButton, button, push, 467, 383, 98, 23, "Minimize to play"},
+		{saveAndPlay, button, push, 571, 383, 111, 23, "Save & play"},
 		{saveProfiles, button, push, 571, 383, 111, 23, "Save changes"},
-	}
+	}...)
 	return dialogLayout{"PadRelay  •  Controller profiles", editorWidth, editorHeight, editorPanel, editorToolbar, editorBottom, controls}
 }
 func (layout dialogLayout) template() []byte {

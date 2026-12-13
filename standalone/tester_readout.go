@@ -28,17 +28,71 @@ type testOutput struct {
 // readable even when they start and finish between two UI timer ticks.
 // Store only numbers on the input thread. Format them on the UI thread.
 type testTrace struct {
-	input           testInput
-	output          testOutput
-	set             int
-	contacts        uint64
-	changed         time.Time
-	released, quiet time.Time
-	pulses          int
+	input                  testInput
+	output                 testOutput
+	set                    int
+	contacts               uint64
+	changed                time.Time
+	released, quiet        time.Time
+	pulses, lastRapidCount int
+	repeat                 repeatingActions
+	switching, switched    bool
+}
+
+// The USB report intentionally alternates between a press and a release.
+// Show a stable action name and count the rising edges separately. Work on
+// the Test copy only: previewing an action never writes to a controller.
+type repeatingActions struct {
+	mask, down  uint64
+	rate, count int
+	display     report
+}
+
+func (r *testRun) observeRepeats(out report) {
+	prev := r.trace.repeat
+	var a repeatingActions
+	for pending := r.reportButtons; pending != 0; pending &= pending - 1 {
+		i := bits.TrailingZeros64(pending)
+		b := &r.buttons[i]
+		if !b.active || b.halfPeriod == 0 || !isRapid(b.mode) {
+			continue
+		}
+		bit := uint64(1) << i
+		rate := int(time.Second / (2 * b.halfPeriod))
+		if a.mask == 0 {
+			a.rate = rate
+		} else if a.rate != rate {
+			a.rate = 0
+		}
+		a.mask |= bit
+		if b.pressed {
+			a.down |= bit
+		} else {
+			out.add(b.action)
+			if b.also.kind != outputNone {
+				out.add(b.also)
+			}
+		}
+	}
+	if a.mask != 0 && a.mask == prev.mask && r.trace.set == r.activeSet {
+		a.count = prev.count + bits.OnesCount64(a.down&^prev.down)
+	} else {
+		a.count = bits.OnesCount64(a.down)
+	}
+	if a.mask != 0 {
+		a.display = out
+	}
+	r.trace.repeat = a
 }
 
 func (r *testRun) record(out report, x, y int32, now time.Time) {
 	t, e := &r.trace, &r.engine
+	transition := t.set != e.activeSet
+	if transition {
+		t.output, t.pulses, t.quiet = testOutput{}, 0, time.Time{}
+		t.repeat = repeatingActions{}
+		t.lastRapidCount = 0
+	}
 	t.set = e.activeSet
 	in := r.inputs(x, y, now)
 
@@ -50,17 +104,42 @@ func (r *testRun) record(out report, x, y int32, now time.Time) {
 	if stickAtRest(out.pad.RX, out.pad.RY) && !in.drives(e, targetRightStick) {
 		out.pad.RX, out.pad.RY = 0, 0
 	}
+	prior := t.repeat
+	r.observeRepeats(out)
+	t.switching = false
+	if e.held&e.modifierMask != 0 {
+		for i := range e.switches {
+			if e.switches[i].armed && !e.switches[i].due.IsZero() {
+				t.switching = true
+				break
+			}
+		}
+	}
+	if transition && (r.simulator == nil || r.simulator.exampleSet == 0 || r.manual) {
+		t.switched = true
+	} else if in != (testInput{}) && (in != t.input || !t.released.IsZero()) {
+		t.switched = false
+	}
 	if in != (testInput{}) {
 		if in != t.input || !t.released.IsZero() {
 			t.changed = now
 			t.output, t.pulses = testOutput{}, 0
 		}
 		t.input, t.released = in, time.Time{}
+		t.lastRapidCount = 0
 	} else if t.input != (testInput{}) && t.released.IsZero() {
 		t.released = now
 	}
 	next := testOutput{out, x, y}
+	if prior.mask != 0 && t.repeat.mask == 0 && in == (testInput{}) && next == (testOutput{}) {
+		// Keep the same action and final count readable after release,
+		// including when the last hardware report was between pulses.
+		t.output = testOutput{report: prior.display}
+		t.pulses, t.lastRapidCount, t.quiet = 0, prior.count, now
+		return
+	}
 	if next != (testOutput{}) {
+		t.lastRapidCount = 0
 		if next != t.output {
 			t.pulses = 1
 		} else if !t.quiet.IsZero() {
@@ -154,6 +233,16 @@ func (l *testLabels) describe(t testTrace, now time.Time, s *testSample) {
 	if t.input == (testInput{}) && t.output == (testOutput{}) {
 		t.input.buttons = t.contacts
 	}
+	if s.recent && t.output != (testOutput{}) {
+		s.lastRapidCount = t.lastRapidCount
+	}
+	if t.repeat.mask != 0 {
+		s.rapid, s.rapidCount, s.rapidRate = true, t.repeat.count, t.repeat.rate
+		t.output.report = t.repeat.display
+		// A latched repeat keeps running after the physical release.
+		s.recent = false
+		t.pulses = 0
+	}
 	if t.input != l.input {
 		l.input, l.inputLabel = t.input, t.input.label()
 	}
@@ -164,6 +253,9 @@ func (l *testLabels) describe(t testTrace, now time.Time, s *testSample) {
 		}
 	}
 	s.input, s.output = l.inputLabel, l.outputLabel
+	if s.input != "" && s.output == "" {
+		s.switching, s.switched = t.switching, t.switched
+	}
 }
 
 func (in testInput) label() string {

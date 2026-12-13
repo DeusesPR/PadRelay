@@ -131,5 +131,5 @@ func (f switchFeedback) preview(ctx context.Context, n *notifier, device *input.
 	if f.strength == 0 && f.sound == "" && f.notice.corner == 4 {
 		return "All feedback is off for this switch."
 	}
-	return "Preview only. Save changes in the editor to use these settings."
+	return "Preview only. Save in the editor to use these settings."
 }

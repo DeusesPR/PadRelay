@@ -31,7 +31,7 @@ func TestControllerWICMatchesGo(t *testing.T) {
 		if err := windows.CoInitializeEx(0, tc.mode); err != nil && err != windows.Errno(1) {
 			t.Fatalf("%s COM initialization: %v", tc.side, err)
 		}
-		got := rasterizeWIC(0, 883, 496, tc.data)
+		got := rasterizeWIC(0, 883, 496, tc.data, nil)
 		windows.CoUninitialize()
 		want := rasterizeImage(0, 883, 496, src)
 		same := got.dc != 0 && want.dc != 0 && bytes.Equal(got.pixels, want.pixels)
@@ -53,7 +53,7 @@ func TestControllerPNGFallback(t *testing.T) {
 	if err := png.Encode(&buf, gray); err != nil {
 		t.Fatal(err)
 	}
-	if b := rasterizeWIC(0, 2, 2, buf.String()); b.dc != 0 {
+	if b := rasterizeWIC(0, 2, 2, buf.String(), nil); b.dc != 0 {
 		b.close()
 		t.Fatal("native decoder accepted a non-BGRA format")
 	}

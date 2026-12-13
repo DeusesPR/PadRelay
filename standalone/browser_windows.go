@@ -1,9 +1,11 @@
 package standalone
 
 import (
-	"golang.org/x/sys/windows"
+	"slices"
 	"strings"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -23,6 +25,7 @@ func (l *library) initBrowser() {
 			s.theme(s.control(id), "DarkMode_Explorer")
 		}
 	}
+	l.initScroll()
 }
 func (l *library) addLine(id int, label string) int {
 	text, err := windows.UTF16PtrFromString(label)
@@ -33,11 +36,18 @@ func (l *library) addLine(id int, label string) int {
 }
 
 func (l *library) setReport(rows []layoutLine) {
+	s := l.style
+	h := s.control(layoutReport)
+	sameRows := len(rows) > 0 && slices.Equal(l.lines, rows)
+	savedTop := 0
+	if sameRows && listCount(h) > 0 {
+		savedTop = listTopIndex(h)
+	} else {
+		l.scroll.resetControl(layoutReport)
+	}
 	l.send(layoutReport, 0xb, 0, 0)
 	l.send(layoutReport, lbResetContent, 0, 0)
 	l.lines = rows
-	s := l.style
-	h := s.control(layoutReport)
 	var r editorRect
 	editorGetClientRect.Call(h, uintptr(unsafe.Pointer(&r)))
 	r.right -= s.px(31)
@@ -60,8 +70,18 @@ func (l *library) setReport(rows []layoutLine) {
 		}
 		l.send(layoutReport, lbSetItemHeight, uintptr(i), uintptr(min(255, height)))
 	}
+	restoredTop := 0
+	if sameRows && savedTop > 0 {
+		restoredTop = min(savedTop, listMaxTop(h, listCount(h), true))
+		if restoredTop > 0 {
+			l.send(layoutReport, lbSetTopIndex, uintptr(restoredTop), 0)
+		}
+	}
 	l.send(layoutReport, 0xb, 1, 0)
-	editorInvalidateRect.Call(h, 0, 1)
+	if restoredTop > 0 {
+		l.send(layoutReport, lbSetTopIndex, uintptr(restoredTop), 0)
+	}
+	layoutRedrawWindow.Call(h, 0, 0, 0x485)
 }
 func wrapped(dc, face uintptr, r editorRect, color editorColor, label string, measure bool) int32 {
 	text, err := windows.UTF16FromString(label)

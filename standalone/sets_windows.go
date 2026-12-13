@@ -44,7 +44,7 @@ func (e *editor) loadSets() {
 		e.send(secondList, cbSetCurSel, uintptr(slices.Index(e.modifiers, s.Second)+1), 0)
 		e.send(switchList, cbSetCurSel, truth(s.Latch), 0)
 		e.text(holdEdit, fmt.Sprint(s.HoldMS))
-		e.text(setFeedback, "Feedback    ·    "+s.feedbackSummary())
+		e.text(setFeedback, s.feedbackButtonText())
 		e.text(resetButton, "Use base")
 	} else {
 		e.text(resetButton, "Reset mapping")
@@ -56,14 +56,30 @@ func (e *editor) loadSets() {
 	}
 }
 
+// The quick picker and the full shortcut editor follow the same rules.
+func validateShortcut(sets []actionSet, index int, proposed actionSet) error {
+	if proposed.Name == "" || strings.EqualFold(proposed.Name, "Base") {
+		return errors.New("Choose a set name other than Base.")
+	}
+	for i, s := range sets {
+		if i+1 == index {
+			continue
+		}
+		if s.mask() == proposed.mask() {
+			return fmt.Errorf("That combination already activates %s. Choose another combination.", s.Name)
+		}
+		if strings.EqualFold(s.Name, proposed.Name) {
+			return errors.New("That set name is already in use.")
+		}
+	}
+	return nil
+}
+
 func (e *editor) commitSet() error {
 	if e.set == 0 {
 		return nil
 	}
 	name := strings.TrimSpace(windowText(e.style.control(nameEdit)))
-	if name == "" || strings.EqualFold(name, "Base") {
-		return errors.New("Give this set a name other than Base.")
-	}
 	n := e.selection(holdList)
 	if n < 0 || n >= len(e.modifiers) {
 		return errors.New("Click or press a button to use as the set shortcut.")
@@ -84,21 +100,14 @@ func (e *editor) commitSet() error {
 		return err
 	}
 	proposed.HoldMS = delay
-	for i, s := range p.Sets {
-		if i+1 == e.set {
-			continue
-		}
-		if s.mask() == proposed.mask() {
-			return fmt.Errorf("That combination already activates %s. Choose another combination.", s.Name)
-		}
-		if strings.EqualFold(s.Name, name) {
-			return errors.New("That set name is already in use.")
-		}
+	proposed.Name = name
+	if err := validateShortcut(p.Sets, e.set, proposed); err != nil {
+		return err
 	}
 	s := &p.Sets[e.set-1]
+	renamed := name != s.Name
 	*s = proposed
-	if name != s.Name {
-		s.Name = name
+	if renamed {
 		selected := e.selection(setList)
 		e.send(setList, 0x144, uintptr(e.set), 0)
 		str, _ := windows.UTF16PtrFromString(name)
@@ -110,28 +119,25 @@ func (e *editor) commitSet() error {
 
 func (e *editor) addSet() {
 	p := e.profiles.at(e.profile)
-	s := actionSet{Name: "Custom", Latch: true, HoldMS: 500}
-	for _, id := range e.modifiers {
-		if !slices.ContainsFunc(p.Sets, func(a actionSet) bool { return a.Hold == id && a.Second == "" }) {
-			s.Hold = id
-			break
-		}
-	}
-	if s.Hold == "" {
-		profileError(e.hwnd.Load(), errors.New("Choose another activation for an existing set first."))
-		return
-	}
-	base := s.Name
-	for n := 2; slices.ContainsFunc(p.Sets, func(a actionSet) bool { return strings.EqualFold(a.Name, s.Name) }); n++ {
-		s.Name = fmt.Sprintf("%s %d", base, n)
-	}
-	p.Sets = append(p.Sets, s)
-	e.set = len(p.Sets)
+	previous := e.set
+	p.Sets = append(p.Sets, actionSet{Name: freshSetName(p.Sets)})
 	e.detail = false
+	e.set = len(p.Sets)
 	e.loadSets()
-	e.send(holdList, cbSetCurSel, ^uintptr(0), 0)
 	e.openActivation()
+	e.previousSet, e.creatingSet = previous, true
+	e.text(titleLabel, "New action set")
+	e.text(resetButton, "Cancel")
+	e.show(resetButton, true)
+	e.show(deleteSet, false)
 	e.footer()
+}
+
+func (e *editor) cancelNewSet() {
+	p := e.profiles.at(e.profile)
+	p.Sets = slices.Delete(p.Sets, e.set-1, e.set)
+	e.editControlSet(e.previousSet)
+	e.syncDraft()
 }
 
 func (e *editor) tabs(p part) {
@@ -165,14 +171,24 @@ func (e *editor) setGroup(group int) {
 }
 
 func (e *editor) hideExtra() {
-	e.visible(false, speedSlider, delaySlider, triggerTravel, positionLabel, tabFirst, tabSecond, tabThird, tabUp, tabDown, tabLeft, tabRight, groupXbox, groupKey, groupMouse, groupNone, delayLabel, delayEdit, captureButton, softEdit, softLabel, stageLabel, alsoLabel, alsoList)
+	e.hideButtonPanel()
+	e.visible(false, speedSlider, delaySlider, triggerTravel, positionLabel, tabFirst, tabSecond, tabThird, tabUp, tabDown, tabLeft, tabRight, groupXbox, groupKey, groupMouse, groupNone, delayLabel, delayEdit, captureButton, softEdit, softLabel, alsoLabel, alsoList)
 }
 
-func (s actionSet) description() string {
+func (s actionSet) feedbackButtonText() string {
+	return "Switch alert   ·   " + s.feedbackSummary()
+}
+
+func (s actionSet) shortcutName() string {
 	combo := sources[sourceIndex[s.Hold]].label
 	if s.Second != "" {
 		combo += " + " + sources[sourceIndex[s.Second]].label
 	}
+	return combo
+}
+
+func (s actionSet) description() string {
+	combo := s.shortcutName()
 	action := "Hold " + combo
 	if s.HoldMS > 0 {
 		action += fmt.Sprintf(" for %d ms", s.HoldMS)
@@ -184,15 +200,21 @@ func (s actionSet) description() string {
 	}
 	return action + " for " + s.Name + "   ·   Release for Base"
 }
+
 func (e *editor) activationControls(show bool) {
 	e.visible(show, nameLabel, nameEdit, deleteSet, holdSlider, shortcutHint, holdList, holdLabel, secondLabel, secondList, switchLabel, switchList, holdEdit, holdTimeLabel, setFeedback)
 	e.activating = show
+	e.style.editingShortcut = show
 	if !show {
+		e.creatingSet = false
+		e.text(doneButton, "Back to map")
+		e.enable(doneButton, true)
 		e.dropdown = false
 		e.listenShortcut(false)
 	}
 	e.highlightShortcut()
 }
+
 func (e *editor) openActivation() {
 	e.setDetail(false)
 	e.setDetail(true)
@@ -200,8 +222,9 @@ func (e *editor) openActivation() {
 	e.activationControls(true)
 	e.setShortcutTarget(holdList)
 	e.setHelpPosition(315)
-	e.text(titleLabel, "Set shortcut")
+	e.text(titleLabel, "Switch controls")
+	e.text(doneButton, "Edit buttons")
 	e.show(resetButton, false)
-	e.text(helpLabel, "Use 0 ms for an immediate switch. With a delay, a short tap keeps its normal mapping.")
+	e.text(helpLabel, "0 ms switches right away. Try 250 ms to keep the usual action on a short tap.")
 	e.refresh(true)
 }

@@ -10,17 +10,18 @@ import (
 )
 
 type buttonState struct {
-	also       action
-	pulse      int
-	action     action
-	mode       buttonMode
-	halfPeriod time.Duration
-	down       bool
-	active     bool
-	pressed    bool
-	next       time.Time
-	delay      time.Duration
-	started    time.Time
+	also        action
+	pulse       int
+	action      action
+	mode        buttonMode
+	halfPeriod  time.Duration
+	down        bool
+	active      bool
+	pressed     bool
+	repeatsAxis bool
+	next        time.Time
+	delay       time.Duration
+	started     time.Time
 }
 
 type vector struct{ x, y float64 }
@@ -96,11 +97,25 @@ func compileLayout(p profile) layout {
 	for i := range e.axis {
 		e.axis[i] = p.axis(i)
 	}
+	// When a trigger repeats its own analog output, a continuous analog
+	// value would fill the gaps between presses. Resolve this once per
+	// layout so the report loop only needs to check active stage flags.
+	for side, stages := range triggerInputs {
+		target := e.axis[leftTrigger+side].Target
+		for _, i := range stages {
+			b := &e.buttons[i]
+			b.repeatsAxis = b.halfPeriod > 0 && (b.action.sendsTrigger(target) || b.also.sendsTrigger(target))
+		}
+	}
 	return e
 }
 
 func isRapid(mode buttonMode) bool {
 	return mode == modeRapidHeld || mode == modeRapidToggle
+}
+
+func (a action) sendsTrigger(target axisTarget) bool {
+	return a.kind == outputXboxTrigger && (target == targetLeftTrig && a.code == 0 || target == targetRightTrig && a.code == 1)
 }
 
 func (e *engine) usesGyro() bool {
@@ -115,12 +130,13 @@ func (e *engine) usesGyro() bool {
 // Rebuild only derived state on a layer change. A held input is not a new
 // press for toggles, taps, or timed actions.
 func (e *engine) switchTo(index int, now time.Time) {
-	held := (e.held &^ e.modifierMask) | e.heldStickDirections(&e.layouts[index])
+	prev, next := &e.layouts[e.activeSet], &e.layouts[index]
+	held := (e.held &^ e.modifierMask) | e.heldStickDirections(next)
 	e.activeSet = index
 	e.shortPulses = 0
 	e.reportButtons = 0
-	copy(e.buttons, e.layouts[index].buttons)
-	e.axis = e.layouts[index].axis
+	copy(e.buttons, next.buttons)
+	e.axis = next.axis
 	e.stickTime = time.Time{}
 	e.gyroStamp, e.gyroUntil, e.mouseDelta = 0, time.Time{}, vector{}
 	if now.IsZero() {
@@ -133,6 +149,12 @@ func (e *engine) switchTo(index int, now time.Time) {
 		}
 	}
 	for offset := range 2 {
+		soft, full := triggerInputs[offset][0], triggerInputs[offset][1]
+		oldAxis, newAxis := prev.axis[leftTrigger+offset], next.axis[leftTrigger+offset]
+		if oldAxis.Threshold != newAxis.Threshold || oldAxis.softThreshold() != newAxis.softThreshold() ||
+			prev.buttons[soft] != next.buttons[soft] || prev.buttons[full] != next.buttons[full] {
+			e.deep[offset] = false
+		}
 		e.setAxis(sdl.GamepadAxis(4+offset), e.raw[4+offset], now)
 		pad := e.pads[offset]
 		e.setPad(offset, pad.touching, pad.position, now)
@@ -549,7 +571,9 @@ func (e *engine) output(now time.Time) (report, time.Time) {
 			continue
 		}
 		soft, full := triggerInputs[i-leftTrigger][0], triggerInputs[i-leftTrigger][1]
-		if e.held&e.consumed&((1<<soft)|(1<<full)) != 0 {
+		if e.buttons[soft].repeatsAxis && e.buttons[soft].active ||
+			e.buttons[full].repeatsAxis && e.buttons[full].active ||
+			e.held&e.consumed&((1<<soft)|(1<<full)) != 0 {
 			continue
 		}
 		a := e.axis[i]

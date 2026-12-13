@@ -166,23 +166,25 @@ type editorFont struct {
 type editorStyle struct {
 	surface
 	display
-	test                       *testView
-	selectedTab, selectedGroup int
-	hwnd                       uintptr
-	palette                    editorPalette
-	dark                       bool
-	view                       int
-	handle                     cgo.Handle
-	subclasses                 []editorSubclass
-	hover                      uintptr
-	brushes                    map[editorColor]uintptr
-	pens                       map[editorColor]uintptr
-	fonts                      []uintptr
-	headerBottom               int32
-	footerTop                  int32
-	sidebarLeft                int32
-	comboTextInset             int32
-	comboArrow                 int32
+	test                           *testView
+	selectedTab, selectedGroup     int
+	selectedAction, selectedMode   int
+	editingShortcut, playAvailable bool
+	hwnd                           uintptr
+	palette                        editorPalette
+	dark                           bool
+	view                           int
+	handle                         cgo.Handle
+	subclasses                     []editorSubclass
+	hover                          uintptr
+	brushes                        map[editorColor]uintptr
+	pens                           map[editorColor]uintptr
+	fonts                          []uintptr
+	headerBottom                   int32
+	footerTop                      int32
+	sidebarLeft                    int32
+	comboTextInset                 int32
+	comboArrow                     int32
 }
 
 func newEditorStyle(hwnd uintptr, layout dialogLayout) *editorStyle {
@@ -393,7 +395,7 @@ func (s *editorStyle) labelColor(id int) editorColor {
 		}
 	case positionLabel:
 		text = p.live
-	case setHint, layoutPath, layoutCount, layoutSaveHelp, helpLabel, stageLabel, feedbackHelp, testSetLabel, updateAppHint, updateDeviceHint:
+	case setHint, layoutPath, layoutCount, layoutSaveHelp, helpLabel, feedbackHelp, profileHeading, setHeading, viewHeading, testSetLabel, updateAppHint, updateDeviceHint:
 		text = p.secondary
 	}
 	return text

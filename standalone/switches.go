@@ -95,7 +95,8 @@ func (e *engine) updateSwitches(now time.Time) time.Time {
 				}
 			}
 		}
-		if !s.latch && (held == 0 || !s.activated.Before(latest)) {
+		if !s.latch && (held == 0 || s.activated.After(latest) ||
+			s.activated.Equal(latest) && bits.OnesCount64(s.mask) >= bits.OnesCount64(e.switches[held-1].mask)) {
 			held = j + 1
 			latest = s.activated
 		}

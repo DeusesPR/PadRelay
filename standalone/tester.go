@@ -38,7 +38,9 @@ func wakeTest() {
 // belongs to the SDL thread, the simulated mapper to the editor thread.
 // Only the small readout and timing window cross between the two.
 type draftTester struct {
-	draft     profile
+	draft profile
+	// Fixed before publishing the snapshot to the input thread.
+	feedback  func(switchFeedback)
 	mu        sync.Mutex
 	connected bool
 	trace     testTrace
@@ -52,17 +54,24 @@ type draftTester struct {
 }
 
 type testSample struct {
-	input, output, set string
-	latency, peak      time.Duration
-	samples            int
-	recent, simulated  bool
+	input, output, set               string
+	activeSet, rapidCount, rapidRate int
+	lastRapidCount                   int
+	latency, peak                    time.Duration
+	samples                          int
+	recent, simulated, preview       bool
+	switching, switched, rapid       bool
 }
 
 func startDraftTest(p profile) (*draftTester, error) {
+	return startTestWithFeedback(p, nil)
+}
+
+func startTestWithFeedback(p profile, play func(switchFeedback)) (*draftTester, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	t := &draftTester{draft: p.clone()}
+	t := &draftTester{draft: p.clone(), feedback: play}
 	requestedTest.Store(t)
 	wakeTest()
 	return t, nil
@@ -90,12 +99,14 @@ func (s *session) inputMapper(timestamp uint64) *engine {
 
 type testRun struct {
 	engine
-	owner     *draftTester // nil for simulated input
-	assisted  uint64       // shortcut held for a one-click example
-	timestamp uint64
-	trace     testTrace
-	deadline  time.Time
-	simGyro   bool
+	owner                *draftTester // nil for simulated input
+	simulator            *draftTester // editor thread only
+	assisted             uint64       // shortcut held for a one-click example
+	timestamp            uint64
+	trace                testTrace
+	deadline             time.Time
+	simGyro              bool
+	manual, shortcutDown bool // on-screen shortcut currently being tried
 }
 
 func (s *session) detachTest() {
@@ -158,6 +169,7 @@ func (r *testRun) render(now time.Time) time.Time {
 	if r.timestamp != 0 {
 		mapped = sdl.GetTicksNS()
 	}
+	previous := r.trace.set
 	r.record(out, x, y, now)
 	if t := r.owner; t != nil {
 		t.mu.Lock()
@@ -166,9 +178,27 @@ func (r *testRun) render(now time.Time) time.Time {
 		t.timing.add(now, r.timestamp, mapped)
 		t.mu.Unlock()
 	}
+	if previous != r.activeSet {
+		t := r.owner
+		if t == nil {
+			t = r.simulator
+		}
+		t.switchFeedback(previous, r.activeSet)
+	}
 	r.timestamp = 0
 	r.deadline = next
 	return next
+}
+
+// Measure transitions in the mapper rather than polling at display rate.
+// Even a press and release between two frames use the same cues as play.
+func (t *draftTester) switchFeedback(from, to int) {
+	if t == nil || t.feedback == nil || requestedTest.Load() != t {
+		return
+	}
+	if cue, ok := t.draft.switchCue(from, to); ok {
+		t.feedback(cue)
+	}
 }
 
 // SDL sets the common timestamp when it processes the HID report. This
@@ -223,16 +253,18 @@ func (t *draftTester) sampleAt(now time.Time) testSample {
 		t.timing.read(now, &result)
 	}
 	t.mu.Unlock()
-	if !connected && t.exampleSet > 0 {
+	if !connected && t.exampleSet > 0 && t.sim == nil {
+		result.preview = true
 		result.set = t.draft.Sets[t.exampleSet-1].Name
+		result.activeSet = t.exampleSet
 	}
 	if t.sim != nil {
 		// A real press takes priority once the example has been released.
 		// Otherwise let delayed pulses finish and toggles remain active.
 		t.sim.advance(now)
 		physical := trace.changed.After(t.released) || trace.released.After(t.released)
-		finished := now.Sub(t.released) >= recentTest && (t.exampleSet > 0 || !t.sim.pending(now))
-		if connected && t.pressed == "" && (physical || finished) {
+		finished := now.Sub(t.released) >= recentTest && (t.exampleSet > 0 && !t.sim.manual || !t.sim.pending(now))
+		if connected && t.pressed == "" && !t.sim.shortcutDown && (physical || finished) {
 			t.sim = nil
 		} else {
 			trace = t.sim.trace
@@ -241,6 +273,7 @@ func (t *draftTester) sampleAt(now time.Time) testSample {
 	}
 	if trace.set > 0 {
 		result.set = t.draft.Sets[trace.set-1].Name
+		result.activeSet = trace.set
 	}
 	t.labels.describe(trace, now, &result)
 	return result

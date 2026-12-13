@@ -18,7 +18,7 @@ func (t *draftTester) tap(id string) {
 // Draw exactly the gesture that is driving the simulated mapper. Never
 // publish its coordinates into the physical controller's live state.
 func (t *draftTester) simulationPose() (mask, pos uint64, sticks uint32, ok bool) {
-	if t == nil || t.sim == nil || t.pressed == "" || requestedTest.Load() != t {
+	if t == nil || t.sim == nil || t.pressed == "" && !t.sim.shortcutDown || requestedTest.Load() != t {
 		return 0, 0, 0, false
 	}
 	l := liveState{buttons: t.sim.held}
@@ -49,11 +49,41 @@ func (t *draftTester) chooseExample(index int) {
 	if index < 0 || index > len(t.draft.Sets) {
 		return
 	}
+	if t.sim != nil && t.sim.trace.set != 0 {
+		t.switchFeedback(t.sim.trace.set, 0)
+	}
 	t.sim, t.pressed, t.exampleSet = nil, "", index
 }
 
+// A mouse can keep one or two switch buttons down while the player
+// clicks other controls. Run the real delay, tap and latch rules.
+func (t *draftTester) tryShortcut(now time.Time) {
+	if t == nil || requestedTest.Load() != t || t.exampleSet == 0 {
+		return
+	}
+	t.releaseAt(now)
+	set := t.draft.Sets[t.exampleSet-1]
+	if t.sim == nil || !t.sim.manual {
+		if t.sim != nil && t.sim.activeSet != 0 {
+			t.switchFeedback(t.sim.activeSet, 0)
+		}
+		t.sim = &testRun{engine: newEngine(t.draft), simulator: t, manual: true}
+	}
+	r := t.sim
+	r.advance(now)
+	r.shortcutDown = !r.shortcutDown
+	r.gesture(set.Hold, r.shortcutDown, now)
+	if set.Second != "" {
+		r.gesture(set.Second, r.shortcutDown, now)
+	}
+	r.render(now)
+	if !r.shortcutDown {
+		t.released = now
+	}
+}
+
 func (t *draftTester) startExample(now time.Time) {
-	r := &testRun{engine: newEngine(t.draft)}
+	r := &testRun{engine: newEngine(t.draft), simulator: t}
 	t.sim = r
 	if t.exampleSet == 0 {
 		return

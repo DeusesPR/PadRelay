@@ -13,9 +13,9 @@ PadRelay makes your controller appear as an Xbox 360 controller. Standalone runs
 3. Connect your controller by USB-C, a paired puck or Bluetooth. Leave **Open PadRelay** checked at Finish or open PadRelay from Start.
 4. Choose **Minimize to play**. Launch a game that supports Xbox controllers. Select **Xbox 360 controller** if asked. The default controls work without any remapping.
 
-The first time you open the editor, **Open Test** lets you try a button. Choose **Skip** to start editing. **Guide** at the top brings the steps back anytime.
+At the welcome screen, choose **Customize controls** to start editing or **Open Test** to try the default controls. Choose **Guide** at the top to see these steps again.
 
-**Game input paused** means you can edit or test without sending actions to your game or desktop. Minimize or close the editor to resume with your last saved controls.
+**Paused while editing** means you can edit or test without sending actions to your game or desktop. Minimize or close the editor to resume with your last saved controls.
 
 PadRelay stays near the clock, sometimes under the arrow. Click its icon to reopen the Standalone editor. Right-click for **Start with Windows**, mode changes or **Quit**. Starting with Windows runs PadRelay in the background.
 
@@ -56,11 +56,11 @@ Everyone uses the same game profile. Each pad has independent sticks, buttons, a
 
 When the controller reports its battery level, it appears next to the connection type. The puck can also show signal strength in dBm. A number closer to zero means a stronger signal. A missing reading does not mean the battery is empty.
 
-To get a low-battery pop-up while playing, open **Feedback → Battery alert (all games)** and choose a threshold from 5% to 50%. Try **Preview alert**, then **Use settings → Save changes**. Alerts start off. Each controller warns once when it reaches or drops below the threshold on battery power.
+To get a low-battery pop-up while playing, open **Vibration & alerts → Battery alert (all games)** and choose a threshold from 5% to 50%. Try **Preview alert**, choose **Use settings** and save in the editor. Alerts start off. Each controller warns once when it reaches or drops below the threshold on battery power.
 
 ### Verify your download
 
-PadRelay 1.0.1 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.1.0 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -72,18 +72,18 @@ Setup can also use the original [USBip-0.9.8.1-x64.exe](https://github.com/vadim
 
 ## Test a button
 
-Try mapping B to X. This gives you two ways to press X without changing the original X button.
+Try assigning a rear paddle to jump in a game that uses A.
 
-1. In **Default profile → Base controls**, click **B** on the picture. Or choose **Press to edit** and press B. Right-click the picture or use **Ctrl+F** for a list.
-2. Under **Map to**, choose **Xbox**. Set **Action** to **Xbox X**. Leave **Second action** at **None** and **Behavior** at **While pressed**.
-3. Open **Test** (**Ctrl+T**). Press B on your controller or hold B on the picture without one. Check for **Xbox X** under **Mapped action**. Test previews your draft without sending actions to the game or desktop.
-4. Choose **Back to editing** to adjust it. **Save changes** (**Ctrl+S**) saves all edited profiles. Choose **Minimize to play** when ready.
+1. In **Default profile → Base controls**, click **R5** on the back of the controller. You can also choose **Press to edit** and press the paddle, or press **Ctrl+F** for a list.
+2. Choose **Xbox → A**. Leave **Normal** selected. The original A button still works.
+3. Open **Test** (**Ctrl+T**). Press R5 on your controller or hold R5 on the picture. Look for **Xbox A** under **Mapped action**. Test uses your draft. It keeps button, keyboard and mouse actions inside the preview.
+4. Choose **Back to editing** to make changes. When the controller is ready, **Save & play** saves your edits and minimizes the editor so you can play.
 
-**Undo changes** discards all unsaved edits. The window’s minimize button keeps your draft and resumes the last saved controls. Save before signing out of Windows.
+**Save** (**Ctrl+S**) applies changes across all edited profiles and keeps the editor open. It reads **Save changes** when the controller is offline. **Undo all** or **Undo changes** discards all edits since the last save, including other games. If you minimize with unsaved edits, **No** keeps the draft open and plays with the last saved controls.
 
-**Both** shows the front and back together. Click a control on the picture or a matching button beside it. Choose **Front** or **Back** to enlarge that side. Hover over a button to identify it.
+**Both** shows the front and back together. Click a control or its label. A dot marks a changed mapping. A diamond marks a button used in a set shortcut. Hover over a control for its action or choose **Front** or **Back** for a closer look.
 
-Use **Expand** or double-click the title bar for a larger editor when there is space. Windows display scaling also changes the editor size.
+Use **Expand** or double-click the title bar for a larger editor. Windows display scaling also changes the editor size.
 
 ### Reading the timing
 
@@ -91,9 +91,9 @@ Move a real stick or press a button. **Average** and **Peak** cover up to 64 eve
 
 ## Game profiles
 
-1. Start with a profile you like. Choose **Add game** to search local Steam, Epic Games, GOG and Xbox installations.
-2. Pick a title and choose **Add game**, or double-click a single game. PadRelay finds its game files automatically. **Open profile** edits an existing profile. If the game has new files, choose **Link files** to use that profile for them.
-3. Customize the controls, **Save changes** and minimize PadRelay. The game uses its own copy of your controls when its window is in front. Other windows use **Default profile**.
+1. Choose **Add game** and search your local Steam, Epic Games, GOG or Xbox libraries.
+2. Select a game. Under **Start with**, choose the profile to copy. The editor suggests your current profile. Choose **Add game** to create an independent copy. **Open profile** opens a game you already set up. **Link files** adds another game file to that profile.
+3. Remap the controls and choose **Save & play**. Your game uses this profile while its window is in front. Other windows use **Default profile** unless they have their own profile.
 
 If you own a game in multiple stores, **All stores** groups the copies. Choose **Add copies** to give them one profile or **Link copies** to use a profile you already have. Confirm the choice with the button at the bottom of the window. To keep them separate, select one store at a time before adding the game. PadRelay keeps existing separate profiles intact.
 
@@ -105,13 +105,13 @@ If you change windows while holding a control, release it before trying its new 
 
 | What you want | Where to go |
 | --- | --- |
-| Play with your changes | **Save changes** in the editor, then **Minimize to play** |
-| Keep a named copy for later | **Layouts → Save a layout**, enter a name and choose **Save layout** |
-| Copy controls into another profile | Select the destination, open **Layouts → My layouts** or **Other profiles** and choose **Use layout** |
-| Try a Steam layout | **Layouts → Steam layouts** for local copies, or **Import** for a VDF file |
-| Send your controls to someone | **Layouts → Export** for one portable JSON file |
+| Play with your changes | Choose **Save & play** in the editor when connected |
+| Keep a named copy | Open **Layouts & sharing → Save a copy**, enter a name and choose **Save copy** |
+| Reuse controls in another profile | Pick the destination, open **Layouts & sharing → My layouts** or **Other profiles**, then choose **Use in editor** |
+| Try a Steam layout | Choose **Steam layouts** for local copies or **Import** for a VDF file |
+| Share a file | Choose **Export layout** in the current draft or **Export selection** above a saved layout |
 
-**Use layout** replaces the current draft. The game association stays in place. Check the preview for skipped Steam actions, then use **Test** and **Save changes**. Steam layers, timing and gyro behavior can differ.
+**Use in editor** replaces the draft for the selected game. The game association stays in place. Check the preview for skipped Steam actions, then use **Test** before saving. Steam layers, timing and gyro behavior can differ.
 
 **Import** opens local PadRelay `.json` files up to 8 MiB and Steam `.vdf` files up to 4 MiB. If you received a link or a file in a shared folder, save a copy in **Downloads** first. Select the file itself, avoiding shortcuts and online-only copies.
 
@@ -119,17 +119,17 @@ If you change windows while holding a control, release it before trying its new 
 
 **On your PC**
 
-1. Choose a profile and open **Layouts**. You can export the current draft or select a saved copy.
-2. Choose **Export**, name the file and pick where to save it. This also works without a controller.
+1. Choose a profile and open **Layouts & sharing**. You can export the current draft or select a saved copy.
+2. Choose **Export layout** or **Export selection** above the preview, name the file and pick where to save it. This also works without a controller.
 3. If prompted, choose **Yes** to include your custom sounds. **No** substitutes a built-in chime in the exported file. Your own sounds stay unchanged. The file limit is 8 MiB.
 4. Send your friend the single `.json` file.
 
 **On your friend’s PC**
 
 1. Select **Default profile** or add the game on this PC.
-2. Choose **Layouts → Import**, select the JSON and review the mappings. Use files from people you trust. Layouts can send keys and mouse clicks.
-3. Choose **Use layout**. If audio is included, this saves the sounds locally.
-4. Try the controls in **Test**. **Save changes** applies them, and **Undo changes** discards all unsaved edits.
+2. Choose **Layouts & sharing → Import**, select the JSON and review the mappings. Use files from people you trust. Layouts can send keys and mouse clicks.
+3. Choose **Use in editor**. If audio is included, this saves the sounds locally.
+4. Try the controls in **Test**. Save in the editor to apply them. Undo discards all unsaved edits.
 
 **Privacy.** Export leaves out your installation paths, game title, original Steam file and import notes. Your chosen filename, action set names, mappings and any sounds you include travel with the file. Check them before sending. A local copy in **My layouts** can contain the full Steam file, including account information. Use **Export** for sharing.
 
@@ -137,30 +137,37 @@ If you change windows while holding a control, release it before trying its new 
 
 | Goal | Try this |
 | --- | --- |
-| Jump with a rear paddle | If A jumps, choose **Back → R5 → Xbox → Xbox A**. For a keyboard game, try **Keyboard → Space**. |
+| Jump with a rear paddle | If A jumps, choose **Back → R5 → Xbox → A**. For a keyboard game, try **Keyboard → Press a key** and press Space. |
 | Use a trackpad as a mouse | Choose **Move → Mouse movement**. **Touch** and **Click** have separate actions. |
 | Map stick or pad directions | Choose **Move → Direction buttons**, then assign each direction. **Directions on click** requires a pad press. |
 | Reduce stick drift | Increase **Deadzone** slightly. Test small movements after each change. |
 | Aim with motion | Choose **Gyro → Xbox right stick**. Set **Activate with** to **Right stick touch**. |
-| Use two trigger actions | Open L2 or R2 on **Back**. Set **Soft pull** below **Full pull**. Turn **Analog output** off for button-only pulls. |
+| Use two trigger actions | Select **L2** or **R2**, then **Soft pull** and **Full pull**. Choose **More** to set the two thresholds. |
 
-For keyboard mappings, use **Press a key**. A second action sends two outputs together. **Double press** sends two pulses from one press. Adjust how long to wait for a tap or a long press.
+**Analog** sends the amount you squeeze. Check the **Analog** button on the pull page to see whether that continuous signal is also on. Mapping an unrelated button to a fresh trigger turns the default analog output off. You can turn it back on.
 
-To repeat any assigned button, choose **Behavior → Rapid**. Adjust **Presses per second** from 1 to 25. Hold to repeat and release to stop. **Rapid (toggle)** starts on one press and stops on the next. Check the result in **Test**.
+**More** includes **Also press** to send a second action at the same time and **Press behavior** for timed actions. **Double press** sends two pulses from one press. **Clear** removes the selected action.
+
+Choose **Rapid** and adjust **Presses per second** from 1 to 25. Hold to repeat and release to stop. **More → Press behavior → Rapid (toggle)** starts on one press and stops on the next. In **Test**, the action name stays visible as the press count goes up. Release the button to see the final count briefly. A matching Rapid trigger action takes over from the analog signal while it repeats.
 
 ## Switch controls during play
 
-Choose **New set** and give it a name. Click a control on either picture or press the button on the selected controller. You can also use **First button**. For a pair, hold both buttons together in order, or choose **Second (optional)** and click the second control. Choose **None** in the second list to go back to one button.
+An action set is a group of changes to **Base controls**. For example, you might want a second set while flying a vehicle. You only have to edit the controls that change.
 
-Choose **Back to map**. Each set inherits **Base controls**. Edit only what changes. **Use base** restores an inherited mapping.
+1. Click the button you want to hold, such as **L4**. Choose **Switch sets**.
+2. Choose **Create a new set** and enter a name such as **Flight**. Or select an existing set to change its shortcut. Check the old shortcut shown before replacing it.
+3. Choose **While held** and **Immediately**. This uses the button for switching. To keep its normal short tap, choose **After holding for 250 ms** instead. For a switch that stays on until you press again, choose **Toggle**.
+4. Choose **Edit buttons**. Confirm the name under **Editing set**, then click each control you want to change. **Use base** restores an inherited mapping.
+5. Open **Test**. Hold the shortcut and watch **Active set**. Try a changed button, release the shortcut and try it again. Toggle shortcuts need a second press to return. Test plays the pop-up, sound and vibration you chose for that set.
+6. Choose **Save & play** when ready.
 
-For example, name a set **Driving** and choose **L4**, **350 ms** and **Toggle on / off**. Hold L4 to switch, then repeat to return. A shorter tap keeps the original mapping. **Only while held** makes the switch temporary. In **Test**, use the shortcut and watch **Active set**.
+**For a two-button shortcut**, choose **New set**. Hold the pair together on the selected controller, or click the first button on either picture, choose **Second (optional)** and click the second button. Choose **Edit buttons** when done. **Shortcut** next to the set name lets you change the pair or set an exact delay later.
 
-To try a set without a controller, choose it under **On-screen set** in Test and click a button on the picture. **Automatic** lets you try the shortcut yourself. Physical controller input always uses the real shortcut.
+**To test with a mouse**, pick the set under **Set to test** and click a control to preview its mapping. Choose **Hold shortcut** to simulate the actual switch, including a delay or both buttons of a pair. Click other controls while it’s held. Choose **Release shortcut** to let go. The **Active set** row shows which controls apply now. **Automatic** lets you use the pictured buttons directly. A real controller always follows its own shortcuts.
 
 ### Sounds and vibration
 
-In **Feedback**, adjust **Game vibration** separately from action set cues. Pick a set, then choose a pop-up corner, vibration strength, pulse length and sounds for switching on and returning to Base. Turn off any cues you do not need. Preview with **Try switching on** and **Try switching off**. Choose **Use settings**, then **Save changes**.
+In **Vibration & alerts**, adjust **Game vibration** separately from action set cues. Pick a set, then choose a pop-up corner, vibration strength, pulse length and sounds for switching on and returning to Base. Turn off any cues you do not need. Preview with **Try switching on** and **Try switching off**. Choose **Use settings**, then save in the editor.
 
 Sounds play through Windows. Choose **Built-in chime** or a local mono or stereo WAV up to **3 seconds** and **3 MB** (PCM or 32-bit float, 8–96 kHz). PadRelay stores a local copy. To carry these sounds to another PC, include them when you [export the layout](#share-a-layout).
 

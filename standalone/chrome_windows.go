@@ -54,6 +54,7 @@ var buttonIcons = map[int]string{
 	testButton:   "\ue9d9", updatesButton: "\ue895", returnToEdit: "\ue70f", doneButton: "\ue72b", revertButton: "\ue7a7",
 	editorHome: "\ue7fc", layoutsButton: "\ue8a9", addGameButton: "\ue710", removeGameButton: "\ue74d",
 	newSet: "\ue710", activationButton: "\ue70f", gyroButton: "\ue7ad",
+	switchControlsButton: "\ue8ab", buttonLess: "\ue72b", captureButton: "\ue765",
 	pickButton: "\ue7c9", resetButton: "\ue7a7",
 	windowMinimize: "\ue921", windowExpand: "\ue922", windowClose: "\ue8bb", saveButton: "\ue73e", saveProfiles: "\ue73e", layoutFolder: "\ue8da", layoutBrowse: "\ue8e5", layoutCopy: "\ue74e",
 }
@@ -74,15 +75,24 @@ func (s *editorStyle) paintButton(item *editorItem) {
 	bg, fg, border := base, p.secondary, base
 	label := windowText(item.hwnd)
 	glyph := buttonIcons[id]
+	if id == doneButton && s.editingShortcut {
+		glyph = "\ue72a"
+	}
+	if id == saveProfiles && s.playAvailable {
+		glyph = ""
+	}
+	if id == saveAndPlay {
+		glyph = "\ue768"
+	}
 	if id == windowExpand && s.expanded {
 		glyph = "\ue923"
 	}
 	face := s.medium
-	active := id == s.selectedTab || id == s.selectedGroup || id == s.view
+	active := id == s.selectedTab || id == s.selectedGroup || id == s.view || id == s.selectedMode || id == s.selectedAction
 	nav := id == editorHome || id == layoutsButton || id == testButton || id == guideButton || id == holdLabel || id == secondLabel
 	testing := s.test != nil && s.test.testing
 	selectedNav := id == editorHome && !testing || id == testButton && testing || (id == holdLabel || id == secondLabel) && active
-	segment := id >= tabFirst && id <= groupNone || id == bothButton || id == frontButton || id == rearButton || id >= layoutCurrent && id <= layoutSteam
+	segment := id >= tabFirst && id <= groupNone || id >= normalPress && id <= rapidPress || id == bothButton || id == frontButton || id == rearButton || id >= layoutCurrent && id <= layoutSteam
 	switch {
 	case nav:
 		if selectedNav {
@@ -96,13 +106,32 @@ func (s *editorStyle) paintButton(item *editorItem) {
 		if active {
 			bg, border, fg = p.tab, p.tab, p.accent
 		}
-	case id == saveButton || id == saveProfiles || id == checkAppButton || id == guideTryTest:
+	case id == saveProfiles && s.playAvailable:
+		bg, border, fg = p.field, p.line, p.text
+	case id == saveButton || id == saveProfiles || id == saveAndPlay || id == doneButton && s.editingShortcut || id == checkAppButton || id == guideTryTest:
 		bg, fg, border = p.accent, p.onAccent, p.accent
 	case s.listening && id == pickButton:
 		bg, border, fg = p.tab, p.tab, p.accent
-	case id >= quickA && id <= quickY:
-		bg, border, fg = p.field, p.line, keycapColor(label, p)
-		face = s.heading
+	case id >= quickA && id <= lastTile:
+		label = actionTiles[id-quickA].caption
+		bg, border, fg = p.field, p.line, p.text
+		if id <= quickY {
+			face = s.heading
+			if s.dark {
+				fg = keycapColor(label, p)
+			}
+		}
+		if active {
+			bg, border, fg = p.tab, p.accent, p.accent
+		}
+	case id == buttonMore || id == buttonLess || id == switchControlsButton || id == editSwitchedButtons || id == captureButton || id == triggerMix || id == testShortcutButton:
+		bg, border, fg = p.field, p.line, p.text
+		if id == buttonMore || id == triggerMix {
+			face = s.small
+		}
+		if active {
+			bg, border, fg = p.tab, p.accent, p.accent
+		}
 	case id == deleteSet || id == removeGameButton:
 		fg = p.accent
 	case id == openSteamButton || id == pickButton || id == layoutBrowse || id == layoutExport || id == layoutCopy || id == doneButton || id == returnToEdit || id == updatesButton || id == playButton || id == feedbackButton || id == feedbackTryOn || id == feedbackTryOff || id == feedbackTryGame || id == feedbackTryBattery:
@@ -113,7 +142,7 @@ func (s *editorStyle) paintButton(item *editorItem) {
 	case id == setFeedback:
 		bg, border, fg = p.field, p.line, p.text
 		face = s.small
-	case id == activationButton || id == captureButton:
+	case id == activationButton:
 		fg = p.accent
 	}
 	if disabled {
@@ -148,6 +177,9 @@ func (s *editorStyle) paintButton(item *editorItem) {
 	if !s.dark && bg == p.tab {
 		fg = p.onAccent
 	}
+	if active && id >= quickA && id <= lastTile {
+		border = p.accent
+	}
 	if focus && !nav {
 		border = p.accent
 	}
@@ -156,10 +188,10 @@ func (s *editorStyle) paintButton(item *editorItem) {
 		// A single inset track, with one selected segment.
 		rail := r
 		pad := s.px(14)
-		if id != bothButton && id != tabFirst && id != tabUp && id != groupXbox && id != layoutCurrent {
+		if id != bothButton && id != tabFirst && id != tabUp && id != groupXbox && id != normalPress && id != layoutCurrent {
 			rail.left -= pad
 		}
-		if id != rearButton && id != tabThird && id != tabRight && id != groupNone && id != layoutSteam {
+		if id != rearButton && id != tabThird && id != tabRight && id != groupNone && id != rapidPress && id != layoutSteam {
 			rail.right += pad
 		}
 		s.round(dc, rail, p.field, p.field)
@@ -182,6 +214,11 @@ func (s *editorStyle) paintButton(item *editorItem) {
 		s.fill(dc, p.line, editorRect{r.left, r.top + s.px(8), r.left + 1, r.bottom - s.px(8)})
 	} else if bg != base || border != base {
 		s.round(dc, r, bg, border)
+	}
+	if active && id >= quickA && id <= lastTile {
+		// A corner mark keeps the choice visible without relying on hue.
+		inset, size := s.px(5), s.px(5)
+		s.rounded(dc, editorRect{r.right - inset - size, r.top + inset, r.right - inset, r.top + inset + size}, fg, fg, size/2)
 	}
 	if nav {
 		face = s.medium

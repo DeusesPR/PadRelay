@@ -313,7 +313,22 @@ func describeBinding(v binding) string {
 		}
 		return fmt.Sprintf("%s   ·   %s, %d %s per second", out, mode, v.Rate, unit)
 	case modeHeld:
-		return out + "   ·   Hold"
+		return out + "   ·   Normal"
+	case modeToggle:
+		return out + "   ·   Toggle"
+	case modeTap, modeLong, modeDouble:
+		ms := v.Delay
+		if ms == 0 {
+			ms = defaultDelay
+		}
+		switch v.Mode {
+		case modeTap:
+			return fmt.Sprintf("%s   ·   Tap within %d ms", out, ms)
+		case modeLong:
+			return fmt.Sprintf("%s   ·   Long press, %d ms", out, ms)
+		default:
+			return fmt.Sprintf("%s   ·   Double press, %d ms apart", out, ms)
+		}
 	case modeStart:
 		return out + "   ·   Once on press"
 	case modeRelease:
@@ -321,7 +336,7 @@ func describeBinding(v binding) string {
 	case modeEdges:
 		return out + "   ·   Once on press and release"
 	}
-	return out + "   ·   " + string(v.Mode)
+	return out
 }
 
 type layoutLine struct {

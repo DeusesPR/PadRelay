@@ -59,6 +59,7 @@ const (
 	guideTest
 	guidePlay
 	guideTryTest
+	guideOpenTest
 	guideBody
 )
 
@@ -71,19 +72,20 @@ var guideSteps = [...]struct {
 	heading uint16
 	title   string
 	body    string
+	height  uint16
 }{
-	{guideConnect, "Connect your controller", "Use a USB-C cable, a paired puck or Bluetooth.\nYou can also set up controls without a controller."},
-	{guideCustomize, "Customize your controls", "Click a button on the diagram to change what it does.\nUse Add game for controls that switch with each game."},
-	{guideTest, "Check your changes", "In Test, press a button to see what the game would receive.\nTo test offline, click the diagram instead."},
-	{guidePlay, "Save and play", "Choose Save changes, then Minimize to play.\nPadRelay pauses game input while you edit."},
+	{guideConnect, "Connect your controller", "Use a USB-C cable, a paired puck or Bluetooth.\nYou can also set up controls without a controller.", 26},
+	{guideCustomize, "Customize your controls", "Click a control on the diagram to change it or switch sets.\nUse Add game for controls that switch with each game.", 26},
+	{guideTest, "Check your changes", "In Test, press a button to check your draft before saving.\nWithout a controller, click the diagram to test it instead.", 26},
+	{guidePlay, "Save and play", "When connected and ready, Save & play saves and minimizes.\nSave (or Save changes while offline) keeps the editor open.\nGame input is paused while you edit.", 38},
 }
 
 func guideLayout(automatic, testing bool) dialogLayout {
 	const label, button, push = 0x82, 0x80, 0x1000b
-	const width, foot = 364, uint16(guideFirstRow + len(guideSteps)*guideRowStep)
-	title, closeLabel := "PadRelay guide", "Close"
+	const width, foot = 412, uint16(guideFirstRow + (len(guideSteps)-1)*guideRowStep + 18 + 38 + 8)
+	title := "PadRelay guide"
 	if automatic {
-		title, closeLabel = "Welcome to PadRelay", "Skip"
+		title = "Welcome to PadRelay"
 	}
 	controls := []dialogControl{
 		{brandLabel, label, 0x280, 48, 0, width - 86, 36, title},
@@ -91,19 +93,37 @@ func guideLayout(automatic, testing bool) dialogLayout {
 	}
 	for i, step := range guideSteps {
 		y := uint16(guideFirstRow + i*guideRowStep)
+		textW := uint16(width - 66)
+		if step.heading == guideConnect {
+			textW = 240
+		}
 		controls = append(controls,
-			dialogControl{step.heading, label, 0x280, 48, y, width - 66, 16, step.title},
-			dialogControl{guideBody + uint16(i), label, 0x80, 48, y + 18, width - 66, 26, step.body},
+			dialogControl{step.heading, label, 0x280, 48, y, textW, 16, step.title},
+			dialogControl{guideBody + uint16(i), label, 0x80, 48, y + 18, textW, step.height, step.body},
+		)
+		if step.heading == guideConnect {
+			controls = append(controls, dialogControl{playButton, button, push, width - 18 - 94, y + 10, 94, 24, "How to connect"})
+		}
+	}
+	switch {
+	case testing:
+		controls = append(controls,
+			dialogControl{setHint, label, 0x280, 18, foot + 10, 266, 24, "Select Guide to see these steps again."},
+			dialogControl{guideTryTest, button, push, width - 18 - 102, foot + 10, 102, 24, "Back to Test"},
+		)
+	case automatic:
+		controls = append(controls,
+			dialogControl{setHint, label, 0x280, 18, foot + 10, 164, 24, "Select Guide to see these steps again."},
+			dialogControl{guideOpenTest, button, push, width - 18 - 128 - 6 - 72, foot + 10, 72, 24, "Open Test"},
+			dialogControl{saveButton, button, push, width - 18 - 128, foot + 10, 128, 24, "Customize controls"},
+		)
+	default:
+		controls = append(controls,
+			dialogControl{setHint, label, 0x280, 18, foot + 10, 210, 24, "Select Guide to see these steps again."},
+			dialogControl{cancelButton, button, push, width - 18 - 96 - 6 - 58, foot + 10, 58, 24, "Close"},
+			dialogControl{guideTryTest, button, push, width - 18 - 96, foot + 10, 96, 24, "Open Test"},
 		)
 	}
-	controls = append(controls, dialogControl{setHint, label, 0x280, 18, foot + 10, 162, 24, "Select Guide to see these steps again."})
-	action := "Open Test"
-	if testing {
-		action = "Back to Test"
-	} else {
-		controls = append(controls, dialogControl{cancelButton, button, push, 186, foot + 10, 58, 24, closeLabel})
-	}
-	controls = append(controls, dialogControl{guideTryTest, button, push, 250, foot + 10, 96, 24, action})
 	return dialogLayout{title, width, foot + 44, width, 37, foot, controls}
 }
 
@@ -158,19 +178,40 @@ func (e *editor) openGuide(automatic bool) {
 		}
 		return
 	}
-	e.finishGuide(automatic, choice)
+	e.finishGuide(automatic, choice, e.connectionHelp)
 }
 
-func (e *editor) finishGuide(automatic bool, choice uintptr) {
-	if e.ctx.Err() != nil || e.ending.Load() || choice != cancelButton && choice != guideTryTest {
+func (e *editor) finishGuide(automatic bool, choice uintptr, connectHelp func()) {
+	if e.ctx.Err() != nil || e.ending.Load() {
+		return
+	}
+	switch choice {
+	case cancelButton, saveButton, guideTryTest, guideOpenTest, playButton:
+	default:
 		return
 	}
 	if automatic {
 		dismissGuide()
 	}
-	if choice == guideTryTest && !e.testing {
-		e.command(testButton, 0)
+	switch choice {
+	case guideTryTest, guideOpenTest:
+		if !e.testing {
+			e.command(testButton, 0)
+		}
+	case playButton:
+		if connectHelp != nil {
+			connectHelp()
+		}
 	}
+}
+
+func guideDefaultButton(d *guideForm) uintptr {
+	for _, id := range [...]int{saveButton, cancelButton, guideTryTest} {
+		if d.style.control(id) != 0 {
+			return uintptr(id)
+		}
+	}
+	return cancelButton
 }
 
 func guideDialog(hwnd, msg, w, l uintptr) uintptr {
@@ -183,7 +224,10 @@ func guideDialog(hwnd, msg, w, l uintptr) uintptr {
 			return 1
 		}
 		d.style = newEditorStyle(hwnd, d.layout)
-		return 1
+		def := guideDefaultButton(d)
+		editorSendMessage.Call(hwnd, 0x401, def, 0) // DM_SETDEFID
+		user32.NewProc("SetFocus").Call(d.style.control(int(def)))
+		return 0
 	}
 	h, _, _ := getWindowLong.Call(hwnd, dialogUserData)
 	if h == 0 {
@@ -212,11 +256,17 @@ func guideDialog(hwnd, msg, w, l uintptr) uintptr {
 		if w>>16 != 0 {
 			return 0
 		}
-		switch uint16(w) {
-		case cancelButton, windowClose, saveButton: // Escape, title bar or default Enter
+		switch id := uintptr(uint16(w)); id {
+		case cancelButton, windowClose: // Escape or title bar close
 			endDialog.Call(hwnd, cancelButton)
-		case guideTryTest:
-			endDialog.Call(hwnd, guideTryTest)
+		case saveButton: // Customize controls or default Enter
+			if d.style.control(saveButton) != 0 {
+				endDialog.Call(hwnd, saveButton)
+			} else {
+				endDialog.Call(hwnd, cancelButton)
+			}
+		case guideTryTest, guideOpenTest, playButton:
+			endDialog.Call(hwnd, id)
 		default:
 			return 0
 		}

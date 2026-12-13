@@ -58,7 +58,7 @@ func keyCaptureProc(hwnd, msg, w, l, id, data uintptr) uintptr {
 		}
 		if index, ok := actionIndex["key-"+strconv.Itoa(int(w))]; ok {
 			e.stopCapture()
-			e.loadOutputs(index)
+			e.assignAction(index)
 			e.scheduleDraft()
 		} else {
 			e.text(captureButton, "Try another key")

@@ -19,10 +19,12 @@ const (
 	gameStore
 	gameEmpty
 	gameSearchLabel
+	gameSourceLabel
+	gameSource
 	wmGamesReady = 0x8000 + 73
 )
 
-const newGameHint = "New profiles start with your current controls."
+const newGameHint = "New profiles copy the controls chosen above."
 
 var gameProc = windows.NewCallback(gameDialog)
 
@@ -48,13 +50,14 @@ type gamePicker struct {
 	requiresLink            bool
 	paths                   []string // accepted results
 	title                   string
+	source                  int
 }
 
 func gamePickerTemplate() []byte { return gamePickerLayout().template() }
 
 func gamePickerLayout() dialogLayout {
 	const push, list, combo = 0x1000b, 0x00210151, 0x00210213
-	return dialogLayout{"PadRelay  •  Add a game", 440, 342, 440, 37, 294, []dialogControl{
+	return dialogLayout{"PadRelay  •  Add a game", 440, 368, 440, 37, 320, []dialogControl{
 		{brandLabel, 0x82, 0x280, 48, 0, 178, 36, "Add a game"},
 		{layoutCount, 0x82, 0x4282, 232, 0, 163, 36, "Searching…"},
 		{windowClose, 0x80, 0xb, 407, 4, 27, 27, "Close"},
@@ -63,21 +66,23 @@ func gamePickerLayout() dialogLayout {
 		{gameStore, 0x85, combo, 301, 49, 121, 124, ""},
 		{gameRows, 0x83, list, 12, 82, 416, 167, ""},
 		{gameEmpty, 0x82, 1, 20, 151, 400, 33, "Looking for installed games…"},
-		{statusLabel, 0x82, 0x80, 18, 258, 404, 30, ""},
-		{layoutBrowse, 0x80, push, 17, 306, 110, 24, "Add manually…"},
-		{cancelButton, 0x80, push, 241, 306, 73, 24, "Cancel"},
-		{saveButton, 0x80, push, 319, 306, 104, 24, "Add game"},
+		{gameSourceLabel, 0x82, 0x200, 18, 257, 54, 21, "Start &with"},
+		{gameSource, 0x85, combo, 76, 258, 346, 124, ""},
+		{statusLabel, 0x82, 0x80, 18, 285, 404, 30, ""},
+		{layoutBrowse, 0x80, push, 17, 332, 110, 24, "Add manually…"},
+		{cancelButton, 0x80, push, 241, 332, 73, 24, "Cancel"},
+		{saveButton, 0x80, push, 319, 332, 104, 24, "Add game"},
 	}}
 }
 
-func (e *editor) pickInstalledGame() ([]string, string) {
+func (e *editor) pickGameSource() ([]string, string, int) {
 	var instance windows.Handle
 	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
 		profileError(e.hwnd.Load(), err)
-		return nil, ""
+		return nil, "", 0
 	}
 	p := &gamePicker{discover: discoverGames, browse: chooseGameIn}
-	p.ctx, p.profiles = e.ctx, e.profiles
+	p.ctx, p.profiles, p.profile = e.ctx, e.profiles, e.profile
 	handle := cgo.NewHandle(p)
 	defer handle.Delete()
 	stop := context.AfterFunc(e.ctx, func() {
@@ -93,9 +98,9 @@ func (e *editor) pickInstalledGame() ([]string, string) {
 		profileError(e.hwnd.Load(), err)
 	}
 	if result != 1 || e.ctx.Err() != nil {
-		return nil, ""
+		return nil, "", 0
 	}
-	return p.paths, p.title
+	return p.paths, p.title, p.source
 }
 
 // The dialog thread owns the controls and the selected row. A replacement
@@ -136,6 +141,7 @@ func (p *gamePicker) initGamePicker() {
 	p.add(gameStore, "All stores")
 	p.send(gameStore, cbSetCurSel, 0, 0)
 	p.enable(gameStore, false)
+	p.loadSources()
 	p.fileHint(newGameHint)
 	p.scanning = true
 	gameTask(p, p.discover, func(games []installedGame) {
@@ -231,13 +237,61 @@ func (p *gamePicker) filterGames() {
 	p.selectGame()
 }
 
-func (p *gamePicker) fileHint(hint string) {
+func clampSource(index int, profiles profileSet) int {
+	if index < 0 || index > len(profiles.Games) {
+		return 0
+	}
+	return index
+}
+
+func (p *gamePicker) loadSources() {
+	p.send(gameSource, cbResetContent, 0, 0)
+	names := p.profiles.profileNames()
+	for _, name := range names {
+		p.add(gameSource, name)
+	}
+	p.send(gameSource, cbSetCurSel, uintptr(clampSource(p.profile, p.profiles)), 0)
+	p.enable(gameSource, len(names) > 1)
+}
+
+func (p *gamePicker) chosenSource() int {
+	i := p.selection(gameSource)
+	if i < 0 || i > len(p.profiles.Games) {
+		return clampSource(p.profile, p.profiles)
+	}
+	return i
+}
+
+func (p *gamePicker) showSource(visible bool) {
+	if !visible && p.style != nil {
+		focus, _, _ := editorGetFocus.Call()
+		if focus == p.style.control(gameSource) {
+			user32.NewProc("SetFocus").Call(p.style.control(gameRows))
+		}
+	}
+	p.show(gameSourceLabel, visible)
+	p.show(gameSource, visible)
+	if p.style != nil {
+		y := uint16(258)
+		if visible {
+			y = 285
+		}
+		p.style.moveControl(statusLabel, 18, y, 404, 30)
+	}
+}
+
+func (p *gamePicker) resetSelection(hint string) {
 	p.files = nil
 	p.openWhenReady = false
 	p.requiresLink = false
 	p.text(saveButton, "Add game")
 	p.enable(saveButton, false)
 	p.text(statusLabel, hint)
+}
+
+func (p *gamePicker) fileHint(hint string) {
+	p.resetSelection(hint)
+	p.showSource(true)
 }
 
 func (p *gamePicker) selectGame() {
@@ -247,7 +301,7 @@ func (p *gamePicker) selectGame() {
 	}
 	p.selected = p.rows[idx]
 	row := p.selected
-	p.fileHint("Checking this game…")
+	p.resetSelection("Checking this game…")
 	gameTask(p, func(ctx context.Context) []string {
 		var paths []string
 		for _, g := range row.copies {
@@ -274,7 +328,8 @@ func (p *gamePicker) showFiles(paths []string) {
 		case i == 0:
 			unassigned = true
 		case index != 0 && i != index:
-			p.fileHint("This game has separate profiles. Pick a store above or choose Add manually.")
+			p.resetSelection("This game has separate profiles. Pick a store above or choose Add manually.")
+			p.showSource(false)
 			return
 		default:
 			index = i
@@ -301,6 +356,7 @@ func (p *gamePicker) showFiles(paths []string) {
 		hint = "You already have a profile for this game. Open it to edit your controls."
 	}
 	p.files = paths
+	p.showSource(index == 0)
 	p.text(saveButton, action)
 	p.text(statusLabel, hint)
 	p.enable(saveButton, true)
@@ -327,7 +383,7 @@ func (p *gamePicker) acceptGame() {
 	if p.pending != nil {
 		p.openWhenReady = true
 	} else if len(p.files) > 0 {
-		p.paths, p.title = p.files, p.selected.title
+		p.paths, p.title, p.source = p.files, p.selected.title, p.chosenSource()
 		endDialog.Call(p.hwnd.Load(), 1)
 	}
 }
@@ -357,6 +413,7 @@ func (p *gamePicker) browseGame() {
 			}
 		}
 	}
+	p.source = p.chosenSource()
 	endDialog.Call(p.hwnd.Load(), 1)
 }
 
@@ -449,6 +506,8 @@ func gameDialog(hwnd, msg, w, l uintptr) uintptr {
 			p.selectGame()
 		case id == gameStore && event == selectChanged:
 			p.filterGames()
+		case id == gameSource && event == selectChanged:
+			// Selection is read when accepting a new game or manual executable.
 		case id == gameRows && event == 2: // LBN_DBLCLK
 			p.activateRow()
 		case id == saveButton && event == 0:

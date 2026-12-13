@@ -69,7 +69,11 @@ func (e *editor) syncDraft() {
 	if e.style == nil {
 		return
 	}
-	dirty := e.commitPage() != nil || e.hasChanges()
+	err := e.commitPage()
+	if e.detail && !e.testing && !e.activating && err == nil {
+		e.refreshMappingLabels()
+	}
+	dirty := err != nil || e.hasChanges()
 	if dirty {
 		e.justSaved = false
 	}
@@ -82,7 +86,13 @@ func (e *editor) footer() {
 		return
 	}
 	p := e.profiles.at(e.profile)
-	hint := "Click a control to edit it. Try it in Test."
+	hint := "Click any control. Test works offline too."
+	if e.connected {
+		hint = "Minimize to play."
+	}
+	ready := e.connected && e.outputStatus == outputReady
+	incomplete := e.activating && e.selection(holdList) < 0
+	playAfterSave := e.dirty && ready && !e.creatingSet && !incomplete
 	switch {
 	case e.picking:
 		hint = "Press a button to edit it. Esc stops listening."
@@ -98,16 +108,23 @@ func (e *editor) footer() {
 		hint = "Saved. Connect your controller to play."
 	case e.testing:
 		hint = "Testing only. Nothing goes to the game."
-	case e.activating && e.selection(holdList) < 0:
-		hint = "Pick a shortcut on either view, or press it on your controller."
+	case incomplete:
+		hint = "Choose a shortcut, then Edit buttons. Cancel removes this new set."
+	case e.activating:
+		hint = "Choose Edit buttons to customize this set."
+	case e.dirty && e.set > 0:
+		set := p.Sets[e.set-1]
+		if !e.detail && !playAfterSave {
+			hint = set.description()
+		} else {
+			hint = "Editing " + set.Name
+		}
 	case e.dirty:
-		hint = "Unsaved changes. Press Ctrl+S to save."
+		hint = "Unsaved changes"
 	case e.justSaved && e.connected:
-		hint = "Saved. Minimize to resume game input."
+		hint = "Saved. Minimize to play."
 	case e.justSaved:
 		hint = "Changes saved. Connect your controller to play."
-	case e.activating:
-		hint = "Use this shortcut to switch controls while playing."
 	case e.set > 0:
 		hint = p.Sets[e.set-1].description()
 	case e.detail:
@@ -120,8 +137,28 @@ func (e *editor) footer() {
 		hint = "These controls apply while this game is in front."
 	}
 	e.text(setHint, hint)
-	e.enable(saveProfiles, e.dirty)
-	e.show(revertButton, e.dirty)
+	if e.activating {
+		e.enable(doneButton, !incomplete)
+	}
+	// Finish the shortcut before offering to save the whole profile.
+	e.show(saveProfiles, !e.creatingSet)
+	e.enable(saveProfiles, e.dirty && !incomplete)
+	e.show(revertButton, e.dirty && !e.creatingSet && !incomplete)
+	e.show(saveAndPlay, playAfterSave)
+	if e.style.playAvailable != playAfterSave {
+		e.style.playAvailable = playAfterSave
+		if playAfterSave {
+			e.text(saveProfiles, "Save")
+			e.text(revertButton, "Undo all")
+			e.style.moveControl(revertButton, 408, 383, 81, 23)
+			e.style.moveControl(saveProfiles, 494, 383, 71, 23)
+		} else {
+			e.text(saveProfiles, "Save changes")
+			e.text(revertButton, "Undo changes")
+			e.style.moveControl(revertButton, 467, 383, 98, 23)
+			e.style.moveControl(saveProfiles, 571, 383, 111, 23)
+		}
+	}
 	play := "Minimize to play"
 	switch {
 	case !e.connected:
@@ -133,7 +170,7 @@ func (e *editor) footer() {
 	}
 	e.text(playButton, play)
 	e.enable(playButton, e.outputStatus != outputStarting)
-	e.show(playButton, !e.dirty)
+	e.show(playButton, !e.dirty && !e.creatingSet)
 	e.visible(!e.activating, feedbackButton, updatesButton)
 	allowPick := !e.testing && !e.activating && e.connected
 	e.show(pickButton, allowPick)
@@ -141,11 +178,14 @@ func (e *editor) footer() {
 }
 
 func (s *editorStyle) placeFooterHint(activating, afterPick bool) {
-	r := editorRect{192, 383, 458, 406}
+	r := editorRect{210, 383, 458, 406}
+	if s.playAvailable {
+		r.right = 404
+	}
 	if activating {
 		r.left = 18
 	} else if afterPick {
-		r.left = 294
+		r.left = 307
 	}
 	s.moveControl(setHint, uint16(r.left), 383, uint16(r.right-r.left), 23)
 }
@@ -160,6 +200,9 @@ func (e *editor) saveChanges() bool {
 	}
 	e.saved, _ = json.Marshal(e.profiles)
 	e.dirty, e.justSaved = false, true
+	if e.creatingSet {
+		e.overview()
+	}
 	e.footer()
 	return true
 }
@@ -176,21 +219,6 @@ func (e *editor) revertChanges() {
 	e.detail, e.justSaved = false, false
 	e.loadProfiles()
 	e.syncDraft()
-}
-
-func (e *editor) placeButtonHelp(timing bool) {
-	y := int32(268)
-	switch parts[e.part].id {
-	case "lt", "rt":
-		y = 315
-	default:
-		if timing {
-			y = 292
-		} else if e.group == 3 {
-			y = 247
-		}
-	}
-	e.setHelpPosition(y)
 }
 
 func (e *editor) setHelpPosition(y int32) {

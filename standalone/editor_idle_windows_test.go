@@ -198,8 +198,12 @@ func TestPairedEditorReusesOnlyTheTwoCurrentSizes(t *testing.T) {
 		return result
 	}
 	main := paint()
+	prepared := [2]uintptr{e.canvas.alternate.dc, e.backCanvas.alternate.dc}
 	e.canvas.onSelect("b")
 	detail := paint()
+	if prepared != detail {
+		t.Fatalf("first click did not use the two prepared sizes: %v, %v", prepared, detail)
+	}
 	if main == detail {
 		t.Fatal("incompatible canvas sizes shared one bitmap")
 	}
@@ -220,5 +224,17 @@ func TestPairedEditorReusesOnlyTheTwoCurrentSizes(t *testing.T) {
 	e.setMinimized(false)
 	if paint() != detail {
 		t.Fatal("lost visible pair during minimize")
+	}
+	// A fresh render at the narrower width must give identical detail.
+	var warmed [2][32]byte
+	for i, m := range e.views() {
+		warmed[i] = sha256.Sum256(m.stage.pixels)
+		m.stage.close()
+	}
+	paint()
+	for i, m := range e.views() {
+		if sha256.Sum256(m.stage.pixels) != warmed[i] {
+			t.Errorf("view %d lost detail when prepared from the shared decode", i)
+		}
 	}
 }

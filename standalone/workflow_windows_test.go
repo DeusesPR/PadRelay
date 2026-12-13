@@ -24,7 +24,7 @@ func TestEditorTestThenSaveAndUndo(t *testing.T) {
 	}
 	e.command(quickX, 0)
 	e.syncDraft()
-	if !e.dirty || saves != 0 || windowText(e.style.control(summaryLabel)) != "B is mapped to Xbox X." {
+	if !e.dirty || saves != 0 || windowText(e.style.control(summaryLabel)) != "Xbox X" {
 		t.Fatal("incorrect draft summary")
 	}
 	e.command(testButton, 0)

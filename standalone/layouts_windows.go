@@ -266,6 +266,7 @@ type library struct {
 	pending      <-chan []layoutEntry
 	changing     bool
 	missingAudio bool
+	scroll       layoutScroll
 }
 
 func (e *editor) layoutLibrary(dir string) *library {
@@ -300,13 +301,12 @@ func libraryTemplate() []byte { return libraryLayout().template() }
 func libraryLayout() dialogLayout {
 	const push = 0x1000b
 	const list = 0x00210141 // list box, strings, vertical scroll, notifications
-	return dialogLayout{"PadRelay  •  Layouts", 632, 376, 235, 76, 330, []dialogControl{
-		{brandLabel, 0x82, 0x280, 48, 0, 128, 36, "Layouts"},
-		{layoutFolder, 0x80, push, 273, 8, 100, 21, "Open folder"},
-		{layoutBrowse, 0x80, push, 383, 8, 92, 21, "Import…"},
-		{layoutExport, 0x80, push, 483, 8, 92, 21, "Export…"},
+	return dialogLayout{"PadRelay  •  Layouts & sharing", 632, 376, 235, 76, 330, []dialogControl{
+		{brandLabel, 0x82, 0x280, 48, 0, 236, 36, "Layouts & sharing"},
+		{layoutFolder, 0x80, push, 373, 8, 100, 21, "Open folder"},
+		{layoutBrowse, 0x80, push, 483, 8, 92, 21, "Import…"},
 		{windowClose, 0x80, push, 599, 4, 27, 27, "Close"},
-		{layoutCurrent, 0x80, push, 18, 43, 95, 23, "Save a layout"},
+		{layoutCurrent, 0x80, push, 18, 43, 95, 23, "Save a copy"},
 		{layoutOffline, 0x80, push, 113, 43, 87, 23, "My layouts"},
 		{layoutGames, 0x80, push, 200, 43, 101, 23, "Other profiles"},
 		{layoutSteam, 0x80, push, 301, 43, 97, 23, "Steam layouts"},
@@ -317,12 +317,13 @@ func libraryLayout() dialogLayout {
 		{layoutCount, 0x82, 0, 18, 88, 58, 14, "Search"},
 		{layoutSearch, 0x81, 0x10080, 83, 88, 132, 12, ""},
 		{layoutList, 0x83, list | 0x10, 12, 111, 212, 208, ""},
-		{layoutTitle, 0x82, 0x4280, 254, 85, 358, 20, ""},
+		{layoutTitle, 0x82, 0x4280, 254, 85, 228, 20, ""},
+		{layoutExport, 0x80, push, 489, 84, 125, 21, "Export layout…"},
 		{layoutReport, 0x83, list | 0x20 | 0x4000, 253, 112, 369, 207, ""},
 		{statusLabel, 0x82, 0x80, 19, 340, 279, 28, ""},
 		{layoutCopy, 0x80, push, 304, 339, 121, 24, "Save a copy…"},
 		{cancelButton, 0x80, push, 432, 339, 64, 24, "Close"},
-		{saveButton, 0x80, push, 501, 339, 113, 24, "Save layout"},
+		{saveButton, 0x80, push, 501, 339, 113, 24, "Save copy"},
 	}}
 }
 
@@ -420,6 +421,8 @@ func (l *library) filesReady() {
 
 func (l *library) showTab(id int) {
 	l.stopLoading()
+	l.scroll.reset()
+	l.lines = nil
 	l.style.selectedTab = id
 	for j := layoutCurrent; j <= layoutSteam; j++ {
 		editorInvalidateRect.Call(l.style.control(j), 0, 1)
@@ -427,7 +430,7 @@ func (l *library) showTab(id int) {
 	saving := id == layoutCurrent
 	l.visible(saving, layoutName, layoutNameLabel, layoutSaveHelp)
 	l.visible(!saving, layoutSearch, layoutCount, layoutList, layoutCopy)
-	l.text(layoutPath, "For "+l.draft.Title)
+	l.text(layoutPath, "Editing "+l.draft.Title)
 	if saving {
 		l.prepareSave(l.draft)
 		return
@@ -435,7 +438,8 @@ func (l *library) showTab(id int) {
 	l.changing = true
 	l.text(layoutSearch, "")
 	l.changing = false
-	l.text(saveButton, "Use layout")
+	l.text(saveButton, "Use in editor")
+	l.text(layoutExport, "Export selection…")
 	if _, ok := l.files[id]; !ok {
 		l.loadFiles(id)
 	}
@@ -446,13 +450,14 @@ func (l *library) prepareSave(source layoutFile) {
 	l.missingAudio = false
 	l.selected = source
 	l.text(layoutName, source.Title)
-	l.text(layoutSaveHelp, "Save a copy in My layouts to reuse these controls in another game.\r\n\r\nSharing with a friend? Choose Export and send them the JSON file. They can open it with Import.")
+	l.text(layoutSaveHelp, "Save a copy in My layouts to reuse these controls in another game.\r\n\r\nTo share the controls on the right, choose Export and send the JSON file to a friend. They can open it with Import.")
 	l.text(layoutTitle, source.Title)
 	l.setReport(source.details())
-	l.text(saveButton, "Save layout")
+	l.text(saveButton, "Save copy")
+	l.text(layoutExport, "Export layout…")
 	l.enable(saveButton, strings.TrimSpace(windowText(l.style.control(layoutName))) != "")
 	l.enable(layoutExport, source.usable())
-	l.text(statusLabel, "Save layout keeps a copy. Choose Save changes in the editor to apply it.")
+	l.text(statusLabel, "Save copy keeps a reusable layout. Your game controls stay the same.")
 	if len(source.SteamVDF) > 0 {
 		l.text(statusLabel, "Saved copies keep the original Steam file. Use Export to share just the controls.")
 	}
@@ -462,6 +467,7 @@ func (l *library) prepareSave(source layoutFile) {
 
 func (l *library) filter() {
 	id := l.style.selectedTab
+	l.scroll.resetControl(layoutList)
 	l.send(layoutList, lbResetContent, 0, 0)
 	query := strings.ToLower(strings.TrimSpace(windowText(l.style.control(layoutSearch))))
 	l.entries = nil
@@ -488,7 +494,7 @@ func (l *library) filter() {
 		case l.pending != nil:
 			title, help = "Finding layouts…", "Looking for files on this PC."
 		case query == "" && id == layoutOffline:
-			title, help = "No saved layouts yet", "Choose Save a layout to keep a named copy of your current controls."
+			title, help = "No saved layouts yet", "Choose Save a copy to keep a named copy of your current controls."
 		case query == "" && id == layoutSteam:
 			title, help = "No Steam layouts found", "Save a local copy in Steam or choose Import to select a VDF."
 		}
@@ -534,12 +540,12 @@ func (l *library) preview() {
 	}
 	l.text(layoutTitle, l.selected.Title)
 	l.setReport(l.selected.details())
-	hint := "Choose Use layout to try these controls in the editor before saving."
+	hint := "Export saves the selection to a file. Use in editor loads it for testing."
 	if len(l.selected.SteamVDF) > 0 {
 		hint = "Check any skipped Steam actions before using this layout."
 	}
 	if len(l.selected.Sounds) != 0 {
-		hint = "This file includes custom audio. Use layout adds the sounds to this PC."
+		hint = "This layout includes custom audio. Using it saves the sounds on this PC."
 	}
 	if l.missingAudio {
 		hint = "Some sounds are missing on this PC. The built-in chime will play instead."
@@ -637,7 +643,7 @@ func (l *library) exportLayout() {
 		profileError(hwnd, err)
 		return
 	}
-	l.text(statusLabel, "Exported. Send the JSON file to your friend. They can open it in Layouts → Import.")
+	l.text(statusLabel, "Exported. Send the JSON file to a friend. They can open it in Layouts & sharing → Import.")
 }
 
 func layoutDialog(hwnd, msg, w, p uintptr) uintptr {
@@ -646,7 +652,7 @@ func layoutDialog(hwnd, msg, w, p uintptr) uintptr {
 		l := cgo.Handle(p).Value().(*library)
 		l.hwnd.Store(hwnd)
 		l.style = newEditorStyle(hwnd, libraryLayout())
-		l.style.afterResize = func() { l.setReport(l.lines) }
+		l.style.afterResize = l.afterResize
 		l.initBrowser()
 		l.showTab(layoutCurrent)
 		return 0 // prepareSave gave focus to the name field.
@@ -665,8 +671,13 @@ func layoutDialog(hwnd, msg, w, p uintptr) uintptr {
 		}
 	}
 	switch msg {
+	case wmMouseWheel:
+		l.handleMouseWheel(w, p)
+		setWindowLong.Call(hwnd, 0, 0)
+		return 1
 	case 0x82:
 		l.stopLoading()
+		l.closeScroll()
 		if l.style != nil {
 			l.style.close()
 			l.style = nil
@@ -737,7 +748,7 @@ func layoutDialog(hwnd, msg, w, p uintptr) uintptr {
 			return 1
 		}
 		title, _ := windows.UTF16PtrFromString("Use this layout?")
-		text := fmt.Sprintf("Try %s in %s?\n\nThis replaces the draft controls and shortcuts. Test them before choosing Save changes.", l.selected.Title, l.draft.Title)
+		text := fmt.Sprintf("Try %s in %s?\n\nThis replaces the draft controls and shortcuts. Test them before saving in the editor.", l.selected.Title, l.draft.Title)
 		if len(l.selected.Sounds) != 0 {
 			text += "\n\nIncluded custom sounds will be saved on this PC."
 		}

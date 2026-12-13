@@ -243,8 +243,15 @@ var mapGdiFlush = mapGdi32.NewProc("GdiFlush")
 // Resize the source once per view and canvas size. Neither the decoded PNG nor
 // its conversion buffer is needed for subsequent paints.
 func rasterizeMap(dc uintptr, width, height int32, encoded string) mapBitmap {
-	if b := rasterizeWIC(dc, width, height, encoded); b.dc != 0 {
+	return rasterizeSizes(dc, width, height, encoded, nil)
+}
+
+func rasterizeSizes(dc uintptr, width, height int32, encoded string, other *mapBitmap) mapBitmap {
+	if b := rasterizeWIC(dc, width, height, encoded, other); b.dc != 0 {
 		return b
+	}
+	if other != nil {
+		other.close()
 	}
 	// Keep the portable path for unavailable codecs and other pixel formats.
 	src, err := png.Decode(strings.NewReader(encoded))
@@ -325,6 +332,9 @@ type controllerMap struct {
 	testing, holding  bool
 	style             *editorStyle
 	labels            map[string]string
+	hoverLabels       map[string]string
+	controlMarks      map[string]controlMark
+	idleSummary       [2]string
 	rear, tracking    bool
 	paired            bool
 	shortcut          uint64
@@ -425,24 +435,26 @@ func (m *controllerMap) dropFrames() {
 func (m *controllerMap) clientPhoto() (mapRect, mapRect) {
 	var client mapRect
 	mapClientRect.Call(m.hwnd, uintptr(unsafe.Pointer(&client)))
+	return client, m.photoIn(client)
+}
+
+func (m *controllerMap) photoIn(client mapRect) mapRect {
 	// Leave a consistent gutter around the grips when the editor opens.
 	h := client.height() * 91 / 100
-	if m.portrait(client) {
-		h = min(client.height()-m.style.px(240), (client.width()-m.style.px(34))*artHeight*100/(artWidth*71))
-	} else if m.paired {
-		// About 71% of the photograph is the shell. Reserve space on
-		// either side for the clickable keycaps, including rear grips.
-		h = min(h, (client.width()-2*m.style.px(51))*artHeight*100/(artWidth*71))
+	if m.paired {
+		// The shell occupies 71% of the HD source. Keep hands and keycaps
+		// clear of it even in the narrower view beside the editor.
+		h = min(client.height()-m.style.px(212), (client.width()-m.style.px(34))*artHeight*100/(artWidth*71))
 	}
 	w := h * artWidth / artHeight
 	if w <= 0 || h <= 0 {
-		return client, mapRect{}
+		return mapRect{}
 	}
 	left, top := (client.width()-w)/2, (client.height()-h)/2
-	if m.portrait(client) {
-		top += m.style.px(8)
+	if m.paired {
+		top += m.style.px(16)
 	}
-	return client, mapRect{left, top, left + w, top + h}
+	return mapRect{left, top, left + w, top + h}
 }
 
 func (m *controllerMap) targets() []mapTarget {
@@ -597,6 +609,40 @@ func (m *controllerMap) swapStage(client, photo mapRect) {
 	m.frameValid = false
 }
 
+// In Both view the first click shrinks each picture to make room for the
+// editor. Scale both sizes from the same HD pixels before releasing them.
+// The smaller neutral stage uses the existing two-size cache, which is
+// discarded when minimizing or changing display scale.
+func (m *controllerMap) rasterizePhoto(dc uintptr, w, h int32, encoded string, client mapRect) mapBitmap {
+	if !m.paired || m.alternate.dc != 0 || m.style == nil || m.style.layout.width == 0 {
+		return rasterizeMap(dc, w, h, encoded)
+	}
+	const half = editorPanel / 2
+	x := int32(0)
+	if m.rear {
+		x = half
+	}
+	// Match place's independently rounded left and right edges.
+	width := m.style.horizontal(x+half) - m.style.horizontal(x)
+	if width <= 0 || width >= client.width() {
+		return rasterizeMap(dc, w, h, encoded)
+	}
+	photo := m.photoIn(mapRect{right: width, bottom: client.height()})
+	art := mapArtwork{mapBitmap: newMapBitmap(dc, photo.width(), photo.height())}
+	defer art.close()
+	base := rasterizeSizes(dc, w, h, encoded, &art.mapBitmap)
+	if base.dc != 0 && art.dc != 0 {
+		m.alternate = newMapBitmap(dc, width, client.height())
+		if m.alternate.dc != 0 {
+			art.coverage = outlineCoverage(photo.width(), photo.height(), m.rear)
+			mapGdiFlush.Call()
+			m.alternate.drawStage(&art, photo)
+			m.alternatePhoto = photo
+		}
+	}
+	return base
+}
+
 func (m *controllerMap) paintPhoto(dc uintptr, client, photo mapRect) {
 	w, h := photo.width(), photo.height()
 	if w <= 0 || h <= 0 {
@@ -613,7 +659,7 @@ func (m *controllerMap) paintPhoto(dc uintptr, client, photo mapRect) {
 		base := &m.art[side]
 		if base.width != w || base.height != h {
 			base.close()
-			base.mapBitmap = rasterizeMap(dc, w, h, encoded)
+			base.mapBitmap = m.rasterizePhoto(dc, w, h, encoded, client)
 			if base.dc != 0 {
 				base.coverage = outlineCoverage(w, h, m.rear)
 			}

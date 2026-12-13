@@ -187,9 +187,9 @@ func (s *editorStyle) faceFor(id int) uintptr {
 		return s.large
 	case guideConnect, guideCustomize, guideTest, guidePlay, feedbackHeading, layoutTitle, updateAppTitle, updateDeviceTitle:
 		return s.heading
-	case statusLabel, helpLabel, shortcutHint, setHint, layoutPath, layoutCount, feedbackHelp:
+	case statusLabel, profileHeading, setHeading, viewHeading, testSetLabel, helpLabel, shortcutHint, setHint, layoutPath, layoutCount, feedbackHelp:
 		return s.small
-	case playerPicker, profileList, setList, saveButton, saveProfiles, doneButton, editorHome, layoutsButton, testButton, guideButton, bothButton, frontButton, rearButton, positionLabel, pickButton, rateEdit, delayEdit, softEdit, thresholdEdit, holdEdit, nameEdit, deadzoneEdit, sensitivityEdit, layoutNameLabel, gameSearchLabel:
+	case playerPicker, profileList, setList, saveButton, saveProfiles, saveAndPlay, doneButton, editorHome, layoutsButton, testButton, guideButton, bothButton, frontButton, rearButton, positionLabel, pickButton, rateEdit, delayEdit, softEdit, thresholdEdit, holdEdit, nameEdit, deadzoneEdit, sensitivityEdit, layoutNameLabel, gameSearchLabel:
 		return s.medium
 	}
 	return s.normal

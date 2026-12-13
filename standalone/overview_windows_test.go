@@ -5,6 +5,29 @@ import (
 	"testing"
 )
 
+func TestPressStylesInLayoutAndTriggerPreview(t *testing.T) {
+	for _, tc := range []struct {
+		mode          buttonMode
+		delay, rate   int
+		detail, short string
+	}{
+		{modeHeld, 0, 0, "Normal", "A + B"},
+		{modeTap, 0, 0, "Tap within 250 ms", "A + B · Tap"},
+		{modeLong, 420, 0, "Long press, 420 ms", "A + B · Long press"},
+		{modeDouble, 100, 0, "Double press, 100 ms apart", "A + B ×2"},
+		{modeToggle, 0, 0, "Toggle", "A + B · Toggle"},
+		{modeRapidToggle, 0, 1, "Rapid (toggle), 1 press per second", "A + B · 1/s · Toggle"},
+	} {
+		b := binding{Output: "a", Also: "b", Mode: tc.mode, Delay: tc.delay, Rate: tc.rate}
+		if got := describeBinding(b); got != "Xbox A + Xbox B   ·   "+tc.detail {
+			t.Errorf("%s layout shows %q", tc.mode, got)
+		}
+		if got := shortPull(b); got != tc.short {
+			t.Errorf("%s trigger shows %q", tc.mode, got)
+		}
+	}
+}
+
 func TestOverviewLabels(t *testing.T) {
 	p := newProfile("")
 	p.Bindings["r4"] = binding{Output: "b", Mode: modeRapidToggle, Rate: 16}

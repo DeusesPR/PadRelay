@@ -56,7 +56,7 @@ import "C"
 
 import "unsafe"
 
-func rasterizeWIC(dc uintptr, width, height int32, encoded string) mapBitmap {
+func rasterizeWIC(dc uintptr, width, height int32, encoded string, other *mapBitmap) mapBitmap {
 	size := C.UINT(len(encoded))
 	if size == 0 || int(size) != len(encoded) {
 		return mapBitmap{}
@@ -72,6 +72,9 @@ func rasterizeWIC(dc uintptr, width, height int32, encoded string) mapBitmap {
 	if b.dc != 0 {
 		src := unsafe.Slice((*byte)(unsafe.Pointer(pixels)), int(w)*int(h)*4)
 		b.stretchMapPixels(src, int32(w), int32(h))
+		if b.dc != 0 && other != nil && other.dc != 0 {
+			other.stretchMapPixels(src, int32(w), int32(h))
+		}
 	}
 	return b
 }

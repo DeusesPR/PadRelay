@@ -96,7 +96,7 @@ func TestDraftTestShortcutsAndDeadlines(t *testing.T) {
 	}
 	next = s.previewDraft(next)
 	s.previewDraft(next)
-	if got := d.sampleAt(next); got.output != "Mouse right button ×2" {
+	if got := d.sampleAt(next); got.output != "Mouse right button" || got.rapidCount != 2 {
 		t.Fatalf("lost repeated pulse: %+v", got)
 	}
 	d.stop()
@@ -242,7 +242,7 @@ func TestDraftTestSimulationBetweenUIFrames(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	d.pressAt("b", now)
-	if got := d.sampleAt(now.Add(90 * time.Millisecond)); got.output != "Xbox B ×3" {
+	if got := d.sampleAt(now.Add(90 * time.Millisecond)); got.output != "Xbox B" || got.rapidCount != 3 {
 		t.Fatalf("repeated presses between UI frames: %+v", got)
 	}
 	d.releaseAt(now.Add(95 * time.Millisecond))

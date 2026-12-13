@@ -2,7 +2,7 @@
 
 ## Developer build
 
-Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.0.1 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.1.0 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
 
 ```powershell
 Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe
@@ -36,7 +36,7 @@ go test -run '^$' -bench 'Benchmark(MappedReport|DraftPreview|DraftReadout|Photo
 
 ### Reproduce the performance report
 
-Use an ordinary build with the race detector off. See the [report](https://deusespr.github.io/PadRelay/performance.html) and raw [relay](benchmarks/relay.csv), [mapping](benchmarks/core.csv), [dual-view editor](benchmarks/paired.csv) and [zoomed editor](benchmarks/editor.csv) results for 1.0.0. Use a fresh process for each trial so earlier runs cannot prime the editor’s image cache.
+Use an ordinary build with the race detector off. See the [report](https://deusespr.github.io/PadRelay/performance.html) and raw [relay](benchmarks/relay.csv), [mapping](benchmarks/core.csv), [dual-view editor](benchmarks/paired.csv) and [zoomed editor](benchmarks/editor.csv) results for 1.1.0. Use a fresh process for each trial so earlier runs cannot prime the editor’s image cache.
 
 ```powershell
 # Let Go choose the available logical processors, as it does in PadRelay.
@@ -75,13 +75,13 @@ The relay probe uses process-local SDL pads with all Windows hardware backends d
 4. Four connected pads at rest.
 5. Four active pads receiving 4,000 events per second in total.
 
-The idle test uses a 250 ms timeout when connected. Each active 4 ms interval contains a button edge and three stick changes per controller. The first timer starts with a decoded input and ends after mapping and queuing. The second runs until a waiting test reader receives the button transition from the Xbox endpoint. It skips USB/IP network transport, the kernel driver and game rendering. Each run fails on any queue overflow or mismatch in observed button counts. CPU includes SDL waits, the mapper and the test readers. The app’s Test screen also includes time in the SDL event queue.
+Idle phases (`disconnected`, `connected`, `connected4`) start 0 simulated readers and use a 250 ms timeout when connected. Active phases start 1 simulated reader for one controller (`active`) and 4 simulated readers for four controllers (`active4`). Each active 4 ms interval contains a button edge and three stick changes per controller. The first timer starts with a decoded input and ends after mapping and queuing. The second runs until a waiting test reader receives the button transition from the Xbox endpoint. It skips USB/IP network transport, the kernel driver and game rendering. Each run fails on any queue overflow or mismatch in observed button counts. CPU includes SDL waits, the mapper and the active test readers. The app’s Test screen also includes time in the SDL event queue.
 
-Use the median of the five observations for each scenario and each percentile. Paint times cover the native controller surfaces. **Both** draws both sides, opens a mapping, returns to the full view, then minimizes and restores. The other editor test zooms into each side. Both verify that the restored pixels match. Process memory includes the test runner. The smaller benchmarks measure individual operations. Calculate the median time for each across seven runs.
+Use the median of the five observations for each scenario and each percentile. Paint times cover the native controller surfaces. In **Both** (`paired.csv`), the first paint (`first_ns`) decodes each embedded HD controller PNG once and scales both the overview size and the narrower button-mapping detail size from the same decoded pixels before releasing them, so both sizes share the decoded pixels and `first_bytes` equals `canvas_bytes`. `detail_ns` measures switching from the overview to a button mapping without decoding again, `return_ns` measures returning to the full view, and minimizing releases the cached stages down to `minimized_bytes` before `restore_ns` paints the restored view. The single-view editor test (`editor.csv`) paints the zoomed front and rear sides (`front_ns`, `rear_ns`), minimizes and restores (`restore_ns`). Both verify that the restored pixels match pixel for pixel. Process memory (`private_bytes`, `minimized_private_bytes`) includes the test runner. The smaller benchmarks measure individual operations. Calculate the median time for each across seven runs.
 
-The relay CSV separates process CPU time as a percentage of one logical CPU (`core_pct`) from average load across the entire machine (`system_pct`). Available memory is sampled at the start and end of each phase. `max_late_ns` measures how late the test generator started its slowest burst. The delivery timer starts when the burst reaches the mapper. These timers measure different intervals.
+The relay CSV records the test process’s CPU time as a percentage of one logical CPU (`core_pct`), memory use and event timings. `catchups` counts 4 ms intervals where the test generator woke at least 4 ms late, and `max_late_ns` measures how late the test generator started its slowest burst. The delivery timer starts when the burst reaches the mapper. These timers measure different intervals.
 
-The [additional five runs](benchmarks/relay-three.csv) used the same release code with `-cpu=3` for the relay test. Available memory fell below 1 MiB during run 4. That trial captured a 73.35 ms delay at the Xbox reader with four controllers. All button changes still arrived. We kept these results separate because available memory and CPU load varied between tests.
+The [five historical runs](benchmarks/relay-three.csv) used PadRelay 1.0.0 with `-cpu=3`. All 125,000 button changes arrived. In run 4, one delivery took 73.35 ms. The conditions varied, so these runs cannot isolate the effect of version or worker count.
 
 To inspect garbage collection, set `$env:GODEBUG = 'gctrace=1'` on a separate run of the relay test with `PADRELAY_MEASURE=20s`. The harness requests one collection before timing each phase. In a 100-second trace on the test PC, all five collections were those explicit requests. We saw no automatic collection in the timed phases. The editor, a long gaming session and real hardware can have different allocation patterns.
 
@@ -89,7 +89,7 @@ To inspect garbage collection, set `$env:GODEBUG = 'gctrace=1'` on a separate ru
 
 An early four-controller trial lost 14 of 5,000 button transitions on one endpoint. The 32-entry queue overflowed 13 times while the reader fell behind. The release uses a fixed queue of 128 reports per controller and keeps button changes separate from redundant stick samples. A regression test pauses the reader for 64 consecutive button changes on all four pads, then checks each press and release in order. A sufficiently long stall can still exhaust the queue.
 
-After increasing capacity, all 125,000 button transitions arrived in a separate five-run test under heavy system load. Of those, 2,327 took at least 1 ms and 788 took at least 4 ms. The slowest took 58.9484 ms. The input loop now gives a waiting reader a chance to run before blocking in SDL. The release measurements include that change. Background load varied between runs, so timings across builds are not a controlled comparison.
+After increasing capacity, all 125,000 button transitions arrived in a separate five-run stress test. Of those, 2,327 took at least 1 ms and 788 took at least 4 ms. The slowest took 58.9484 ms. The input loop now gives a waiting reader a chance to run before blocking in SDL. The release measurements include that change. Run conditions varied between runs, so timings across builds are not a controlled comparison.
 
 ### Visual checks
 
@@ -99,12 +99,12 @@ Generate previews at 100%, 125%, 150%, 200% and 250% in a fresh shell with the s
 foreach ($dpi in 96,120,144,192,240) {
     $env:PADRELAY_PREVIEW_DPI = [string]$dpi
     $env:PADRELAY_EDITOR_PREVIEW_DIR = (New-Item -ItemType Directory -Force ".\dist\dev\screen$dpi").FullName
-    go test -count=1 -run 'Test(Editor|Editor4K|GamePicker|Settings|Updates|BatteryMeter|Guide|Notice)Preview$' ./standalone
+    go test -count=1 -run 'Test(Editor|Editor4K|GamePicker|Settings|Updates|BatteryMeter|Guide|Notice|QuickMapping|TryShortcut)Preview$' ./standalone
     if ($LASTEXITCODE) { throw "Preview failed at $dpi DPI" }
 }
 ```
 
-The preview test captures Win32 controls offscreen. Since hidden edit boxes omit their text during printing, the test draws those values at the bounds reported by Windows. The 4K preview uses a synthetic 3840 × 2160 work area. To inspect moving controls frame by frame, set `PADRELAY_PREVIEW_DIR` to an output directory and `PADRELAY_MOTION_PREVIEW=1`, then run `go test -count=1 -run TestControllerPreviews ./standalone`.
+The preview tests capture Win32 controls offscreen, including `TestQuickMappingPreview` (quick-mapping and control-set switch panels) and `TestTryShortcutPreview` (Test-view shortcut simulation steps). Since hidden edit boxes omit their text during printing, the test draws those values at the bounds reported by Windows. The 4K preview uses a synthetic 3840 × 2160 work area. To inspect moving controls frame by frame, set `PADRELAY_PREVIEW_DIR` to an output directory and `PADRELAY_MOTION_PREVIEW=1`, then run `go test -count=1 -run TestControllerPreviews ./standalone`.
 
 ## Code map
 
