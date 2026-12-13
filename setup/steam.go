@@ -26,8 +26,6 @@ func (r RealSteam) CEFReachable(ctx context.Context) bool {
 	return steam.CEFRemoteDebugReachable(ctx, r.Config)
 }
 
-func (r RealSteam) EnableCEF() (bool, error) { return steam.EnableCefRemoteDebug(r.Config) }
-
 func (r RealSteam) CreateMarker(ctx context.Context) error {
 	exe, err := helper.GetOwnExecutablePath()
 	if err != nil {

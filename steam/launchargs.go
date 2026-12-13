@@ -11,9 +11,11 @@ import (
 const cefDebugArg = "-cef-enable-debugging"
 
 var (
-	launchArgsMu sync.Mutex
-	launchArgs   []string
-	haveArgs     bool
+	launchArgsMu            sync.Mutex
+	launchArgs              []string
+	haveArgs                bool
+	readRunningClientArgs   = runningClientArgs
+	readAutostartClientArgs = autostartClientArgs
 )
 
 // RememberClientArgs records the options the running Steam client was started
@@ -21,12 +23,12 @@ var (
 // before asking Steam to exit. It does nothing when Steam is not running or its
 // command line cannot be read.
 func RememberClientArgs() {
-	args, ok := runningClientArgs()
+	args, ok := readRunningClientArgs()
 	if !ok {
 		return
 	}
 	args = cleanClientArgs(args)
-	slog.Debug("Remembering Steam launch options", "args", args)
+	slog.Debug("Remembering Steam launch options", "count", len(args))
 	launchArgsMu.Lock()
 	launchArgs, haveArgs = args, true
 	launchArgsMu.Unlock()
@@ -40,7 +42,7 @@ func clientLaunchArgs(withCEF bool) []string {
 	args, ok := launchArgs, haveArgs
 	launchArgsMu.Unlock()
 	if !ok {
-		args = cleanClientArgs(autostartClientArgs())
+		args = cleanClientArgs(readAutostartClientArgs())
 	}
 	return mergeCEFArg(args, withCEF)
 }

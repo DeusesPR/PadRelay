@@ -5,8 +5,8 @@
 [Setup]
 AppId={{9D3AF7D3-1AC5-4942-81B8-57FB06A5772C}
 AppName=PadRelay
-AppVersion=1.0.0
-VersionInfoVersion=1.0.0.0
+AppVersion=1.0.1
+VersionInfoVersion=1.0.1.0
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
 AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
@@ -49,9 +49,9 @@ WizardSelectDir=Install folder
 SelectDirDesc=Choose where to install PadRelay.
 WizardSelectTasks=Set up PadRelay
 SelectTasksDesc=Choose how you want to play.
-SelectTasksLabel2=To change your mode or startup settings later, right-click PadRelay near the clock.
+SelectTasksLabel2=During update checks, GitHub sees your app version and IP address. Your controls and game activity stay on this PC.
 WizardReady=Ready to install PadRelay
-ReadyLabel1=Setup may download the USB/IP driver and ask for permission to install it.
+ReadyLabel1=Setup may download the USB/IP driver and ask to install it with the Visual C++ runtime.
 ReadyLabel2a=Choose Install to continue or Back to review your choices.
 ReadyLabel2b=Choose Install to continue.
 ReadyMemoTasks=Your choices
@@ -68,12 +68,13 @@ PowerTask=Keep USB devices awake on this power plan (may reduce battery life)
 [Tasks]
 Name: standalone; Description: "Use Standalone mode to play without Steam (recommended)"; GroupDescription: "Controller mode"; Check: IsFirstConfiguration; Flags: exclusive
 Name: steaminput; Description: "Use Steam Input layouts while Steam is open"; GroupDescription: "Controller mode"; Check: IsFirstConfiguration; Flags: exclusive unchecked
-Name: startup; Description: "Start PadRelay in the background when I sign in"; GroupDescription: "Windows startup"; Check: IsFirstConfiguration; Flags: unchecked
+Name: startup; Description: "Start PadRelay in the background when I sign in"; GroupDescription: "Startup and updates"; Check: IsFirstConfiguration; Flags: unchecked
+Name: autoupdate; Description: "Check GitHub for updates when PadRelay starts (up to once a day)"; GroupDescription: "Startup and updates"; Check: IsFirstConfiguration
 Name: steam; Description: "{cm:SteamTask}"; GroupDescription: "Advanced settings (optional)"; Check: IsFirstConfiguration; Flags: unchecked
 Name: power; Description: "{cm:PowerTask}"; GroupDescription: "Advanced settings (optional)"; Check: IsFirstConfiguration; Flags: unchecked
 
 [Files]
-Source: "SteamInput.json"; DestDir: "{userappdata}\PadRelay\data"; DestName: "padrelay.json"; Tasks: steaminput; Check: IsFirstConfiguration; Flags: onlyifdoesntexist
+Source: "{tmp}\padrelay-initial.json"; DestDir: "{userappdata}\PadRelay\data"; DestName: "padrelay.json"; Check: IsFirstConfiguration; Flags: external onlyifdoesntexist
 Source: "{#Stage}\PadRelay.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\SDL3.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\runtime-licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
@@ -118,6 +119,7 @@ var
 
 #include "Driver.iss"
 #include "CheckFiles.iss"
+#include "InitialSettings.iss"
 #include "TaskHelp.iss"
 
 procedure BrandWizard();
@@ -279,6 +281,7 @@ begin
   begin
     FreshInstall := IsFirstConfiguration();
     StartedInstall := True;
+    if FreshInstall then StageInitialSettings();
   end;
   if (CurStep <> ssPostInstall) or not FreshInstall then
     Exit;

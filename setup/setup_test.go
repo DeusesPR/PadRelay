@@ -3,8 +3,17 @@ package setup
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"padrelay.local/padrelay/config"
 )
 
 type fakeSteam struct {
@@ -13,17 +22,15 @@ type fakeSteam struct {
 	markerID     uint32
 	markerErr    error
 	createErr    error
-	enableErr    error
 	// markerAfterCreate is the app ID visible after CreateMarker succeeds.
 	markerAfterCreate uint32
 
-	created, enabled int
+	created int
 }
 
 func (f *fakeSteam) MarkerAppID() (uint32, error)      { return f.markerID, f.markerErr }
 func (f *fakeSteam) ClientRunning() bool               { return f.running }
 func (f *fakeSteam) CEFReachable(context.Context) bool { return f.cefReachable }
-func (f *fakeSteam) EnableCEF() (bool, error)          { f.enabled++; return true, f.enableErr }
 func (f *fakeSteam) CreateMarker(context.Context) error {
 	f.created++
 	if f.createErr == nil {
@@ -42,7 +49,7 @@ func TestMarkerFound(t *testing.T) {
 	if res.Outcome != MarkerReady || res.AppID != 42 {
 		t.Fatalf("got %+v", res)
 	}
-	if f.created != 0 || f.enabled != 0 {
+	if f.created != 0 {
 		t.Fatal("must not touch Steam when the marker exists")
 	}
 }
@@ -71,23 +78,17 @@ func TestCreateErrorFails(t *testing.T) {
 	}
 }
 
-func TestCEFUnreachableEnablesAndAsksForSteamRestart(t *testing.T) {
+func TestCEFUnreachableAsksForSteamRestart(t *testing.T) {
 	f := &fakeSteam{running: true}
 	res := newSetup(f).Step(t.Context())
-	if res.Outcome != NeedsSteamRestart || f.enabled != 1 || f.created != 0 {
-		t.Fatalf("got %+v enabled=%d created=%d", res, f.enabled, f.created)
-	}
-	// Even when the file cannot be written the user is told to restart Steam,
-	// because PadRelay restarts Steam with -cef-enable-debugging.
-	f = &fakeSteam{running: true, enableErr: errors.New("access denied")}
-	if res := newSetup(f).Step(t.Context()); res.Outcome != NeedsSteamRestart {
-		t.Fatalf("got %+v", res)
+	if res.Outcome != NeedsSteamRestart || f.created != 0 {
+		t.Fatalf("got %+v created=%d", res, f.created)
 	}
 }
 
 func TestSteamNotRunningWaits(t *testing.T) {
 	f := &fakeSteam{}
-	if res := newSetup(f).Step(t.Context()); res.Outcome != WaitingForSteam || f.enabled != 0 {
+	if res := newSetup(f).Step(t.Context()); res.Outcome != WaitingForSteam {
 		t.Fatalf("got %+v", res)
 	}
 	f = &fakeSteam{markerErr: errors.New("no user")}
@@ -185,6 +186,58 @@ func TestRestartSteamSkippedWhenCEFReady(t *testing.T) {
 	}
 	if len(f.log) != 0 {
 		t.Fatalf("Steam was restarted: %v", f.log)
+	}
+}
+
+func TestRealSteamControlCEFReadyChecksReachabilityOnly(t *testing.T) {
+	var reachable atomic.Bool
+	reachable.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json" {
+			http.NotFound(w, r)
+			return
+		}
+		if reachable.Load() {
+			_, _ = w.Write([]byte(`[{"url":"https://steamloopback.host/index.html"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	ctrl := RealSteamControl{Config: &config.Steam{
+		InstallDir:         dir,
+		CEFRemoteDebugPort: uint16(port),
+	}}
+
+	if !ctrl.CEFReady(t.Context()) {
+		t.Fatal("CEFReady should be true when the debugging port is reachable without an enable file")
+	}
+	enableFile := filepath.Join(dir, ".cef-enable-remote-debugging")
+	if _, err := os.Stat(enableFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CEFReady created or touched enable file: err=%v", err)
+	}
+
+	if err := os.WriteFile(enableFile, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reachable.Store(false)
+	if ctrl.CEFReady(t.Context()) {
+		t.Fatal("CEFReady should be false when the debugging port is unreachable even if the enable file exists")
+	}
+	data, err := os.ReadFile(enableFile)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("existing enable file changed: data=%q err=%v", data, err)
 	}
 }
 

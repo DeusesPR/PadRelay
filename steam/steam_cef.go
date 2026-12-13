@@ -115,27 +115,3 @@ func CEFRemoteDebugEnableFilePresent(cfg *config.Steam) (bool, error) {
 	slog.Error("Error checking for .cef-enable-remote-debugging file", "error", err)
 	return false, err
 }
-
-// EnableCefRemoteDebug creates Steam's .cef-enable-remote-debugging file.
-// fileCreated is false when the file was already present.
-func EnableCefRemoteDebug(cfg *config.Steam) (fileCreated bool, err error) {
-	filePresent, err := CEFRemoteDebugEnableFilePresent(cfg)
-	if err != nil {
-		return false, err
-	}
-	if filePresent {
-		return false, nil
-	}
-	steamDir := cfg.InstallDir
-	if steamDir == "" {
-		steamDir, err = ExecuteableDir()
-		if err != nil {
-			return false, err
-		}
-	}
-	filePath := filepath.Join(steamDir, ".cef-enable-remote-debugging")
-	if err = os.WriteFile(filePath, nil, 0o644); err != nil {
-		return false, err
-	}
-	return true, nil
-}

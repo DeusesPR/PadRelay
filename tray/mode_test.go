@@ -2,8 +2,11 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"padrelay.local/padrelay/cmd"
@@ -88,4 +91,114 @@ func TestQuitAndSwitchAskTheEditorFirst(t *testing.T) {
 			t.Fatalf("allow=%v asked=%v quits=%d restarts=%d prepares=%d", allow, asked, quits, restarts, prepares)
 		}
 	}
+}
+
+func TestRestartSteamRequiresConfirmationDefaultNo(t *testing.T) {
+	t.Run("declined", func(t *testing.T) {
+		var prompts []string
+		var flagsSeen []uintptr
+		var statuses, balloons []string
+		restarts := 0
+		tr := &tray{Options: Options{
+			RestartSteam: func(context.Context) error { restarts++; return nil },
+		}}
+		tr.confirmBox = func(text string, flags uintptr) bool {
+			prompts = append(prompts, text)
+			flagsSeen = append(flagsSeen, flags)
+			return false
+		}
+		tr.setStatus = func(s string) { statuses = append(statuses, s) }
+		tr.balloon = func(_, text string) { balloons = append(balloons, text) }
+
+		tr.handleRestartSteam(t.Context())
+		if len(prompts) != 1 || restarts != 0 || len(statuses) != 0 || len(balloons) != 0 {
+			t.Fatalf("prompts=%d restarts=%d statuses=%v balloons=%v", len(prompts), restarts, statuses, balloons)
+		}
+		wantFlags := uintptr(mbYesNo | mbDefButton2 | mbIconWarning)
+		if flagsSeen[0]&wantFlags != wantFlags {
+			t.Fatalf("flags=%#x, want Yes/No default No warning (%#x)", flagsSeen[0], wantFlags)
+		}
+		lower := strings.ToLower(prompts[0])
+		for _, want := range []string{"local debugging", "whenever it starts steam", "save your game"} {
+			if !strings.Contains(lower, want) {
+				t.Fatalf("prompt %q missing %q", prompts[0], want)
+			}
+		}
+	})
+
+	t.Run("accepted", func(t *testing.T) {
+		var statuses, balloons []string
+		restarts := 0
+		tr := &tray{Options: Options{
+			RestartSteam: func(context.Context) error { restarts++; return nil },
+		}}
+		tr.confirmBox = func(string, uintptr) bool { return true }
+		tr.setStatus = func(s string) { statuses = append(statuses, s) }
+		tr.balloon = func(_, text string) { balloons = append(balloons, text) }
+
+		tr.handleRestartSteam(t.Context())
+		if restarts != 1 || !slices.Equal(statuses, []string{"Setup: restarting Steam", "Setup: finishing"}) || len(balloons) != 0 {
+			t.Fatalf("restarts=%d statuses=%v balloons=%v", restarts, statuses, balloons)
+		}
+	})
+
+	t.Run("restart error", func(t *testing.T) {
+		var statuses, balloons []string
+		tr := &tray{Options: Options{
+			RestartSteam: func(context.Context) error { return errors.New("boom") },
+		}}
+		tr.confirmBox = func(string, uintptr) bool { return true }
+		tr.setStatus = func(s string) { statuses = append(statuses, s) }
+		tr.balloon = func(_, text string) { balloons = append(balloons, text) }
+
+		tr.handleRestartSteam(t.Context())
+		if !slices.Equal(statuses, []string{"Setup: restarting Steam", "Setup: Steam restart failed"}) ||
+			!slices.Equal(balloons, []string{"Steam did not restart: boom"}) {
+			t.Fatalf("statuses=%v balloons=%v", statuses, balloons)
+		}
+	})
+
+	t.Run("canceled while confirming", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		restarts := 0
+		tr := &tray{Options: Options{
+			RestartSteam: func(context.Context) error { restarts++; return nil },
+		}}
+		tr.confirmBox = func(string, uintptr) bool {
+			cancel()
+			return true
+		}
+
+		tr.handleRestartSteam(ctx)
+		if restarts != 0 {
+			t.Fatalf("restarted after cancellation: %d", restarts)
+		}
+	})
+
+	t.Run("concurrent clicks ignored", func(t *testing.T) {
+		inPrompt, release := make(chan struct{}), make(chan struct{})
+		prompts, restarts := 0, 0
+		tr := &tray{Options: Options{
+			RestartSteam: func(context.Context) error { restarts++; return nil },
+		}}
+		tr.confirmBox = func(string, uintptr) bool {
+			prompts++
+			close(inPrompt)
+			<-release
+			return false
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tr.handleRestartSteam(t.Context())
+		}()
+		<-inPrompt
+		tr.handleRestartSteam(t.Context())
+		close(release)
+		<-done
+		if prompts != 1 || restarts != 0 {
+			t.Fatalf("prompts=%d restarts=%d", prompts, restarts)
+		}
+	})
 }

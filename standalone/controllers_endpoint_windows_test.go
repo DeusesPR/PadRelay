@@ -43,8 +43,16 @@ func (b *localXboxBridge) CreateDevice(ctx context.Context, _ sdl.GamepadID, dev
 // Exercise the full Standalone path from isolated SDL virtual pads through
 // controllerGroup and the standalone mapper to in-process VIIPER Xbox endpoints
 // with Windows USB attach disabled.
-func TestFourControllersLocalXboxEndpoints(t *testing.T) {
-	pads := openTestPads(t, maxPlayers)
+func TestLocalXboxControllerCounts(t *testing.T) {
+	for count := 1; count <= maxPlayers; count++ {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			checkLocalXboxEndpoints(t, count)
+		})
+	}
+}
+
+func checkLocalXboxEndpoints(t *testing.T, count int) {
+	pads := openTestPads(t, count)
 
 	timedCtx, cancelTimed := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelTimed()
@@ -133,22 +141,22 @@ func TestFourControllersLocalXboxEndpoints(t *testing.T) {
 		}
 	}
 
-	// Open all 4 virtual pads and verify each endpoint emits an initial neutral 20-byte report.
+	// Start with exactly this many controllers. Each needs one neutral endpoint.
 	g.findControllers(0)
 	flush()
-	if g.count != maxPlayers {
-		t.Fatalf("got %d attached players, want %d", g.count, maxPlayers)
+	if g.count != count {
+		t.Fatalf("got %d attached players, want %d", g.count, count)
 	}
-	for i := range maxPlayers {
+	for i := range count {
 		awaitAttached(i)
 		if info := g.players[i].device.ViiperDevice.Info(); info.BusID != busID || info.DevID != strconv.Itoa(i+1) {
 			t.Fatalf("player %d attached to unexpected address %+v", i+1, info)
 		}
 	}
-	if devs := host.Bus(busID).Devices(); len(devs) != maxPlayers {
-		t.Fatalf("got %d virtual Xbox endpoints on bus %d, want %d", len(devs), busID, maxPlayers)
+	if devs := host.Bus(busID).Devices(); len(devs) != count {
+		t.Fatalf("got %d virtual Xbox endpoints on bus %d, want %d", len(devs), busID, count)
 	}
-	for i := range maxPlayers {
+	for i := range count {
 		readReport(host.Bus(busID).Devices()[i], xbox360.InputState{}, fmt.Sprintf("player %d initial neutral", i+1))
 	}
 
@@ -163,54 +171,48 @@ func TestFourControllersLocalXboxEndpoints(t *testing.T) {
 		{sdl.GamepadButtonWest, 18000, -9000, xbox360.InputState{Buttons: xbox360.ButtonX, LX: 18000, LY: 9000}},
 		{sdl.GamepadButtonNorth, -25000, 12000, xbox360.InputState{Buttons: xbox360.ButtonY, LX: -25000, LY: -12000}},
 	}
-	for i, in := range pressInputs {
+	for i, in := range pressInputs[:count] {
 		pads[i].press(in.btn, true)
 		pads[i].axis(sdl.GamepadAxisLeftX, in.lx)
 		pads[i].axis(sdl.GamepadAxisLeftY, in.ly)
 	}
 	flush()
-	for i, in := range pressInputs {
+	for i, in := range pressInputs[:count] {
 		readReport(host.Bus(busID).Devices()[i], in.want, fmt.Sprintf("player %d press+stick", i+1))
 	}
 
-	// Independent release: release player 1 fully and player 3's button only while peers stay held.
-	pads[0].press(sdl.GamepadButtonSouth, false)
-	pads[0].axis(sdl.GamepadAxisLeftX, 0)
-	pads[0].axis(sdl.GamepadAxisLeftY, 0)
-	pads[2].press(sdl.GamepadButtonWest, false)
-	flush()
-	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{}, "player 1 independent release")
-	readReport(host.Bus(busID).Devices()[2], xbox360.InputState{LX: 18000, LY: 9000}, "player 3 button release keeping stick")
-
-	// Release remaining players; each must return to neutral with no cross-talk reports queued ahead.
-	pads[1].press(sdl.GamepadButtonEast, false)
-	pads[1].axis(sdl.GamepadAxisLeftX, 0)
-	pads[1].axis(sdl.GamepadAxisLeftY, 0)
-	pads[2].axis(sdl.GamepadAxisLeftX, 0)
-	pads[2].axis(sdl.GamepadAxisLeftY, 0)
-	pads[3].press(sdl.GamepadButtonNorth, false)
-	pads[3].axis(sdl.GamepadAxisLeftX, 0)
-	pads[3].axis(sdl.GamepadAxisLeftY, 0)
-	flush()
-	for _, i := range []int{1, 2, 3} {
+	// Each release should reach its own endpoint without queuing a change
+	// for a peer that is still held. Player 3 releases the button first.
+	for i, pad := range pads {
+		in := pressInputs[i]
+		pad.press(in.btn, false)
+		if i == 2 {
+			flush()
+			readReport(host.Bus(busID).Devices()[i], xbox360.InputState{LX: in.lx, LY: -in.ly}, "button released, stick held")
+		}
+		pad.axis(sdl.GamepadAxisLeftX, 0)
+		pad.axis(sdl.GamepadAxisLeftY, 0)
+		flush()
 		readReport(host.Bus(busID).Devices()[i], xbox360.InputState{}, fmt.Sprintf("player %d neutral release", i+1))
 	}
 
 	// Change only player 1's action set (lb hold remaps a -> y and left-stick -> right-stick).
 	pads[0].press(sdl.GamepadButtonLeftShoulder, true)
 	flush()
-	for i := range maxPlayers {
+	for i := range count {
 		if (g.players[i].engine.activeSet == 1) != (i == 0) {
 			t.Fatalf("player %d activeSet = %d, want only player 1 in alternate set", i+1, g.players[i].engine.activeSet)
 		}
 	}
-	pads[0].press(sdl.GamepadButtonSouth, true)
-	pads[0].axis(sdl.GamepadAxisLeftX, 14000)
-	pads[1].press(sdl.GamepadButtonSouth, true)
-	pads[1].axis(sdl.GamepadAxisLeftX, 14000)
+	for _, pad := range pads[:min(count, 2)] {
+		pad.press(sdl.GamepadButtonSouth, true)
+		pad.axis(sdl.GamepadAxisLeftX, 14000)
+	}
 	flush()
 	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{Buttons: xbox360.ButtonY, RX: 14000}, "player 1 alternate action set")
-	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonA, LX: 14000}, "player 2 base set unaffected")
+	if count > 1 {
+		readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonA, LX: 14000}, "player 2 base set unaffected")
+	}
 
 	// Return player 1 to base set and confirm base mapping is restored while player 2 stays held.
 	pads[0].press(sdl.GamepadButtonSouth, false)
@@ -228,25 +230,34 @@ func TestFourControllersLocalXboxEndpoints(t *testing.T) {
 	flush()
 	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{}, "player 1 released base mapping")
 
-	// Hold input on player 4, then unplug player 2 while its button and stick are held.
-	pads[3].press(sdl.GamepadButtonWest, true)
+	// Unplug the second controller (the only controller in a solo session)
+	// with its stick and a button held, then reconnect into the same slot.
+	if count == 1 {
+		pads[0].press(sdl.GamepadButtonSouth, true)
+		pads[0].axis(sdl.GamepadAxisLeftX, 14000)
+		flush()
+		readReport(host.Bus(busID).Devices()[0], xbox360.InputState{Buttons: xbox360.ButtonA, LX: 14000}, "solo held before removal")
+	}
+	if count == 4 {
+		pads[3].press(sdl.GamepadButtonWest, true)
+		flush()
+		readReport(host.Bus(busID).Devices()[3], xbox360.InputState{Buttons: xbox360.ButtonX}, "player 4 held before peer removal")
+	}
+	slot := min(count-1, 1)
+	removedID := pads[slot].id
+	removedVirtual := g.players[slot].device.ViiperDevice
+	removedEndpoint := host.Bus(busID).Devices()[slot]
+	pads[slot].detach()
 	flush()
-	readReport(host.Bus(busID).Devices()[3], xbox360.InputState{Buttons: xbox360.ButtonX}, "player 4 held before peer removal")
 
-	removedID := pads[1].id
-	removedVirtual := g.players[1].device.ViiperDevice
-	removedEndpoint := host.Bus(busID).Devices()[1]
-	pads[1].detach()
-	flush()
-
-	if g.count != 3 || g.slotFor(removedID) != -1 || g.players[1].device != nil {
-		t.Fatalf("slot 2 was not cleared on detach: count=%d slot=%d", g.count, g.slotFor(removedID))
+	if g.count != count-1 || g.slotFor(removedID) != -1 || g.players[slot].device != nil {
+		t.Fatalf("slot was not cleared on detach: count=%d slot=%d", g.count, g.slotFor(removedID))
 	}
 	if !removedVirtual.IsClosed() || host.Bus(busID).GetDeviceContext(removedEndpoint) != nil {
 		t.Fatal("removed slot left a live virtual Xbox endpoint")
 	}
-	if devs := host.Bus(busID).Devices(); len(devs) != 3 {
-		t.Fatalf("got %d endpoints after detach, want 3", len(devs))
+	if devs := host.Bus(busID).Devices(); len(devs) != count-1 {
+		t.Fatalf("got %d endpoints after detach, want %d", len(devs), count-1)
 	}
 	if raw := removedEndpoint.HandleTransfer(timedCtx, 1, usbip.DirIn, nil); raw != nil {
 		t.Fatalf("removed endpoint replayed or kept output: %x", raw)
@@ -256,55 +267,58 @@ func TestFourControllersLocalXboxEndpoints(t *testing.T) {
 	g.handleEvent(&sdl.GamepadButtonEvent{Which: uint32(removedID), Button: uint8(sdl.GamepadButtonNorth), Down: true})
 	g.advance(groupCtx, time.Now())
 
-	// Unaffected peers (now bus indices 0, 1, 2 for players 1, 3, 4) continue working cleanly.
-	pads[2].press(sdl.GamepadButtonEast, true)
-	pads[2].axis(sdl.GamepadAxisRightX, -16000)
-	flush()
-	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonRShoulder, RX: -16000}, "player 3 unaffected after slot 2 removal")
-	pads[2].press(sdl.GamepadButtonEast, false)
-	pads[2].axis(sdl.GamepadAxisRightX, 0)
-	flush()
-	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{}, "player 3 release after slot 2 removal")
-
-	pads[3].press(sdl.GamepadButtonSouth, true)
-	flush()
-	readReport(host.Bus(busID).Devices()[2], xbox360.InputState{Buttons: xbox360.ButtonX | xbox360.ButtonA}, "player 4 kept held button across peer removal")
-	pads[3].press(sdl.GamepadButtonWest, false)
-	flush()
-	readReport(host.Bus(busID).Devices()[2], xbox360.InputState{Buttons: xbox360.ButtonA}, "player 4 partial release")
-	pads[3].press(sdl.GamepadButtonSouth, false)
-	flush()
-	readReport(host.Bus(busID).Devices()[2], xbox360.InputState{}, "player 4 full release")
-
-	pads[0].press(sdl.GamepadButtonNorth, true)
-	flush()
-	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{Buttons: xbox360.ButtonY}, "player 1 unaffected with no cross-talk")
-	pads[0].press(sdl.GamepadButtonNorth, false)
-	flush()
-	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{}, "player 1 neutral after check")
-
+	// The bus closes the gap, but peer slots and held buttons must survive.
+	if count >= 3 {
+		pads[2].press(sdl.GamepadButtonEast, true)
+		pads[2].axis(sdl.GamepadAxisRightX, -16000)
+		flush()
+		readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonRShoulder, RX: -16000}, "player 3 unaffected after slot 2 removal")
+		pads[2].press(sdl.GamepadButtonEast, false)
+		pads[2].axis(sdl.GamepadAxisRightX, 0)
+		flush()
+		readReport(host.Bus(busID).Devices()[1], xbox360.InputState{}, "player 3 release after slot 2 removal")
+	}
+	if count == 4 {
+		pads[3].press(sdl.GamepadButtonSouth, true)
+		flush()
+		readReport(host.Bus(busID).Devices()[2], xbox360.InputState{Buttons: xbox360.ButtonX | xbox360.ButtonA}, "player 4 kept held button across peer removal")
+		pads[3].press(sdl.GamepadButtonWest, false)
+		flush()
+		readReport(host.Bus(busID).Devices()[2], xbox360.InputState{Buttons: xbox360.ButtonA}, "player 4 partial release")
+		pads[3].press(sdl.GamepadButtonSouth, false)
+		flush()
+		readReport(host.Bus(busID).Devices()[2], xbox360.InputState{}, "player 4 full release")
+	}
+	if count > 1 {
+		pads[0].press(sdl.GamepadButtonNorth, true)
+		flush()
+		readReport(host.Bus(busID).Devices()[0], xbox360.InputState{Buttons: xbox360.ButtonY}, "player 1 unaffected with no cross-talk")
+		pads[0].press(sdl.GamepadButtonNorth, false)
+		flush()
+		readReport(host.Bus(busID).Devices()[0], xbox360.InputState{}, "player 1 neutral after check")
+	}
 	// Attaching a replacement into the vacated slot must start neutral with no replay or stuck state.
 	replacement := attachTestPad(t)
 	flush()
-	if g.count != maxPlayers || g.slotFor(replacement.id) != 1 {
-		t.Fatalf("replacement did not claim slot 2: count=%d slot=%d", g.count, g.slotFor(replacement.id))
+	if g.count != count || g.slotFor(replacement.id) != slot {
+		t.Fatalf("replacement did not reclaim slot: count=%d slot=%d", g.count, g.slotFor(replacement.id))
 	}
-	awaitAttached(1)
-	if info := g.players[1].device.ViiperDevice.Info(); info.DevID != "2" {
+	awaitAttached(slot)
+	if info := g.players[slot].device.ViiperDevice.Info(); info.DevID != strconv.Itoa(slot+1) {
 		t.Fatalf("replacement reused unexpected DevID %q", info.DevID)
 	}
-	if devs := host.Bus(busID).Devices(); len(devs) != maxPlayers {
-		t.Fatalf("got %d endpoints after replacement, want %d", len(devs), maxPlayers)
+	if devs := host.Bus(busID).Devices(); len(devs) != count {
+		t.Fatalf("got %d endpoints after replacement, want %d", len(devs), count)
 	}
-	readReport(host.Bus(busID).Devices()[3], xbox360.InputState{}, "replacement initial neutral")
+	readReport(host.Bus(busID).Devices()[count-1], xbox360.InputState{}, "replacement initial neutral")
 	replacement.press(sdl.GamepadButtonWest, true)
 	flush()
-	readReport(host.Bus(busID).Devices()[3], xbox360.InputState{Buttons: xbox360.ButtonX}, "replacement press")
+	readReport(host.Bus(busID).Devices()[count-1], xbox360.InputState{Buttons: xbox360.ButtonX}, "replacement press")
 	replacement.press(sdl.GamepadButtonWest, false)
 	flush()
-	readReport(host.Bus(busID).Devices()[3], xbox360.InputState{}, "replacement release")
+	readReport(host.Bus(busID).Devices()[count-1], xbox360.InputState{}, "replacement release")
 
-	for i := range maxPlayers {
+	for i := range count {
 		if overflows := g.players[i].device.ViiperDevice.XboxOverflows(); overflows != 0 {
 			t.Fatalf("player %d dropped %d Xbox reports", i+1, overflows)
 		}

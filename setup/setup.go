@@ -58,8 +58,6 @@ type Steam interface {
 	MarkerAppID() (uint32, error)
 	ClientRunning() bool
 	CEFReachable(ctx context.Context) bool
-	// EnableCEF writes Steam's .cef-enable-remote-debugging file.
-	EnableCEF() (created bool, err error)
 	// CreateMarker creates the PadRelay Marker shortcut through CEF.
 	CreateMarker(ctx context.Context) error
 }
@@ -123,20 +121,7 @@ func (s *Setup) Step(ctx context.Context) Result {
 	}
 
 	if !s.Steam.CEFReachable(ctx) {
-		s.note(NeedsSteamRestart, "Setup: Steam's CEF remote debugging is not reachable, enabling it")
-		created, err := s.Steam.EnableCEF()
-		if err != nil {
-			s.note(NeedsSteamRestart, "Setup: could not write Steam's .cef-enable-remote-debugging file; "+
-				"PadRelay will request CEF debugging when it restarts Steam", "error", err)
-			if !(s.hasLast && s.last == NeedsSteamRestart) {
-				slog.Error("Setup: writing Steam's .cef-enable-remote-debugging file failed", "error", err)
-			}
-		} else if created {
-			slog.Info("Setup: wrote Steam's .cef-enable-remote-debugging file")
-		} else {
-			s.note(NeedsSteamRestart, "Setup: Steam's .cef-enable-remote-debugging file is already present")
-		}
-		s.note(NeedsSteamRestart, "Setup: Steam must be restarted to finish PadRelay setup")
+		s.note(NeedsSteamRestart, "Setup: Steam's CEF remote debugging is not reachable; Steam must be restarted with debugging enabled to finish PadRelay setup")
 		return s.done(Result{Outcome: NeedsSteamRestart})
 	}
 

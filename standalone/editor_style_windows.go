@@ -113,6 +113,7 @@ var (
 	editorSetSubclass      = editorControls.NewProc("SetWindowSubclass")
 	editorRemoveSubclass   = editorControls.NewProc("RemoveWindowSubclass")
 	editorDefaultSubclass  = editorControls.NewProc("DefSubclassProc")
+	editorDefWindowProc    = user32.NewProc("DefWindowProcW")
 	editorCopyMemory       = editorNT.NewProc("RtlMoveMemory")
 	editorButtonCallback   uintptr
 	editorComboCallback    uintptr
@@ -403,6 +404,12 @@ func (s *editorStyle) labelColor(id int) editorColor {
 func editorLabelSubclass(hwnd, msg, w, l, id, data uintptr) uintptr {
 	s := cgo.Handle(data).Value().(*editorStyle)
 	switch msg {
+	case wmSetText:
+		// STATIC draws its unstyled text synchronously on WM_SETTEXT. Store
+		// the real caption for accessibility, then let our painter draw it.
+		result, _, _ := editorDefWindowProc.Call(hwnd, msg, w, l)
+		editorInvalidateRect.Call(hwnd, 0, 0)
+		return result
 	case editorPaintMessage, editorPrintClient:
 		dc := w
 		var paint editorPaint
@@ -418,9 +425,6 @@ func editorLabelSubclass(hwnd, msg, w, l, id, data uintptr) uintptr {
 		editorRemoveSubclass.Call(hwnd, editorLabelCallback, id)
 	}
 	result, _, _ := editorDefaultSubclass.Call(hwnd, msg, w, l)
-	if msg == wmSetText {
-		editorInvalidateRect.Call(hwnd, 0, 0)
-	}
 	return result
 }
 
@@ -429,10 +433,7 @@ func (s *editorStyle) paintLabel(hwnd, dc uintptr) {
 	editorGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	control, _, _ := editorGetControlID.Call(hwnd)
 	if control == testPanel && s.test != nil {
-		s.paintTestPanel(&editorItem{dc: dc, hwnd: hwnd, rect: r})
-		if focus, _, _ := editorGetFocus.Call(); focus == hwnd && s.keyboardFocus() {
-			s.fill(dc, s.palette.accent, editorRect{0, 0, s.px(2), r.bottom})
-		}
+		s.paintTestPanel(hwnd, dc, r)
 		return
 	}
 	s.fill(dc, s.controlBackground(hwnd), r)

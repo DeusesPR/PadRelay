@@ -48,6 +48,7 @@ jobs:
           .\installer\tests\Test-TritonReconnect.ps1
           .\installer\Test-CheckFiles.ps1
           .\installer\Test-Driver.ps1
+          .\installer\Test-InitialSettings.ps1
           .\installer\Build.ps1 -Dev
 
       - name: Build the unsigned app and installer from the checked-out revision

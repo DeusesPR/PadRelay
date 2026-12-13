@@ -2,7 +2,7 @@
 
 ## Developer build
 
-Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The 1.0.0 release uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.0.1 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
 
 ```powershell
 Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe
@@ -30,6 +30,7 @@ $env:PATH = "$(Resolve-Path .\deps\SDL\build\lib);$env:PATH"
 go test -count=1 ./...
 go vet ./... github.com/Alia5/VIIPER/padrelayembed
 go test -race -count=1 ./... github.com/Alia5/VIIPER/padrelayembed
+go test -race -count=10 -run '^TestLocalXboxControllerCounts$' ./standalone
 go test -run '^$' -bench 'Benchmark(MappedReport|DraftPreview|DraftReadout|PhotoStickPair)' -benchmem ./standalone
 ```
 
@@ -133,11 +134,14 @@ Automated tests cover SDL virtual pads, the mapper, editor, virtual Xbox endpoin
 
 ## Installer and releases
 
+Maintainers can run the [Windows release build](https://github.com/DeusesPR/PadRelay/actions/workflows/windows.yml) on demand. It verifies LLVM-MinGW, builds from the selected revision on a GitHub-hosted runner, runs tests, checks the source package and saves only the unsigned PadRelay executables. It cannot sign or publish. See the [Code signing policy](signing.md).
+
 Use Inno Setup 6.7 with `ISCC.exe` on PATH, or pass its full path with `-Iscc`. The probes use temporary files and disposable programs. They do not install the app or launch the driver. The optional online driver test downloads the pinned upstream installer and verifies its hash.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\tests\Test-TritonReconnect.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-CheckFiles.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-InitialSettings.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-Driver.ps1 -Online
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Source.ps1

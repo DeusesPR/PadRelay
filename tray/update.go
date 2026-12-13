@@ -22,7 +22,9 @@ const (
 	failureText       = "Couldn’t check for PadRelay updates. Try again later."
 	installerArgs     = "/SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE"
 	mbYesNo           = 0x4
+	mbIconWarning     = 0x30
 	mbIconInformation = 0x40
+	mbDefButton2      = 0x100
 	mbSetForeground   = 0x10000
 	mbTopMost         = 0x40000
 	idYes             = 6
@@ -273,12 +275,16 @@ func (t *tray) handleAutoUpdate() {
 var pMessageBox = user32.NewProc("MessageBoxW")
 
 func messageBox(text string, yesNo bool) bool {
-	t16, _ := syscall.UTF16PtrFromString(text)
-	c16, _ := syscall.UTF16PtrFromString("PadRelay")
 	flags := uintptr(mbIconInformation | mbSetForeground | mbTopMost)
 	if yesNo {
 		flags |= mbYesNo
 	}
+	return showMessageBox(text, flags)
+}
+
+func showMessageBox(text string, flags uintptr) bool {
+	t16, _ := syscall.UTF16PtrFromString(text)
+	c16, _ := syscall.UTF16PtrFromString("PadRelay")
 	r, _, _ := pMessageBox.Call(0, uintptr(unsafe.Pointer(t16)), uintptr(unsafe.Pointer(c16)), flags)
 	return r == idYes
 }

@@ -9,7 +9,7 @@ Use a **2026 Steam Controller** with two sticks and two trackpads, and a PC runn
 PadRelay makes your controller appear as an Xbox 360 controller. Standalone runs without Steam installed, signed in or running. A game may still require its own launcher.
 
 1. Run **PadRelay-Setup-x64.exe**. Keep **Standalone** selected to play without Steam. Leave advanced settings off for your first game.
-2. Setup downloads and verifies the USB/IP driver if needed so games can see your controller. Approve the Windows prompt and restart if asked.
+2. If needed, Setup downloads and verifies the USB/IP driver so games can see the controller. The driver setup can also install the Visual C++ runtime. Approve the Windows prompt and restart if asked.
 3. Connect your controller by USB-C, a paired puck or Bluetooth. Leave **Open PadRelay** checked at Finish or open PadRelay from Start.
 4. Choose **Minimize to play**. Launch a game that supports Xbox controllers. Select **Xbox 360 controller** if asked. The default controls work without any remapping.
 
@@ -20,6 +20,8 @@ The first time you open the editor, **Open Test** lets you try a button. Choose 
 PadRelay stays near the clock, sometimes under the arrow. Click its icon to reopen the Standalone editor. Right-click for **Start with Windows**, mode changes or **Quit**. Starting with Windows runs PadRelay in the background.
 
 ### Optional installer settings
+
+Under **Startup and updates**, clear **Check GitHub for updates** if you prefer to check manually. Automatic checks are on by default. Setup preserves your choices during an upgrade.
 
 You can leave both advanced options off. Hover over **?**, click it or use **Tab** and **Space** to read the explanation without changing your choices.
 
@@ -40,7 +42,7 @@ For the second wireless slot, substitute L1 for R1. [Valve’s connection guide]
 
 ### Play together
 
-Standalone can map up to **four 2026 Steam Controllers** to separate virtual Xbox controllers on one PC. [Valve supports four controllers on a puck](https://help.steampowered.com/en/faqs/view/0EAC-1316-D74B-6E04). Start with all four already paired or connect them by USB.
+Use **one, two, three or four 2026 Steam Controllers** in Standalone. Each gets a separate Xbox controller in Windows. [Valve supports four controllers on a puck](https://help.steampowered.com/en/faqs/view/0EAC-1316-D74B-6E04). Pair the controllers you want to use or connect them by USB.
 
 1. Connect the controllers. With multiple pads connected, a **Pad** menu appears beside the signal and battery readings.
 2. Select each pad and press **A** in **Test**. Confirm the matching input, then **Minimize to play**. Editing pauses all players.
@@ -58,7 +60,7 @@ To get a low-battery pop-up while playing, open **Feedback → Battery alert (al
 
 ### Verify your download
 
-Version 1.0.0 has no Windows code-signing certificate. Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.0.1 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -166,7 +168,7 @@ Sounds play through Windows. Choose **Built-in chime** or a local mono or stereo
 
 Prefer editing in Steam? Finish playing, sign in to Steam and turn off **Standalone mode** in the tray. Keep Steam running. Switching modes restarts PadRelay and briefly disconnects the virtual controller.
 
-PadRelay creates **PadRelay Marker** in Steam. Choose **Restart Steam to finish setup** if prompted, then **Edit layout in Steam** from the tray. Setup may enable Steam’s local browser debugging (CEF). Turn **Standalone mode** back on for PadRelay profiles and Test.
+PadRelay adds a **PadRelay Marker** shortcut to Steam. If the tray offers **Restart Steam to set up Steam Input**, save your game first. If you confirm, PadRelay closes Steam and starts it with local browser debugging enabled so it can create the shortcut. PadRelay remembers this permission for later launches of Steam. Choose **Edit layout in Steam** from the tray. Turn **Standalone mode** back on for PadRelay profiles and Test.
 
 If a game sees extra controllers, check whether Steam is also mapping the virtual Xbox controller. In Steam Input mode, when Windows supplies only a generic Xbox slot with no physical identity, PadRelay skips a new slot that matches an output it is already creating or using. Connect any other physical Xbox controllers first or use Standalone for the Steam Controllers.
 
@@ -196,8 +198,8 @@ Choose **Open log folder** in the tray for `%APPDATA%\PadRelay\data`. Check `Pad
 
 Exit PadRelay before backing up `standalone-profiles.json` and the `layouts` and `sounds` folders in that data directory. Settings live in `padrelay.json`. Use [Export and Import](#share-a-layout) to transfer controls to a different PC.
 
-**Add game** reads local library information. It does not upload your installed game list. Setup can contact GitHub for the driver and PadRelay contacts GitHub to check for app updates. You can disable **Check for PadRelay updates automatically** in the tray.
+**Add game** reads local library information. It does not upload your installed game list. Setup can contact GitHub for the driver and PadRelay contacts GitHub to check for app updates. You can disable **Check for PadRelay updates automatically** in the tray. See the [privacy policy](signing.md#privacy-policy).
 
 ## Uninstall
 
-Choose **Quit**, then **Windows Settings → Apps → Installed apps → PadRelay → Uninstall**. Setup can also remove the USB/IP driver it installed. Profiles, saved layouts and custom sounds remain in the data folder. Back them up before removing leftover files.
+Choose **Quit**, then **Windows Settings → Apps → Installed apps → PadRelay → Uninstall**. Setup can also remove the USB/IP driver it installed. Profiles, saved layouts and custom sounds remain in the data folder. Back them up before removing leftover files. If you used Steam Input, you can remove **PadRelay Marker** from your Steam library.

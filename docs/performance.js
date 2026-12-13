@@ -12,8 +12,7 @@ async function enableRuns() {
   const node = id => document.getElementById(id)
   const phases = ['disconnected', 'connected', 'active', 'connected4', 'active4']
   const fields = ['core_pct', 'p50_ns', 'p95_ns', 'p99_ns', 'read50_ns', 'read95_ns',
-    'max_ns', 'system_pct', 'available_start_mib', 'available_end_mib', 'max_late_ns',
-    'read99_ns', 'readmax_ns', 'read_ge_1ms', 'read_ge_4ms', 'edges', 'rss_bytes', 'private_bytes']
+    'max_ns', 'read99_ns', 'readmax_ns', 'read_ge_1ms', 'read_ge_4ms', 'edges', 'rss_bytes', 'private_bytes']
   const runs = Array.from(node('trial').options).slice(1).map(option => {
     const byPhase = {}
     for (const phase of phases) {
@@ -63,11 +62,6 @@ async function enableRuns() {
     const results = samples.map(r => r['active' + suffix])
     const sum = field => results.reduce((total, r) => total + r[field], 0).toLocaleString('en-US')
     const worst = Math.max(...results.map(r => r.readmax_ns))
-    const available = results.flatMap(r => [r.available_start_mib, r.available_end_mib])
-    node('host-load').textContent = active('system_pct').toFixed(1) + '%'
-    node('free-ram').textContent = [Math.min(...available), Math.max(...available)]
-      .map(n => n.toLocaleString('en-US')).join(' to ') + ' MiB'
-    node('start-late').textContent = (Math.max(...results.map(r => r.max_late_ns)) / 1e6).toFixed(2) + ' ms'
     node('observed').textContent = sum('edges')
     const allWithin = results.every(r => r.read_ge_1ms === 0)
     node('within').hidden = !allWithin

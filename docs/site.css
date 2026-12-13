@@ -240,11 +240,7 @@ svg { display:block; flex:none; stroke:currentColor; stroke-width:1.7; fill:none
 .run-grid .delivery p { margin:0; min-height:0 }
 .run-grid .delivery p+p { margin-top:10px }
 .run-grid .delivery b { font-weight:650; color:#fff }
-.runs select,.delivery summary { cursor:pointer }
-.delivery details { margin-top:14px }
-.delivery summary { width:fit-content; font-size:16px; color:#d4d9e8 }
-.delivery details[open] summary { margin-bottom:12px }
-.delivery details p { max-width:60em }
+.runs select { cursor:pointer }
 .runs label { display:flex; align-items:center; gap:10px }
 .runs span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .run-grid p,.disclaimer,.report-section p,.notes p { color:var(--secondary); margin-top:13px }

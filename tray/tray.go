@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 
 	"fyne.io/systray"
 	"padrelay.local/padrelay/assets"
@@ -101,12 +102,26 @@ func Run(ctx context.Context, o Options) *Tray {
 	return t.Tray
 }
 
+const (
+	restartSteamMenuTitle   = "Restart Steam to set up Steam Input…"
+	restartSteamMenuTooltip = "Restart Steam with local debugging to create the PadRelay shortcut"
+	restartSteamStatusTitle = "Setup: restart Steam with debugging"
+	restartSteamBalloonText = "Open the PadRelay tray menu to finish setting up Steam Input."
+	restartSteamConfirmText = "Restart Steam to set up Steam Input?\n\n" +
+		"Save your game first. This will close Steam.\n\n" +
+		"PadRelay needs local debugging to add its shortcut. It will enable debugging now and whenever it starts Steam."
+	restartSteamConfirmFlags = uintptr(mbYesNo | mbDefButton2 | mbIconWarning | mbSetForeground | mbTopMost)
+)
+
 type tray struct {
 	Options
 	*Tray
 	updater
 
-	tap chan struct{}
+	tap        chan struct{}
+	restarting atomic.Bool
+	confirmBox func(text string, flags uintptr) bool
+	setStatus  func(string)
 
 	aboutItem        *systray.MenuItem
 	statusItem       *systray.MenuItem
@@ -168,7 +183,7 @@ func (t *tray) onReady(ctx context.Context) {
 func (t *tray) addSteamItems() {
 	t.statusItem = systray.AddMenuItem("", "")
 	t.statusItem.Disable()
-	t.restartSteamItem = systray.AddMenuItem("Restart Steam to finish setup", "Restarts Steam so PadRelay can create its marker shortcut")
+	t.restartSteamItem = systray.AddMenuItem(restartSteamMenuTitle, restartSteamMenuTooltip)
 	if !t.SetupPending {
 		t.statusItem.Hide()
 	} else {
@@ -271,19 +286,19 @@ func (t *tray) applySetup(r setup.Result) {
 		t.statusItem.Hide()
 		t.restartSteamItem.Hide()
 	case setup.NeedsSteamRestart:
-		t.statusItem.SetTitle("Setup: restart Steam to finish")
+		t.setSetupStatus(restartSteamStatusTitle)
 		t.statusItem.Show()
 		t.restartSteamItem.Show()
-		Balloon("PadRelay", "Restart Steam to finish PadRelay setup")
+		t.notify("PadRelay", restartSteamBalloonText)
 	case setup.WaitingForSteam:
-		t.statusItem.SetTitle("Setup: waiting for Steam")
+		t.setSetupStatus("Setup: waiting for Steam")
 		t.statusItem.Show()
 		t.restartSteamItem.Hide()
 	case setup.Failed:
-		t.statusItem.SetTitle("Setup failed, see the log")
+		t.setSetupStatus("Setup failed, see the log")
 		t.statusItem.Show()
 		t.restartSteamItem.Hide()
-		Balloon("PadRelay", "Setup failed. Open the log folder from the tray menu for details.")
+		t.notify("PadRelay", "Setup failed. Open the log folder from the tray menu for details.")
 	}
 }
 
@@ -403,16 +418,43 @@ func (t *tray) handleConfigurator(ctx context.Context) {
 	}
 }
 
+func (t *tray) confirm(text string, flags uintptr) bool {
+	if t.confirmBox != nil {
+		return t.confirmBox(text, flags)
+	}
+	return showMessageBox(text, flags)
+}
+
+func (t *tray) setSetupStatus(s string) {
+	if t.setStatus != nil {
+		t.setStatus(s)
+	} else if t.statusItem != nil {
+		t.statusItem.SetTitle(s)
+	}
+}
+
 func (t *tray) handleRestartSteam(ctx context.Context) {
-	t.restartSteamItem.Disable()
-	defer t.restartSteamItem.Enable()
-	t.statusItem.SetTitle("Setup: restarting Steam")
-	if err := t.RestartSteam(ctx); err != nil {
-		t.statusItem.SetTitle("Setup: Steam restart failed")
-		Balloon("PadRelay", "Steam did not restart: "+err.Error())
+	if ctx.Err() != nil || t.RestartSteam == nil || !t.restarting.CompareAndSwap(false, true) {
 		return
 	}
-	t.statusItem.SetTitle("Setup: finishing")
+	defer t.restarting.Store(false)
+	if t.restartSteamItem != nil {
+		t.restartSteamItem.Disable()
+		defer t.restartSteamItem.Enable()
+	}
+	if !t.confirm(restartSteamConfirmText, restartSteamConfirmFlags) || ctx.Err() != nil {
+		return
+	}
+	t.setSetupStatus("Setup: restarting Steam")
+	if err := t.RestartSteam(ctx); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		t.setSetupStatus("Setup: Steam restart failed")
+		t.notify("PadRelay", "Steam did not restart: "+err.Error())
+		return
+	}
+	t.setSetupStatus("Setup: finishing")
 }
 
 func (t *tray) handleAutostart() {

@@ -17,8 +17,8 @@ type SteamControl interface {
 	LoggedIn() bool
 	// AllowCEFLaunch records the user's consent to start Steam with CEF debugging.
 	AllowCEFLaunch() error
-	// CEFReady reports whether Steam's CEF enable file exists and the CEF
-	// debugging port is reachable, in which case no restart is needed.
+	// CEFReady reports whether Steam's CEF debugging port is reachable, in
+	// which case no restart is needed.
 	CEFReady(ctx context.Context) bool
 }
 
@@ -61,8 +61,8 @@ func (t RestartTimings) until(ctx context.Context, cond func() bool) bool {
 }
 
 // RestartSteam closes Steam, starts it again with CEF remote debugging and
-// waits until a user is logged in. It is only called after the user clicked
-// "Restart Steam to finish setup".
+// waits until a user is logged in. It is only called after the user confirms
+// restarting Steam with debugging.
 func RestartSteam(ctx context.Context, c SteamControl, t RestartTimings) error {
 	if c.CEFReady(ctx) {
 		slog.Info("Steam already has CEF debugging enabled, not restarting it")

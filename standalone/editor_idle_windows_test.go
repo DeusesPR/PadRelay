@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func offlineEditor(t *testing.T, p profile) *editor {
@@ -83,6 +84,59 @@ func TestMinimizedEditorDropsBuffersAndRestoresDraft(t *testing.T) {
 	e.command(rearButton, 0)
 	if paint() != rear {
 		t.Fatal("switching sides did not restore identical artwork")
+	}
+}
+
+func TestPanelPresentsCompleteResults(t *testing.T) {
+	e := offlineEditor(t, newProfile(""))
+	e.command(testButton, 0)
+	hwnd := e.style.control(testPanel)
+	for _, dpi := range []int32{96, 144, 192, 240, 96} {
+		w, h := e.style.layout.fit(editorRect{right: 3840, bottom: 2160}, dpi, false)
+		e.style.resize(0, 0, w, h)
+		var r editorRect
+		editorGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+		dst := newMapBitmap(0, r.right, r.bottom)
+		if dst.dc == 0 {
+			t.Fatal("could not create test panel print surface")
+		}
+		var buffer uintptr
+		var header, previous [32]byte
+		for i, id := range []string{"x", "", "rt", ""} {
+			if id == "" {
+				e.simulateRelease()
+			} else {
+				e.simulatePress(id)
+			}
+			if got := windowText(hwnd); got != e.sample.accessibleText() {
+				t.Fatalf("%d DPI: stale accessible caption %q", dpi, got)
+			}
+			editorSendMessage.Call(hwnd, editorPrintClient, dst.dc, 0)
+			mapGdiFlush.Call()
+			frame := &e.testFrame
+			if frame.dc == 0 || frame.width != r.right || frame.height != r.bottom {
+				t.Fatalf("%d DPI: incomplete test frame", dpi)
+			}
+			image := sha256.Sum256(dst.pixels)
+			top := sha256.Sum256(dst.pixels[:int(r.right)*4*int(e.style.px(100))])
+			if image != sha256.Sum256(frame.pixels) || image == previous {
+				t.Fatalf("%d DPI: wrong result for step %d", dpi, i)
+			}
+			if i > 0 && (buffer != frame.dc || header != top) {
+				t.Fatalf("%d DPI: replaced buffer or changed header during input", dpi)
+			}
+			buffer, header, previous = frame.dc, top, image
+		}
+		dst.close()
+	}
+	e.setMinimized(true)
+	if e.testFrame.dc != 0 {
+		t.Fatal("minimize retained the test buffer")
+	}
+	e.setMinimized(false)
+	e.command(returnToEdit, 0)
+	if e.testFrame.dc != 0 {
+		t.Fatal("leaving Test retained the test buffer")
 	}
 }
 

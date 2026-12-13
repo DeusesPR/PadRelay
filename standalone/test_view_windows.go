@@ -13,6 +13,7 @@ type testView struct {
 	tester                            *draftTester
 	sample                            testSample
 	nextTiming                        time.Time
+	testFrame                         mapBitmap
 }
 
 func (e *editor) setTesting(on bool) {
@@ -71,6 +72,7 @@ func (e *editor) pauseTest() {
 	}
 	e.releasePresses()
 	e.tester.stop()
+	e.testFrame.close()
 	e.tester, e.sample, e.nextTiming = nil, testSample{}, time.Time{}
 	e.syncTestTimer()
 }
@@ -138,11 +140,13 @@ func (e *editor) updateTest() {
 	if sample != e.sample {
 		// The native control exposes each new input and its result to
 		// screen readers. Timing updates alone should not interrupt them.
-		if sample.input != e.sample.input || sample.output != e.sample.output || sample.set != e.sample.set || sample.simulated != e.sample.simulated || sample.recent != e.sample.recent {
-			e.text(testPanel, sample.accessibleText())
-		}
+		prev := e.sample
 		e.sample = sample
-		editorInvalidateRect.Call(e.style.control(testPanel), 0, 0)
+		if sample.input != prev.input || sample.output != prev.output || sample.set != prev.set || sample.simulated != prev.simulated || sample.recent != prev.recent {
+			e.text(testPanel, sample.accessibleText())
+		} else {
+			editorInvalidateRect.Call(e.style.control(testPanel), 0, 0)
+		}
 	}
 	e.syncTestTimer()
 }
@@ -223,11 +227,31 @@ func formatLatency(d time.Duration) string {
 	return fmt.Sprintf("%.2f ms", float64(d)/float64(time.Millisecond))
 }
 
+// Present the completed readout in one copy. A press changes many rows at
+// once, and direct drawing can expose an empty or partly drawn sidebar.
+func (s *editorStyle) paintTestPanel(hwnd, dc uintptr, r editorRect) {
+	frame := &s.test.testFrame
+	if s.test.tester != nil && (frame.dc == 0 || frame.width != r.right || frame.height != r.bottom) {
+		frame.close()
+		*frame = newMapBitmap(dc, r.right, r.bottom)
+	}
+	target := frame.dc
+	if target == 0 {
+		target = dc
+	}
+	s.drawTestResults(target, r)
+	if focus, _, _ := editorGetFocus.Call(); focus == hwnd && s.keyboardFocus() {
+		s.fill(target, s.palette.accent, editorRect{0, 0, s.px(2), r.bottom})
+	}
+	if target != dc {
+		mapBitBlt.Call(dc, 0, 0, uintptr(r.right), uintptr(r.bottom), target, 0, 0, mapSRCCopy)
+	}
+}
+
 // Values may span two lines for chords and multi-output mappings. Keep
 // timing local to the app and omit readings for the on-screen controller.
-func (s *editorStyle) paintTestPanel(item *editorItem) {
+func (s *editorStyle) drawTestResults(dc uintptr, r editorRect) {
 	p, sample := s.palette, s.test.sample
-	dc, r := item.dc, item.rect
 	s.fill(dc, p.sidebar, r)
 	pad := s.px(23)
 	box := func(y, h int32) editorRect {

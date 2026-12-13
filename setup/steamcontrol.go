@@ -27,8 +27,7 @@ func (RealSteamControl) LoggedIn() bool {
 }
 func (RealSteamControl) AllowCEFLaunch() error { return steam.AllowPadRelayCEFLaunch() }
 
-// CEFReady is true when the CEF enable file exists and the port answers.
+// CEFReady is true when Steam's CEF debugging port answers.
 func (r RealSteamControl) CEFReady(ctx context.Context) bool {
-	present, err := steam.CEFRemoteDebugEnableFilePresent(r.Config)
-	return err == nil && present && steam.CEFRemoteDebugReachable(ctx, r.Config)
+	return steam.CEFRemoteDebugReachable(ctx, r.Config)
 }

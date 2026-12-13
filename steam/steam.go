@@ -59,7 +59,11 @@ func StartClient(cfg *config.Steam) error {
 		return err
 	}
 	args := clientLaunchArgs(withCEF)
-	slog.Info("Starting Steam", "args", args)
+	slog.Info("Starting Steam", "cefDebugging", withCEF)
+	return startClientProcess(steamDir, args)
+}
+
+var startClientProcess = func(steamDir string, args []string) error {
 	cmd := exec.Command(filepath.Join(steamDir, "steam.exe"), args...)
 	cmd.Dir = steamDir
 	if err := cmd.Start(); err != nil {

@@ -3,7 +3,6 @@ package padrelay
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,13 +14,9 @@ import (
 	"padrelay.local/padrelay/settings"
 )
 
-// Use the shipped mode choice and Windows shortcut arguments. Replace both mode
+// Exercise each first-install choice with the Windows shortcut arguments. Replace both mode
 // runners before any controller, Steam, tray or graphics work can start.
 func TestInstallerModeWithoutSteam(t *testing.T) {
-	preset, err := os.ReadFile("../../../installer/SteamInput.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	missing := filepath.Join(t.TempDir(), "NoSteam")
 	t.Setenv("PADRELAY_STEAM_INSTALL_DIR", missing)
 	t.Setenv("PADRELAY_STEAM_USER_ID", "0")
@@ -31,33 +26,31 @@ func TestInstallerModeWithoutSteam(t *testing.T) {
 	t.Setenv(SetupRestartedEnv, "")
 
 	for _, tc := range []struct {
-		name, args     string
-		preset, editor bool
+		name, args                                string
+		installed, standalone, autoUpdate, editor bool
 	}{
-		{"sign-in or automatic update", autostart.Args, false, false},
-		{"Start menu or Finish", autostart.Args + " --open-editor", false, true},
-		{"direct launch", "", false, true},
-		{"explicit Steam Input", autostart.Args, true, false},
+		{"no settings file", "", false, true, true, true},
+		{"sign-in or automatic update", autostart.Args, true, true, true, false},
+		{"Start menu or Finish", autostart.Args + " --open-editor", true, true, false, true},
+		{"explicit Steam Input", autostart.Args, true, false, true, false},
+		{"Steam Input without update checks", autostart.Args, true, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			t.Setenv("APPDATA", root)
-			if tc.preset {
-				dir := filepath.Join(root, "PadRelay", "data")
-				if err := os.MkdirAll(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, "padrelay.json"), preset, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			t.Setenv("APPDATA", t.TempDir())
 			path, err := settings.Path()
 			if err != nil {
 				t.Fatal(err)
 			}
+			want := settings.Default()
+			want.Standalone, want.AutoUpdate = tc.standalone, tc.autoUpdate
+			if tc.installed {
+				if err := want.Save(path); err != nil {
+					t.Fatal(err)
+				}
+			}
 			saved, exists, err := settings.Load(path)
-			if err != nil || exists != tc.preset || saved.Standalone == tc.preset {
-				t.Fatalf("standalone=%t, exists=%t, error=%v", saved.Standalone, exists, err)
+			if err != nil || exists != tc.installed || saved != want {
+				t.Fatalf("saved=%+v, exists=%t, error=%v", saved, exists, err)
 			}
 			var cli struct {
 				Run PadRelay `cmd:"" default:"withargs"`

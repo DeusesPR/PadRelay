@@ -8,7 +8,7 @@ PadRelay makes your controller appear as an Xbox 360 controller. Play games with
 
 - **Plug in and play.** Connect over USB-C, a paired puck or Bluetooth. Standalone is the default. [Steam Input](docs/guide.md#steam-input) is optional.
 - **Remap buttons and set actions.** Click a control on the front or back, or press it on the controller. [Test your changes](docs/guide.md#test-a-button) before saving, even with the controller disconnected.
-- **Play together.** Connect [up to four controllers](docs/guide.md#play-together) in Standalone. Each player gets a separate Xbox controller in games that support local multiplayer.
+- **Play together.** Use [one to four controllers](docs/guide.md#play-together) in Standalone. Each player gets a separate Xbox controller in games that support local multiplayer.
 - **Keep controls for each game.** Find installed Steam, Epic, GOG and Xbox games. PadRelay [switches profiles](docs/guide.md#game-profiles) when you bring a game to the front.
 - **Use the whole controller.** Aim with gyro, turn a trackpad into a mouse or put jump on a rear paddle. Switch between [action sets](docs/guide.md#switch-controls-during-play) with vibration, a pop-up or a custom sound.
 - **Share one file.** Choose **Layouts → Export** to send your setup and optional sounds to a friend. They can [import and test it](docs/guide.md#share-a-layout) on their own PC.
@@ -21,11 +21,11 @@ PadRelay makes your controller appear as an Xbox 360 controller. Play games with
 2. [Connect your controller](docs/guide.md#connect-your-controller) and open PadRelay. Use the default layout or edit the controls, try **Test** and choose **Save changes**.
 3. Choose **Minimize to play** and start your game. Click the PadRelay icon near the clock to return. Game input pauses while the editor is open.
 
-**The 1.0.0 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download).
+**The 1.0.1 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 
 ## Performance
 
-In five Windows tests, the relay used a median **1.87% of one logical CPU** with one simulated controller and **1.95% with four** on a Ryzen 9 9900X. Each controller supplied 1,000 input events per second. All 125,000 button changes reached the simulated reader.
+In five Windows tests of version 1.0.0, the PadRelay test process used a median **1.87% of one logical CPU** with one simulated controller and **1.95% with four** on a Ryzen 9 9900X. Each controller supplied 1,000 input events per second. All 125,000 button changes reached the simulated reader.
 
 With one controller, the relay mapped 99% of decoded events within **15.5 µs** in the median run. The test excludes wireless, driver, game and display delays. [See the delivery times, slowest samples, 4K editor memory and raw data](https://deusespr.github.io/PadRelay/performance.html).
 
@@ -41,7 +41,7 @@ Set-Location PadRelay
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
 ```
 
-The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.0.0/PadRelay-v1.0.0-source.zip) includes SDL and the Go dependencies.
+The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.0.1/PadRelay-v1.0.1-source.zip) includes SDL and the Go dependencies.
 
 ## License
 

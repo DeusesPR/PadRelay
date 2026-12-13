@@ -61,8 +61,8 @@
       </div>
       <div class="run-grid" aria-live="polite" aria-atomic="true">
         <div>
-          <h3>CPU use</h3>
-          <p>100% means one fully occupied logical CPU.</p>
+          <h3>Relay CPU use</h3>
+          <p>Includes the simulated readers. 100% means one fully occupied logical CPU.</p>
           <dl class="bars">
             <div><dt>Disconnected</dt><dd id="disconnected" style="--length:1.950%">0.08%</dd></div>
             <div><dt>Connected, idle</dt><dd id="connected" style="--length:23.400%">0.94%</dd></div>
@@ -93,12 +93,7 @@
         <div class="delivery">
           <p><b id="scope">All five runs</b> &nbsp;·&nbsp; <strong id="observed">25,000</strong> button changes delivered. <span id="within">All arrived in under 1 ms.</span><span id="over" hidden><strong id="slow">0</strong> took at least 1 ms, including <strong id="late">0</strong> at 4 ms or more.</span> The slowest took <strong id="worst">0.5325 ms</strong>.</p>
           <p>The slowest mapping took <strong id="mapping-worst">0.4679 ms</strong>. Mapping covers all input events, including stick movement.</p>
-          <p>Test process &nbsp;·&nbsp; <strong id="rss">19.5 MiB</strong> resident in RAM &nbsp;·&nbsp; <strong id="private">52.6 MiB</strong> private commit</p>
-          <details>
-            <summary>What else was happening on the PC?</summary>
-            <p>During the active test, average CPU use across the whole PC was <strong id="host-load">28.4%</strong>. Available RAM ranged from <strong id="free-ram">489 to 18,306 MiB</strong> at the sample points.</p>
-            <p>The input generator was up to <strong id="start-late">6.56 ms</strong> late starting a burst. This happened before the timers started. With all runs selected, CPU and process memory show medians. RAM range and longest delay cover all runs.</p>
-          </details>
+          <p>Relay test process &nbsp;·&nbsp; <strong id="rss">19.5 MiB</strong> resident in RAM &nbsp;·&nbsp; <strong id="private">52.6 MiB</strong> private commit</p>
         </div>
       </div>
       <p class="disclaimer">Both timers start after decoding. Button delivery includes mapping time. Neither timer measures the wireless link, Windows driver, game or screen.</p>
@@ -171,8 +166,8 @@
       <p>Windows 11 Home x64 build 26300, AMD Ryzen 9 9900X, Go 1.27.4. Each run started a fresh test process with Go’s default scheduling on this 24-thread PC. The race detector was off. The editor and tray were closed. We ran five phases of 20 seconds each. We started disconnected, then tested one controller idle and active, then four idle and active.</p>
       <p>Every 4 ms, we supplied one button change and three stick movements per controller. The mapper processed decoded events and queued Xbox reports. A simulated reader fetched the reports from each local Xbox endpoint. The test fails if any button change goes missing or an output queue overflows.</p>
       <p>We kept late bursts in the results. Timing includes scheduling delays after decoding. The CSV also records how late the generator started each run’s slowest burst. The charts show the median of each statistic across five runs. Delivery counts and the worst delay cover all selected runs.</p>
-      <p>Other applications were running. During the active phases, average CPU use across the whole PC ranged from 20.3% to 37.7%. At the start and end of those phases we saw between 1 and 22,707 MiB of available RAM. The slowest button delivery took 0.53 ms. The largest delay before the test supplied an input was 6.56 ms. A game or a busy PC can change the results.</p>
-      <p>We also ran the same test with three Go workers. Available RAM fell below 1 MiB in one run. The relay delivered all 125,000 button changes across those five runs, with a worst delay of 73.35 ms. Background load varied, so the two tests cannot isolate the effect of worker count. <a href="benchmarks/relay-three.csv" download>Download the extra runs (CSV)</a>.</p>
+      <p>CPU and memory figures cover the PadRelay test process, including its simulated readers. Other applications were running and can affect timing. The timers start when the relay receives a decoded input, so they exclude any wait before the test supplies it.</p>
+      <p>In a separate stress test with three Go workers, the relay delivered all 125,000 button changes. The slowest took 73.35 ms during heavy memory pressure. Background activity varied, so we can’t attribute that difference to the worker count. <a href="benchmarks/relay-three.csv" download>Download the extra runs (CSV)</a>.</p>
       <p>An earlier build lost 14 button changes on one simulated controller when its output queue filled. We increased the queue size, changed how PadRelay schedules reads and added a test that holds up all four readers. <a href="https://github.com/DeusesPR/PadRelay/blob/main/docs/development.md#what-the-load-tests-caught">See the original failure and stress tests</a>.</p>
       <p>The editor test used 1920 × 1080 at 100% scale and 3840 × 2160 at 200%. It visited a button mapping or flipped to the rear view, then checked that the restored artwork matched the original pixel for pixel.</p>
       <div class="data-links">

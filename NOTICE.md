@@ -1,4 +1,4 @@
-# PadRelay for Windows 1.0.0
+# PadRelay for Windows 1.0.1
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
 
@@ -6,9 +6,11 @@ PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/bl
 
 **GNU General Public License, version 3 or later (GPL-3.0-or-later).** You can use, share and modify PadRelay under the [license terms](LICENSE.txt). It comes without warranty, including any implied warranty of merchantability or fitness for a particular purpose. Third-party components retain their own notices and terms.
 
+In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks and changed how Steam Input requests permission for local debugging.
+
 ## Source for this release
 
-Download [PadRelay-v1.0.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.0.0/PadRelay-v1.0.0-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.0.0). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
+Download [PadRelay-v1.0.1-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.0.1/PadRelay-v1.0.1-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.0.1). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See `README.md` for build instructions and `vendor/modules.txt` for package versions. The [SDL build script](installer/Build-SDL.ps1) builds the controller library from the included source and patch. Setup installs the GPL text at `licenses/PadRelay/LICENSE.txt` and third-party texts under `licenses` in the application folder.
 

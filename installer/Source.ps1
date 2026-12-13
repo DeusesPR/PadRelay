@@ -25,8 +25,7 @@ function Assert-SourceState {
     # Check the app tree before assembling either dependency. A layout can
     # contain game paths, account IDs, custom sounds and personal bindings.
     foreach ($path in Invoke-SourceGit $root @('ls-tree', '-r', '--name-only', $commit)) {
-        if ($path -match '(^|/)(data|layouts|sounds|logs|dist)/|\.(vdf|log|wav|pfx|p12|pem|key|blend[0-9]*|exe|dll|syso)$|(^|/)(\.env(\..*)?|diagnose\.txt|(padrelay|config|standalone-profiles)\.(json|toml|ya?ml))$' -or
-            ($path -match '\.json$' -and $path -cne 'installer/SteamInput.json')) {
+        if ($path -match '(^|/)(data|layouts|sounds|logs|dist)/|\.(vdf|log|wav|pfx|p12|pem|key|blend[0-9]*|exe|dll|syso|json)$|(^|/)(\.env(\..*)?|diagnose\.txt|(padrelay|config|standalone-profiles)\.(toml|ya?ml))$') {
             throw "Check for local data before publishing: $path"
         }
     }
@@ -94,7 +93,7 @@ function Test-SourceZip([string]$Path) {
             'installer/Build.ps1', 'installer/Build-SDL.ps1', 'installer/Source.ps1',
             'installer/patches/triton-reconnect.patch', 'installer/licenses/usbip-win2-LICENSE.txt', 'installer/PadRelay.iss', 'cmd/padrelay/main.go',
             'standalone/art/front.png', 'standalone/art/rear.png', 'assets/logo/padrelay.ico',
-            'assets/logo/padrelay-256.png', 'installer/CheckFiles.iss', 'installer/SteamInput.json',
+            'assets/logo/padrelay-256.png', 'installer/CheckFiles.iss', 'installer/InitialSettings.iss',
             'deps/SDL/include/SDL3/SDL.h', 'deps/SDL/CMakeLists.txt', 'deps/SDL/LICENSE.txt',
             'deps/SDL/src/hidapi/LICENSE.txt', 'deps/SDL/src/hidapi/LICENSE-bsd.txt',
             'deps/SDL/src/hidapi/LICENSE-gpl3.txt', 'deps/SDL/src/hidapi/LICENSE-orig.txt',
