@@ -236,6 +236,246 @@ func TestOverviewDiffAndLayerComparison(t *testing.T) {
 	}
 }
 
+func TestOverviewIgnoresDormantDirectionBindings(t *testing.T) {
+	// Dormant pad and stick direction bindings must not produce false red remap
+	// markers when their current axis targets cannot drive them.
+	p := newProfile("")
+	for _, key := range []string{"lpad-up", "lpad-down", "lpad-left", "lpad-right"} {
+		p.Bindings[key] = binding{Output: "", Mode: modeHeld}
+	}
+	for _, key := range []string{"rpad-up", "rpad-down", "rpad-left", "rpad-right"} {
+		p.Bindings[key] = binding{Output: "key-65", Mode: modeHeld}
+	}
+	for _, key := range []string{"ls-up", "ls-down", "ls-left", "ls-right", "rs-up", "rs-down", "rs-left", "rs-right"} {
+		p.Bindings[key] = binding{Output: "key-87", Mode: modeHeld}
+	}
+
+	st := buildOverviewState(p, p.effective(0), newProfile(""), 0)
+	for _, id := range []string{"ls", "rs", "lpad-click", "rpad-click"} {
+		if got := st.marks[id]; got != 0 {
+			t.Errorf("dormant directions marked %s = %v, want 0", id, got)
+		}
+	}
+	if strings.Contains(st.hover["rpad-click"], "Key A") || strings.Contains(st.hover["ls"], "Key W") {
+		t.Errorf("dormant direction leaked into hover: rpad=%q ls=%q", st.hover["rpad-click"], st.hover["ls"])
+	}
+
+	// Non-direction subpages on those same parts must still mark changed.
+	for _, tc := range []struct {
+		name, key, partID string
+	}{
+		{"ls click", "ls", "ls"},
+		{"ls touch", "ls-touch", "ls"},
+		{"rs touch", "rs-touch", "rs"},
+		{"lpad click", "lpad-click", "lpad-click"},
+		{"lpad touch", "lpad-touch", "lpad-click"},
+		{"rpad click", "rpad-click", "rpad-click"},
+		{"rpad touch", "rpad-touch", "rpad-click"},
+	} {
+		q := p.clone()
+		q.Bindings[tc.key] = binding{Output: "key-32", Mode: modeHeld}
+		got := buildOverviewState(q, q.effective(0), newProfile(""), 0).marks[tc.partID]
+		if got != markChanged {
+			t.Errorf("%s: mark[%s] = %v, want %v", tc.name, tc.partID, got, markChanged)
+		}
+	}
+
+	// Layer comparisons: non-D-pad targets ignore direction overrides, while
+	// D-pad (and click-D-pad for trackpads) preserve direction diffs.
+	for _, target := range []axisTarget{targetOff, targetMouse, targetLeftStick, targetRightStick} {
+		q := newProfile("")
+		q.Axes["left-pad"] = axisOptions{Target: target, Deadzone: 18, Sensitivity: 100, Curve: curveLinear}
+		q.Axes["right-pad"] = axisOptions{Target: target, Deadzone: 18, Sensitivity: 100, Curve: curveLinear}
+		q.Sets = []actionSet{{
+			Name: "Layer",
+			Hold: "l4",
+			Bindings: map[string]binding{
+				"lpad-up":    {Output: "key-65", Mode: modeHeld},
+				"rpad-right": {Output: "", Mode: modeHeld},
+			},
+		}}
+		stLayer := buildOverviewState(q, q.effective(1), q.effective(0), 1)
+		if stLayer.marks["lpad-click"] != 0 || stLayer.marks["rpad-click"] != 0 {
+			t.Errorf("pad target %s: layer dormant direction marked lpad=%v rpad=%v", target, stLayer.marks["lpad-click"], stLayer.marks["rpad-click"])
+		}
+	}
+	for _, target := range []axisTarget{targetDPad, targetClickPad} {
+		q := newProfile("")
+		q.Axes["left-pad"] = axisOptions{Target: target, Deadzone: 18, Sensitivity: 100, Curve: curveLinear}
+		q.Axes["right-pad"] = axisOptions{Target: target, Deadzone: 18, Sensitivity: 100, Curve: curveLinear}
+		q.Sets = []actionSet{{
+			Name: "Layer",
+			Hold: "l4",
+			Bindings: map[string]binding{
+				"lpad-up":   {Output: "key-65", Mode: modeHeld},
+				"rpad-down": {Output: "", Mode: modeHeld},
+			},
+		}}
+		stLayer := buildOverviewState(q, q.effective(1), q.effective(0), 1)
+		if stLayer.marks["lpad-click"] != markChanged || stLayer.marks["rpad-click"] != markChanged {
+			t.Errorf("pad target %s: active direction diff missed lpad=%v rpad=%v", target, stLayer.marks["lpad-click"], stLayer.marks["rpad-click"])
+		}
+	}
+
+	for _, target := range []axisTarget{targetOff, targetLeftStick, targetRightStick, targetMouse} {
+		q := newProfile("")
+		q.Axes["left-stick"] = axisOptions{Target: target, Sensitivity: 100, Curve: curveLinear}
+		q.Axes["right-stick"] = axisOptions{Target: target, Sensitivity: 100, Curve: curveLinear}
+		q.Sets = []actionSet{{
+			Name: "Layer",
+			Hold: "l4",
+			Bindings: map[string]binding{
+				"ls-up":   {Output: "key-87", Mode: modeHeld},
+				"rs-left": {Output: "key-65", Mode: modeHeld},
+			},
+		}}
+		stLayer := buildOverviewState(q, q.effective(1), q.effective(0), 1)
+		if stLayer.marks["ls"] != 0 || stLayer.marks["rs"] != 0 {
+			t.Errorf("stick target %s: layer dormant direction marked ls=%v rs=%v", target, stLayer.marks["ls"], stLayer.marks["rs"])
+		}
+	}
+	{
+		q := newProfile("")
+		q.Axes["left-stick"] = axisOptions{Target: targetDPad, Sensitivity: 100, Curve: curveLinear}
+		q.Axes["right-stick"] = axisOptions{Target: targetDPad, Sensitivity: 100, Curve: curveLinear}
+		q.Sets = []actionSet{{
+			Name: "Layer",
+			Hold: "l4",
+			Bindings: map[string]binding{
+				"ls-up":   {Output: "key-87", Mode: modeHeld},
+				"rs-left": {Output: "key-65", Mode: modeHeld},
+			},
+		}}
+		stLayer := buildOverviewState(q, q.effective(1), q.effective(0), 1)
+		if stLayer.marks["ls"] != markChanged || stLayer.marks["rs"] != markChanged {
+			t.Errorf("stick target d-pad: active direction diff missed ls=%v rs=%v", stLayer.marks["ls"], stLayer.marks["rs"])
+		}
+	}
+}
+
+func TestOverviewConsumedSwitchShortcuts(t *testing.T) {
+	// Instantaneous single-button shortcuts (hold or toggle) always consume their
+	// underlying button output: keep the blue switch marker, drop false red marks.
+	p := newProfile("")
+	p.Bindings["back"] = binding{Output: "", Mode: modeHeld}        // cleared under instant hold
+	p.Bindings["start"] = binding{Output: "key-27", Mode: modeHeld} // remapped under instant toggle
+	p.Bindings["r4"] = binding{Output: "a", Mode: modeHeld}         // delayed tap still fires
+	p.Bindings["l4"] = binding{Output: "b", Mode: modeHeld}         // pair member still fires alone
+	p.Bindings["x"] = binding{Output: "", Mode: modeHeld}           // pair member still fires alone
+	p.Bindings["l5"] = binding{Output: "y", Mode: modeHeld}         // instant single + delayed pair: can fire
+	p.Bindings["r5"] = binding{Output: "y", Mode: modeHeld}         // instant single + instant pair: always consumed
+	p.Bindings["y"] = binding{Output: "key-32", Mode: modeHeld}     // instant pair partner only: still fires alone
+	p.Sets = []actionSet{
+		{
+			Name: "HoldSet",
+			Hold: "back",
+			Bindings: map[string]binding{
+				"back":  {Output: "a", Mode: modeHeld}, // still consumed in layer
+				"start": {Output: "b", Mode: modeHeld}, // still consumed in layer
+			},
+		},
+		{Name: "ToggleSet", Hold: "start", Latch: true},
+		{Name: "DelayedSet", Hold: "r4", HoldMS: 250},
+		{Name: "PairSet", Hold: "l4", Second: "x"},
+		{Name: "SingleOverlappedDelayed", Hold: "l5"},
+		{Name: "DelayedChord", Hold: "l5", Second: "lb", HoldMS: 250},
+		{Name: "SingleOverlappedInstant", Hold: "r5"},
+		{Name: "InstantChord", Hold: "r5", Second: "y"},
+	}
+
+	st0 := buildOverviewState(p, p.effective(0), newProfile(""), 0)
+	want0 := map[string]controlMark{
+		"back":  markSwitch,
+		"start": markSwitch,
+		"r4":    markChanged | markSwitch,
+		"l4":    markChanged | markSwitch,
+		"x":     markChanged | markSwitch,
+		"l5":    markChanged | markSwitch,
+		"lb":    markSwitch,
+		"r5":    markSwitch,
+		"y":     markChanged | markSwitch,
+	}
+	for id, want := range want0 {
+		if got := st0.marks[id]; got != want {
+			t.Errorf("base mark[%s] = %v, want %v", id, got, want)
+		}
+	}
+	if !strings.Contains(st0.hover["back"], "Hold for HoldSet") || !strings.Contains(st0.hover["start"], "Toggle ToggleSet") {
+		t.Errorf("unexpected switch hovers: back=%q start=%q", st0.hover["back"], st0.hover["start"])
+	}
+
+	st1 := buildOverviewState(p, p.effective(1), p.effective(0), 1)
+	if st1.marks["back"] != markSwitch || st1.marks["start"] != markSwitch {
+		t.Errorf("layer consumed switch marks: back=%v start=%v, want %v", st1.marks["back"], st1.marks["start"], markSwitch)
+	}
+
+	// Multi-page controls: ignoring the consumed switch subpage must preserve
+	// changes on other subpages of the same physical control.
+	multi := newProfile("")
+	multi.Bindings["ls"] = binding{Output: "", Mode: modeHeld}
+	multi.Bindings["lpad-touch"] = binding{Output: "a", Mode: modeHeld}
+	multi.Bindings["lpad-up"] = binding{Output: "", Mode: modeHeld} // dormant while pad is off
+	multi.Bindings["rt-soft"] = binding{Output: "b", Mode: modeHeld}
+	multi.Bindings["lt"] = binding{Output: "x", Mode: modeHeld}
+	multi.Sets = []actionSet{
+		{Name: "StickSwitch", Hold: "ls"},
+		{Name: "PadTouchSwitch", Hold: "lpad-touch"},
+		{Name: "SoftSwitch", Hold: "rt-soft"},
+		{Name: "FullSwitch", Hold: "lt"},
+	}
+
+	stMulti := buildOverviewState(multi, multi.effective(0), newProfile(""), 0)
+	for _, id := range []string{"ls", "lpad-click", "rt", "lt"} {
+		if got := stMulti.marks[id]; got != markSwitch {
+			t.Errorf("multi-page consumed only: mark[%s] = %v, want %v", id, got, markSwitch)
+		}
+	}
+	if strings.Contains(stMulti.hover["rt"], "Soft B") {
+		t.Errorf("consumed rt-soft leaked into hover: %q", stMulti.hover["rt"])
+	}
+
+	// Now modify another subpage on each multi-page control and verify markChanged returns.
+	withStickAxis := multi.clone()
+	withStickAxis.Axes["left-stick"] = axisOptions{Target: targetLeftStick, Sensitivity: 100, Curve: curveLinear, InvertY: true}
+	stStick := buildOverviewState(withStickAxis, withStickAxis.effective(0), newProfile(""), 0)
+	if stStick.marks["ls"] != markChanged|markSwitch {
+		t.Errorf("ls axis subpage change: mark[ls] = %v, want %v", stStick.marks["ls"], markChanged|markSwitch)
+	}
+	if strings.Contains(stStick.hover["ls"], "Click off") {
+		t.Errorf("consumed ls click leaked 'Click off' into hover: %q", stStick.hover["ls"])
+	}
+
+	withStickTouch := multi.clone()
+	withStickTouch.Bindings["ls-touch"] = binding{Output: "key-32", Mode: modeHeld}
+	if got := buildOverviewState(withStickTouch, withStickTouch.effective(0), newProfile(""), 0).marks["ls"]; got != markChanged|markSwitch {
+		t.Errorf("ls-touch subpage change: mark[ls] = %v, want %v", got, markChanged|markSwitch)
+	}
+
+	withPadClick := multi.clone()
+	withPadClick.Bindings["lpad-click"] = binding{Output: "mouse-left", Mode: modeHeld}
+	if got := buildOverviewState(withPadClick, withPadClick.effective(0), newProfile(""), 0).marks["lpad-click"]; got != markChanged|markSwitch {
+		t.Errorf("lpad-click subpage change: mark[lpad-click] = %v, want %v", got, markChanged|markSwitch)
+	}
+
+	withRTFull := multi.clone()
+	withRTFull.Bindings["rt"] = binding{Output: "y", Mode: modeHeld}
+	if got := buildOverviewState(withRTFull, withRTFull.effective(0), newProfile(""), 0).marks["rt"]; got != markChanged|markSwitch {
+		t.Errorf("rt full-pull subpage change: mark[rt] = %v, want %v", got, markChanged|markSwitch)
+	}
+
+	withLTSoft := multi.clone()
+	withLTSoft.Bindings["lt-soft"] = binding{Output: "a", Mode: modeHeld}
+	if got := buildOverviewState(withLTSoft, withLTSoft.effective(0), newProfile(""), 0).marks["lt"]; got != markChanged|markSwitch {
+		t.Errorf("lt-soft subpage change: mark[lt] = %v, want %v", got, markChanged|markSwitch)
+	}
+
+	withLTThreshold := multi.clone()
+	withLTThreshold.Axes["left-trigger"] = axisOptions{Target: targetLeftTrig, Sensitivity: 100, Curve: curveLinear, Threshold: 85, Soft: 15}
+	if got := buildOverviewState(withLTThreshold, withLTThreshold.effective(0), newProfile(""), 0).marks["lt"]; got != markChanged|markSwitch {
+		t.Errorf("lt threshold subpage change: mark[lt] = %v, want %v", got, markChanged|markSwitch)
+	}
+}
+
 func TestRefreshMappingLabelsUpdatesBothViews(t *testing.T) {
 	e := offlineEditor(t, newProfile(""))
 	for _, m := range e.views() {

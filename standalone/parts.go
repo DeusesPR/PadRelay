@@ -44,7 +44,9 @@ func actionGroup(a action) int {
 		return 1
 	case outputMouseButton:
 		return 2
-	default:
+	case outputEditor:
 		return 3
+	default:
+		return 4
 	}
 }

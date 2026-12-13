@@ -75,6 +75,7 @@ const (
 	outputXboxTrigger
 	outputKey
 	outputMouseButton
+	outputEditor
 )
 
 type action struct {
@@ -151,7 +152,7 @@ var actions = func() []action {
 	for _, key := range keys {
 		items = append(items, action{"key-" + strconv.Itoa(int(key.vk)), "Keyboard " + key.name, outputKey, key.vk})
 	}
-	return items
+	return append(items, action{"open-editor", "Open PadRelay editor", outputEditor, 0})
 }()
 
 var actionIndex = func() map[string]int {

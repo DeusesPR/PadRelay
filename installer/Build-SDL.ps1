@@ -3,6 +3,7 @@
 function Build-SDL([string]$Stage, [switch]$Clean) {
     $pin = 'ea3042350d3aac4b83ae83047185ba703d8f0a5c'
     $patch = (Resolve-Path -LiteralPath 'installer/patches/triton-reconnect.patch').Path
+    $guidePatch = (Resolve-Path -LiteralPath 'installer/patches/triton-guide.patch').Path
     $revision = "SDL-3.5.0-$($pin.Substring(0,9))-PadRelay"
     $work = (New-Item -ItemType Directory -Force -Path 'dist/sdl').FullName
     $root = (Get-Location).Path
@@ -55,7 +56,11 @@ function Build-SDL([string]$Stage, [switch]$Clean) {
     $previous = $env:GIT_CEILING_DIRECTORIES, $env:CFLAGS, $env:CXXFLAGS, $env:CXX, $env:RC
     try {
         $env:GIT_CEILING_DIRECTORIES = $work
-        Invoke-Checked git @('-C',$source,'-c','core.autocrlf=false','apply','--no-index','--whitespace=error',$patch)
+        Invoke-Checked git @('-C',$source,'-c','core.autocrlf=false','apply','--no-index','--whitespace=error',$patch,$guidePatch)
+        $gamepad = Join-Path $source 'src/joystick/SDL_gamepad.c'
+        if ((Get-FileHash -LiteralPath $gamepad).Hash -cne 'C7157EE57E185542641E48B3199295628FE302963D73C2743A1B30ACE9A5D4BC') {
+            throw 'The patched Steam button timing does not match this release.'
+        }
         # git apply can report success while skipping paths in a parent checkout.
         $driver = Join-Path $source 'src/joystick/hidapi/SDL_hidapi_steam_triton.c'
         if ((Get-FileHash -LiteralPath $driver).Hash -cne 'E034347891625678AF821DA5475E6917A583CD167CD891123D63FBEBD4FF43A0') {

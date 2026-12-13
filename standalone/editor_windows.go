@@ -88,6 +88,7 @@ const (
 	groupXbox
 	groupKey
 	groupMouse
+	groupApp
 	groupNone
 	delayLabel
 	delayEdit
@@ -231,11 +232,12 @@ type editor struct {
 	detail             bool
 	mask               uint64
 	outputs            []int
+	alsoOutputs        []int
 	canvas, backCanvas *controllerMap
 	style              *editorStyle
 }
 
-func editProfiles(ctx context.Context, profiles profileSet, updates chan<- struct{}, onMinimize func(bool), save func(profileSet) error) error {
+func editProfiles(ctx context.Context, profiles profileSet, initialProfile int, updates chan<- struct{}, onMinimize func(bool), save func(profileSet) error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer editorDPI()()
@@ -244,7 +246,7 @@ func editProfiles(ctx context.Context, profiles profileSet, updates chan<- struc
 	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
 		return err
 	}
-	state := &editor{ctx: ctx, welcome: guidePending(), profiles: profiles, updateRequests: updates, save: save, onMinimize: onMinimize}
+	state := &editor{ctx: ctx, welcome: guidePending(), profiles: profiles, profile: initialProfile, updateRequests: updates, save: save, onMinimize: onMinimize}
 	state.testView.play = playTestCue
 	handle := cgo.NewHandle(state)
 	defer handle.Delete()
@@ -383,7 +385,11 @@ func (e *editor) init() {
 
 	e.initActions()
 	e.send(nameEdit, 0xc5, 24, 0)
-	for _, a := range actions {
+	for i, a := range actions {
+		if a.kind == outputEditor {
+			continue
+		}
+		e.alsoOutputs = append(e.alsoOutputs, i)
 		label := strings.TrimSuffix(a.label, " (full press)")
 		if a.id == "" {
 			label = "None"
@@ -941,7 +947,7 @@ func (e *editor) applyFields() error {
 		if trigger {
 			options.Target = e.panel.travel
 		}
-		if b.Output == "" {
+		if b.Output == "" || actions[e.panel.choice].kind == outputEditor {
 			b.Mode = modeHeld
 		}
 		if isRapid(b.Mode) {
@@ -955,7 +961,7 @@ func (e *editor) applyFields() error {
 				return err
 			}
 		}
-		if n := e.selection(alsoList); n > 0 && b.Output != "" {
+		if n := e.alsoSelection(); n > 0 && b.Output != "" && actions[e.panel.choice].kind != outputEditor {
 			b.Also = actions[n].id
 			if b.Also == b.Output {
 				return errors.New("Choose a different second output or None.")

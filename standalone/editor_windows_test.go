@@ -123,6 +123,16 @@ func writePreview(t *testing.T, dir, name string, img image.Image) {
 	}
 }
 
+func TestOpenEditorPreview(t *testing.T) {
+	dir := previewDirectory(t)
+	e := offlineEditor(t, newProfile(""))
+	clickView(t, e.canvas, "guide")
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	captureDialog(t, dir, "open-editor", e.style)
+}
+
 // Capture an expanded native editor on a 4K work area. No scaling, desktop
 // capture or real device inputs are involved.
 func TestEditor4KPreview(t *testing.T) {

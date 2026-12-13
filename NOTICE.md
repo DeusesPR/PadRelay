@@ -1,4 +1,4 @@
-# PadRelay for Windows 1.1.0
+# PadRelay for Windows 1.1.1
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
 
@@ -6,19 +6,21 @@ PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/bl
 
 **GNU General Public License, version 3 or later (GPL-3.0-or-later).** You can use, share and modify PadRelay under the [license terms](LICENSE.txt). It comes without warranty, including any implied warranty of merchantability or fitness for a particular purpose. Third-party components retain their own notices and terms.
 
+**Modified 13 December 2026 for 1.1.1 by the PadRelay contributors.** Added a controller shortcut for opening the editor and refined the markers for active mappings.
+
 **Modified 13 December 2026 for 1.1.0 by the PadRelay contributors.** We simplified button mapping, action set shortcuts, saving and layout sharing. We updated Test to simulate set changes and report repeated presses, corrected trigger behavior and scrolling, and shared the controller artwork decode across editor sizes.
 
 In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks and changed how Steam Input requests permission for local debugging.
 
 ## Source for this release
 
-Download [PadRelay-v1.1.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.1.0/PadRelay-v1.1.0-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.1.0). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
+Download [PadRelay-v1.1.1-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.1.1/PadRelay-v1.1.1-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.1.1). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See `README.md` for build instructions and `vendor/modules.txt` for package versions. The [SDL build script](installer/Build-SDL.ps1) builds the controller library from the included source and patch. Setup installs the GPL text at `licenses/PadRelay/LICENSE.txt` and third-party texts under `licenses` in the application folder.
 
 ## Windows components
 
-- **[Simple DirectMedia Layer](https://github.com/libsdl-org/SDL/tree/ea3042350d3aac4b83ae83047185ba703d8f0a5c)** is copyright © 1997–2026 Sam Lantinga, distributed under the zlib license. PadRelay builds a modified `SDL3.dll` from this revision. The [receiver patch](installer/patches/triton-reconnect.patch) resets controller state at reconnect, handles failed vibration requests and corrects motion timing. The unmodified upstream files remain in `deps/SDL`.
+- **[Simple DirectMedia Layer](https://github.com/libsdl-org/SDL/tree/ea3042350d3aac4b83ae83047185ba703d8f0a5c)** is copyright © 1997–2026 Sam Lantinga, distributed under the zlib license. PadRelay builds a modified `SDL3.dll` from this revision. The [receiver patch](installer/patches/triton-reconnect.patch) resets controller state at reconnect, handles failed vibration requests and corrects motion timing. The [Steam button patch](installer/patches/triton-guide.patch) preserves the actual release time for short taps. The unmodified upstream files remain in `deps/SDL`.
 - SDL includes work from HIDAPI, yuv2rgb, Microsoft GameInput, Valve, the Khronos Group, Mesa, Sun’s fdlibm, stb_image and miniz. Their notices are in `licenses/SDL3` and the original SDL source files.
 - **[usbip-win2 v.0.9.8.1](https://github.com/vadimgrn/usbip-win2/tree/55e1fa7f0c2157017b02dc1f3236e98169a535e4)** is copyright © 2021–2026 Vadym Hrynchyshyn, distributed under BSD-2-Clause. If the driver is needed, Setup verifies a separate [upstream installer](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) from the same folder or a download. The driver installer is outside the PadRelay packages.
 - The Windows installer uses [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan. The app is built with [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/tree/20261202). These tools are separate downloads. The compiled programs include LLVM runtime code under Apache-2.0 with LLVM exceptions and MinGW-w64 runtime components under the terms in `licenses/LLVM` and `licenses/MinGW-w64`.

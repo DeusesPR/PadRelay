@@ -334,6 +334,9 @@ func (p profile) validate() error {
 		if !exists || !validOutput || !slices.Contains(buttonModes, b.Mode) {
 			return fmt.Errorf("invalid button binding for %s", id)
 		}
+		if b.Also == "open-editor" || b.Output == "open-editor" && (b.Also != "" || b.Mode != modeHeld) {
+			return fmt.Errorf("use Open PadRelay editor on its own with a normal press for %s", sources[i].label)
+		}
 		if (b.Mode == modeLong || b.Mode == modeTap || b.Mode == modeDouble) && b.Delay != 0 && (b.Delay < minDelay || b.Delay > maxDelay) {
 			return fmt.Errorf("%s needs a delay of 50–3000 ms", sources[i].label)
 		}

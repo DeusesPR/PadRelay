@@ -60,7 +60,7 @@ To get a low-battery pop-up while playing, open **Vibration & alerts → Battery
 
 ### Verify your download
 
-PadRelay 1.1.0 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.1.1 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -149,6 +149,16 @@ If you change windows while holding a control, release it before trying its new 
 **More** includes **Also press** to send a second action at the same time and **Press behavior** for timed actions. **Double press** sends two pulses from one press. **Clear** removes the selected action.
 
 Choose **Rapid** and adjust **Presses per second** from 1 to 25. Hold to repeat and release to stop. **More → Press behavior → Rapid (toggle)** starts on one press and stops on the next. In **Test**, the action name stays visible as the press count goes up. Release the button to see the final count briefly. A matching Rapid trigger action takes over from the analog signal while it repeats.
+
+## Open the editor with a controller button
+
+1. In Standalone mode, choose the game profile and **Base controls**.
+2. Click **Steam** on the front view, or pick another button. Choose **PadRelay → Open PadRelay editor**. This replaces that button’s usual output.
+3. Choose **Save & play**. Press the button to open the active game’s controls. If the editor is minimized, it restores your existing draft. Game input pauses while you edit.
+
+**Already using that button to switch sets?** If the switch is immediate, choose **Edit switch shortcut → After holding for 250 ms → Edit buttons** first. Return to **Base controls** and assign the editor action. Tap and release before the delay to open PadRelay, or keep holding to switch sets.
+
+**Test** shows the action name without opening a window. You can also verify the hold shortcut there before saving.
 
 ## Switch controls during play
 

@@ -1,0 +1,14 @@
+diff --git a/src/joystick/SDL_gamepad.c b/src/joystick/SDL_gamepad.c
+--- a/src/joystick/SDL_gamepad.c
++++ b/src/joystick/SDL_gamepad.c
+@@ -4335,7 +4335,9 @@
+         event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+     }
+ 
+-    if (button == SDL_GAMEPAD_BUTTON_GUIDE) {
++    // PadRelay needs the actual Steam button release to distinguish taps from holds.
++    if (button == SDL_GAMEPAD_BUTTON_GUIDE &&
++        !SDL_IsJoystickSteamTriton(SDL_GetJoystickVendor(gamepad->joystick), SDL_GetJoystickProduct(gamepad->joystick))) {
+         Uint64 now = SDL_GetTicks();
+         if (down) {
+             gamepad->guide_button_down = now;

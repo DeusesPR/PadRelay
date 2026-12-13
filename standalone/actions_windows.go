@@ -52,24 +52,33 @@ var actionTiles = [...]actionTile{
 	{"mouse-middle", "Middle click", 482, 210, 202},
 	{"wheel-up", "Scroll up", 482, 233, 99}, {"wheel-down", "Scroll down", 585, 233, 99},
 	{"mouse-back", "Back", 482, 256, 99}, {"mouse-forward", "Forward", 585, 256, 99},
+	{"open-editor", "Open PadRelay editor", 482, 192, 202},
 }
 
-const lastTile = quickA + len(actionTiles) - 1
+const (
+	lastTile       = quickA + len(actionTiles) - 1
+	openEditorTile = lastTile
+)
 
 func actionControls() []dialogControl {
 	const push, dropdown = 0x1000b, 0x00210213
 	items := []dialogControl{
 		{switchControlsButton, 0x80, push, 482, 135, 202, 21, "Switch sets  ·  Hold or toggle"},
 		{editSwitchedButtons, 0x80, push, 482, 188, 202, 24, "Edit buttons"},
-		{groupXbox, 0x80, push, 482, 162, 50, 20, "Xbox"},
-		{groupKey, 0x80, push, 532, 162, 62, 20, "Keyboard"},
-		{groupMouse, 0x80, push, 594, 162, 48, 20, "Mouse"},
-		{groupNone, 0x80, push, 642, 162, 42, 20, "Clear"},
+		{groupXbox, 0x80, push, 482, 162, 34, 20, "Xbox"},
+		{groupKey, 0x80, push, 516, 162, 51, 20, "Keyboard"},
+		{groupMouse, 0x80, push, 567, 162, 39, 20, "Mouse"},
+		{groupApp, 0x80, push, 606, 162, 47, 20, "PadRelay"},
+		{groupNone, 0x80, push, 653, 162, 31, 20, "Clear"},
 		{padDirections, 0x82, 0x280, 482, 233, 47, 19, "D-pad"},
 	}
 	for i, tile := range actionTiles {
 		label := strings.TrimSuffix(actions[actionIndex[tile.action]].label, " (full press)")
-		items = append(items, dialogControl{uint16(quickA + i), 0x80, push, tile.x, tile.y, tile.w, 19, label})
+		h := uint16(19)
+		if tile.action == "open-editor" {
+			h = 27
+		}
+		items = append(items, dialogControl{uint16(quickA + i), 0x80, push, tile.x, tile.y, tile.w, h, label})
 	}
 	return append(items,
 		dialogControl{captureButton, 0x80, push, 482, 192, 202, 27, "Press a key…"},
@@ -90,11 +99,27 @@ func actionControls() []dialogControl {
 
 func (e *editor) hideButtonPanel() {
 	e.stopCapture()
-	e.visible(false, switchControlsButton, editSwitchedButtons, buttonMore, buttonLess, normalPress, togglePress, rapidPress, triggerMix, padDirections)
+	e.visible(false, groupApp, switchControlsButton, editSwitchedButtons, buttonMore, buttonLess, normalPress, togglePress, rapidPress, triggerMix, padDirections)
 	for id := quickA; id <= lastTile; id++ {
 		e.show(id, false)
 	}
 	e.style.selectedAction, e.style.selectedMode = 0, 0
+}
+
+func (e *editor) alsoSelection() int {
+	n := e.selection(alsoList)
+	if n <= 0 || n >= len(e.alsoOutputs) {
+		return 0
+	}
+	return e.alsoOutputs[n]
+}
+
+func (e *editor) setAlso(index int) {
+	n := slices.Index(e.alsoOutputs, index)
+	if n < 0 {
+		n = 0
+	}
+	e.send(alsoList, cbSetCurSel, uintptr(n), 0)
 }
 
 func (e *editor) initActions() {
@@ -128,7 +153,7 @@ func (e *editor) loadButton() {
 	}
 	e.panel = c
 	group := actionGroup(actions[c.choice])
-	if group == 3 {
+	if group > 3 {
 		group = 0
 	}
 	e.setGroup(group)
@@ -141,7 +166,7 @@ func (e *editor) loadButton() {
 	}
 	e.text(rateEdit, strconv.Itoa(b.Rate))
 	e.text(delayEdit, strconv.Itoa(b.Delay))
-	e.send(alsoList, cbSetCurSel, uintptr(actionIndex[b.Also]), 0)
+	e.setAlso(actionIndex[b.Also])
 	e.send(outputList, cbSetCurSel, uintptr(max(0, slices.Index(e.outputs, c.choice))), 0)
 	e.displayActions()
 }
@@ -151,14 +176,15 @@ func (e *editor) assignAction(index int) {
 	if index < 0 || index >= len(actions) || c.reserved {
 		return
 	}
-	if index == 0 {
+	if index == 0 || actions[index].kind == outputEditor {
 		e.send(behaviorList, cbSetCurSel, 0, 0)
-		e.send(alsoList, cbSetCurSel, 0, 0)
+		e.setAlso(0)
 		c.more = false
-	} else {
+	}
+	if index != 0 {
 		e.setGroup(actionGroup(actions[index]))
-		if index == e.selection(alsoList) {
-			e.send(alsoList, cbSetCurSel, 0, 0)
+		if index == e.alsoSelection() {
+			e.setAlso(0)
 		}
 	}
 	if c.trigger >= 0 && c.replaceTravel {
@@ -204,8 +230,12 @@ func (e *editor) resetTriggerTravel(axes map[string]axisOptions) {
 
 func (e *editor) displayActions() {
 	c := &e.panel
+	isEditor := actions[c.choice].kind == outputEditor
+	if isEditor {
+		c.more = false
+	}
 	simple := !c.more && !c.reserved
-	e.visible(simple, groupXbox, groupKey, groupMouse, groupNone)
+	e.visible(simple, groupXbox, groupKey, groupMouse, groupApp, groupNone)
 	e.enable(groupNone, c.choice != 0)
 	e.visible(simple && e.group == 1, captureButton, outputList, outputLabel)
 	e.show(padDirections, simple && e.group == 0)
@@ -219,15 +249,16 @@ func (e *editor) displayActions() {
 		e.show(id, simple && actionGroup(actions[index]) == e.group)
 	}
 	e.style.setActionTile(active)
-	e.visible(simple, normalPress, togglePress, rapidPress, buttonMore)
+	e.visible(simple && !isEditor, normalPress, togglePress, rapidPress, buttonMore)
 	// An analog trigger can take a press behavior directly. Its matching
 	// full-press button becomes the action, leaving other controls alone.
 	for _, id := range []int{normalPress, togglePress, rapidPress} {
-		e.enable(id, c.choice != 0 || c.trigger >= 0)
+		e.enable(id, !isEditor && (c.choice != 0 || c.trigger >= 0))
 	}
+	e.enable(buttonMore, !isEditor)
 	e.visible(c.more, buttonLess, behaviorLabel, behaviorList, alsoLabel, alsoList)
-	e.enable(behaviorList, c.choice != 0)
-	e.enable(alsoList, c.choice != 0)
+	e.enable(behaviorList, !isEditor && c.choice != 0)
+	e.enable(alsoList, !isEditor && c.choice != 0)
 	e.show(resetButton, !c.reserved)
 	e.show(editSwitchedButtons, c.reserved)
 	e.show(triggerMix, c.trigger >= 0 && simple)
@@ -258,8 +289,9 @@ func (e *editor) displayActions() {
 		s := e.profiles.at(e.profile).Sets[c.shortcut-1]
 		e.text(summaryLabel, "Switches to "+s.Name)
 		e.text(editSwitchedButtons, "Edit buttons in "+s.Name)
-		e.text(helpLabel, s.description())
-		e.setHelpPosition(229)
+		e.show(helpLabel, true)
+		e.text(helpLabel, s.description()+".\nTo also assign a tap action, choose Edit switch shortcut and add a hold delay.")
+		e.style.moveControl(helpLabel, 482, 222, 202, 76)
 		return
 	}
 	e.updateRate()
@@ -283,7 +315,10 @@ func (e *editor) buttonSummary() string {
 		return "No action assigned"
 	}
 	a := strings.TrimSuffix(actions[c.choice].label, " (full press)")
-	if n := e.selection(alsoList); n > 0 {
+	if actions[c.choice].kind == outputEditor {
+		return a
+	}
+	if n := e.alsoSelection(); n > 0 {
 		a += " + " + strings.TrimSuffix(actions[n].label, " (full press)")
 	}
 	if n := e.selection(behaviorList); n > 0 {
@@ -298,11 +333,12 @@ func (e *editor) updateRate() {
 	if c.reserved {
 		return
 	}
+	isEditor := actions[c.choice].kind == outputEditor
 	e.summary()
-	rapid := c.choice != 0 && (mode == 2 || mode == 3)
-	timed := c.choice != 0 && mode >= 4 && mode <= 6
+	rapid := !isEditor && c.choice != 0 && (mode == 2 || mode == 3)
+	timed := !isEditor && c.choice != 0 && mode >= 4 && mode <= 6
 	switch {
-	case c.choice == 0:
+	case c.choice == 0 || isEditor:
 		e.style.selectedMode = 0
 	case mode >= 0 && mode <= 2:
 		e.style.selectedMode = normalPress + mode
@@ -316,7 +352,7 @@ func (e *editor) updateRate() {
 		}
 		e.text(buttonLess, choice)
 	}
-	if e.selection(alsoList) > 0 {
+	if e.alsoSelection() > 0 {
 		e.text(buttonMore, "More +")
 	} else {
 		e.text(buttonMore, "More…")
@@ -349,7 +385,7 @@ func (e *editor) updateRate() {
 	onePage := len(parts[e.part].pages) == 1
 	showSwitch := canActivate(sources[e.button]) && (onePage || !c.more && !rapid && !timed)
 	e.show(switchControlsButton, showSwitch)
-	e.visible(c.more || !rapid && !timed && (!showSwitch || onePage), helpLabel)
+	e.visible(isEditor || c.more || !rapid && !timed && (!showSwitch || onePage), helpLabel)
 	help := []string{
 		"Active while you hold the button.",
 		"Press once to hold. Press again to release.",
@@ -366,8 +402,14 @@ func (e *editor) updateRate() {
 	if mode >= 0 && mode < len(help) {
 		caption = help[mode]
 	}
+	if isEditor {
+		caption = "Opens or restores the PadRelay editor on a normal press."
+	}
 	if c.choice == 0 {
 		caption = "Choose an action above."
+		if e.group == 3 && !c.more {
+			caption = "Choose Open PadRelay editor above to open it while playing."
+		}
 	}
 	if c.more && c.choice == 0 {
 		caption = "Choose an action first to change its behavior."
@@ -381,7 +423,7 @@ func (e *editor) updateRate() {
 	if c.trigger >= 0 && c.more {
 		if c.travel != targetOff {
 			caption = "Also sends " + axisLabel(c.travel) + " as you squeeze."
-			also := e.selection(alsoList)
+			also := e.alsoSelection()
 			if rapid && (actions[c.choice].sendsTrigger(c.travel) || also > 0 && actions[also].sendsTrigger(c.travel)) {
 				caption = "Rapid takes over from analog while this stage is active."
 			}
@@ -398,7 +440,13 @@ func (e *editor) updateRate() {
 		caption = "A short tap uses this action. Hold to switch to " + set.Name + "."
 	}
 	pos := int32(306)
-	if c.more {
+	if isEditor {
+		if e.group == 3 {
+			pos = 229
+		} else {
+			pos = 281
+		}
+	} else if c.more {
 		pos = 269
 		if rapid || timed {
 			pos = 290
@@ -429,13 +477,16 @@ func (e *editor) buttonCommand(id int) bool {
 		return false
 	case id >= quickA && id <= lastTile:
 		e.assignAction(actionIndex[actionTiles[id-quickA].action])
-	case id >= groupXbox && id <= groupMouse:
+	case id >= groupXbox && id <= groupApp:
 		e.stopCapture()
 		e.setGroup(id - groupXbox)
 		e.displayActions()
 	case id == groupNone:
 		e.assignAction(0)
 	case id == buttonMore || id == buttonLess:
+		if actions[c.choice].kind == outputEditor {
+			return true
+		}
 		e.stopCapture()
 		c.more = id == buttonMore
 		e.displayActions()
@@ -445,6 +496,9 @@ func (e *editor) buttonCommand(id int) bool {
 		}
 		editorSendMessage.Call(e.style.hwnd, 0x28, e.style.control(next), 1)
 	case id >= normalPress && id <= rapidPress:
+		if actions[c.choice].kind == outputEditor {
+			return true
+		}
 		if c.choice == 0 {
 			if c.trigger < 0 {
 				return true

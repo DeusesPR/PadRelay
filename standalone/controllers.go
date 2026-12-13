@@ -45,6 +45,7 @@ type controllerGroup struct {
 	notifier        notifier
 	desktop         report
 	sendKeys        func(report, report)
+	openEditor      func()
 }
 
 func newControllerGroup(ctx context.Context, bridge input.ViiperBridge, wake func(), profiles profileSet) *controllerGroup {
@@ -355,6 +356,13 @@ func (s *session) play(ctx context.Context, now time.Time) {
 	state, deadline := s.engine.output(now)
 	s.dirty, s.deadline = false, deadline
 	s.publish(state)
+	// Only the gameplay engine may open a window. Test uses its own mapper.
+	if s.engine.editorRequested {
+		s.engine.editorRequested = false
+		if !s.editing && s.group != nil && s.group.openEditor != nil {
+			s.group.openEditor()
+		}
+	}
 	if current := s.engine.activeSet; current != s.lastSet {
 		p := s.profiles.at(s.active)
 		if cue, ok := p.switchCue(s.lastSet, current); ok {

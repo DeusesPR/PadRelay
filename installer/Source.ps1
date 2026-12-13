@@ -91,7 +91,8 @@ function Test-SourceZip([string]$Path) {
         foreach ($required in @(
             'SOURCE-REVISION.txt', '.gitmodules', 'LICENSE.txt', 'NOTICE.md', 'README.md', 'go.mod', 'go.sum',
             'installer/Build.ps1', 'installer/Build-SDL.ps1', 'installer/Source.ps1',
-            'installer/patches/triton-reconnect.patch', 'installer/licenses/usbip-win2-LICENSE.txt', 'installer/PadRelay.iss', 'cmd/padrelay/main.go',
+            'installer/patches/triton-reconnect.patch', 'installer/patches/triton-guide.patch',
+            'installer/licenses/usbip-win2-LICENSE.txt', 'installer/PadRelay.iss', 'cmd/padrelay/main.go',
             'standalone/art/front.png', 'standalone/art/rear.png', 'assets/logo/padrelay.ico',
             'assets/logo/padrelay-256.png', 'installer/CheckFiles.iss', 'installer/InitialSettings.iss',
             'deps/SDL/include/SDL3/SDL.h', 'deps/SDL/CMakeLists.txt', 'deps/SDL/LICENSE.txt',

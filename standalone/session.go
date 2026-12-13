@@ -163,7 +163,10 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 	setTestWake(wake)
 	defer setTestWake(nil)
 	updates := make(chan struct{}, 1)
-	startTray(func() {
+	showEditor := func(game string) {
+		if ctx.Err() != nil || trayClosed.Load() {
+			return
+		}
 		if !open.CompareAndSwap(false, true) {
 			if hwnd := liveEditor.Load(); hwnd != 0 {
 				if iconic, _, _ := user32.NewProc("IsIconic").Call(hwnd); iconic != 0 {
@@ -188,7 +191,7 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 				profileError(0, err)
 				return
 			}
-			err = editProfiles(ctx, current, updates, func(down bool) {
+			err = editProfiles(ctx, current, current.profileIndex(game), updates, func(down bool) {
 				if minimized.Swap(down) != down {
 					wake()
 				}
@@ -205,7 +208,13 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 				profileError(0, err)
 			}
 		}()
-	}, func(switching bool) bool {
+	}
+	// Restoring an existing window may wait for the Windows UI thread.
+	controllers.openEditor = func() {
+		// Capture the active game's identity before focus moves to PadRelay.
+		go showEditor(controllers.profiles.at(controllers.active).Executable)
+	}
+	startTray(func() { showEditor("") }, func(switching bool) bool {
 		// Runs on the tray goroutine. The prompt itself runs on the editor's
 		// UI thread, so the input loop keeps relaying while it is open.
 		if !open.Load() {

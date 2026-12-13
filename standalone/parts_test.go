@@ -28,3 +28,21 @@ func TestEditorPages(t *testing.T) {
 		t.Errorf("unknown pages %v", pages)
 	}
 }
+
+func TestActionGroups(t *testing.T) {
+	if got := actionGroup(actions[actionIndex["a"]]); got != 0 {
+		t.Fatalf("Xbox button group = %d, want 0", got)
+	}
+	if got := actionGroup(actions[actionIndex["key-32"]]); got != 1 {
+		t.Fatalf("keyboard group = %d, want 1", got)
+	}
+	if got := actionGroup(actions[actionIndex["mouse-left"]]); got != 2 {
+		t.Fatalf("mouse group = %d, want 2", got)
+	}
+	if got := actionGroup(actions[actionIndex["open-editor"]]); got != 3 {
+		t.Fatalf("open-editor group = %d, want 3", got)
+	}
+	if got := actionGroup(actions[0]); got != 4 {
+		t.Fatalf("unassigned group = %d, want 4", got)
+	}
+}

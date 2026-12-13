@@ -2,14 +2,14 @@
 
 ## Developer build
 
-Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.1.0 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.1.1 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
 
 ```powershell
 Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
 ```
 
-The first build initializes the pinned SDL submodule if missing. `installer/Build-SDL.ps1` compiles SDL3.dll in `dist/sdl`. It applies the [controller reconnect patch](../installer/patches/triton-reconnect.patch) to a copy, leaving the submodule unchanged. The first build includes CMake feature checks. On PCs with limited memory, set `$env:CMAKE_BUILD_PARALLEL_LEVEL = '2'` to reduce the default six parallel build jobs. PadRelay then generates Windows resources, runs the tests and vet, then builds the application. It does not start PadRelay or Steam, change settings or install drivers.
+The first build initializes the pinned SDL submodule if missing. `installer/Build-SDL.ps1` compiles SDL3.dll in `dist/sdl`. It applies the [controller reconnect patch](../installer/patches/triton-reconnect.patch) and [Steam button timing patch](../installer/patches/triton-guide.patch) to a copy, leaving the submodule unchanged. The first build includes CMake feature checks. On PCs with limited memory, set `$env:CMAKE_BUILD_PARALLEL_LEVEL = '2'` to reduce the default six parallel build jobs. PadRelay then generates Windows resources, runs the tests and vet, then builds the application. It does not start PadRelay or Steam, change settings or install drivers.
 
 | Location | Contents |
 | --- | --- |

@@ -129,9 +129,58 @@ func partForSource(sourceID string) string {
 	return ""
 }
 
-func partChanged(pt part, cur, base profile) bool {
+func dormantDirection(p profile, key string) bool {
+	switch key {
+	case "ls-up", "ls-down", "ls-left", "ls-right":
+		return p.axis(leftStick).Target != targetDPad
+	case "rs-up", "rs-down", "rs-left", "rs-right":
+		return p.axis(rightStick).Target != targetDPad
+	case "lpad-up", "lpad-down", "lpad-left", "lpad-right":
+		t := p.axis(leftPad).Target
+		return t != targetDPad && t != targetClickPad
+	case "rpad-up", "rpad-down", "rpad-left", "rpad-right":
+		t := p.axis(rightPad).Target
+		return t != targetDPad && t != targetClickPad
+	default:
+		return false
+	}
+}
+
+func consumedSwitchSources(sets []actionSet) map[string]bool {
+	var consumed map[string]bool
+	for _, s := range sets {
+		if s.Hold == "" || s.Second != "" || s.HoldMS != 0 {
+			continue
+		}
+		if _, ok := sourceIndex[s.Hold]; !ok {
+			continue
+		}
+		// An overlapping delayed chord supersedes the single-button switch
+		// while held, allowing a brief tap to still fire the underlying button.
+		supersededByDelayed := false
+		for _, other := range sets {
+			if other.Second != "" && other.HoldMS > 0 && (other.Hold == s.Hold || other.Second == s.Hold) {
+				supersededByDelayed = true
+				break
+			}
+		}
+		if supersededByDelayed {
+			continue
+		}
+		if consumed == nil {
+			consumed = make(map[string]bool)
+		}
+		consumed[s.Hold] = true
+	}
+	return consumed
+}
+
+func partChanged(pt part, cur, base profile, consumed map[string]bool) bool {
 	for _, key := range pt.pages {
 		if idx, ok := sourceIndex[key]; ok {
+			if consumed[key] || dormantDirection(cur, key) {
+				continue
+			}
 			if normalizeBinding(cur.binding(idx)) != normalizeBinding(base.binding(idx)) {
 				return true
 			}
@@ -317,7 +366,7 @@ func analogDiffSummary(axis int, cur, base axisOptions) []string {
 	return notes
 }
 
-func hoverMapping(pt part, cur, base profile, baseLabel string, switches []string, directSwitch bool, changed bool) string {
+func hoverMapping(pt part, cur, base profile, baseLabel string, switches []string, directSwitch bool, changed bool, consumed map[string]bool) string {
 	var mapping string
 	if pt.id == "lt" || pt.id == "rt" {
 		axis := leftTrigger
@@ -325,6 +374,12 @@ func hoverMapping(pt part, cur, base profile, baseLabel string, switches []strin
 			axis = rightTrigger
 		}
 		soft, full := cur.binding(sourceIndex[pt.id+"-soft"]), cur.binding(sourceIndex[pt.id])
+		if consumed[pt.id+"-soft"] {
+			soft = binding{}
+		}
+		if consumed[pt.id] {
+			full = binding{}
+		}
 		var segs []string
 		if soft.Output != "" || full.Output != "" {
 			segs = append(segs, "Soft "+shortPull(soft), "Full "+shortPull(full))
@@ -342,7 +397,7 @@ func hoverMapping(pt part, cur, base profile, baseLabel string, switches []strin
 			segs = append(segs, strings.ReplaceAll(baseLabel, "\n", " · "))
 		}
 		if len(pt.pages) > 1 {
-			if idx, ok := sourceIndex[pt.id]; ok {
+			if idx, ok := sourceIndex[pt.id]; ok && !consumed[pt.id] {
 				cb, bb := normalizeBinding(cur.binding(idx)), normalizeBinding(base.binding(idx))
 				if cb != bb && cb.Output == "" {
 					segs = append(segs, "Click off")
@@ -374,14 +429,15 @@ func hoverMapping(pt part, cur, base profile, baseLabel string, switches []strin
 }
 
 func buildOverviewState(p, cur, base profile, set int) overviewState {
-	rawLabels := cur.mappingLabels()
+	consumed := consumedSwitchSources(p.Sets)
+	rawLabels := mappingLabelsFor(cur, consumed)
 	labels := make(map[string]string, len(rawLabels))
 	for k, v := range rawLabels {
 		labels[k] = v
 	}
 	marks := make(map[string]controlMark, len(parts))
 	for _, pt := range parts {
-		if partChanged(pt, cur, base) {
+		if partChanged(pt, cur, base, consumed) {
 			marks[pt.id] |= markChanged
 		}
 	}
@@ -423,7 +479,7 @@ func buildOverviewState(p, cur, base profile, set int) overviewState {
 	}
 	hover := make(map[string]string, len(parts))
 	for _, pt := range parts {
-		m := hoverMapping(pt, cur, base, rawLabels[pt.id], switches[pt.id], directSwitch[pt.id], marks[pt.id]&markChanged != 0)
+		m := hoverMapping(pt, cur, base, rawLabels[pt.id], switches[pt.id], directSwitch[pt.id], marks[pt.id]&markChanged != 0, consumed)
 		hover[pt.id] = controlHoverName(pt) + "   →   " + m
 	}
 	return overviewState{
@@ -492,11 +548,18 @@ func formatIdleSummary(rows [2][]callout, marks map[string]controlMark, rear boo
 }
 
 func (p profile) mappingLabels() map[string]string {
+	return mappingLabelsFor(p, consumedSwitchSources(p.Sets))
+}
+
+func mappingLabelsFor(p profile, consumed map[string]bool) map[string]string {
 	result := make(map[string]string, len(parts))
 	for _, part := range parts {
 		var labels []string
 		for _, key := range part.pages {
 			if idx, ok := sourceIndex[key]; ok {
+				if consumed[key] || dormantDirection(p, key) {
+					continue
+				}
 				b := p.binding(idx)
 				if len(part.pages) > 1 && (b.Output == "" || b == (profile{}).binding(idx)) {
 					continue
@@ -519,6 +582,12 @@ func (p profile) mappingLabels() map[string]string {
 		}
 		if part.id == "lt" || part.id == "rt" {
 			soft, full := p.binding(sourceIndex[part.id+"-soft"]), p.binding(sourceIndex[part.id])
+			if consumed[part.id+"-soft"] {
+				soft = binding{}
+			}
+			if consumed[part.id] {
+				full = binding{}
+			}
 			if soft.Output != "" || full.Output != "" {
 				result[part.id] = "Soft   " + shortPull(soft) + "\nFull    " + shortPull(full)
 			}

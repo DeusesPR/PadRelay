@@ -2,10 +2,13 @@ package standalone
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"padrelay.local/padrelay/sdl"
 )
 
@@ -13,7 +16,7 @@ func TestBrowseActionsWithoutAssigning(t *testing.T) {
 	e := offlineEditor(t, newProfile(""))
 	for _, key := range []string{"b", "l4", "rt"} {
 		e.canvas.onSelect(key)
-		for _, id := range []int{groupXbox, groupMouse, groupKey, buttonMore, buttonLess, groupXbox} {
+		for _, id := range []int{groupXbox, groupMouse, groupKey, groupApp, buttonMore, buttonLess, groupXbox} {
 			e.command(id, 0)
 			e.syncDraft()
 			if e.dirty {
@@ -222,5 +225,252 @@ func TestMinimizeWithUnsavedChanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func comboItemText(e *editor, id, index int) string {
+	const cbGetLBTextLen, cbGetLBText = 0x0149, 0x0148
+	n := e.send(id, cbGetLBTextLen, uintptr(index), 0)
+	if n == ^uintptr(0) {
+		return ""
+	}
+	buf := make([]uint16, n+1)
+	e.send(id, cbGetLBText, uintptr(index), uintptr(unsafe.Pointer(&buf[0])))
+	return windows.UTF16ToString(buf[:n])
+}
+
+func TestOpenEditorActionAssignAndReset(t *testing.T) {
+	if actionTiles[openEditorTile-quickA].action != "open-editor" {
+		t.Fatal("openEditorTile does not refer to open-editor")
+	}
+	e := offlineEditor(t, newProfile(""))
+	isVisible := func(id int) bool {
+		v, _, _ := getWindowLong.Call(e.style.control(id), ^uintptr(15))
+		return v&wsVisible != 0
+	}
+
+	// Click Steam button, browse PadRelay without dirtying, then assign.
+	clickView(t, e.canvas, "guide")
+	e.command(groupApp, 0)
+	e.syncDraft()
+	if e.dirty || !isVisible(openEditorTile) || e.style.selectedAction == openEditorTile {
+		t.Fatal("browsing PadRelay should show the unselected Open PadRelay editor tile without dirtying")
+	}
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	if !e.dirty || e.panel.choice != actionIndex["open-editor"] || e.style.selectedAction != openEditorTile {
+		t.Fatal("clicking Open PadRelay editor did not assign it")
+	}
+	if got := windowText(e.style.control(summaryLabel)); got != "Open PadRelay editor" {
+		t.Fatalf("summaryLabel = %q, want %q", got, "Open PadRelay editor")
+	}
+	if got := e.current().binding(sourceIndex["guide"]); got.Output != "open-editor" || got.Mode != modeHeld || got.Also != "" {
+		t.Fatalf("unexpected Steam binding: %+v", got)
+	}
+	if err := e.profiles.validate(); err != nil {
+		t.Fatalf("profile failed validation: %v", err)
+	}
+
+	// Reopening Steam selects the PadRelay tab and keeps the tile active without extra changes.
+	e.command(doneButton, 0)
+	clickView(t, e.canvas, "guide")
+	if e.group != 3 || e.style.selectedGroup != groupApp || e.style.selectedAction != openEditorTile || !isVisible(openEditorTile) {
+		t.Fatal("reopening Steam did not restore the PadRelay tab and active tile")
+	}
+	e.command(resetButton, 0)
+	e.syncDraft()
+	if e.dirty || e.current().binding(sourceIndex["guide"]).Output != "guide" || e.group != 0 {
+		t.Fatal("Reset mapping did not restore Steam default")
+	}
+
+	// Also works on rear paddles and triggers (disabling default analog trigger travel until reset).
+	clickView(t, e.backCanvas, "l4")
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	if got := e.current().binding(sourceIndex["l4"]); got.Output != "open-editor" || got.Mode != modeHeld || got.Also != "" {
+		t.Fatalf("unexpected L4 binding: %+v", got)
+	}
+	e.command(resetButton, 0)
+	e.syncDraft()
+	if e.dirty {
+		t.Fatal("resetting L4 left a change")
+	}
+
+	clickView(t, e.backCanvas, "rt")
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	if e.current().binding(sourceIndex["rt"]).Output != "open-editor" || e.current().axis(rightTrigger).Target != targetOff {
+		t.Fatal("assigning Open PadRelay editor to R2 did not replace default analog travel")
+	}
+	e.command(resetButton, 0)
+	e.syncDraft()
+	if e.dirty || e.current().axis(rightTrigger).Target != targetRightTrig {
+		t.Fatal("resetting R2 did not restore analog travel")
+	}
+}
+
+func TestOpenEditorExcludedFromAlsoAndResetsBehavior(t *testing.T) {
+	e := offlineEditor(t, newProfile(""))
+	isVisible := func(id int) bool {
+		v, _, _ := getWindowLong.Call(e.style.control(id), ^uintptr(15))
+		return v&wsVisible != 0
+	}
+	isEnabled := func(id int) bool {
+		v, _, _ := editorIsWindowEnabled.Call(e.style.control(id))
+		return v != 0
+	}
+
+	// Open PadRelay editor must be excluded from the Also picker, while all other actions keep their positions.
+	const cbGetCount = 0x0146
+	count := int(e.send(alsoList, cbGetCount, 0, 0))
+	if count != len(actions)-1 {
+		t.Fatalf("alsoList count = %d, want %d", count, len(actions)-1)
+	}
+	for i := range count {
+		text := comboItemText(e, alsoList, i)
+		if text == "Open PadRelay editor" {
+			t.Fatalf("alsoList contains Open PadRelay editor at index %d", i)
+		}
+		if e.alsoOutputs[i] != i || actions[i].kind == outputEditor {
+			t.Fatalf("alsoList index %d mapped to %d (%s)", i, e.alsoOutputs[i], actions[e.alsoOutputs[i]].id)
+		}
+	}
+
+	// Start with Rapid + Also on L4, then assign Open PadRelay editor.
+	clickView(t, e.backCanvas, "l4")
+	e.command(quickX, 0)
+	e.command(buttonMore, 0)
+	e.send(alsoList, cbSetCurSel, uintptr(actionIndex["a"]), 0)
+	e.command(alsoList, selectChanged)
+	e.send(behaviorList, cbSetCurSel, uintptr(slices.Index(buttonModes, modeRapidHeld)), 0)
+	e.command(behaviorList, selectChanged)
+	e.text(rateEdit, "18")
+	e.syncDraft()
+	if got := e.current().binding(sourceIndex["l4"]); got.Output != "x" || got.Also != "a" || got.Mode != modeRapidHeld || got.Rate != 18 {
+		t.Fatalf("setup binding mismatch: %+v", got)
+	}
+	e.command(buttonLess, 0)
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+
+	if e.selection(behaviorList) != 0 || e.selection(alsoList) != 0 || e.panel.more {
+		t.Fatalf("assigning Open PadRelay editor did not reset behavior (%d), also (%d), more (%v)", e.selection(behaviorList), e.selection(alsoList), e.panel.more)
+	}
+	for _, id := range []int{normalPress, togglePress, rapidPress, buttonMore, buttonLess, behaviorLabel, behaviorList, alsoLabel, alsoList, rateLabel, rateEdit, speedSlider, delayLabel, delayEdit, delaySlider} {
+		if isVisible(id) {
+			t.Fatalf("inappropriate behavior control %d is visible for Open PadRelay editor", id)
+		}
+	}
+	for _, id := range []int{normalPress, togglePress, rapidPress, buttonMore, behaviorList, alsoList} {
+		if isEnabled(id) {
+			t.Fatalf("inappropriate behavior control %d is enabled for Open PadRelay editor", id)
+		}
+	}
+	// Attempting behavior commands while Open PadRelay editor is active must be ignored.
+	for _, id := range []int{togglePress, rapidPress, normalPress, buttonMore} {
+		e.command(id, 0)
+	}
+	e.syncDraft()
+	if e.panel.more || e.selection(behaviorList) != 0 || e.selection(alsoList) != 0 {
+		t.Fatal("behavior commands mutated Open PadRelay editor")
+	}
+	if got := e.current().binding(sourceIndex["l4"]); got.Output != "open-editor" || got.Mode != modeHeld || got.Also != "" || got.Delay != 0 {
+		t.Fatalf("committed binding invalid: %+v", got)
+	}
+	if err := e.profiles.validate(); err != nil {
+		t.Fatalf("profile invalid after assigning Open PadRelay editor: %v", err)
+	}
+
+	// Browsing other families keeps behavior controls hidden until another action or Clear is chosen.
+	for _, tab := range []int{groupXbox, groupKey, groupMouse} {
+		e.command(tab, 0)
+		for _, id := range []int{normalPress, togglePress, rapidPress, buttonMore} {
+			if isVisible(id) {
+				t.Fatalf("behavior control %d reappeared while browsing tab %d with Open PadRelay editor assigned", id, tab)
+			}
+		}
+	}
+	e.command(groupNone, 0)
+	if !isVisible(normalPress) || !isVisible(buttonMore) || !isEnabled(buttonMore) {
+		t.Fatal("clearing Open PadRelay editor did not restore behavior controls")
+	}
+
+	// Also verify resetting from a timed mode (Tap + Also).
+	clickView(t, e.canvas, "b")
+	e.command(buttonMore, 0)
+	e.send(alsoList, cbSetCurSel, uintptr(actionIndex["key-32"]), 0)
+	e.command(alsoList, selectChanged)
+	e.send(behaviorList, cbSetCurSel, uintptr(slices.Index(buttonModes, modeTap)), 0)
+	e.command(behaviorList, selectChanged)
+	e.text(delayEdit, "400")
+	e.syncDraft()
+	e.command(buttonLess, 0)
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	if got := e.current().binding(sourceIndex["b"]); got.Output != "open-editor" || got.Mode != modeHeld || got.Also != "" || got.Delay != 0 {
+		t.Fatalf("timed binding was not reset on Open PadRelay editor assign: %+v", got)
+	}
+	if err := e.profiles.validate(); err != nil {
+		t.Fatalf("profile invalid after timed reset: %v", err)
+	}
+}
+
+func TestReservedInstantShortcutHelpAndTapDelay(t *testing.T) {
+	p := newProfile("")
+	p.Sets = []actionSet{{Name: "Driving", Hold: "guide", HoldMS: 0}}
+	e := offlineEditor(t, p)
+	isVisible := func(id int) bool {
+		v, _, _ := getWindowLong.Call(e.style.control(id), ^uintptr(15))
+		return v&wsVisible != 0
+	}
+
+	clickView(t, e.canvas, "guide")
+	if !e.panel.reserved || e.panel.shortcut != 1 {
+		t.Fatal("instant Steam shortcut should reserve the button")
+	}
+	if isVisible(groupApp) || isVisible(openEditorTile) || isVisible(normalPress) {
+		t.Fatal("action picker should stay hidden while instant shortcut reserves the button")
+	}
+	if got := windowText(e.style.control(switchControlsButton)); got != "Edit switch shortcut" {
+		t.Fatalf("switch button = %q, want %q", got, "Edit switch shortcut")
+	}
+	help := windowText(e.style.control(helpLabel))
+	if !isVisible(helpLabel) || !strings.Contains(help, "Edit switch shortcut") || !strings.Contains(strings.ToLower(help), "delay") || !strings.Contains(strings.ToLower(help), "tap") {
+		t.Fatalf("reserved shortcut help must explain Edit switch shortcut and adding a delay for tap: %q", help)
+	}
+	e.assignAction(actionIndex["open-editor"])
+	e.syncDraft()
+	if e.current().binding(sourceIndex["guide"]).Output == "open-editor" {
+		t.Fatal("reserved shortcut allowed direct assignment")
+	}
+
+	// Add a hold delay via the switch shortcut dialog; Steam can now assign Open PadRelay editor on tap.
+	d := hiddenButtonSwitch(t, e)
+	d.chooseOption(switchStartList, 1) // 250 ms
+	if err := d.validateChoice(); err != nil {
+		t.Fatal(err)
+	}
+	e.applySwitch(d)
+	e.editControlSet(0)
+	clickView(t, e.canvas, "guide")
+	if e.panel.reserved || e.panel.shortcut != 1 {
+		t.Fatalf("delayed shortcut should allow tap assignment: reserved=%v shortcut=%d", e.panel.reserved, e.panel.shortcut)
+	}
+	e.command(groupApp, 0)
+	e.command(openEditorTile, 0)
+	e.syncDraft()
+	if got := e.current().binding(sourceIndex["guide"]); got.Output != "open-editor" || got.Mode != modeHeld {
+		t.Fatalf("delayed Steam tap did not assign Open PadRelay editor: %+v", got)
+	}
+	tapHelp := windowText(e.style.control(helpLabel))
+	if !strings.Contains(strings.ToLower(tapHelp), "short tap") || !strings.Contains(tapHelp, "Driving") {
+		t.Fatalf("expected short-tap + hold-to-switch help, got %q", tapHelp)
+	}
+	if err := e.profiles.validate(); err != nil {
+		t.Fatalf("delayed shortcut + Open PadRelay editor failed validation: %v", err)
 	}
 }

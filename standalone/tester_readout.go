@@ -306,6 +306,10 @@ func (o testOutput) label() string {
 	var names []string
 	for _, a := range actions {
 		switch a.kind {
+		case outputEditor:
+			if o.editor {
+				names = append(names, a.label)
+			}
 		case outputXboxButton:
 			if o.pad.Buttons&a.code != 0 {
 				names = append(names, a.label)

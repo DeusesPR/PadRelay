@@ -71,6 +71,7 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 
 	p := newProfile("")
 	p.Bindings["b"] = binding{Output: "rb", Mode: modeHeld}
+	p.Bindings["guide"] = binding{Output: "open-editor", Mode: modeHeld}
 	p.Sets = []actionSet{{
 		Name:   "Alternate",
 		Hold:   "lb",
@@ -158,6 +159,30 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 	}
 	for i := range count {
 		readReport(host.Bus(busID).Devices()[i], xbox360.InputState{}, fmt.Sprintf("player %d initial neutral", i+1))
+	}
+
+	// The Steam button on any slot can request the shared editor. Resuming
+	// with it still held must neither reopen the window nor send Xbox Guide.
+	requests := 0
+	g.openEditor = func() { requests++ }
+	pads[count-1].press(sdl.GamepadButtonGuide, true)
+	flush()
+	g.setEditing(true, nil)
+	flush()
+	g.setEditing(false, nil)
+	flush()
+	pads[count-1].press(sdl.GamepadButtonGuide, false)
+	flush()
+	if requests != 1 {
+		t.Fatalf("Steam button requested editor %d times", requests)
+	}
+	// A second quick tap must not be swallowed by SDL's Guide debounce.
+	pads[count-1].press(sdl.GamepadButtonGuide, true)
+	flush()
+	pads[count-1].press(sdl.GamepadButtonGuide, false)
+	flush()
+	if requests != 2 || g.players[count-1].last.editor {
+		t.Fatalf("expected two distinct Steam taps, got %d requests", requests)
 	}
 
 	// Distinct button presses (including custom mapping b -> rb) and distinct stick inputs.

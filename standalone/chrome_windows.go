@@ -54,7 +54,7 @@ var buttonIcons = map[int]string{
 	testButton:   "\ue9d9", updatesButton: "\ue895", returnToEdit: "\ue70f", doneButton: "\ue72b", revertButton: "\ue7a7",
 	editorHome: "\ue7fc", layoutsButton: "\ue8a9", addGameButton: "\ue710", removeGameButton: "\ue74d",
 	newSet: "\ue710", activationButton: "\ue70f", gyroButton: "\ue7ad",
-	switchControlsButton: "\ue8ab", buttonLess: "\ue72b", captureButton: "\ue765",
+	switchControlsButton: "\ue8ab", buttonLess: "\ue72b", captureButton: "\ue765", openEditorTile: "\ue7fc",
 	pickButton: "\ue7c9", resetButton: "\ue7a7",
 	windowMinimize: "\ue921", windowExpand: "\ue922", windowClose: "\ue8bb", saveButton: "\ue73e", saveProfiles: "\ue73e", layoutFolder: "\ue8da", layoutBrowse: "\ue8e5", layoutCopy: "\ue74e",
 }

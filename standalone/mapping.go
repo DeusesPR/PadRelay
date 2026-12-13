@@ -50,6 +50,7 @@ type engine struct {
 	deep                   [2]bool
 	waitForNeutral         [6]bool
 	restoring              bool
+	editorRequested        bool
 	raw                    [6]int16
 	pads                   [2]padState
 	gyroValue              vector
@@ -60,9 +61,10 @@ type engine struct {
 }
 
 type report struct {
-	pad   xbox360.InputState
-	keys  [4]uint64
-	mouse uint8
+	pad    xbox360.InputState
+	keys   [4]uint64
+	mouse  uint8
+	editor bool
 }
 
 func newEngine(p profile) engine {
@@ -222,6 +224,16 @@ func (e *engine) drive(i int, down bool, now time.Time) {
 	b.down = down
 	if b.action.kind == outputNone {
 		return
+	}
+	// A held control carried across a set change isn't a new editor request.
+	// Remember the edge even if the release arrives before the next report.
+	if b.action.kind == outputEditor {
+		if e.restoring {
+			return
+		}
+		if down {
+			e.editorRequested = true
+		}
 	}
 	if e.restoring && b.mode != modeHeld && b.mode != modeRapidHeld {
 		return
@@ -646,5 +658,7 @@ func (state *report) add(a action) {
 		state.keys[a.code/64] |= 1 << (a.code % 64)
 	case outputMouseButton:
 		state.mouse |= 1 << a.code
+	case outputEditor:
+		state.editor = true
 	}
 }
