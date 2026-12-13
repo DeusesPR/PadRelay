@@ -1,0 +1,12 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<!-- Simplified variant for 16/20/24 px: bolder stroke, larger d-pad and dot, short arrow -->
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF7A3D"/><stop offset="1" stop-color="#DB2777"/></linearGradient></defs>
+<rect width="256" height="256" rx="56" fill="url(#g)"/>
+<g transform="translate(8 0)">
+<g fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+<path d="M128 170H68A40 40 0 0 1 28 130V106A40 40 0 0 1 68 66H156A40 40 0 0 1 196 106V182"/>
+<path d="M179 166L196 183L213 166"/></g>
+<path d="M66 118H110M88 96V140" stroke="#fff" stroke-width="15" fill="none"/>
+<circle cx="150" cy="118" r="16" fill="#fff"/>
+</g>
+</svg>

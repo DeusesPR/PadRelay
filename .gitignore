@@ -1,0 +1,72 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# build
+dist/
+
+# Windows version info resources
+resource.syso
+cmd/padrelay/rsrc_windows_amd64.syso
+versioninfo.tmp.json
+
+# Logs
+logs/
+log/
+!*/internal/log
+*.log
+
+# Working-directory settings can contain account details and passwords.
+/config.json
+/config.toml
+/config.yaml
+/config.yml
+/padrelay.json
+/padrelay.toml
+/padrelay.yaml
+/padrelay.yml
+.env
+.env.*
+!.env.example
+
+# Local diagnostics, controller profiles and Steam layout exports
+/diagnose.txt
+/standalone-profiles.json
+/data/
+/layouts/
+/examples/*.json
+/sounds/
+*.vdf
+*.wav
+*.pfx
+*.p12
+*.key
+*.pem
+*.blend
+*.blend[0-9]*
+
+# Python bytecode from the optional Blender scripts
+__pycache__/

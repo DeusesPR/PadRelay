@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Editor tour · PadRelay</title>
+  <meta name="description" content="See how to test a button, choose a game, customize feedback and share a layout in the Windows editor. Explore the original screenshots down to individual pixels.">
+  <meta property="og:title" content="Editor tour · PadRelay">
+  <meta property="og:description" content="See how to test a button, choose a game, customize feedback and share a layout in the Windows editor. Explore the original screenshots down to individual pixels.">
+  <meta property="og:image" content="https://deusespr.github.io/PadRelay/media/trailer-poster.png">
+  <link rel="canonical" href="https://deusespr.github.io/PadRelay/editor.html">
+  <link rel="icon" href="media/padrelay.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="editor">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./" aria-label="PadRelay home"><img src="media/padrelay.svg" width="39" height="39" alt="">PadRelay</a>
+    <nav aria-label="Main">
+      <a href="editor.html" aria-current="page">Editor tour</a>
+      <a href="performance.html">Performance</a>
+      <a href="https://github.com/DeusesPR/PadRelay/blob/main/docs/guide.md">Guide</a>
+      <a href="https://github.com/DeusesPR/PadRelay">GitHub <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main" class="tour wrap">
+    <div class="tour-title">
+      <h1>Editor tour<span>.</span></h1>
+      <a class="text-link" href="https://github.com/DeusesPR/PadRelay/blob/main/docs/guide.md#test-a-button">Try your first remap <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
+    </div>
+    <div class="bar">
+      <nav class="shots" aria-label="Screenshots">
+        <a href="media/PadRelay-4K.png" data-page="remap" aria-current="page">Remap</a>
+        <a href="media/test-offline.png" data-page="test" data-caption="Try a button on the picture. With a controller connected, Test also shows recent input processing times.">Test</a>
+        <a href="media/games-selected.png" data-page="games" data-caption="Select an installed game. PadRelay switches to its profile when you bring that game to the front.">Games</a>
+        <a href="media/shortcut-pair.png" data-page="shortcuts" data-caption="Pick one or two buttons on the diagram or press them on the controller. Here, holding L4 and X for half a second toggles Driving.">Actions</a>
+        <a href="media/feedback.png" data-page="feedback" data-caption="Choose vibration, a pop-up or your own WAV file for each switch. Set a battery warning for all games.">Feedback</a>
+        <a href="media/four-players.png" data-page="players" data-caption="Select a controller to see its inputs, puck signal and battery. Up to four players share the game profile and have separate Xbox outputs.">Players</a>
+        <a href="media/layout.png" data-page="layouts" data-caption="Export one file with your mappings and optional sounds. Import it on another PC, test it, then save.">Layouts</a>
+        <a href="media/updates.png" data-page="updates" data-caption="Check GitHub for PadRelay updates. Open Steam Settings separately to check for controller and puck firmware.">Updates</a>
+        <a href="media/guide.png" data-page="guide" data-caption="On first launch, the guide shows how to connect, edit, test and start playing. Open it again at any time.">Guide</a>
+      </nav>
+      <div class="controls" hidden>
+        <div class="zoom" role="group" aria-label="Image size">
+          <button id="fit" aria-pressed="true">Fit</button>
+          <button id="pixels" aria-pressed="false" title="One image pixel per screen pixel">1:1 pixels</button>
+        </div>
+        <button id="full" hidden>Full screen</button>
+      </div>
+    </div>
+    <figure>
+      <figcaption aria-live="polite">Remap buttons and set actions from either side of the controller. Choose an action and how it responds to a press.</figcaption>
+      <div id="frame" role="region" tabindex="0" aria-label="Screenshot. Press Enter to change zoom. Use the arrow keys to scroll at actual size.">
+        <img id="shot" src="media/PadRelay-4K.png" alt="PadRelay mapping B to Xbox X" draggable="false">
+      </div>
+    </figure>
+    <div class="attribution">
+      <span>Native Windows previews with sample games and simulated input.</span>
+      <a id="original" href="media/PadRelay-4K.png" download>Download PNG</a>
+    </div>
+  </main>
+  <footer class="foot wrap">
+    <span>PadRelay · Independent, open source and <a href="https://github.com/DeusesPR/PadRelay/blob/main/LICENSE.txt">GPL licensed</a>.</span>
+    <nav aria-label="More resources">
+      <a href="https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe">Download for Windows</a>
+      <a href="https://github.com/DeusesPR/PadRelay/issues/new/choose">Report a problem</a>
+      <a href="https://github.com/DeusesPR/PadRelay/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/DeusesPR/PadRelay/fork">Fork on GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    const frame = document.querySelector('#frame')
+    const shot = document.querySelector('#shot')
+    const caption = document.querySelector('figcaption')
+    const original = document.querySelector('#original')
+    const fit = document.querySelector('#fit')
+    const pixels = document.querySelector('#pixels')
+    const full = document.querySelector('#full')
+    const pages = Array.from(document.querySelectorAll('.shots a'), link => {
+      const page = { link, src: link.getAttribute('href'), caption: link.dataset.caption || caption.textContent }
+      link.href = '#' + link.dataset.page
+      return page
+    })
+
+    function measure() {
+      if (!shot.complete || !shot.naturalWidth) return
+      const scale = window.devicePixelRatio || 1
+      shot.style.setProperty('--width', shot.naturalWidth / scale + 'px')
+      shot.style.setProperty('--height', shot.naturalHeight / scale + 'px')
+      original.textContent = 'Download PNG · ' + shot.naturalWidth + ' × ' + shot.naturalHeight
+      frame.classList.add('ready')
+    }
+
+    function zoom(native, x = .5, y = .5) {
+      frame.classList.toggle('native', native)
+      fit.setAttribute('aria-pressed', String(!native))
+      pixels.setAttribute('aria-pressed', String(native))
+      frame.scrollLeft = native ? x * shot.clientWidth - frame.clientWidth / 2 : 0
+      frame.scrollTop = native ? y * shot.clientHeight - frame.clientHeight / 2 : 0
+    }
+
+    function showPage() {
+      if (location.hash === '#main') return
+      const page = pages.find(p => p.link.hash === location.hash) || pages[0]
+      for (const {link} of pages) link.removeAttribute('aria-current')
+      page.link.setAttribute('aria-current', 'page')
+      caption.textContent = page.caption
+      original.href = page.src
+      original.textContent = 'Download PNG'
+      zoom(false)
+      frame.classList.remove('ready')
+      shot.alt = 'PadRelay · ' + page.link.textContent + '. ' + page.caption
+      shot.src = page.src
+      measure()
+    }
+
+    fit.onclick = () => zoom(false)
+    pixels.onclick = () => zoom(true)
+    let drag
+    shot.onpointerdown = e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || !frame.classList.contains('native')) return
+      shot.setPointerCapture(e.pointerId)
+      drag = { x: e.clientX, y: e.clientY, left: frame.scrollLeft, top: frame.scrollTop }
+    }
+    shot.onpointermove = e => {
+      if (!drag || !shot.hasPointerCapture(e.pointerId)) return
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+      if (Math.abs(dx) + Math.abs(dy) > 4) frame.classList.add('dragging')
+      frame.scrollLeft = drag.left - dx
+      frame.scrollTop = drag.top - dy
+    }
+    shot.onpointercancel = () => { drag = null; frame.classList.remove('dragging') }
+    shot.onpointerup = e => {
+      const moved = frame.classList.contains('dragging')
+      shot.onpointercancel()
+      if (moved || e.button !== 0 || !shot.naturalWidth) return
+      const box = shot.getBoundingClientRect()
+      zoom(!frame.classList.contains('native'), (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height)
+    }
+    frame.onkeydown = event => {
+      if (event.key === 'Enter') zoom(!frame.classList.contains('native'))
+    }
+    if (document.fullscreenEnabled) {
+      full.hidden = false
+      full.onclick = () => frame.requestFullscreen().catch(() => { full.hidden = true })
+    }
+    document.querySelector('.controls').hidden = false
+    shot.onload = measure
+    document.addEventListener('fullscreenchange', measure)
+    window.addEventListener('resize', measure)
+    window.addEventListener('hashchange', showPage)
+    showPage()
+  </script>
+</body>
+</html>

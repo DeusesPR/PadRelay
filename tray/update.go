@@ -1,0 +1,284 @@
+package tray
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"fyne.io/systray"
+	"padrelay.local/padrelay/update"
+)
+
+const (
+	autoCheckDelay    = 30 * time.Second
+	checkTitle        = "Check for PadRelay updates"
+	failureText       = "Couldn’t check for PadRelay updates. Try again later."
+	installerArgs     = "/SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE"
+	mbYesNo           = 0x4
+	mbIconInformation = 0x40
+	mbSetForeground   = 0x10000
+	mbTopMost         = 0x40000
+	idYes             = 6
+)
+
+type checkMode uint8
+
+const (
+	noCheck checkMode = iota
+	automaticCheck
+	manualCheck
+)
+
+// updater holds the update state of the tray. The function fields are seams so
+// tests never show dialogs, start processes or touch the network.
+type updater struct {
+	client *update.Client
+
+	// A manual click can join an automatic check while its HTTP request
+	// is in progress. The mutex protects active and pending.
+	mtx     sync.Mutex
+	active  checkMode
+	pending *update.Info
+
+	now        func() time.Time
+	msgBox     func(text string, yesNo bool) bool
+	balloon    func(title, text string)
+	setTitle   func(string)
+	startProc  func(path string, args string) error
+	tempDir    string
+	checkItem  *systray.MenuItem
+	autoItem   *systray.MenuItem
+	downloadFn func(ctx context.Context, info *update.Info) (string, error)
+}
+
+func (t *tray) clock() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
+}
+
+func (t *tray) say(text string) {
+	t.ask(text, false)
+}
+
+func (t *tray) ask(text string, yesNo bool) bool {
+	if t.msgBox != nil {
+		return t.msgBox(text, yesNo)
+	}
+	return messageBox(text, yesNo)
+}
+
+func (t *tray) notify(title, text string) {
+	if t.balloon != nil {
+		t.balloon(title, text)
+		return
+	}
+	Balloon(title, text)
+}
+
+func (t *tray) setCheckTitle(s string) {
+	if t.setTitle != nil {
+		t.setTitle(s)
+	} else if t.checkItem != nil {
+		t.checkItem.SetTitle(s)
+	}
+}
+
+func (t *tray) startupCheckTimer() <-chan time.Time {
+	if !t.client.Enabled() {
+		return nil
+	}
+	return time.After(autoCheckDelay)
+}
+
+// The tray loop owns all settings changes, including this one-shot timer.
+// Record the attempt before starting work so failures are throttled too.
+func (t *tray) autoCheckDue() bool {
+	if !t.Settings.AutoUpdate || !t.client.Enabled() {
+		return false
+	}
+	now := t.clock()
+	if last := t.Settings.LastUpdateCheck; last != 0 && !update.Due(time.Unix(last, 0), now) {
+		return false
+	}
+	t.Settings.LastUpdateCheck = now.Unix()
+	t.save()
+	return true
+}
+
+// The editor and the tray share one check, prompt and installer. A click
+// during startup upgrades the silent check to an interactive one.
+func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
+	if ctx.Err() != nil {
+		return
+	}
+	t.mtx.Lock()
+	if t.active != noCheck {
+		if mode == manualCheck {
+			t.active = manualCheck
+		}
+		t.mtx.Unlock()
+		return
+	}
+	t.active = mode
+	var info *update.Info
+	if mode == manualCheck {
+		info = t.pending
+	}
+	t.mtx.Unlock()
+
+	var err error
+	if info == nil {
+		info, err = t.client.Check(ctx)
+	}
+
+	// Publish a result and release a silent check in the same lock. A late
+	// click either receives this result or starts its own interactive check.
+	t.mtx.Lock()
+	first := info != nil && (t.pending == nil || t.pending.Version != info.Version)
+	if info != nil {
+		t.pending = info
+	}
+	mode = t.active
+	if mode == automaticCheck {
+		t.active = noCheck
+	}
+	t.mtx.Unlock()
+	if first && ctx.Err() == nil {
+		t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", info.Version))
+	}
+	if mode == automaticCheck {
+		if err != nil {
+			slog.Info("Automatic PadRelay update check failed", "error", err)
+		} else if first && ctx.Err() == nil {
+			t.notify("PadRelay", fmt.Sprintf("PadRelay v%s is available", info.Version))
+		}
+		return
+	}
+
+	switch {
+	case ctx.Err() != nil:
+		// The app is closing. Don't put up a dialog during shutdown.
+	case !t.client.Enabled():
+		t.say("Update checks are unavailable in this development build of PadRelay.")
+	case err != nil:
+		slog.Warn("Manual PadRelay update check failed", "error", err)
+		t.say(failureText)
+	case info == nil:
+		t.say(fmt.Sprintf("PadRelay v%s is up to date.", trimV(t.client.Current)))
+	case t.ask(fmt.Sprintf("PadRelay v%s is available. Update now?", info.Version), true):
+		if ctx.Err() == nil && t.installUpdate(ctx, info) {
+			return // Keep the installer exclusive until the app exits.
+		}
+	}
+	t.mtx.Lock()
+	t.active = noCheck
+	t.mtx.Unlock()
+}
+
+func trimV(s string) string {
+	if len(s) > 0 && s[0] == 'v' {
+		return s[1:]
+	}
+	return s
+}
+
+// installUpdate downloads and verifies the installer, lets the editor prompt
+// for unsaved changes, starts the installer and quits PadRelay.
+func (t *tray) installUpdate(ctx context.Context, info *update.Info) bool {
+	download := t.downloadFn
+	if download == nil {
+		download = func(ctx context.Context, info *update.Info) (string, error) {
+			return t.client.Download(ctx, info, t.tempDir)
+		}
+	}
+	t.notify("PadRelay", "Downloading the PadRelay update…")
+	path, err := download(ctx, info)
+	if err != nil {
+		// A removed or replaced asset can leave a stale URL or digest.
+		// Let the next click check GitHub again before offering a download.
+		t.mtx.Lock()
+		t.pending = nil
+		t.mtx.Unlock()
+		slog.Error("Update download failed", "version", info.Version, "error", err)
+		if ctx.Err() == nil {
+			t.setCheckTitle(checkTitle)
+			t.say("Couldn’t download the PadRelay update. Try again later.")
+		}
+		return false
+	}
+	// Until setup takes over, clean up only our file and its empty folder.
+	started := false
+	defer func() {
+		if !started {
+			_ = os.Remove(path)
+			_ = os.Remove(filepath.Dir(path))
+		}
+	}()
+	if ctx.Err() != nil || t.ReleaseEditor != nil && !t.ReleaseEditor(false) {
+		return false
+	}
+	start := t.startProc
+	if start == nil {
+		start = startInstaller
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	if err := start(path, installerArgs); err != nil {
+		slog.Error("Could not start the installer", "path", path, "error", err)
+		t.say("Couldn’t start the PadRelay installer. Try again later.")
+		return false
+	}
+	started = true
+	slog.Info("Update installer started, quitting", "version", info.Version)
+	t.Context.QuitFn()
+	return true
+}
+
+func startInstaller(path, args string) error {
+	cmd := exec.Command(path)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + path + `" ` + args}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// A failed handle release cannot undo a successful process launch.
+	if err := cmd.Process.Release(); err != nil {
+		slog.Warn("Could not release PadRelay installer handle", "error", err)
+	}
+	return nil
+}
+
+func (t *tray) handleAutoUpdate() {
+	t.Settings.AutoUpdate = !t.Settings.AutoUpdate
+	on := t.Settings.AutoUpdate
+	t.save()
+	if t.autoItem != nil {
+		if on {
+			t.autoItem.Check()
+		} else {
+			t.autoItem.Uncheck()
+		}
+	}
+}
+
+var pMessageBox = user32.NewProc("MessageBoxW")
+
+func messageBox(text string, yesNo bool) bool {
+	t16, _ := syscall.UTF16PtrFromString(text)
+	c16, _ := syscall.UTF16PtrFromString("PadRelay")
+	flags := uintptr(mbIconInformation | mbSetForeground | mbTopMost)
+	if yesNo {
+		flags |= mbYesNo
+	}
+	r, _, _ := pMessageBox.Call(0, uintptr(unsafe.Pointer(t16)), uintptr(unsafe.Pointer(c16)), flags)
+	return r == idYes
+}

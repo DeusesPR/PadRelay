@@ -1,0 +1,33 @@
+#include <winver.h>
+
+1 ICON "../../assets/logo/padrelay.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "PadRelay contributors"
+            VALUE "FileDescription", "PadRelay"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "PadRelay"
+            VALUE "LegalCopyright", "Copyright 2025-2026 Peter Repukat and PadRelay contributors"
+            VALUE "OriginalFilename", "PadRelay.exe"
+            VALUE "ProductName", "PadRelay"
+            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "Comments", "GPL-3.0-or-later. See NOTICE.md for credits and licenses."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

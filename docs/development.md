@@ -1,0 +1,152 @@
+# Building PadRelay on Windows
+
+## Developer build
+
+Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The 1.0.0 release uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+
+```powershell
+Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
+```
+
+The first build initializes the pinned SDL submodule if missing. `installer/Build-SDL.ps1` compiles SDL3.dll in `dist/sdl`. It applies the [controller reconnect patch](../installer/patches/triton-reconnect.patch) to a copy, leaving the submodule unchanged. The first build includes CMake feature checks. On PCs with limited memory, set `$env:CMAKE_BUILD_PARALLEL_LEVEL = '2'` to reduce the default six parallel build jobs. PadRelay then generates Windows resources, runs the tests and vet, then builds the application. It does not start PadRelay or Steam, change settings or install drivers.
+
+| Location | Contents |
+| --- | --- |
+| `dist/dev/` | PadRelay.exe and SDL3.dll. Keep them together. |
+| `dist/dev/previews/` | Native front, rear, pressed and detail views rendered from simulated inputs |
+| `dist/dev/editor/` | Hidden Windows dialogs with disposable profiles, game fixtures, sample feedback sounds and a 4K capture |
+
+For a source release, download **PadRelay-vX.Y.Z-source.zip** from [Releases](https://github.com/DeusesPR/PadRelay/releases). Extract to a short path such as `C:\src`. Start at the build command above. The custom ZIP includes SDL and vendored Go packages. With the build tools installed, it builds offline. GitHub’s automatic source archives omit submodule contents.
+
+## Focused tests
+
+After the first build, run the following in PowerShell.
+
+```powershell
+$env:CGO_ENABLED = '1'
+$env:CC = 'x86_64-w64-mingw32-clang'
+$env:PATH = "$(Resolve-Path .\deps\SDL\build\lib);$env:PATH"
+go test -count=1 ./...
+go vet ./... github.com/Alia5/VIIPER/padrelayembed
+go test -race -count=1 ./... github.com/Alia5/VIIPER/padrelayembed
+go test -run '^$' -bench 'Benchmark(MappedReport|DraftPreview|DraftReadout|PhotoStickPair)' -benchmem ./standalone
+```
+
+### Reproduce the performance report
+
+Use an ordinary build with the race detector off. See the [report](https://deusespr.github.io/PadRelay/performance.html) and raw [relay](benchmarks/relay.csv), [mapping](benchmarks/core.csv), [dual-view editor](benchmarks/paired.csv) and [zoomed editor](benchmarks/editor.csv) results for 1.0.0. Use a fresh process for each trial so earlier runs cannot prime the editor’s image cache.
+
+```powershell
+# Let Go choose the available logical processors, as it does in PadRelay.
+Remove-Item Env:GOMAXPROCS, Env:GOMEMLIMIT -ErrorAction SilentlyContinue
+$env:PADRELAY_MEASURE = '20s'
+try {
+    foreach ($run in 1..5) {
+        go test -v -count=1 -run '^TestRelayPerformance$' ./standalone
+        if ($LASTEXITCODE) { throw 'Relay probe failed' }
+    }
+} finally { Remove-Item Env:PADRELAY_MEASURE }
+
+try {
+    foreach ($run in 1..5) {
+        foreach ($size in 'standard','4k') {
+            $env:PADRELAY_MEASURE_EDITOR = $size
+            go test -v -count=1 -run '^TestEditorPerformance$' ./standalone
+            if ($LASTEXITCODE) { throw 'Editor probe failed' }
+            go test -v -count=1 -run '^TestPairedEditorPerformance$' ./standalone
+            if ($LASTEXITCODE) { throw 'Paired editor probe failed' }
+        }
+    }
+} finally { Remove-Item Env:PADRELAY_MEASURE_EDITOR }
+
+foreach ($run in 1..7) {
+    go test -p=1 -cpu=1 -count=1 -run '^$' -benchtime=1s -benchmem -bench '^Benchmark(MappedReport|MappedInteractions|XboxQueue)$' ./standalone ./input/viiperdevice
+    if ($LASTEXITCODE) { throw 'Mapping or queue benchmark failed' }
+}
+```
+
+The relay probe uses process-local SDL pads with all Windows hardware backends disabled. It connects to the built-in USB/IP bus without a driver. Run each of these phases for 20 seconds.
+
+1. No controller.
+2. One connected pad at rest.
+3. One active pad receiving 1,000 decoded events per second.
+4. Four connected pads at rest.
+5. Four active pads receiving 4,000 events per second in total.
+
+The idle test uses a 250 ms timeout when connected. Each active 4 ms interval contains a button edge and three stick changes per controller. The first timer starts with a decoded input and ends after mapping and queuing. The second runs until a waiting test reader receives the button transition from the Xbox endpoint. It skips USB/IP network transport, the kernel driver and game rendering. Each run fails on any queue overflow or mismatch in observed button counts. CPU includes SDL waits, the mapper and the test readers. The app’s Test screen also includes time in the SDL event queue.
+
+Use the median of the five observations for each scenario and each percentile. Paint times cover the native controller surfaces. **Both** draws both sides, opens a mapping, returns to the full view, then minimizes and restores. The other editor test zooms into each side. Both verify that the restored pixels match. Process memory includes the test runner. The smaller benchmarks measure individual operations. Calculate the median time for each across seven runs.
+
+The relay CSV separates process CPU time as a percentage of one logical CPU (`core_pct`) from average load across the entire machine (`system_pct`). Available memory is sampled at the start and end of each phase. `max_late_ns` measures how late the test generator started its slowest burst. The delivery timer starts when the burst reaches the mapper. These timers measure different intervals.
+
+The [additional five runs](benchmarks/relay-three.csv) used the same release code with `-cpu=3` for the relay test. Available memory fell below 1 MiB during run 4. That trial captured a 73.35 ms delay at the Xbox reader with four controllers. All button changes still arrived. We kept these results separate because available memory and CPU load varied between tests.
+
+To inspect garbage collection, set `$env:GODEBUG = 'gctrace=1'` on a separate run of the relay test with `PADRELAY_MEASURE=20s`. The harness requests one collection before timing each phase. In a 100-second trace on the test PC, all five collections were those explicit requests. We saw no automatic collection in the timed phases. The editor, a long gaming session and real hardware can have different allocation patterns.
+
+### What the load tests caught
+
+An early four-controller trial lost 14 of 5,000 button transitions on one endpoint. The 32-entry queue overflowed 13 times while the reader fell behind. The release uses a fixed queue of 128 reports per controller and keeps button changes separate from redundant stick samples. A regression test pauses the reader for 64 consecutive button changes on all four pads, then checks each press and release in order. A sufficiently long stall can still exhaust the queue.
+
+After increasing capacity, all 125,000 button transitions arrived in a separate five-run test under heavy system load. Of those, 2,327 took at least 1 ms and 788 took at least 4 ms. The slowest took 58.9484 ms. The input loop now gives a waiting reader a chance to run before blocking in SDL. The release measurements include that change. Background load varied between runs, so timings across builds are not a controlled comparison.
+
+### Visual checks
+
+Generate previews at 100%, 125%, 150%, 200% and 250% in a fresh shell with the same compiler and DLL paths.
+
+```powershell
+foreach ($dpi in 96,120,144,192,240) {
+    $env:PADRELAY_PREVIEW_DPI = [string]$dpi
+    $env:PADRELAY_EDITOR_PREVIEW_DIR = (New-Item -ItemType Directory -Force ".\dist\dev\screen$dpi").FullName
+    go test -count=1 -run 'Test(Editor|Editor4K|GamePicker|Settings|Updates|BatteryMeter|Guide|Notice)Preview$' ./standalone
+    if ($LASTEXITCODE) { throw "Preview failed at $dpi DPI" }
+}
+```
+
+The preview test captures Win32 controls offscreen. Since hidden edit boxes omit their text during printing, the test draws those values at the bounds reported by Windows. The 4K preview uses a synthetic 3840 × 2160 work area. To inspect moving controls frame by frame, set `PADRELAY_PREVIEW_DIR` to an output directory and `PADRELAY_MOTION_PREVIEW=1`, then run `go test -count=1 -run TestControllerPreviews ./standalone`.
+
+## Code map
+
+| Area | Start here |
+| --- | --- |
+| Launch, single instance, tray and mode switch | `cmd/padrelay/`, `cli/cmd/padrelay/`, `tray/` |
+| Physical events and virtual pad | `standalone/controllers.go`, `session.go`, `sdl/`, `input/`, `internal/viiperembed/` |
+| Profiles, switches, mapping and draft tests | `standalone/profiles.go`, `mapping.go`, `switches.go`, `tester*.go` |
+| Editor, DPI and rendering | `standalone/editor_windows.go`, `display_windows.go`, `ink_windows.c`, `controller_map_windows.go`, `controller_views_windows.go`, `photo*.go` |
+| Game discovery, imports and feedback | `standalone/games*.go`, `layouts_windows.go`, `share_windows.go`, `steam_layout.go`, `feedback*.go`, `notice*.go`, `battery.go` |
+| Steam Input and setup | `steam/`, `setup/`, `cefpayloads/` |
+| Updates and packaging | `standalone/updates_windows.go`, `update/`, `tray/update.go`, `internal/firmware/`, `installer/` |
+
+Gameplay uses the saved mapping. The editor owns a draft. Test maps real and on-screen inputs separately without delivering either to a game. Minimize resumes the saved profile. Keep the SDL event path independent of UI rendering, filesystem scans and sound playback.
+
+The player build embeds the HD front and rear PNGs. The optional `padrelay3d` build tag supports geometry tests and an alternate Blender study. After a developer build, use `tools/blender/Render.ps1 -Blender "C:\path\to\blender.exe" -Draft` to regenerate comparison renders in `dist/dev/blender`. Blender is optional and excluded from the application.
+
+### Hardware checks
+
+Automated tests cover SDL virtual pads, the mapper, editor, virtual Xbox endpoint and authenticated control streams. A physical test also needs a suitable Windows PC and a local multiplayer game.
+
+- Exit Steam for Standalone. Pair four controllers to one puck and connect the puck. Check all four entries under **Pad**. Confirm that each controller updates only its own Test view, battery and signal. Repeat over USB where possible.
+- Minimize and join with each pad. Check separate sticks, buttons, toggles, action sets and rumble. Confirm another player's input still works when one disconnects, including a disconnect while vibrating or holding a release-only binding.
+- Reconnect that device and check the buttons, battery, vibration and player assignment. Test minimizing, opening the editor and resuming with all players. Record any unrelated Xbox controllers occupying XInput slots.
+- Compare frame times for the same reproducible game scene with and without PadRelay. Test both the minimized state and an action set switch. Record CPU, working set, median frame time and 99th percentile frame time with the same graphics and frame limit. Verify that neither pop-up takes focus.
+- On a separate run, check the optional Steam Input mode, including switching modes with multiple controllers connected.
+
+## Installer and releases
+
+Use Inno Setup 6.7 with `ISCC.exe` on PATH, or pass its full path with `-Iscc`. The probes use temporary files and disposable programs. They do not install the app or launch the driver. The optional online driver test downloads the pinned upstream installer and verifies its hash.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\tests\Test-TritonReconnect.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-CheckFiles.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-Driver.ps1 -Online
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Source.ps1
+```
+
+1. Update the version in `installer/PadRelay.iss`, `cmd/padrelay/padrelay.rc`, the site, notices and release documentation. Keep the setup AppId and update asset name stable. Retain the GPL and dependency credits.
+2. Build from a clean release commit with the exact pinned SDL tree. Run the developer build, race tests and installer probes. Check upgrades and real hardware on a suitable Windows PC. Disclose checks that are still pending.
+3. To sign, use a trusted code-signing certificate with a private key in the Windows certificate store and the Windows SDK. Supply its thumbprint to `Build.ps1 -CertificateThumbprint`. The script timestamps and checks signatures. Keep private keys and credentials out of the repository. Without a certificate, disclose that binaries are unsigned.
+4. Publish stable builds through GitHub Releases with a unique tag `padrelay-vX.Y.Z` at that commit. Attach `PadRelay-Setup-x64.exe`, `PadRelay-vX.Y.Z-source.zip`, `PadRelay-4K.mp4`, `PadRelay-4K.png` and a `SHA256SUMS.txt` covering all four assets. Use the full 3840 × 2160 trailer export and the matching editor image in `docs/media`. Review the staged file list, fixtures, images, video and ZIP contents for private information before publishing. The source packager checks source identity and license coverage and rejects local profiles, sounds and logs.
+5. Verify anonymous downloads and SHA-256 against local files. Confirm that an older client sees the new release and a current one sees no update. The stable [direct download](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) should return the latest installer. The site is published from `main/docs`.
+
+The updater reads stable release metadata from `DeusesPR/PadRelay`. Forks distributing their own binaries should change `update.DefaultRepo`, publisher URLs and site links. The test API override accepts loopback addresses only. The app checks the release URL, digest and size and asks before installing. A digest protects integrity relative to the release. It does not establish the publisher’s identity.

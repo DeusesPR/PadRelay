@@ -1,0 +1,14 @@
+(async () => {
+    const exe = `<<%.ExePath%>>`.replace(/\\/g, '/');
+    const dir = exe.substring(0, exe.lastIndexOf('/'));
+    let appID = await SteamClient.Apps.AddShortcut('PadRelay Marker', exe, dir, '--marker');
+    SteamClient.Apps.RegisterForAppDetails(appID, (details) => {
+        appID = details.unAppID;
+    });
+    // AddShortcut may not apply the name and launch options reliably.
+    SteamClient.Apps.SetShortcutLaunchOptions(appID, '--marker');
+    SteamClient.Apps.SetShortcutName(appID, 'PadRelay Marker');
+    // Give Steam a moment to process the change.
+    await new Promise((resolve) => setTimeout(resolve, 125));
+    return appID;
+})();

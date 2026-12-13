@@ -1,0 +1,91 @@
+package tray
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"padrelay.local/padrelay/cmd"
+	"padrelay.local/padrelay/settings"
+)
+
+func TestExternalTrayClosureHonorsEditorLifecycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	quits, editors := 0, 0
+	tr := tray{Options: Options{Context: &cmd.Context{QuitFn: func() { quits++ }}}}
+	tr.onExit(ctx)
+	tr.TrayClosed = func() { editors++ }
+	tr.onExit(ctx)
+	cancel()
+	tr.onExit(ctx)
+	if quits != 1 || editors != 1 {
+		t.Fatalf("unexpected exit handling: quits=%d, editor handoffs=%d", quits, editors)
+	}
+}
+
+func TestModeChangeCommitsOnlyWhenReady(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		standalone, allow bool
+		checks, restarts  int
+	}{
+		{"decline", true, false, 1, 0}, {"accept", true, true, 1, 1}, {"return to Standalone", false, false, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "padrelay.json")
+			s := settings.Default()
+			s.Standalone = tc.standalone
+			s.Overlay = true
+			if err := s.Save(path); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(path)
+			calls, restarts := 0, 0
+			tr := tray{Options: Options{Settings: s, SettingsPath: path, Context: &cmd.Context{RestartFn: func() { restarts++ }}, PrepareSteamInput: func(context.Context) (bool, error) {
+				calls++
+				data, err := os.ReadFile(path)
+				if err != nil || string(data) != string(before) || restarts != 0 {
+					t.Fatal("session changed before decision")
+				}
+				return tc.allow, nil
+			}}}
+			tr.handleStandalone(t.Context())
+			actual, exists, err := settings.Load(path)
+			want := s
+			if tc.restarts == 1 {
+				want.Standalone = !s.Standalone
+			}
+			if calls != tc.checks || restarts != tc.restarts || err != nil || !exists || actual != want || tr.Settings != want {
+				t.Fatalf("got %+v, checks=%d, restarts=%d, err=%v", actual, calls, restarts, err)
+			}
+		})
+	}
+}
+
+func TestQuitAndSwitchAskTheEditorFirst(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		quits, restarts, prepares := 0, 0, 0
+		var asked []bool
+		s := settings.Default()
+		s.Standalone = true
+		path := filepath.Join(t.TempDir(), "padrelay.json")
+		tr := tray{Options: Options{Settings: s, SettingsPath: path,
+			Context:       &cmd.Context{QuitFn: func() { quits++ }, RestartFn: func() { restarts++ }},
+			ReleaseEditor: func(switching bool) bool { asked = append(asked, switching); return allow },
+			PrepareSteamInput: func(context.Context) (bool, error) {
+				prepares++
+				return true, nil
+			}}}
+		tr.handleQuit()
+		tr.handleStandalone(t.Context())
+		want := 0
+		if allow {
+			want = 1
+		}
+		if len(asked) != 2 || asked[0] || !asked[1] || quits != want || restarts != want || prepares != want {
+			t.Fatalf("allow=%v asked=%v quits=%d restarts=%d prepares=%d", allow, asked, quits, restarts, prepares)
+		}
+	}
+}

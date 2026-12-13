@@ -1,0 +1,140 @@
+package standalone
+
+import (
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+type meshTriangle struct {
+	Material string
+	Points   [3][5]float32
+}
+
+var captureTriangle func(orbitCamera, modelVertex, modelVertex, modelVertex, modelMaterial)
+
+func TestBlenderMesh(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := os.Getenv("PADRELAY_MESH_DIR")
+	if dir == "" {
+		t.Fatal("missing output directory")
+	}
+	m := modelMap{model: newControllerModel()}
+	rect := mapRect{0, 0, 1200, 675}
+	dst := newMapBitmap(0, 1200, 675)
+	m.stage = newMapBitmap(0, 1200, 675)
+	defer dst.close()
+	defer m.stage.close()
+	defer func() {
+		m.frame.close()
+		for i := range m.art {
+			m.art[i].close()
+		}
+	}()
+	parts := map[string][]meshTriangle{}
+	captureTriangle = func(cam orbitCamera, a, b, c modelVertex, mat modelMaterial) {
+		id := "Case"
+		if mat.pick != 0 {
+			id = m.model.controls[mat.pick-1].cap.t.id
+			if mat.pick <= 4 {
+				id = "D-pad"
+			}
+		}
+		// The front pass already supplied the case, sticks and shoulders.
+		paddle := id == "l4" || id == "l5" || id == "r4" || id == "r5"
+		if m.rear != paddle {
+			return
+		}
+		name := fmt.Sprintf("%06x", mat.color)
+		switch mat.texture {
+		case &m.art[0].mapBitmap:
+			name = "front"
+			if mat.frontShell {
+				name = "body-front"
+			}
+		case &m.art[1].mapBitmap:
+			name = "rear"
+			if id == "Case" {
+				name = "body-rear"
+			}
+		case &m.model.rubber:
+			name = "rubber"
+		case &m.model.shoulderSkin[0]:
+			name = "left"
+		case &m.model.shoulderSkin[1]:
+			name = "right"
+		}
+		tri := meshTriangle{Material: name}
+		for i, v := range [3]modelVertex{a, b, c} {
+			x, y := (v.x-cam.cx)/cam.scale, (v.y-cam.cy)/cam.scale
+			axis := func(r, d, f float64) float32 { return float32((r*x + d*y + f*v.z) / 100) }
+			tri.Points[i] = [5]float32{axis(cam.right.x, cam.down.x, cam.forward.x), -axis(cam.right.z, cam.down.z, cam.forward.z), -axis(cam.right.y, cam.down.y, cam.forward.y), float32(v.u / artWidth), float32(1 - v.v/artHeight)}
+		}
+		parts[id] = append(parts[id], tri)
+	}
+	for _, rear := range []bool{false, true} {
+		m.rear = rear
+		m.model.resetCamera(rear)
+		m.frameValid = false
+		if !m.drawModel(dst.dc, rect, rect, false) {
+			t.Fatal("render failed")
+		}
+	}
+	for _, id := range []string{"Case", "ls", "rs", "rt", "lt", "lb", "rb", "r4", "r5", "l4", "l5", "D-pad", "a", "b", "x", "y"} {
+		if len(parts[id]) == 0 {
+			t.Fatal("missing", id)
+		}
+	}
+	save := func(name string, write func(*os.File) error) {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = write(f)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+	}
+	save("mesh.json", func(f *os.File) error { return json.NewEncoder(f).Encode(parts) })
+	// Record the editor's joint frames, including the angled paddle seats.
+	poses := map[string][][4][3]float64{}
+	for _, part := range m.model.controls {
+		key := part.cap.t
+		if !part.rear {
+			continue
+		}
+		switch key.id {
+		case "lt", "rt", "lb", "rb", "l4", "l5", "r4", "r5":
+			for _, pull := range []uint64{0, 100} {
+				var active uint64
+				if pull > 0 {
+					active = key.pressed
+				}
+				j := jointFor(key, part.origin, true, active, pull<<32|pull<<40, 0)
+				var frame [4][3]float64
+				for i, v := range []vector3{j.right, j.down, j.normal, j.center} {
+					frame[i] = [3]float64{v.x / 100, -v.z / 100, -v.y / 100}
+				}
+				poses[key.id] = append(poses[key.id], frame)
+			}
+		}
+	}
+	if len(poses) != 8 {
+		t.Fatal("expected all eight rear controls")
+	}
+	save("poses.json", func(f *os.File) error { return json.NewEncoder(f).Encode(poses) })
+	for name, b := range map[string]*mapBitmap{"rubber": &m.model.rubber, "left": &m.model.shoulderSkin[0], "right": &m.model.shoulderSkin[1]} {
+		img := image.NewRGBA(image.Rect(0, 0, int(b.width), int(b.height)))
+		for k := 0; k < len(img.Pix); k += 4 {
+			img.Pix[k], img.Pix[k+1], img.Pix[k+2], img.Pix[k+3] = b.pixels[k+2], b.pixels[k+1], b.pixels[k], 255
+		}
+		save(name+".png", func(f *os.File) error { return png.Encode(f, img) })
+	}
+}

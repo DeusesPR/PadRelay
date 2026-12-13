@@ -1,0 +1,436 @@
+package tray
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+
+	"fyne.io/systray"
+	"padrelay.local/padrelay/assets"
+	"padrelay.local/padrelay/autostart"
+	"padrelay.local/padrelay/cefpayloads"
+	"padrelay.local/padrelay/cmd"
+	"padrelay.local/padrelay/config"
+	"padrelay.local/padrelay/internal/about"
+	"padrelay.local/padrelay/internal/firmware"
+	"padrelay.local/padrelay/meta"
+	"padrelay.local/padrelay/settings"
+	"padrelay.local/padrelay/setup"
+	"padrelay.local/padrelay/steam"
+	"padrelay.local/padrelay/update"
+)
+
+// Options configures the tray menu.
+type Options struct {
+	Context      *cmd.Context
+	Settings     settings.Settings
+	SettingsPath string
+	// OpenProfiles opens the native editor in Standalone mode.
+	OpenProfiles func()
+	// UpdateRequests carries explicit PadRelay app checks from the editor.
+	UpdateRequests <-chan struct{}
+	// SetupQuit requests a normal Quit after the user accepts in Setup.
+	SetupQuit <-chan struct{}
+	// ReleaseEditor asks the open editor, if any, whether PadRelay may quit or
+	// switch modes. It offers Save, Discard or Cancel for unsaved changes and
+	// returns false on Cancel. It runs on the editor's UI thread.
+	ReleaseEditor func(switching bool) bool
+	// TrayClosed handles a system-initiated close while the app is running.
+	TrayClosed func()
+	// PrepareSteamInput runs before writing settings or releasing a controller.
+	PrepareSteamInput func(ctx context.Context) (bool, error)
+	// SetupPending shows the setup status line until setup completes.
+	SetupPending bool
+	// SetOverlay shows or hides the transparent overlay window.
+	SetOverlay func(enabled bool)
+	// RestartSteam restarts Steam to finish setup.
+	RestartSteam func(ctx context.Context) error
+	// LogDir is opened by "Open log folder".
+	LogDir string
+}
+
+// Tray is the running tray icon.
+type Tray struct {
+	setupCh chan setup.Result
+}
+
+// SetSetupResult updates the setup status line and the restart item.
+func (t *Tray) SetSetupResult(r setup.Result) {
+	select {
+	case t.setupCh <- r:
+	default:
+	}
+}
+
+// Run starts the tray icon; it ends when ctx is done.
+func Run(ctx context.Context, o Options) *Tray {
+	t := &tray{
+		Options: o,
+		Tray:    &Tray{setupCh: make(chan setup.Result, 4)},
+		updater: updater{client: update.New(meta.Version)},
+	}
+	if o.Settings.Standalone {
+		if o.OpenProfiles != nil {
+			t.tap = make(chan struct{})
+			systray.SetOnTapped(func() {
+				// The tray loop handles one dialog at a time. Never queue another
+				// editor while the mode confirmation is open.
+				select {
+				case t.tap <- struct{}{}:
+				default:
+				}
+			})
+		}
+		// SDL has no video window or Windows message pump in Standalone mode.
+		go func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			systray.Run(func() { t.onReady(ctx) }, func() { t.onExit(ctx) })
+		}()
+		return t.Tray
+	}
+	start, end := systray.RunWithExternalLoop(func() { t.onReady(ctx) }, func() { t.onExit(ctx) })
+	start()
+	go func() {
+		<-ctx.Done()
+		end()
+	}()
+	return t.Tray
+}
+
+type tray struct {
+	Options
+	*Tray
+	updater
+
+	tap chan struct{}
+
+	aboutItem        *systray.MenuItem
+	statusItem       *systray.MenuItem
+	restartSteamItem *systray.MenuItem
+	configuratorItem *systray.MenuItem
+	standaloneItem   *systray.MenuItem
+	profilesItem     *systray.MenuItem
+	firmwareItem     *systray.MenuItem
+	typeItems        map[string]*systray.MenuItem
+	gyroItem         *systray.MenuItem
+	overlayItem      *systray.MenuItem
+	autostartItem    *systray.MenuItem
+	logItem          *systray.MenuItem
+	quitItem         *systray.MenuItem
+}
+
+func (t *tray) onExit(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	if t.TrayClosed != nil {
+		t.TrayClosed()
+		return
+	}
+	t.Context.QuitFn()
+}
+
+func (t *tray) onReady(ctx context.Context) {
+	systray.SetIcon(assets.IconICO)
+	if t.Settings.Standalone {
+		systray.SetTooltip("PadRelay • Standalone\nClick to edit controls. Right-click for settings.")
+	} else {
+		systray.SetTooltip("PadRelay • Steam Input")
+	}
+
+	t.aboutItem = systray.AddMenuItem("About PadRelay "+meta.Version, "Version, credits and open-source licenses")
+
+	t.standaloneItem = systray.AddMenuItemCheckbox("Standalone mode", "Use the Steam Controller directly without Steam", t.Settings.Standalone)
+	if t.OpenProfiles != nil {
+		t.profilesItem = systray.AddMenuItem("Controller profiles...", "Edit Standalone bindings and per-game profiles")
+	} else {
+		t.addSteamItems()
+	}
+	t.firmwareItem = systray.AddMenuItem("Controller && puck firmware in Steam…", "Open Steam Settings to check your devices")
+
+	systray.AddSeparator()
+	t.autostartItem = systray.AddMenuItemCheckbox("Start with Windows", "", autostart.Enabled())
+	t.checkItem = systray.AddMenuItem(checkTitle, "Look for a newer version of the PadRelay app")
+	t.autoItem = systray.AddMenuItemCheckbox("Check for PadRelay updates automatically", "Check at startup at most once a day", t.Settings.AutoUpdate)
+	t.logItem = systray.AddMenuItem("Open log folder", "")
+	t.quitItem = systray.AddMenuItem("Quit", "Exit PadRelay")
+
+	go func() {
+		t.run(ctx)
+		systray.Quit()
+	}()
+}
+
+func (t *tray) addSteamItems() {
+	t.statusItem = systray.AddMenuItem("", "")
+	t.statusItem.Disable()
+	t.restartSteamItem = systray.AddMenuItem("Restart Steam to finish setup", "Restarts Steam so PadRelay can create its marker shortcut")
+	if !t.SetupPending {
+		t.statusItem.Hide()
+	} else {
+		t.statusItem.SetTitle("Setup: starting")
+	}
+	t.restartSteamItem.Hide()
+
+	systray.AddSeparator()
+
+	typeMenu := systray.AddMenuItem("Controller type", "Type of the emulated controller")
+	t.typeItems = map[string]*systray.MenuItem{}
+	for _, ct := range config.ControllerTypes {
+		t.typeItems[ct] = typeMenu.AddSubMenuItemCheckbox(ct, "", ct == t.Settings.ControllerType)
+	}
+	t.gyroItem = systray.AddMenuItemCheckbox("Gyro passthrough", "Forward gyro data of supported controllers", t.Settings.GyroPassthrough)
+	t.overlayItem = systray.AddMenuItemCheckbox("Enable Steam Overlay",
+		"Shows a transparent fullscreen window so the Steam overlay can draw", t.Settings.Overlay)
+	t.configuratorItem = systray.AddMenuItem("Edit layout in Steam", "Opens the Steam Input layout editor for the PadRelay marker")
+}
+
+func (t *tray) run(ctx context.Context) {
+	requests := t.UpdateRequests
+	startup := t.startupCheckTimer()
+	typeClicks := make(chan string, 4)
+	for ct, item := range t.typeItems {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-item.ClickedCh:
+					typeClicks <- ct
+				}
+			}
+		}()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case r := <-t.setupCh:
+			t.applySetup(r)
+		case <-clicks(t.aboutItem):
+			about.Show(0)
+		case ct := <-typeClicks:
+			t.handleControllerType(ct)
+		case <-clicks(t.gyroItem):
+			t.handleGyro()
+		case <-clicks(t.overlayItem):
+			t.handleOverlay()
+		case <-clicks(t.configuratorItem):
+			t.handleConfigurator(ctx)
+		case <-clicks(t.restartSteamItem):
+			go t.handleRestartSteam(ctx)
+		case <-clicks(t.standaloneItem):
+			t.handleStandalone(ctx)
+		case <-t.tap:
+			t.OpenProfiles()
+		case <-clicks(t.profilesItem):
+			t.OpenProfiles()
+		case <-clicks(t.firmwareItem):
+			firmware.Show(0)
+		case <-clicks(t.autostartItem):
+			t.handleAutostart()
+		case <-clicks(t.checkItem):
+			go t.checkUpdates(ctx, manualCheck)
+		case _, ok := <-requests:
+			if !ok {
+				requests = nil
+				continue
+			}
+			go t.checkUpdates(ctx, manualCheck)
+		case <-startup:
+			startup = nil
+			if ctx.Err() == nil && t.autoCheckDue() {
+				go t.checkUpdates(ctx, automaticCheck)
+			}
+		case <-clicks(t.autoItem):
+			t.handleAutoUpdate()
+		case <-clicks(t.logItem):
+			t.handleOpenLogs()
+		case <-clicks(t.quitItem):
+			t.handleQuit()
+		case <-t.SetupQuit:
+			t.handleQuit()
+		}
+	}
+}
+
+func clicks(item *systray.MenuItem) <-chan struct{} {
+	if item == nil {
+		return nil
+	}
+	return item.ClickedCh
+}
+
+func (t *tray) applySetup(r setup.Result) {
+	switch r.Outcome {
+	case setup.MarkerReady, setup.MarkerCreated:
+		t.statusItem.Hide()
+		t.restartSteamItem.Hide()
+	case setup.NeedsSteamRestart:
+		t.statusItem.SetTitle("Setup: restart Steam to finish")
+		t.statusItem.Show()
+		t.restartSteamItem.Show()
+		Balloon("PadRelay", "Restart Steam to finish PadRelay setup")
+	case setup.WaitingForSteam:
+		t.statusItem.SetTitle("Setup: waiting for Steam")
+		t.statusItem.Show()
+		t.restartSteamItem.Hide()
+	case setup.Failed:
+		t.statusItem.SetTitle("Setup failed, see the log")
+		t.statusItem.Show()
+		t.restartSteamItem.Hide()
+		Balloon("PadRelay", "Setup failed. Open the log folder from the tray menu for details.")
+	}
+}
+
+// save persists the settings and returns false (after logging) on failure.
+func (t *tray) save() bool {
+	if err := t.Settings.Save(t.SettingsPath); err != nil {
+		slog.Error("Failed to save PadRelay settings", "path", t.SettingsPath, "error", err)
+		return false
+	}
+	slog.Info("Saved PadRelay settings", "path", t.SettingsPath)
+	return true
+}
+
+func (t *tray) handleStandalone(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	if t.Settings.Standalone {
+		if t.ReleaseEditor != nil && !t.ReleaseEditor(true) {
+			return
+		}
+		if t.PrepareSteamInput == nil {
+			return
+		}
+		proceed, err := t.PrepareSteamInput(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			slog.Error("Could not switch to Steam Input", "error", err)
+			Balloon("Still in Standalone", "Open Steam manually and try switching again.")
+			return
+		}
+		if !proceed {
+			return
+		}
+	}
+	t.Settings.Standalone = !t.Settings.Standalone
+	if !t.save() {
+		t.Settings.Standalone = !t.Settings.Standalone
+		Balloon("PadRelay", "Could not save the input mode")
+		return
+	}
+	t.Context.RestartFn()
+}
+
+func (t *tray) handleQuit() {
+	if t.ReleaseEditor != nil && !t.ReleaseEditor(false) {
+		return
+	}
+	t.Context.QuitFn()
+}
+
+func (t *tray) handleControllerType(ct string) {
+	if ct == t.Settings.ControllerType {
+		return
+	}
+	t.Settings.ControllerType = ct
+	for name, item := range t.typeItems {
+		if name == ct {
+			item.Check()
+		} else {
+			item.Uncheck()
+		}
+	}
+	if t.save() {
+		slog.Info("Controller type changed, restarting PadRelay", "type", ct)
+		t.Context.RestartFn()
+	}
+}
+
+func (t *tray) handleGyro() {
+	t.Settings.GyroPassthrough = !t.Settings.GyroPassthrough
+	if t.Settings.GyroPassthrough {
+		t.gyroItem.Check()
+	} else {
+		t.gyroItem.Uncheck()
+	}
+	if t.save() {
+		slog.Info("Gyro passthrough changed, restarting PadRelay", "enabled", t.Settings.GyroPassthrough)
+		t.Context.RestartFn()
+	}
+}
+
+func (t *tray) handleOverlay() {
+	t.Settings.Overlay = !t.Settings.Overlay
+	if t.Settings.Overlay {
+		t.overlayItem.Check()
+	} else {
+		t.overlayItem.Uncheck()
+	}
+	t.Context.Config.Lock()
+	t.Context.Config.Fullscreen = t.Settings.Overlay
+	t.Context.Config.Unlock()
+	t.save()
+	t.SetOverlay(t.Settings.Overlay)
+}
+
+func (t *tray) handleConfigurator(ctx context.Context) {
+	appIDStr := os.Getenv("SteamAppId")
+	if appIDStr == "" || appIDStr == "0" {
+		appIDStr = os.Getenv(steam.MarkerEnvVar)
+	}
+	appID, err := strconv.ParseUint(appIDStr, 10, 32)
+	if err != nil || appID == 0 {
+		slog.Error("Cannot open the layout editor: PadRelay marker shortcut is not set up yet", "value", appIDStr)
+		Balloon("PadRelay", "Setup is not finished yet; the layout editor needs the PadRelay Marker shortcut.")
+		return
+	}
+	t.Context.Config.Lock()
+	steamCfg := *t.Context.Config.Steam
+	t.Context.Config.Unlock()
+	_, err = cefpayloads.NewOpenConfigurator(&steamCfg).Execute(ctx, &cefpayloads.OpenConfiguratorArgs{AppID: uint32(appID)})
+	if err != nil {
+		slog.Error("Failed to open the Steam layout editor", "error", err)
+		Balloon("PadRelay", "Could not open the layout editor. Is Steam running with CEF debugging enabled?")
+	}
+}
+
+func (t *tray) handleRestartSteam(ctx context.Context) {
+	t.restartSteamItem.Disable()
+	defer t.restartSteamItem.Enable()
+	t.statusItem.SetTitle("Setup: restarting Steam")
+	if err := t.RestartSteam(ctx); err != nil {
+		t.statusItem.SetTitle("Setup: Steam restart failed")
+		Balloon("PadRelay", "Steam did not restart: "+err.Error())
+		return
+	}
+	t.statusItem.SetTitle("Setup: finishing")
+}
+
+func (t *tray) handleAutostart() {
+	want := !t.autostartItem.Checked()
+	if err := autostart.Set(want); err != nil {
+		slog.Error("Failed to change start with Windows", "error", err)
+		return
+	}
+	if want {
+		t.autostartItem.Check()
+	} else {
+		t.autostartItem.Uncheck()
+	}
+	slog.Info("Start with Windows changed", "enabled", want)
+}
+
+func (t *tray) handleOpenLogs() {
+	if err := exec.Command("explorer.exe", t.LogDir).Start(); err != nil {
+		slog.Error("Failed to open log folder", "dir", t.LogDir, "error", err)
+	}
+}

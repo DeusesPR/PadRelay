@@ -1,0 +1,162 @@
+# PadRelay for Windows 1.0.0
+
+PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
+
+**Modified 12 December 2026 by the PadRelay contributors.** We changed controller event handling and report delivery, replaced the browser interface with a Windows tray app and profile editor, and added direct controller input, game profiles, a mapping tester, update checks and a per-user installer. We added portable layout sharing, up to four controller outputs, battery warnings, action set feedback and a first-run guide. We reduced idle work and editor memory use and changed how the Xbox output queue handles quick presses. We retained SISR’s Steam Input integration. Our local adapter in `internal/viiperembed` runs VIIPER’s server in the same process on loopback addresses.
+
+**GNU General Public License, version 3 or later (GPL-3.0-or-later).** You can use, share and modify PadRelay under the [license terms](LICENSE.txt). It comes without warranty, including any implied warranty of merchantability or fitness for a particular purpose. Third-party components retain their own notices and terms.
+
+## Source for this release
+
+Download [PadRelay-v1.0.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.0.0/PadRelay-v1.0.0-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.0.0). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
+
+`SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See `README.md` for build instructions and `vendor/modules.txt` for package versions. The [SDL build script](installer/Build-SDL.ps1) builds the controller library from the included source and patch. Setup installs the GPL text at `licenses/PadRelay/LICENSE.txt` and third-party texts under `licenses` in the application folder.
+
+## Windows components
+
+- **[Simple DirectMedia Layer](https://github.com/libsdl-org/SDL/tree/ea3042350d3aac4b83ae83047185ba703d8f0a5c)** is copyright © 1997–2026 Sam Lantinga, distributed under the zlib license. PadRelay builds a modified `SDL3.dll` from this revision. The [receiver patch](installer/patches/triton-reconnect.patch) resets controller state at reconnect, handles failed vibration requests and corrects motion timing. The unmodified upstream files remain in `deps/SDL`.
+- SDL includes work from HIDAPI, yuv2rgb, Microsoft GameInput, Valve, the Khronos Group, Mesa, Sun’s fdlibm, stb_image and miniz. Their notices are in `licenses/SDL3` and the original SDL source files.
+- **[usbip-win2 v.0.9.8.1](https://github.com/vadimgrn/usbip-win2/tree/55e1fa7f0c2157017b02dc1f3236e98169a535e4)** is copyright © 2021–2026 Vadym Hrynchyshyn, distributed under BSD-2-Clause. If the driver is needed, Setup verifies a separate [upstream installer](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) from the same folder or a download. The driver installer is outside the PadRelay packages.
+- The Windows installer uses [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan. The app is built with [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/tree/20261202). These tools are separate downloads. The compiled programs include LLVM runtime code under Apache-2.0 with LLVM exceptions and MinGW-w64 runtime components under the terms in `licenses/LLVM` and `licenses/MinGW-w64`.
+
+## Go components
+
+PadRelay links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are also used in the Windows x64 build. Full notices for the Go runtime and modules are under `licenses/Go`.
+
+| Component | Credits | Terms |
+| --- | --- | --- |
+| Go runtime and standard library, `golang.org/x/crypto`, `x/exp`, `x/sys` | The Go Authors | BSD-3-Clause and patent grants |
+| `fyne.io/systray` | Fyne and systray contributors | Apache-2.0 |
+| `alecthomas/kong`, `alecthomas/kong-toml` | Alec Thomas | MIT |
+| `coder/websocket` | Coder | ISC |
+| `go-ole/go-ole` | Yasuhiro Matsumoto | MIT |
+| `godbus/dbus/v5` | Georg Reinke and Google | BSD-2-Clause |
+| `pelletier/go-toml` | Thomas Pelletier, Eric Anderton and Google LLC | MIT and Apache-2.0 |
+| `shirou/gopsutil/v4` | WAKAYAMA Shirou and The Go Authors | BSD-3-Clause |
+| `yusufpapurcu/wmi` | Stack Exchange and contributors | MIT |
+| `gopkg.in/yaml.v3` | Canonical Ltd and Kirill Simonov | Apache-2.0 and MIT |
+
+The source archive also carries packages for other platforms, including purego, plan9stats, perfstat, go-sysconf and numcpus. Their licenses accompany the files in `vendor`.
+
+Kong includes code from camelcase and go-algs. gopsutil includes code from ntgo and [mackerel-agent](https://github.com/mackerelio/mackerel-agent/blob/master/LICENSE) (Apache-2.0). The YAML library includes code from mgo/bson. The Apache-2.0 text is included with systray. Further notices follow below.
+
+## Artwork and names
+
+The controller illustrations were supplied for use in this project. The demo uses PadRelay’s own interface, simulated input, fictional sample games and an original synthesized soundtrack. The demo and its music are provided under the same GPL-3.0-or-later terms as PadRelay. Steam and Steam Controller are Valve products. Steam is installed separately. Trademarks belong to their respective owners. PadRelay is an independent project.
+
+<details>
+<summary>Additional notices for code included in Go dependencies</summary>
+
+**[camelcase](https://raw.githubusercontent.com/fatih/camelcase/v1.0.0/LICENSE.md)**
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015 Fatih Arslan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+**[go-algs](https://raw.githubusercontent.com/daviddengcn/go-algs/fe23fabd9d0670e4675326040ba7c285c7117b4c/LICENSE)**
+
+```
+Copyright (c) 2013, Yi DENG
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The views and conclusions contained in the software and documentation are those
+of the authors and should not be interpreted as representing official policies,
+either expressed or implied, of the FreeBSD Project.
+```
+
+**[ntgo](https://raw.githubusercontent.com/ntrrg/ntgo/v0.8.0/LICENSE)**
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2018 Miguel Angel Rivera Notararigo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+**[mgo/bson](https://raw.githubusercontent.com/go-mgo/mgo/a6b53ec6cb22a3699387a57a161566f9402ee85b/LICENSE)**
+
+```
+mgo - MongoDB driver for Go
+
+Copyright (c) 2010-2013 - Gustavo Niemeyer <gustavo@niemeyer.net>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+</details>

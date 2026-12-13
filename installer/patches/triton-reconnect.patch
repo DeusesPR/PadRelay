@@ -1,0 +1,319 @@
+diff --git a/src/joystick/hidapi/SDL_hidapi_steam_triton.c b/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+index 36184b0..5a15a6a 100644
+--- a/src/joystick/hidapi/SDL_hidapi_steam_triton.c
++++ b/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+@@ -105,6 +105,7 @@ typedef struct
+     Uint32 last_sensor_tick32;
+     Uint64 sensor_timestamp_ns;
+     Uint64 last_button_state;
++    bool has_lizard_update;
+     Uint64 last_lizard_update;
+     Uint16 low_frequency_rumble;
+     Uint16 high_frequency_rumble;
+@@ -116,8 +117,40 @@ typedef struct
+     bool right_touch_down;
+     float right_touch_x;
+     float right_touch_y;
++
++    bool has_battery_info;
++    SDL_PowerState battery_state;
++    int battery_percent;
+ } SDL_DriverSteamTriton_Context;
+ 
++static void HIDAPI_DriverSteamTriton_ResetSessionState(SDL_DriverSteamTriton_Context *ctx)
++{
++    ctx->report_sensors = false;
++    ctx->last_sensor_tick16 = 0;
++    ctx->last_sensor_tick32 = 0;
++    ctx->sensor_timestamp_ns = 0;
++    ctx->last_button_state = 0;
++    ctx->has_lizard_update = false;
++    ctx->last_lizard_update = 0;
++    ctx->low_frequency_rumble = 0;
++    ctx->high_frequency_rumble = 0;
++    ctx->last_rumble_time = 0;
++
++    ctx->left_touch_down = false;
++    ctx->left_touch_x = 0.0f;
++    ctx->left_touch_y = 0.0f;
++    ctx->right_touch_down = false;
++    ctx->right_touch_x = 0.0f;
++    ctx->right_touch_y = 0.0f;
++}
++
++static void HIDAPI_DriverSteamTriton_ClearBatteryState(SDL_DriverSteamTriton_Context *ctx)
++{
++    ctx->has_battery_info = false;
++    ctx->battery_state = SDL_POWERSTATE_UNKNOWN;
++    ctx->battery_percent = -1;
++}
++
+ static bool IsProteusDongle(Uint16 product_id)
+ {
+     return (product_id == USB_PRODUCT_VALVE_STEAM_PROTEUS_DONGLE ||
+@@ -330,7 +363,7 @@ static void HIDAPI_DriverSteamTriton_HandleState_Timestamp(SDL_HIDAPI_Device *de
+ 
+     if (ctx->report_sensors && pTritonReport->imu.timestamp != ctx->last_sensor_tick16) {
+         // The timestamp is in units of 32 microseconds
+-        Uint32 delta_us = (Uint32)(pTritonReport->imu.timestamp - ctx->last_sensor_tick16) * 32;
++        Uint32 delta_us = (Uint32)(Uint16)(pTritonReport->imu.timestamp - ctx->last_sensor_tick16) * 32;
+ 
+         ctx->sensor_timestamp_ns += SDL_US_TO_NS(delta_us);
+ 
+@@ -352,7 +385,9 @@ static void HIDAPI_DriverSteamTriton_HandleBatteryStatus(SDL_HIDAPI_Device *devi
+                                                          SDL_Joystick *joystick,
+                                                          TritonBatteryStatus_t *pTritonBatteryStatus)
+ {
++    SDL_DriverSteamTriton_Context *ctx = (SDL_DriverSteamTriton_Context *)device->context;
+     SDL_PowerState state;
++    int percent;
+ 
+     switch (pTritonBatteryStatus->ucChargeState) {
+     case k_EChargeStateDischarging:
+@@ -369,7 +404,20 @@ static void HIDAPI_DriverSteamTriton_HandleBatteryStatus(SDL_HIDAPI_Device *devi
+         state = SDL_POWERSTATE_UNKNOWN;
+         break;
+     }
+-    SDL_SendJoystickPowerInfo(joystick, state, pTritonBatteryStatus->ucBatteryLevel);
++
++    if (state != SDL_POWERSTATE_UNKNOWN) {
++        percent = pTritonBatteryStatus->ucBatteryLevel;
++        ctx->has_battery_info = true;
++        ctx->battery_state = state;
++        ctx->battery_percent = percent;
++    } else {
++        percent = -1;
++        HIDAPI_DriverSteamTriton_ClearBatteryState(ctx);
++    }
++
++    if (joystick) {
++        SDL_SendJoystickPowerInfo(joystick, state, percent);
++    }
+ }
+ 
+ static bool HIDAPI_DriverSteamTriton_SetControllerConnected(SDL_HIDAPI_Device *device, bool connected)
+@@ -377,14 +425,18 @@ static bool HIDAPI_DriverSteamTriton_SetControllerConnected(SDL_HIDAPI_Device *d
+     SDL_DriverSteamTriton_Context *ctx = (SDL_DriverSteamTriton_Context *)device->context;
+ 
+     if (ctx->connected != connected) {
+-        ctx->connected = connected;
++        HIDAPI_DriverSteamTriton_ResetSessionState(ctx);
++        HIDAPI_DriverSteamTriton_ClearBatteryState(ctx);
+ 
+         if (connected) {
+             SDL_JoystickID joystickID;
++            ctx->connected = true;
+             if (!HIDAPI_JoystickConnected(device, &joystickID)) {
++                ctx->connected = false;
+                 return false;
+             }
+         } else {
++            ctx->connected = false;
+             if (device->num_joysticks > 0) {
+                 HIDAPI_JoystickDisconnected(device, device->joysticks[0]);
+             }
+@@ -394,14 +446,21 @@ static bool HIDAPI_DriverSteamTriton_SetControllerConnected(SDL_HIDAPI_Device *d
+ }
+ 
+ static void HIDAPI_DriverSteamTriton_HandleWirelessStatus(SDL_HIDAPI_Device *device,
++                                                          SDL_Joystick **joystick,
+                                                           TritonWirelessStatus_t *pTritonWirelessStatus)
+ {
+     switch (pTritonWirelessStatus->state) {
+     case k_ETritonWirelessStateConnect:
+         HIDAPI_DriverSteamTriton_SetControllerConnected(device, true);
++        if (device->num_joysticks > 0) {
++            *joystick = SDL_GetJoystickFromID(device->joysticks[0]);
++        } else {
++            *joystick = NULL;
++        }
+         break;
+     case k_ETritonWirelessStateDisconnect:
+         HIDAPI_DriverSteamTriton_SetControllerConnected(device, false);
++        *joystick = NULL;
+         break;
+     default:
+         break;
+@@ -459,6 +518,7 @@ static bool HIDAPI_DriverSteamTriton_InitDevice(SDL_HIDAPI_Device *device)
+         return false;
+     }
+ 
++    HIDAPI_DriverSteamTriton_ClearBatteryState(ctx);
+     device->context = ctx;
+ 
+     HIDAPI_SetDeviceName(device, "Steam Controller");
+@@ -491,26 +551,12 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+         joystick = SDL_GetJoystickFromID(device->joysticks[0]);
+     }
+ 
+-    if (ctx->connected && joystick) {
+-        Uint64 now = SDL_GetTicks();
+-        if (!ctx->last_lizard_update || (now - ctx->last_lizard_update) >= 3000) {
+-            DisableSteamTritonLizardMode(device->dev);
+-            ctx->last_lizard_update = now;
+-        }
+-
+-        if (ctx->low_frequency_rumble || ctx->high_frequency_rumble) {
+-            if ((now - ctx->last_rumble_time) >= TRITON_RUMBLE_RESEND_INTERVAL_MS) {
+-                HIDAPI_DriverSteamTriton_RumbleJoystick(device, joystick, ctx->low_frequency_rumble, ctx->high_frequency_rumble);
+-            }
+-        }
+-    }
+-
+     for (;;) {
+         uint8_t data[64];
+         int r = SDL_hid_read(device->dev, data, sizeof(data));
+ 
+         if (r == 0) {
+-            return true;
++            break;
+         }
+         if (r < 0) {
+             // Failed to read from controller
+@@ -525,11 +571,11 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+         switch (data[0]) {
+         case ID_TRITON_CONTROLLER_STATE:
+         case ID_TRITON_CONTROLLER_STATE_BLE:
+-            if (!joystick) {
++            if (!ctx->connected) {
+                 HIDAPI_DriverSteamTriton_SetControllerConnected(device, true);
+-                if (device->num_joysticks > 0) {
+-                    joystick = SDL_GetJoystickFromID(device->joysticks[0]);
+-                }
++            }
++            if (!joystick && device->num_joysticks > 0) {
++                joystick = SDL_GetJoystickFromID(device->joysticks[0]);
+             }
+             if (joystick && r >= (1 + sizeof(TritonMTUNoQuat_t))) {
+                 TritonMTUNoQuat_t *pTritonReport = (TritonMTUNoQuat_t *)&data[1];
+@@ -537,11 +583,11 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+             }
+             break;
+         case ID_TRITON_CONTROLLER_STATE_TIMESTAMP:
+-            if (!joystick) {
++            if (!ctx->connected) {
+                 HIDAPI_DriverSteamTriton_SetControllerConnected(device, true);
+-                if (device->num_joysticks > 0) {
+-                    joystick = SDL_GetJoystickFromID(device->joysticks[0]);
+-                }
++            }
++            if (!joystick && device->num_joysticks > 0) {
++                joystick = SDL_GetJoystickFromID(device->joysticks[0]);
+             }
+             if (joystick && r >= (1 + sizeof(TritonMTUNoQuat32TS_t))) {
+                 TritonMTUNoQuat32TS_t *pTritonReport = (TritonMTUNoQuat32TS_t *)&data[1];
+@@ -549,7 +595,7 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+             }
+             break;
+         case ID_TRITON_BATTERY_STATUS:
+-            if (joystick && r >= (1 + sizeof(TritonBatteryStatus_t))) {
++            if (ctx->connected && r >= (1 + sizeof(TritonBatteryStatus_t))) {
+                 TritonBatteryStatus_t *pTritonBatteryStatus = (TritonBatteryStatus_t *)&data[1];
+                 HIDAPI_DriverSteamTriton_HandleBatteryStatus(device, joystick, pTritonBatteryStatus);
+             }
+@@ -558,21 +604,41 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+         case ID_TRITON_WIRELESS_STATUS:
+             if (r >= (1 + sizeof(TritonWirelessStatus_t))) {
+                 TritonWirelessStatus_t *pTritonWirelessStatus = (TritonWirelessStatus_t *)&data[1];
+-                HIDAPI_DriverSteamTriton_HandleWirelessStatus(device, pTritonWirelessStatus);
++                HIDAPI_DriverSteamTriton_HandleWirelessStatus(device, &joystick, pTritonWirelessStatus);
+             }
+             break;
+         default:
+             break;
+         }
+     }
++
++    if (ctx->connected && joystick) {
++        Uint64 now = SDL_GetTicks();
++        if (!ctx->has_lizard_update || (now - ctx->last_lizard_update) >= 3000) {
++            DisableSteamTritonLizardMode(device->dev);
++            ctx->last_lizard_update = now;
++            ctx->has_lizard_update = true;
++        }
++
++        if (ctx->low_frequency_rumble || ctx->high_frequency_rumble) {
++            if ((now - ctx->last_rumble_time) >= TRITON_RUMBLE_RESEND_INTERVAL_MS) {
++                HIDAPI_DriverSteamTriton_RumbleJoystick(device, joystick, ctx->low_frequency_rumble, ctx->high_frequency_rumble);
++            }
++        }
++    }
++
++    return true;
+ }
+ 
+ static bool HIDAPI_DriverSteamTriton_OpenJoystick(SDL_HIDAPI_Device *device, SDL_Joystick *joystick)
+ {
++    SDL_DriverSteamTriton_Context *ctx = (SDL_DriverSteamTriton_Context *)device->context;
+     float update_rate_in_hz = 1000000.0f / TRITON_SENSOR_UPDATE_INTERVAL_US;
+ 
+     SDL_AssertJoysticksLocked();
+ 
++    HIDAPI_DriverSteamTriton_ResetSessionState(ctx);
++
+     // Initialize the joystick capabilities
+     joystick->nbuttons = SDL_GAMEPAD_NUM_TRITON_BUTTONS;
+     joystick->naxes = SDL_GAMEPAD_AXIS_COUNT;
+@@ -589,6 +655,10 @@ static bool HIDAPI_DriverSteamTriton_OpenJoystick(SDL_HIDAPI_Device *device, SDL
+     SDL_PrivateJoystickAddCapSense(joystick, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP);
+     SDL_PrivateJoystickAddCapSense(joystick, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
+ 
++    if (ctx->has_battery_info) {
++        SDL_SendJoystickPowerInfo(joystick, ctx->battery_state, ctx->battery_percent);
++    }
++
+     return true;
+ }
+ 
+@@ -597,9 +667,12 @@ static bool HIDAPI_DriverSteamTriton_RumbleJoystick(SDL_HIDAPI_Device *device, S
+     SDL_DriverSteamTriton_Context *ctx = (SDL_DriverSteamTriton_Context *)device->context;
+     int rc;
+ 
+-    ctx->low_frequency_rumble = low_frequency_rumble;
+-    ctx->high_frequency_rumble = high_frequency_rumble;
+-    ctx->last_rumble_time = SDL_GetTicks();
++    if (!ctx->connected) {
++        ctx->low_frequency_rumble = 0;
++        ctx->high_frequency_rumble = 0;
++        ctx->last_rumble_time = 0;
++        return false;
++    }
+ 
+     Uint8 buffer[HID_RUMBLE_OUTPUT_REPORT_BYTES] = { 0 };
+     OutputReportMsg *msg = (OutputReportMsg *)(buffer);
+@@ -614,12 +687,21 @@ static bool HIDAPI_DriverSteamTriton_RumbleJoystick(SDL_HIDAPI_Device *device, S
+ 
+     rc = SDL_hid_write(device->dev, buffer, sizeof(buffer));
+     if (rc < 0) {
++        ctx->low_frequency_rumble = 0;
++        ctx->high_frequency_rumble = 0;
++        ctx->last_rumble_time = 0;
++
+         SDL_LogError(SDL_LOG_CATEGORY_INPUT, 
+             "Steam Controller HID Write FAILED! rc: %d. SDL_Error: %s", 
+             rc, SDL_GetError());
+ 
+         return false;
+     }
++
++    ctx->low_frequency_rumble = low_frequency_rumble;
++    ctx->high_frequency_rumble = high_frequency_rumble;
++    ctx->last_rumble_time = (low_frequency_rumble || high_frequency_rumble) ? SDL_GetTicks() : 0;
++
+     return true;
+ }
+ 
+@@ -678,7 +760,12 @@ static bool HIDAPI_DriverSteamTriton_SetSensorsEnabled(SDL_HIDAPI_Device *device
+ 
+ static void HIDAPI_DriverSteamTriton_CloseJoystick(SDL_HIDAPI_Device *device, SDL_Joystick *joystick)
+ {
+-    // Lizard mode id automatically re-enabled by watchdog. Nothing to do here.
++    SDL_DriverSteamTriton_Context *ctx = (SDL_DriverSteamTriton_Context *)device->context;
++
++    SDL_AssertJoysticksLocked();
++
++    // Lizard mode is automatically re-enabled by watchdog. Reset per-session state.
++    HIDAPI_DriverSteamTriton_ResetSessionState(ctx);
+ }
+ 
+ static void HIDAPI_DriverSteamTriton_FreeDevice(SDL_HIDAPI_Device *device)

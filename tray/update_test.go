@@ -1,0 +1,389 @@
+package tray
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fyne.io/systray"
+	"padrelay.local/padrelay/cmd"
+	"padrelay.local/padrelay/settings"
+	"padrelay.local/padrelay/update"
+)
+
+type harness struct {
+	tr       *tray
+	srv      *httptest.Server
+	hits     atomic.Int32
+	status   int
+	boxes    []string
+	answer   bool
+	balloons []string
+	titles   []string
+	started  []string
+	quits    int
+	asked    []bool
+	allow    bool
+	path     string
+	now      time.Time
+}
+
+func newHarness(t *testing.T, current string, withDigest bool) *harness {
+	h := &harness{status: 200, answer: true, allow: true, now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)}
+	body := []byte("installer")
+	sum := sha256.Sum256(body)
+	digest := ""
+	if withDigest {
+		digest = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/dl/") {
+			w.Write(body)
+			return
+		}
+		h.hits.Add(1)
+		if h.status != 200 {
+			http.Error(w, "x", h.status)
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{{
+			"tag_name": "padrelay-v0.4.0", "prerelease": false,
+			"assets": []map[string]any{{"name": update.AssetName, "browser_download_url": h.srv.URL + "/dl/x", "digest": digest, "size": len(body)}},
+		}})
+	}))
+	t.Cleanup(h.srv.Close)
+	h.path = filepath.Join(t.TempDir(), "padrelay.json")
+	h.tr = &tray{Options: Options{
+		Settings: settings.Default(), SettingsPath: h.path,
+		Context:       &cmd.Context{QuitFn: func() { h.quits++ }},
+		ReleaseEditor: func(sw bool) bool { h.asked = append(h.asked, sw); return h.allow },
+	}}
+	h.tr.client = &update.Client{Current: current, Repo: "o/r", API: h.srv.URL, AllowHTTP: true}
+	h.tr.tempDir = t.TempDir()
+	h.tr.now = func() time.Time { return h.now }
+	h.tr.msgBox = func(text string, yesNo bool) bool { h.boxes = append(h.boxes, text); return h.answer }
+	h.tr.balloon = func(title, text string) { h.balloons = append(h.balloons, text) }
+	h.tr.setTitle = func(s string) { h.titles = append(h.titles, s) }
+	h.tr.startProc = func(path, args string) error { h.started = append(h.started, path+"|"+args); return nil }
+	return h
+}
+
+func (h *harness) autoCheck(ctx context.Context) {
+	if h.tr.autoCheckDue() {
+		h.tr.checkUpdates(ctx, automaticCheck)
+	}
+}
+
+func TestAutoCheckFindsUpdateAndChangesMenu(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	if len(h.balloons) != 1 || h.balloons[0] != "PadRelay v0.4.0 is available" {
+		t.Fatalf("balloons %v", h.balloons)
+	}
+	if len(h.titles) != 1 || h.titles[0] != "Update PadRelay to v0.4.0…" || len(h.boxes) != 0 {
+		t.Fatalf("titles %v boxes %v", h.titles, h.boxes)
+	}
+	saved, _, _ := settings.Load(h.path)
+	if saved.LastUpdateCheck != h.now.Unix() {
+		t.Fatalf("last check not persisted: %+v", saved)
+	}
+	// Same version again does not re-announce.
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if len(h.balloons) != 1 {
+		t.Fatal("balloon repeated")
+	}
+}
+
+func TestAutoCheckThrottleAndSwitch(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	h.now = h.now.Add(23 * time.Hour)
+	h.autoCheck(t.Context())
+	if h.hits.Load() != 1 {
+		t.Fatalf("throttle failed: %d", h.hits.Load())
+	}
+	h.now = h.now.Add(2 * time.Hour)
+	h.autoCheck(t.Context())
+	if h.hits.Load() != 2 {
+		t.Fatalf("not rechecked after 24h: %d", h.hits.Load())
+	}
+	h.now = h.now.Add(48 * time.Hour)
+	h.tr.Settings.AutoUpdate = false
+	h.autoCheck(t.Context())
+	if h.hits.Load() != 2 {
+		t.Fatal("checked while disabled")
+	}
+}
+
+func TestAutoCheckSilentOnFailureAndUpToDate(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.status = 404
+	h.autoCheck(t.Context())
+	h.tr2(t, "v0.4.0")
+	h.autoCheck(t.Context())
+	if len(h.boxes)+len(h.balloons)+len(h.titles) != 0 {
+		t.Fatalf("not silent: %v %v %v", h.boxes, h.balloons, h.titles)
+	}
+	// Failed attempt still counts toward the throttle.
+	if h.tr.Settings.LastUpdateCheck == 0 {
+		t.Fatal("attempt not recorded")
+	}
+}
+
+func (h *harness) tr2(t *testing.T, cur string) {
+	h.status = 200
+	h.now = h.now.Add(25 * time.Hour)
+	h.tr.client.Current = cur
+}
+
+func TestDevBuildNeverChecks(t *testing.T) {
+	h := newHarness(t, "dev", true)
+	h.autoCheck(t.Context())
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.hits.Load() != 0 || len(h.balloons) != 0 {
+		t.Fatalf("dev build hit the network: %d", h.hits.Load())
+	}
+	if len(h.boxes) != 1 || !strings.Contains(h.boxes[0], "development build of PadRelay") {
+		t.Fatalf("unexpected development build message %v", h.boxes)
+	}
+}
+
+func TestEditorAndTrayCheckPadRelay(t *testing.T) {
+	for _, source := range []string{"editor", "tray"} {
+		t.Run(source, func(t *testing.T) {
+			h := newHarness(t, "v0.4.0", true)
+			requests, menu := make(chan struct{}, 1), make(chan struct{}, 1)
+			h.tr.Tray = &Tray{}
+			h.tr.UpdateRequests = requests
+			h.tr.checkItem = &systray.MenuItem{ClickedCh: menu}
+			if source == "editor" {
+				requests <- struct{}{}
+			} else {
+				menu <- struct{}{}
+			}
+			close(requests)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			reply := make(chan string, 1)
+			h.tr.msgBox = func(text string, _ bool) bool {
+				reply <- text
+				cancel()
+				return false
+			}
+			h.tr.run(ctx)
+			select {
+			case got := <-reply:
+				if got != "PadRelay v0.4.0 is up to date." || h.hits.Load() != 1 {
+					t.Fatalf("got %q, requests %d", got, h.hits.Load())
+				}
+			default:
+				t.Fatal("no answer to the manual request")
+			}
+		})
+	}
+}
+
+func TestManualCheckMessages(t *testing.T) {
+	h := newHarness(t, "v0.4.0", true)
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.boxes) != 1 || h.boxes[0] != "PadRelay v0.4.0 is up to date." {
+		t.Fatalf("%v", h.boxes)
+	}
+	h = newHarness(t, "v0.3.0", true)
+	h.status = 404
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.boxes) != 1 || h.boxes[0] != failureText || len(h.started) != 0 {
+		t.Fatalf("%v", h.boxes)
+	}
+}
+
+func TestManualUpdateAnswerNo(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.answer = false
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.boxes) != 1 || h.boxes[0] != "PadRelay v0.4.0 is available. Update now?" {
+		t.Fatalf("%v", h.boxes)
+	}
+	if len(h.started) != 0 || h.quits != 0 || len(h.asked) != 0 {
+		t.Fatal("declined update proceeded")
+	}
+	if len(h.titles) != 1 { // menu still offers the update
+		t.Fatalf("titles %v", h.titles)
+	}
+}
+
+func TestUpdateHappyPath(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.started) != 1 || !strings.HasSuffix(strings.Split(h.started[0], "|")[0], update.AssetName) ||
+		!strings.HasSuffix(h.started[0], "|/SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE") {
+		t.Fatalf("started %v", h.started)
+	}
+	if h.quits != 1 || len(h.asked) != 1 || h.asked[0] {
+		t.Fatalf("quits=%d asked=%v", h.quits, h.asked)
+	}
+}
+
+func TestUpdateCancelAtEditorPrompt(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.allow = false
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.started) != 0 || h.quits != 0 || len(h.asked) != 1 {
+		t.Fatalf("started=%v quits=%d asked=%v", h.started, h.quits, h.asked)
+	}
+	if files, err := os.ReadDir(h.tr.tempDir); err != nil || len(files) != 0 {
+		t.Fatalf("download still present after cancellation: %v %v", files, err)
+	}
+}
+
+func TestFailedDownloadRefreshesRelease(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	if h.tr.pending == nil {
+		t.Fatal("missing cached update")
+	}
+	// Simulate a replaced release file. The next check will return its
+	// current digest from the test server.
+	h.tr.pending.Digest = strings.Repeat("0", 64)
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.tr.pending != nil || h.titles[len(h.titles)-1] != checkTitle ||
+		len(h.started) != 0 || h.quits != 0 || h.hits.Load() != 1 {
+		t.Fatalf("failed verification left update cached or ran setup: %v", h.titles)
+	}
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.hits.Load() != 2 || len(h.started) != 1 || h.quits != 1 {
+		t.Fatalf("recheck requests=%d starts=%v quits=%d", h.hits.Load(), h.started, h.quits)
+	}
+}
+
+func TestInstallerFailureAllowsRetry(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	start := h.tr.startProc
+	h.tr.startProc = func(string, string) error { return errors.New("could not start setup") }
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if files, err := os.ReadDir(h.tr.tempDir); err != nil || len(files) != 0 || h.quits != 0 {
+		t.Fatalf("failed start left %v, quits=%d err=%v", files, h.quits, err)
+	}
+	h.tr.startProc = start
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 1 {
+		t.Fatalf("starts=%v quits=%d requests=%d", h.started, h.quits, h.hits.Load())
+	}
+}
+
+func TestUpdateRefusedWithoutDigest(t *testing.T) {
+	h := newHarness(t, "v0.3.0", false)
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.started) != 0 || h.quits != 0 || len(h.asked) != 0 {
+		t.Fatal("installed without digest")
+	}
+	if got := h.boxes[len(h.boxes)-1]; got != failureText {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestAutoUpdateSettingPersists(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	if !h.tr.Settings.AutoUpdate {
+		t.Fatal("default should be on")
+	}
+	h.tr.handleAutoUpdate()
+	s, _, _ := settings.Load(h.path)
+	if s.AutoUpdate {
+		t.Fatal("not persisted off")
+	}
+	h.tr.handleAutoUpdate()
+	if s, _, _ = settings.Load(h.path); !s.AutoUpdate {
+		t.Fatal("not persisted on")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// Pause the first request before it reaches the local server. A click while
+// it is running must surface one interactive result even for errors.
+func TestManualAndStartupChecksShareResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, current string
+		first         checkMode
+		status        int
+		want          string
+	}{
+		{"already current", "v0.4.0", automaticCheck, 200, "PadRelay v0.4.0 is up to date."},
+		{"new version", "v0.3.0", automaticCheck, 200, "PadRelay v0.4.0 is available. Update now?"},
+		{"network error", "v0.3.0", automaticCheck, 503, failureText},
+		{"manual first", "v0.4.0", manualCheck, 200, "PadRelay v0.4.0 is up to date."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.current, true)
+			h.status, h.answer = tc.status, false
+			started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var count atomic.Int32
+			h.tr.client.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if count.Add(1) == 1 {
+					close(started)
+					select {
+					case <-resume:
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+				}
+				return http.DefaultTransport.RoundTrip(r)
+			})}
+			ctx := t.Context()
+			go func() {
+				defer close(done)
+				h.tr.checkUpdates(ctx, tc.first)
+			}()
+			select {
+			case <-started:
+			case <-done:
+				t.Fatal("no request")
+			}
+			h.tr.checkUpdates(ctx, manualCheck)
+			h.tr.checkUpdates(ctx, automaticCheck)
+			h.tr.checkUpdates(ctx, manualCheck)
+			close(resume)
+			<-done
+			if count.Load() != 1 || h.hits.Load() != 1 || len(h.boxes) != 1 || h.boxes[0] != tc.want || len(h.balloons)+len(h.started) != 0 {
+				t.Fatalf("requests=%d hits=%d boxes=%v balloons=%v starts=%v", count.Load(), h.hits.Load(), h.boxes, h.balloons, h.started)
+			}
+			if h.tr.active != noCheck {
+				t.Fatal("a later manual check would be blocked")
+			}
+		})
+	}
+}
+
+func TestOneInstallerAcrossRepeatedRequests(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	downloads := 0
+	h.tr.downloadFn = func(ctx context.Context, info *update.Info) (string, error) {
+		downloads++
+		if downloads == 1 {
+			h.tr.checkUpdates(ctx, manualCheck)
+			h.tr.checkUpdates(ctx, automaticCheck)
+		}
+		return filepath.Join(h.tr.tempDir, update.AssetName), nil
+	}
+	h.autoCheck(t.Context())
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	// Simulate one more click queued as the installer starts and the app exits.
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if downloads != 1 || len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 1 || len(h.boxes) != 1 {
+		t.Fatalf("downloads=%d starts=%v quits=%d hits=%d boxes=%v", downloads, h.started, h.quits, h.hits.Load(), h.boxes)
+	}
+}

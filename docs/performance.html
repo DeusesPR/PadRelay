@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Performance · PadRelay</title>
+  <meta name="description" content="Five Windows runs, 500,000 simulated events and a 4K editor test. See PadRelay’s CPU use, input processing times, graphics memory and raw results.">
+  <meta property="og:title" content="Performance · PadRelay">
+  <meta property="og:description" content="Five Windows runs, 500,000 simulated events and a 4K editor test. See PadRelay’s CPU use, input processing times, graphics memory and raw results.">
+  <meta property="og:image" content="https://deusespr.github.io/PadRelay/media/trailer-poster.png">
+  <link rel="canonical" href="https://deusespr.github.io/PadRelay/performance.html">
+  <link rel="icon" href="media/padrelay.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="performance">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./" aria-label="PadRelay home"><img src="media/padrelay.svg" width="39" height="39" alt="">PadRelay</a>
+    <nav aria-label="Main">
+      <a href="editor.html">Editor tour</a>
+      <a href="performance.html" aria-current="page">Performance</a>
+      <a href="https://github.com/DeusesPR/PadRelay/blob/main/docs/guide.md">Guide</a>
+      <a href="https://github.com/DeusesPR/PadRelay">GitHub <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main" class="report wrap">
+    <section class="intro" aria-labelledby="title">
+      <p class="eyeline">PadRelay 1.0.0 · Windows x64</p>
+      <h1 id="title">Performance<span>.</span></h1>
+      <p class="lead">We ran <strong>500,000 simulated inputs</strong> through PadRelay on one Windows PC. The relay delivered all <strong>125,000 button changes</strong> across five runs with one and four controllers.</p>
+      <nav aria-label="Report sections">
+        <a href="#relay">CPU and timing</a>
+        <a href="#graphics">Editor memory</a>
+        <a href="#bench">Individual operations</a>
+        <a href="#method">Method and data</a>
+      </nav>
+    </section>
+
+    <section class="relay dark" id="relay" data-cpu="4" data-us="20" aria-labelledby="run-heading">
+      <div class="report-head">
+        <h2 id="run-heading">Inside the relay</h2>
+        <div class="runs" id="options" hidden>
+          <label><span>Simulated controllers</span>
+            <select id="pads">
+              <option value="1">1 controller</option>
+              <option value="4">4 controllers</option>
+            </select>
+          </label>
+          <label><span>Test run</span>
+            <select id="trial">
+              <option value="0">Median of 5 runs</option>
+              <option value="1">Run 1</option>
+              <option value="2">Run 2</option>
+              <option value="3">Run 3</option>
+              <option value="4">Run 4</option>
+              <option value="5">Run 5</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="run-grid" aria-live="polite" aria-atomic="true">
+        <div>
+          <h3>CPU use</h3>
+          <p>100% means one fully occupied logical CPU.</p>
+          <dl class="bars">
+            <div><dt>Disconnected</dt><dd id="disconnected" style="--length:1.950%">0.08%</dd></div>
+            <div><dt>Connected, idle</dt><dd id="connected" style="--length:23.400%">0.94%</dd></div>
+            <div><dt id="rate">1,000 events/s</dt><dd id="active" style="--length:46.873%">1.87%</dd></div>
+          </dl>
+          <div class="axis" aria-hidden="true"><span>0%</span><span>2%</span><span>4%</span></div>
+        </div>
+        <div>
+          <h3>Mapping time</h3>
+          <p>From decoded input to queuing the result.</p>
+          <dl class="bars">
+            <div><dt>Median</dt><dd id="p50" style="--length:2.000%">0.4 µs</dd></div>
+            <div><dt>95th percentile</dt><dd id="p95" style="--length:49.000%">9.8 µs</dd></div>
+            <div><dt>99th percentile</dt><dd id="p99" style="--length:77.500%">15.5 µs</dd></div>
+          </dl>
+          <div class="axis" aria-hidden="true"><span>0 µs</span><span>10 µs</span><span>20 µs</span></div>
+        </div>
+        <div>
+          <h3>Button delivery</h3>
+          <p>From decoded button change to a simulated Xbox read.</p>
+          <dl class="bars">
+            <div><dt>Median</dt><dd id="read50" style="--length:18.700%">18.7 µs</dd></div>
+            <div><dt>95th percentile</dt><dd id="read95" style="--length:34.700%">34.7 µs</dd></div>
+            <div><dt>99th percentile</dt><dd id="read99" style="--length:43.400%">43.4 µs</dd></div>
+          </dl>
+          <div class="axis" aria-hidden="true"><span>0 µs</span><span id="read-mid">50 µs</span><span id="read-end">100 µs</span></div>
+        </div>
+        <div class="delivery">
+          <p><b id="scope">All five runs</b> &nbsp;·&nbsp; <strong id="observed">25,000</strong> button changes delivered. <span id="within">All arrived in under 1 ms.</span><span id="over" hidden><strong id="slow">0</strong> took at least 1 ms, including <strong id="late">0</strong> at 4 ms or more.</span> The slowest took <strong id="worst">0.5325 ms</strong>.</p>
+          <p>The slowest mapping took <strong id="mapping-worst">0.4679 ms</strong>. Mapping covers all input events, including stick movement.</p>
+          <p>Test process &nbsp;·&nbsp; <strong id="rss">19.5 MiB</strong> resident in RAM &nbsp;·&nbsp; <strong id="private">52.6 MiB</strong> private commit</p>
+          <details>
+            <summary>What else was happening on the PC?</summary>
+            <p>During the active test, average CPU use across the whole PC was <strong id="host-load">28.4%</strong>. Available RAM ranged from <strong id="free-ram">489 to 18,306 MiB</strong> at the sample points.</p>
+            <p>The input generator was up to <strong id="start-late">6.56 ms</strong> late starting a burst. This happened before the timers started. With all runs selected, CPU and process memory show medians. RAM range and longest delay cover all runs.</p>
+          </details>
+        </div>
+      </div>
+      <p class="disclaimer">Both timers start after decoding. Button delivery includes mapping time. Neither timer measures the wireless link, Windows driver, game or screen.</p>
+    </section>
+
+    <section class="notes" aria-label="Interpreting the results">
+      <div>
+        <h3>How much CPU did it use?</h3>
+        <p>With one controller, active use ranged from 1.33% to 2.50% of one logical CPU. With four, it ranged from 1.09% to 2.27%. CPU time includes the test readers. Windows counted it in 15.625 ms steps on this PC. A reading of 0.00% means Windows recorded no CPU tick in that interval. Small differences between runs can be measurement noise.</p>
+        <p>Resident memory is the part currently in RAM. Private commit is the memory Windows has reserved for the process. We sampled both at the end of each phase. Peaks can be higher. A mebibyte (MiB) is 1,048,576 bytes.</p>
+      </div>
+      <div>
+        <h3>How long did buttons take?</h3>
+        <p>All 125,000 button changes reached the simulated reader in less than one millisecond each. The 99th percentile shows the time within which 99% of samples finished in a run. The slowest button arrived in run 4 with one controller. One millisecond equals 1,000 microseconds (µs).</p>
+        <p>The editor’s <a href="editor.html#test">Test view</a> also measures time in the input queue. Measure frame times in your own game to check how your PC performs during play.</p>
+      </div>
+    </section>
+
+    <section id="graphics" class="report-section" aria-labelledby="graphics-heading">
+      <div class="notes">
+        <div>
+          <h2 id="graphics-heading">Minimize to play</h2>
+          <p>With both sides of the controller visible in the 4K editor, minimizing released <strong>63.2%</strong> of the drawing buffers. PadRelay keeps the artwork it needs to restore the same view.</p>
+          <p>For the whole test process, median private commit went from 111.4 MiB to 76.2 MiB.</p>
+        </div>
+        <figure class="reading">
+          <figcaption>Controller drawing buffers · 4K</figcaption>
+          <dl>
+            <div><dt>Editor open</dt><dd>48.9 MiB</dd></div>
+            <div><dt>Minimized</dt><dd>18.0 MiB</dd></div>
+          </dl>
+        </figure>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Editor measurements">
+        <table>
+          <caption>Median of five fresh processes per view and size. Times measure offscreen painting. Open and minimized figures cover drawing buffers.</caption>
+          <thead><tr><th scope="col">View</th><th scope="col">Controller area</th><th scope="col">First paint</th><th scope="col">Restore</th><th scope="col">Open</th><th scope="col">Minimized</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Both · 100%</th><td>1,190 × 546</td><td>119.20 ms</td><td>12.80 ms</td><td>6.74 MiB</td><td>2.48 MiB</td></tr>
+            <tr><th scope="row">Both · 200%</th><td>3,207 × 1,471</td><td>156.05 ms</td><td>22.08 ms</td><td>48.93 MiB</td><td>18.00 MiB</td></tr>
+            <tr><th scope="row">Front · 100%</th><td>1,190 × 546</td><td>79.57 ms</td><td>15.68 ms</td><td>9.24 MiB</td><td>2.48 MiB</td></tr>
+            <tr><th scope="row">Front · 200%</th><td>3,207 × 1,471</td><td>111.02 ms</td><td>21.80 ms</td><td>67.19 MiB</td><td>18.00 MiB</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="bench" class="report-section" aria-labelledby="bench-heading">
+      <h2 id="bench-heading">Individual operations</h2>
+      <p>These isolated Go benchmarks measure individual functions. All 49 samples reported zero heap allocations per operation. Running the full app also involves work like reading events, playing sounds and drawing the editor.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Mapping and queue benchmarks">
+        <table>
+          <caption>Median of seven one-second runs per operation with one Go scheduler thread.</caption>
+          <thead><tr><th scope="col">Operation</th><th scope="col">Time per operation</th><th scope="col">Heap allocations</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Default mapping</th><td>33.35 ns</td><td>0</td></tr>
+            <tr><th scope="row">Action set mapping</th><td>35.49 ns</td><td>0</td></tr>
+            <tr><th scope="row">Button press or release</th><td>14.04 ns</td><td>0</td></tr>
+            <tr><th scope="row">Timed actions</th><td>18.88 ns</td><td>0</td></tr>
+            <tr><th scope="row">Sticks and gyro</th><td>77.28 ns</td><td>0</td></tr>
+            <tr><th scope="row">Queue and read an Xbox report</th><td>84.03 ns</td><td>0</td></tr>
+            <tr><th scope="row">Update a queued stick position</th><td>17.12 ns</td><td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="method" class="report-section" aria-labelledby="method-heading">
+      <h2 id="method-heading">Method and data</h2>
+      <p>Windows 11 Home x64 build 26300, AMD Ryzen 9 9900X, Go 1.27.4. Each run started a fresh test process with Go’s default scheduling on this 24-thread PC. The race detector was off. The editor and tray were closed. We ran five phases of 20 seconds each. We started disconnected, then tested one controller idle and active, then four idle and active.</p>
+      <p>Every 4 ms, we supplied one button change and three stick movements per controller. The mapper processed decoded events and queued Xbox reports. A simulated reader fetched the reports from each local Xbox endpoint. The test fails if any button change goes missing or an output queue overflows.</p>
+      <p>We kept late bursts in the results. Timing includes scheduling delays after decoding. The CSV also records how late the generator started each run’s slowest burst. The charts show the median of each statistic across five runs. Delivery counts and the worst delay cover all selected runs.</p>
+      <p>Other applications were running. During the active phases, average CPU use across the whole PC ranged from 20.3% to 37.7%. At the start and end of those phases we saw between 1 and 22,707 MiB of available RAM. The slowest button delivery took 0.53 ms. The largest delay before the test supplied an input was 6.56 ms. A game or a busy PC can change the results.</p>
+      <p>We also ran the same test with three Go workers. Available RAM fell below 1 MiB in one run. The relay delivered all 125,000 button changes across those five runs, with a worst delay of 73.35 ms. Background load varied, so the two tests cannot isolate the effect of worker count. <a href="benchmarks/relay-three.csv" download>Download the extra runs (CSV)</a>.</p>
+      <p>An earlier build lost 14 button changes on one simulated controller when its output queue filled. We increased the queue size, changed how PadRelay schedules reads and added a test that holds up all four readers. <a href="https://github.com/DeusesPR/PadRelay/blob/main/docs/development.md#what-the-load-tests-caught">See the original failure and stress tests</a>.</p>
+      <p>The editor test used 1920 × 1080 at 100% scale and 3840 × 2160 at 200%. It visited a button mapping or flipped to the rear view, then checked that the restored artwork matched the original pixel for pixel.</p>
+      <div class="data-links">
+        <a class="btn" href="https://github.com/DeusesPR/PadRelay/blob/main/docs/development.md#reproduce-the-performance-report">Run the tests <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
+        <a href="benchmarks/relay.csv" download>Relay CSV</a>
+        <a href="benchmarks/paired.csv" download>Both views CSV</a>
+        <a href="benchmarks/editor.csv" download>Single view CSV</a>
+        <a href="benchmarks/core.csv" download>Operations CSV</a>
+      </div>
+    </section>
+  </main>
+  <footer class="foot wrap">
+    <span>PadRelay · Independent, open source and <a href="https://github.com/DeusesPR/PadRelay/blob/main/LICENSE.txt">GPL licensed</a>.</span>
+    <nav aria-label="More resources">
+      <a href="https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe">Download for Windows</a>
+      <a href="https://github.com/DeusesPR/PadRelay/issues/new/choose">Report a problem</a>
+      <a href="https://github.com/DeusesPR/PadRelay/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/DeusesPR/PadRelay/fork">Fork on GitHub</a>
+    </nav>
+  </footer>
+  <script src="performance.js"></script>
+</body>
+</html>

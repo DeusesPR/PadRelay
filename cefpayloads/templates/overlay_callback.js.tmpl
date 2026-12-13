@@ -1,0 +1,31 @@
+(function () {
+  var url = "<<%.URL%>>";
+  var w = window;
+  if (!w.__padrelayCleanup) { w.__padrelayCleanup = {}; }
+  if (w.__padrelayCleanup.overlayCallback) { w.__padrelayCleanup.overlayCallback(); }
+  var send = function (open) {
+    try {
+      fetch(url, { method: "POST", mode: "no-cors", cache: "no-store", body: open ? "1" : "0" }).catch(function () {});
+    } catch (e) {}
+  };
+  var overlay = (w.SteamClient && w.SteamClient.Overlay) || (w.opener && w.opener.SteamClient && w.opener.SteamClient.Overlay);
+  if (overlay) {
+    return Promise.resolve(overlay.RegisterForOverlayActivated(function (_a, _b, open) { send(!!open); })).then(function (reg) {
+      w.__padrelayCleanup.overlayCallback = function () {
+        try { reg.unregister(); } catch (e) {}
+        delete w.__padrelayCleanup.overlayCallback;
+      };
+      return "overlay";
+    });
+  }
+  var onFocus = function () { send(document.hasFocus()); };
+  var onBlur = function () { send(false); };
+  w.addEventListener("focus", onFocus);
+  w.addEventListener("focusout", onBlur);
+  w.__padrelayCleanup.overlayCallback = function () {
+    w.removeEventListener("focus", onFocus);
+    w.removeEventListener("focusout", onBlur);
+    delete w.__padrelayCleanup.overlayCallback;
+  };
+  return "focus";
+})();
