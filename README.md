@@ -1,5 +1,7 @@
 # PadRelay
 
+> **Development branch** · [PadRelay Next](rust/README.md) uses Rust and Slint for a shared Windows and Linux editor. The downloads below are the [current versions on main](https://github.com/DeusesPR/PadRelay/tree/main).
+
 **Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
 [**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [**Linux .deb**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.deb) · [**Linux .rpm**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.rpm) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)

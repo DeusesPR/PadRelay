@@ -1,0 +1,108 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod editor;
+mod instance;
+mod ui;
+use editor::{Draft, Editor};
+use padrelay::runtime;
+use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let relay = std::env::args_os().nth(1).is_some_and(|s| s == "--relay");
+    let _instance = if relay {
+        None
+    } else {
+        match instance::acquire() {
+            Ok(lock) => Some(lock),
+            Err(e) => {
+                let message = if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock
+                ) {
+                    "Quit the running copy of PadRelay before starting PadRelay Next.".to_owned()
+                } else {
+                    format!("Could not start the editor. {e}")
+                };
+                rfd::MessageDialog::new()
+                    .set_title("PadRelay Next")
+                    .set_description(message)
+                    .show();
+                return Ok(());
+            }
+        }
+    };
+    let draft = Draft::load().inspect_err(|e| {
+        if std::env::args_os().len() == 1 {
+            rfd::MessageDialog::new()
+                .set_title("Could not open PadRelay Next")
+                .set_description(e)
+                .show();
+        }
+    })?;
+    #[cfg(any(windows, target_os = "linux"))]
+    if relay {
+        return Ok(runtime::relay(&draft.layout, &draft.tuning)?);
+    }
+    let w = ui::App::new()?;
+    let state = Rc::new(RefCell::new(Editor::new(&w, draft)));
+    macro_rules! wire{
+        ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
+            let weak=w.as_weak();
+            let shared=state.clone();
+            w.$callback(move |$($arg),*|{
+                if let Some($app)=weak.upgrade() && let Ok(mut $s)=shared.try_borrow_mut(){$body}
+            });
+        }};
+    }
+    wire!(on_pick, |s, app, i| s.pick(&app, i as usize));
+    wire!(on_change, |s, app, k, n| s.change(
+        &app,
+        k.as_str(),
+        n as usize
+    ));
+    wire!(on_adjust, |s, app, i, n| s.adjust(&app, i as usize, n));
+    wire!(on_create, |s, app, name, toggle, ms| if let Err(e) =
+        s.create(&app, &name, toggle, ms as u16)
+    {
+        app.set_hint(e.into())
+    });
+    wire!(
+        on_command,
+        |s, app, k| if let Err(e) = s.command(&app, &k) {
+            app.set_hint(e.into())
+        }
+    );
+    let weak = w.as_weak();
+    w.window().on_close_requested(move || {
+        if let Some(app) = weak.upgrade()
+            && app.get_dirty()
+            && rfd::MessageDialog::new()
+                .set_title("PadRelay Next")
+                .set_description("Discard unsaved changes?")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                != rfd::MessageDialogResult::Yes
+        {
+            return CloseRequestResponse::KeepWindowShown;
+        }
+        CloseRequestResponse::HideWindow
+    });
+    let timer = Rc::new(Timer::default());
+    let control = Rc::downgrade(&timer);
+    let weak = w.as_weak();
+    timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
+        if let Some(app) = weak.upgrade()
+            && let Ok(mut s) = state.try_borrow_mut()
+        {
+            s.tick(&app);
+            if let Some(timer) = control.upgrade() {
+                let cadence = Duration::from_millis(s.cadence(&app));
+                if timer.interval() != cadence {
+                    timer.set_interval(cadence);
+                }
+            }
+        }
+    });
+    w.run()?;
+    Ok(())
+}
