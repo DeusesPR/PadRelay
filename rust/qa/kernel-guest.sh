@@ -36,7 +36,14 @@ bash build-linux.sh --sdl-only "$root/steam"
 ln "$root/relay/padrelay" "$root/steam/padrelay"
 cp "$busybox" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
-for file in "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/bin/verify"; do
+if [[ -n ${PADRELAY_GUEST_HID:-} ]]; then
+    cp "$PADRELAY_GUEST_HID"/{hid,hid-generic,uhid}.ko "$root/"
+    # SDL loads this at runtime to find devices via sysfs.
+    udev=$(ldconfig -p | awk '$1 == "libudev.so.1" && /x86-64/ && !n++ {print $NF}')
+    [[ -r $udev ]] || { echo 'Missing libudev.so.1' >&2; exit 1; }
+    cp -L --parents "$udev" "$root"
+fi
+for file in ${udev:+"$udev"} "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/bin/verify"; do
     ldd "$file" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | while read -r lib; do
         cp -L --parents "$lib" "$root"
     done
@@ -54,6 +61,11 @@ if [ -c /dev/uinput ]; then
     busybox chmod 1777 /tmp
     busybox chmod 0600 /dev/uinput
     busybox chown 1000:1000 /dev/uinput /run
+    if [ -e /uhid.ko ]; then
+        for driver in hid hid-generic uhid; do
+            busybox insmod "/$driver.ko" || busybox poweroff -f
+        done
+    fi
     if /bin/verify --ignored --test-threads=1 --nocapture ; then
         echo 'PadRelay guest test finished.'
     fi
@@ -76,3 +88,6 @@ timeout 110 "$qemu" "${extra[@]}" -nodefaults -no-user-config -no-reboot -nic no
 grep -q 'Real SDL Steam Input checks passed' "$work/serial.log"
 grep -q 'PadRelay kernel relay checks passed' "$work/serial.log"
 grep -q 'PadRelay guest test finished' "$work/serial.log"
+if [[ -n ${PADRELAY_GUEST_HID:-} ]]; then
+    grep -q 'Real SDL direct HID checks passed' "$work/serial.log"
+fi

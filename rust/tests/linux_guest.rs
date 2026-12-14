@@ -30,6 +30,8 @@ mod console_guest;
 
 #[path = "fixtures/steam_guest.rs"]
 mod steam_guest;
+#[path = "fixtures/triton_guest.rs"]
+mod triton_guest;
 const PAD: &str = "Microsoft X-Box 360 pad";
 const DESKTOP: &str = "PadRelay Desktop";
 const LIMIT: Duration = Duration::from_secs(6);
@@ -299,7 +301,7 @@ impl Reader {
         );
     }
 
-    fn rumble(&mut self) {
+    fn rumble(&mut self, mut check: impl FnMut((u16, u16))) {
         // Linux x86_64 input.h: EVIOCSFF, EVIOCRMFF, EV_FF and FF_RUMBLE.
         // SAFETY: Linux takes an initialized ff_effect and writes back its id.
         let mut effect: libc::ff_effect = unsafe { std::mem::zeroed() };
@@ -315,13 +317,10 @@ impl Reader {
         let mut buf = [0u8; 24];
         buf[16..18].copy_from_slice(&0x15u16.to_ne_bytes());
         buf[18..20].copy_from_slice(&effect.id.to_ne_bytes());
-        for (value, expected) in [(1_i32, "12 12000 34000 "), (0_i32, "12 0 0 ")] {
+        for (value, expected) in [(1_i32, (12000, 34000)), (0_i32, (0, 0))] {
             buf[20..24].copy_from_slice(&value.to_ne_bytes());
             self.0.write_all(&buf).unwrap();
-            until(expected, || {
-                let log = fs::read_to_string("/run/game.rumble").ok()?;
-                log.lines().last()?.starts_with(expected).then_some(())
-            });
+            check(expected);
         }
         let result = unsafe { libc::ioctl(fd, 0x40044581, i32::from(effect.id)) };
         assert_eq!(result, 0, "EVIOCRMFF: {}", io::Error::last_os_error());
@@ -383,7 +382,13 @@ fn non_root_relay_in_kernel() {
     pads[2].event(1, 0x133, 1);
     pads[3].event(1, 0x134, 1);
     println!("Ordered tap, analog travel, independent profile and four simultaneous pads passed");
-    pads[1].rumble();
+    pads[1].rumble(|(low, high)| {
+        let expected = format!("12 {low} {high} ");
+        until(&expected, || {
+            let log = fs::read_to_string("/run/game.rumble").ok()?;
+            log.lines().last()?.starts_with(&expected).then_some(())
+        });
+    });
     println!("Game rumble uploaded, played, stopped and erased");
     relay.step(2);
     let mut desktop = Reader::new(&devices(DESKTOP, 1)[0]);
@@ -442,5 +447,8 @@ fn non_root_relay_in_kernel() {
     assert!(devices(DESKTOP, 0).is_empty());
     console_guest::verify();
     steam_guest::verify(revision);
+    if Path::new("/uhid.ko").is_file() {
+        triton_guest::verify(revision);
+    }
     println!("PadRelay kernel relay checks passed");
 }

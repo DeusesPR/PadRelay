@@ -61,6 +61,38 @@ export CARGO_TARGET_DIR=$(printenv CARGO_TARGET_DIR || echo "$cache/target")
 export CARGO_BUILD_JOBS=$(printenv CARGO_BUILD_JOBS || echo 4)
 case "$*" in
     '') bash qa/kernel-guest.sh ;;
+    --hid)
+        # Export only the three matching modules to the initramfs builder.
+        # Module insertion happens in the isolated kernel, never on this host.
+        version=${kernel#linux-image-}
+        folder="$cache/hid-$version"
+        if [[ ! -f "$folder/ready" ]]; then
+            (
+                work=$(mktemp -d "$cache/hid.XXXXXXXX")
+                trap 'rm -rf -- "$work"' EXIT
+                cd "$work"
+                bash "$download" "linux-modules-$version" "linux-modules-extra-$version"
+                mkdir stage
+                for deb in ./*.deb; do
+                    # Keep the compressed module until extraction has finished.
+                    dpkg-deb --fsys-tarfile "$deb" | tar -xf - -C stage --transform='s:.*/::' \
+                        --wildcards --no-wildcards-match-slash "*/lib/modules/$version/kernel/drivers/hid/*hid*.ko*"
+                done
+                mkdir selected
+                for driver in hid hid-generic uhid; do
+                    if [[ -f "stage/$driver.ko.zst" ]]; then
+                        zstd -dc "stage/$driver.ko.zst" > "selected/$driver.ko"
+                    elif [[ -f "stage/$driver.ko.xz" ]]; then
+                        xz -dc "stage/$driver.ko.xz" > "selected/$driver.ko"
+                    else
+                        cp -- "stage/$driver.ko" selected/
+                    fi
+                done
+                touch selected/ready
+                mv -T selected "$folder" || test -f "$folder/ready"
+            )
+        fi
+        PADRELAY_GUEST_HID="$folder" bash qa/kernel-guest.sh ;;
     --wayland) bash qa/wayland-guest.sh ;;
-    *) echo 'Expected no arguments or --wayland.' >&2; exit 2 ;;
+    *) echo 'Expected no arguments, --hid or --wayland.' >&2; exit 2 ;;
 esac
