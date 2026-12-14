@@ -803,6 +803,18 @@ impl Session {
     }
 }
 
+// With no controller, only SDL hotplug detection needs polling. Wait on the
+// command pipe so pause, resume and shutdown don't inherit the hotplug delay.
+// A connected pad still gets a short, high resolution sleep during play.
+fn wait_for_poll(commands: &Receiver<Control>, ids: Ids, playing: bool) -> Option<Control> {
+    if ids.iter().all(Option::is_none) {
+        // A disconnected pipe is handled by try_recv on the next pass.
+        return commands.recv_timeout(Duration::from_millis(40)).ok();
+    }
+    std::thread::sleep(Duration::from_millis(if playing { 1 } else { 8 }));
+    None
+}
+
 /// This process never handles a simulated input command. Mock input is entirely
 /// local to the editor, where it cannot reach any native output device.
 pub fn run() -> Result<(), String> {
@@ -813,10 +825,11 @@ pub fn run() -> Result<(), String> {
     let mut session = Session::default();
     let mut last: Option<Snapshot> = None;
     let mut edges = Vec::with_capacity(64);
+    let mut pending = None;
     loop {
         let ms = input.ticks_ns() / 1_000_000;
         loop {
-            match commands.try_recv() {
+            match pending.take().map_or_else(|| commands.try_recv(), Ok) {
                 Ok(cmd) => {
                     if let Err(e) = session.command(cmd, ms, &mut input) {
                         session.pause(None)?;
@@ -865,13 +878,7 @@ pub fn run() -> Result<(), String> {
             }
             last = Some(snapshot);
         }
-        std::thread::sleep(Duration::from_millis(if session.play.running {
-            1
-        } else if snapshot.ids.iter().any(Option::is_some) {
-            8
-        } else {
-            40
-        }));
+        pending = wait_for_poll(&commands, snapshot.ids, session.play.running);
     }
 }
 

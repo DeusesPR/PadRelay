@@ -6,6 +6,28 @@ use crate::{
 };
 use std::path::PathBuf;
 
+#[test]
+fn disconnected_players_wake_for_commands_without_reordering() {
+    let (tx, rx) = mpsc::sync_channel(3);
+    tx.send(Control::Pause).unwrap();
+    tx.send(Control::Switch([1, 2, 3, 4])).unwrap();
+    tx.send(Control::Monitor(Some(2))).unwrap();
+    assert!(matches!(
+        wait_for_poll(&rx, [None; 4], true),
+        Some(Control::Pause)
+    ));
+    assert!(matches!(
+        wait_for_poll(&rx, [None; 4], false),
+        Some(Control::Switch([1, 2, 3, 4]))
+    ));
+    // Polling a connected pad never takes a command out of the queue.
+    assert!(wait_for_poll(&rx, [None, None, None, Some(7)], true).is_none());
+    assert!(matches!(rx.try_recv(), Ok(Control::Monitor(Some(2)))));
+    drop(tx);
+    assert!(wait_for_poll(&rx, [None; 4], true).is_none());
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+}
+
 #[derive(Default)]
 struct Mock {
     counters: [usize; 4],
