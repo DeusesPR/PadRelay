@@ -395,6 +395,46 @@ fn only_new_sensor_reports_move_the_pointer_and_stale_aim_expires() {
 }
 
 #[test]
+fn activating_gyro_cannot_replay_a_turn_from_before_aiming() {
+    let mut layout = Layout::default();
+    layout
+        .set_axis(
+            0,
+            6,
+            Axis {
+                target: Target::RightStick,
+                activation: Some(0),
+                deadzone: 0,
+                ..Axis::stock(6)
+            },
+        )
+        .unwrap();
+    let mut aim = Mapper::from_layout(&layout);
+    let mut f = Frame {
+        gyro: [0., -3.5, 0.],
+        gyro_ns: Some(4_000_000),
+        ..Default::default()
+    };
+    assert_eq!(aim.update(&f, 0, 10).axes[2], 0);
+    f.buttons = 1;
+    assert_eq!(aim.update(&f, 0, 11).axes[2], 0);
+    assert_eq!(aim.update(&f, 0, 12).axes[2], 0);
+    f.gyro_ns = Some(8_000_000);
+    assert_eq!(aim.update(&f, 0, 14).axes[2], i16::MAX);
+    assert_eq!(aim.update(&f, 0, 15).axes[2], i16::MAX);
+    f.buttons = 0;
+    assert_eq!(aim.update(&f, 0, 16).axes[2], 0);
+    f.buttons = 1;
+    assert_eq!(aim.update(&f, 0, 17).axes[2], 0);
+    f.gyro_ns = Some(12_000_000);
+    assert_eq!(aim.update(&f, 0, 18).axes[2], i16::MAX);
+    // Synthetic Test movement has no hardware timestamp and remains immediate.
+    f.gyro_ns = None;
+    f.gyro[1] = 3.5;
+    assert_eq!(aim.update(&f, 0, 19).axes[2], i16::MIN);
+}
+
+#[test]
 fn small_stick_jitter_does_not_consume_the_first_direction_when_switching() {
     for (x, y) in [(100, -80), (-24000, 0), (0, 30000)] {
         let mut layout = Layout::default();

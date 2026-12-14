@@ -17,11 +17,19 @@ struct Routes {
 #[derive(Default)]
 struct GyroClock {
     stamp: Option<u64>,
-    received_ms: u64,
+    received_ms: Option<u64>,
     mouse_active: bool,
 }
 
 impl GyroClock {
+    /// A held aim button may use a recent report between samples. A new
+    /// press must wait for motion recorded with that button down.
+    fn suspend(&mut self, stamp: Option<u64>) {
+        self.stamp = stamp;
+        self.received_ms = None;
+        self.mouse_active = false;
+    }
+
     /// A real sensor's clock advances independently of both the UI and SDL's
     /// poll loop. Duplicate reports can hold a stick briefly, never move a mouse.
     fn elapsed(&mut self, stamp: Option<u64>, now_ms: u64, tick_ms: u64) -> Option<f32> {
@@ -36,17 +44,23 @@ impl GyroClock {
             *self = Self::default();
             return None;
         }
-        let age = now_ms.saturating_sub(self.received_ms);
         if self.stamp == Some(ns) {
+            let age = now_ms.saturating_sub(self.received_ms?);
             return (age < crate::input::GYRO_EXPIRY_MS).then_some(0.0);
         }
         let elapsed = self
             .stamp
             .replace(ns)
             .and_then(|prev| ns.checked_sub(prev))
-            .filter(|&d| self.mouse_active && d <= 50_000_000 && age <= 50)
+            .filter(|&d| {
+                self.mouse_active
+                    && d <= 50_000_000
+                    && self
+                        .received_ms
+                        .is_some_and(|t| now_ms.saturating_sub(t) <= 50)
+            })
             .unwrap_or_default();
-        self.received_ms = now_ms;
+        self.received_ms = Some(now_ms);
         self.mouse_active = true;
         Some(elapsed as f32 / 1_000_000.0)
     }
@@ -185,7 +199,7 @@ impl Router {
         let dt = state.last_ms.map_or(0, |t| ms.saturating_sub(t));
         if switching {
             state.delta = [0.0; 2];
-            state.gyro.mouse_active = false;
+            state.gyro.suspend(state.gyro.stamp);
             state.stick_mouse = [false; 2];
             state.pad_pos = [None; 2];
         }
@@ -314,7 +328,9 @@ impl Router {
             && gyro
                 .activation
                 .is_none_or(|bit| pressed & (1u64 << bit) != 0);
-        if enabled && let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, dt) {
+        if !enabled {
+            state.gyro.suspend(f.gyro_ns);
+        } else if let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, dt) {
             let v = gyro.vector(-f.gyro[1] / 3.5, -f.gyro[0] / 3.5);
             if gyro.target == Target::Mouse {
                 let scale = elapsed * 0.7;
