@@ -248,6 +248,7 @@ export component App inherits Window {
                 if root.page!="" {root.command("close");}
                 else if root.creating {root.command("cancel-set");}
                 else if root.testing {root.command("edit");}
+                else if root.advanced {root.advanced=false;}
                 else if root.listening || root.details {root.command("map");}
                 else {return reject;}
                 return accept;
@@ -366,7 +367,7 @@ export component App inherits Window {
                         horizontal-scrollbar-policy:always-off;
                         content-height:panel.preferred-height;
                         property <int> selection:root.creating ? -1 : root.testing ? -2 :
-                            root.tuning ? root.axis-index + 64 : root.chosen;
+                            root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
                         changed selection=>{self.content-y=0px;}
                         panel := VerticalLayout {
                             width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
@@ -393,11 +394,11 @@ export component App inherits Window {
                                 spacing:10px;
                                 HorizontalLayout {
                                     spacing:8px;
-                                    if root.axis-index>=0 : Heading {text:root.axis-label; horizontal-stretch:1;}
+                                    if root.axis-index>=0 : Heading {text:root.advanced && root.short ? root.sources[root.chosen] : root.axis-label; horizontal-stretch:1;}
                                     if root.axis-index<0 : Choice {field-label: "Button input"; model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
                                     KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{root.command("map");}}
                                 }
-                                if root.axis-index>=0 && root.axis-index<6 : AxisTabs {
+                                if root.axis-index>=0 && root.axis-index<6 && !(root.short && root.advanced) : AxisTabs {
                                     axis-index:root.axis-index; main-input:root.axis-main; touch-input:root.axis-touch;
                                     chosen:root.chosen; directions:root.directions; tuning:root.tuning;
                                     page(id)=>{if id<0 {root.change("axis",root.axis-index);} else {root.change("digital",id);}}
@@ -409,12 +410,12 @@ export component App inherits Window {
                                     values:root.values;soft-action:root.stage-soft;full-action:root.stage-full;
                                     adjust(k,v)=>{root.adjust(k,v);}reset=>{root.command("reset-axis");}
                                 }
-                                if !root.tuning && root.chosen>=22 && root.chosen<=25 : Muted {
+                                if !root.tuning && !root.advanced && root.chosen>=22 && root.chosen<=25 : Muted {
                                     text:root.axis-active ? "Analog travel also sends "+root.targets[root.axis-target]+"." : "Analog travel is off.";
                                     wrap:word-wrap;
                                 }
                                 if !root.tuning : BindingPanel {
-                                    compact:root.small;short:root.short; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
+                                    compact:root.small;short:root.short;low:root.low; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
                                     shortcut-eligible:root.chosen<32;modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
                                     layer:root.layer;reserved:root.reserved;switch-name:root.switch-name;
                                     family <=> root.family; advanced <=> root.advanced; capturing <=> root.capturing;

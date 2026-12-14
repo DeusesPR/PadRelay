@@ -16,12 +16,14 @@ mod tuning;
 mod version;
 pub mod workspace;
 use crate::ui::{App, Point};
+#[cfg(test)]
+use padrelay::engine::Mode;
 use padrelay::games::{Matching, Players};
 use padrelay::labels::{MODE_NAMES, MODES, NAMES, binding_text, shortcut_buttons, switch_text};
 use padrelay::relay::client::Client;
 use padrelay::{
     actions::{self, EDITOR, LABELS as OUTPUT, Outputs},
-    engine::{Binding, Mode},
+    engine::Binding,
     layout::{Layout, Shortcut},
     profiles::Backup,
     relay::{Notice, Request, Snapshot},

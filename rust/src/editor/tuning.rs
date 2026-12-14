@@ -33,7 +33,6 @@ impl Editor {
         let paired_tap = layout.is_instant_switch(id) && !layout.reserves_button(id);
         let b = layout.digital(self.layer, id);
         w.set_family(family(b.output));
-        w.set_advanced(b.mode as u8 > Mode::Rapid as u8 || b.also != 0);
         self.refresh(w);
         w.set_hint(if paired_tap {
             "Hold the other shortcut button first, then tap this one.".into()

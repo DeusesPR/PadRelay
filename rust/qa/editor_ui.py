@@ -82,6 +82,7 @@ class Editor:
             "controls",
             "compact",
             "binding",
+            "laptop-press",
             "scaled-desktop",
             "scaled-notebook",
             "laptop",
@@ -171,10 +172,11 @@ class Editor:
             != self.region(rapid, 396, 108, 112, 23),
             "Editing set still displays Base after creating Custom",
         )
+        self.press_settings()
         # Common effective sizes on laptops using display scaling. A
         # resize must not shift a Rapid binding to a different Xbox tile.
-        self.app.hover(self.px(714), self.px(25))
         self.size(1280, 642)
+        self.app.hover(self.px(714), self.px(25))
         desktop = self.frame("scaled-desktop")
         selected = bytes.fromhex("492c2e")
         require(
@@ -574,6 +576,46 @@ class Editor:
             updated["games"] == json.loads(before)["games"],
             "Compact editing changed a different profile",
         )
+
+    def press_settings(self):
+        # Both fields must fit above the footer without scrolling. Changing
+        # the rate on the smallest surface must survive a round trip to Actions.
+        field = bytes.fromhex("26282f")
+        self.click(1309, 545)
+        self.app.hover(self.px(714), self.px(25))
+        press = self.frame("press")
+        require(
+            all(field in self.region(press, 1180, y, 18, 5) for y in (324, 517)),
+            "Press style or Also press missing from the desktop inspector",
+        )
+        self.size(800, 400)
+        self.app.hover(self.px(466), self.px(25))
+        tiny = self.frame("laptop-press")
+        require(
+            all(field in self.region(tiny, 699, y, 18, 5) for y in (218, 315)),
+            "Press style or Also press missing at minimum height",
+        )
+        rate = (766, 236, 24, 15)
+        self.click(774, 270)
+        changed = self.region(self.frame(), *rate)
+        require(changed != self.region(tiny, *rate), "Rate + did not increase Rapid")
+        self.click(524, 178)
+        grid = self.frame()
+        require(
+            bytes.fromhex("492c2e") in self.region(grid, 590, 250, 34, 14),
+            "Actions did not return to Xbox X",
+        )
+        self.click(612, 175)
+        require(self.region(self.frame(), *rate) == changed, "Rapid lost its new rate")
+        self.click(495, 270)
+        require(
+            self.region(self.frame(), *rate) == self.region(tiny, *rate),
+            "Rate - did not restore Rapid",
+        )
+        if sys.platform == "win32":
+            self.click(524, 178)
+        else:
+            self.app.key("Escape")
 
     def keyboard(self):
         # XTEST is confined to this script's own Xvfb server. The Windows

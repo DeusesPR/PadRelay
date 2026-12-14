@@ -1,4 +1,5 @@
 import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
+import { StepSlider } from "tuning.slint";
 
 // Each row fits a group of related actions. The ids are independent of the
 // display order so the same choice works on a short screen or a large one.
@@ -21,6 +22,86 @@ component TileGrid inherits VerticalLayout {
         }
     }
 }
+component PressChoice inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> inline;
+    in property <[string]> choices;
+    in property <int> current;
+    callback changed(int);
+    spacing: 6px;
+    if !root.inline : Muted { text:root.title; }
+    HorizontalLayout {
+        spacing: 8px;
+        if root.inline : Muted { text:root.title; width:86px; }
+        Choice {
+            field-label:root.title; model:root.choices; selection:root.current;
+            chosen(index)=>{root.changed(index);}
+        }
+    }
+}
+
+// Reuse the inspector width for timing and secondary actions so opening
+// More never pushes the requested settings underneath the window footer.
+component PressPanel inherits VerticalLayout {
+    in property <string> action;
+    in property <[string]> other-outputs;
+    in property <[string]> modes;
+    in property <int> also;
+    in property <int> mode;
+    in property <int> rate;
+    in property <int> delay;
+    in property <bool> short;
+    in property <bool> low;
+    callback back();
+    callback change(string,int);
+    spacing:root.low ? 6px : root.short ? 10px : 16px;
+    HorizontalLayout {
+        spacing:10px;
+        KeyButton {
+            icon:@image-url("icons/left.svg"); title:"Actions"; width:102px;
+            compact:true; hit=>{root.back();}
+        }
+        Heading {
+            font-size:root.short ? 16px : 18px; text:root.action; horizontal-stretch:1;
+            horizontal-alignment:right;
+        }
+    }
+    if !root.short : Divider {}
+    PressChoice {
+        title:"Press style"; choices:root.modes; current:root.mode;
+        inline:root.short; changed(n)=>{root.change("mode",n);}
+    }
+    if !root.low : Muted {
+        text:[
+            "Keep the action held until you let go.",
+            "Press once to hold the action. Press again to release it.",
+            "Repeat the action while you hold the button.",
+            "Press once to start repeating. Press again to stop.",
+            "Release within the time limit to send one press.",
+            "Hold for the set time to start the action. Release to stop.",
+            "One press sends two. Set the time between them below.",
+            "Send one short press when the button goes down.",
+            "Send one short press when you let go.",
+            "Send one press when you push the button and one when you let go."
+        ][root.mode]; wrap:word-wrap;
+    }
+    if root.mode==2 || root.mode==3 : StepSlider {
+        title:"Presses per second"; unit:""; min-value:1; max-value:25; number:root.rate;
+        adjust(v)=>{root.change("rate",v);}
+    }
+    if root.mode>=4 && root.mode<=6 : StepSlider {
+        title:root.mode==4 ? "Tap within" : root.mode==5 ? "Hold for" : "Time between presses";
+        unit:" ms"; min-value:50; max-value:3000; step:10; number:root.delay;
+        adjust(v)=>{root.change("delay",v);}
+    }
+    if !root.short : Divider {}
+    PressChoice {
+        title:"Also press"; choices:root.other-outputs; current:root.also>18 ? root.also - 1 : root.also;
+        inline:root.short; changed(n)=>{root.change("also",n>=18?n+1:n);}
+    }
+    if !root.short : Muted {text:"An optional second action follows the same press style.";wrap:word-wrap;}
+}
+
 export component BindingPanel inherits VerticalLayout {
     in property <[string]> outputs;
     in property <[string]> other-outputs;
@@ -36,6 +117,7 @@ export component BindingPanel inherits VerticalLayout {
     in property <string> switch-name;
     in property <bool> shortcut-eligible;
     in property <bool> compact;
+    in property <bool> low;
     in property <bool> short;
     in-out property <int> family;
     in-out property <bool> advanced;
@@ -44,9 +126,16 @@ export component BindingPanel inherits VerticalLayout {
     callback command(string);
     callback capture(string);
     spacing: 11px;
-    if root.switch-name != "" : KeyButton { title: "Edit switch shortcut"; hit => {root.command("switch");} }
+    if root.advanced : PressPanel {
+        action:root.outputs[root.output]; modes:root.modes; other-outputs:root.other-outputs;
+        mode:root.mode; rate:root.rate; delay:root.delay; also:root.also;
+        short:root.short; low:root.low;
+        change(k,v)=>{root.change(k,v);}
+        back=>{root.advanced=false;}
+    }
+    if !root.advanced && root.switch-name != "" : KeyButton { title: "Edit switch shortcut"; hit => {root.command("switch");} }
     if root.reserved != "" : Label {text: root.reserved; wrap: word-wrap; color:Ink.mint;}
-    if root.reserved == "" : VerticalLayout {
+    if !root.advanced && root.reserved == "" : VerticalLayout {
         spacing:root.compact ? 8px : 10px;
         if !root.compact && root.shortcut-eligible && root.switch-name == "" : KeyButton {
             title: "Switch sets  ·  Hold or toggle"; hit => {root.command("new-here");}
@@ -55,10 +144,14 @@ export component BindingPanel inherits VerticalLayout {
         HorizontalLayout {
             spacing:root.compact ? 4px : 0px;
             Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;min-width:60px;}
+            if root.low && root.output!=0 && root.output!=18 : KeyButton {
+                dense:true; height:32px; title:"More…"; selected:root.mode>2 || root.also!=0;
+                hit=>{root.advanced=true;}
+            }
             if root.compact && root.shortcut-eligible && root.switch-name=="" : KeyButton {
                 dense:true;height:32px;title:"Switch sets";hit=>{root.command("new-here");}
             }
-            KeyButton {title:"Clear";height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
+            KeyButton {title:"Clear";dense:root.low;height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
         }
         HorizontalLayout {
             spacing:4px;
@@ -116,28 +209,18 @@ export component BindingPanel inherits VerticalLayout {
                     title:style; selected:root.mode==i;compact:true;type-size:13px;
                     hit=>{root.change("mode",i);}
                 }
-                KeyButton {title:"More…"; compact:true;type-size:13px;selected:root.advanced;
-                    hit=>{root.advanced=!root.advanced;}}
+                if !root.low : KeyButton {title:"More…"; compact:true;type-size:13px;selected:root.mode>2 || root.also!=0;
+                    hit=>{root.advanced=true;}}
             }
-            if root.advanced || root.mode>2 : Field {
-                title:"Press style";
-                Choice {field-label: "Press behavior"; model:root.modes;selection:root.mode;chosen(index)=>{root.change("mode",index);}}
+            if root.mode>2 : Label {
+                text:root.modes[root.mode] + (root.mode==3 ? "  ·  "+root.rate+"/s" :
+                    root.mode<=6 ? "  ·  "+root.delay+" ms" : ""); color:Ink.mint;
             }
-            if root.mode==2 || root.mode==3 : Field {
+            if root.mode==2 : Field {
                 title:"Rapid  ·  "+root.rate+" presses per second";
                 Slider {accessible-label:"Presses per second";minimum:1;maximum:25;value:root.rate;changed(v)=>{root.change("rate",round(v));}}
             }
-            if root.mode>=4 && root.mode<=6 : Field {
-                title:"Time  ·  "+root.delay+" ms";
-                Slider {accessible-label:"Time, milliseconds";minimum:50;maximum:3000;step:10;value:root.delay;changed(v)=>{root.change("delay",round(v / 10)*10);}}
-            }
-            if root.advanced || root.also!=0 : Field {
-                title:"Also press";
-                Choice {
-                    field-label: "Also press"; model:root.other-outputs;selection:root.also>18 ? root.also - 1 : root.also;
-                    chosen(index)=>{root.change("also",index>=18?index+1:index);}
-                }
-            }
+            if root.also!=0 : Label {text:"Also press  ·  "+root.outputs[root.also]; wrap:word-wrap;}
         }
         KeyButton {title:root.layer==0 ? "Reset this control" : "Use Base controls";quiet:true;hit=>{root.command("reset");}}
     }
