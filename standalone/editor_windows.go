@@ -159,11 +159,13 @@ const dialogUserData = ^uintptr(20) // GWLP_USERDATA
 // wmAskLeave is sent by the tray before Quit or a mode switch. The reply is
 // leaveCancel to stay in the editor and leaveGo otherwise.
 const (
-	wmAskLeave     = 0x8000 + 61
-	wmDraftChanged = 0x8000 + 62
-	wmWelcome      = 0x8000 + 63
-	leaveGo        = 1
-	leaveCancel    = 2
+	wmAskLeave        = 0x8000 + 61
+	wmDraftChanged    = 0x8000 + 62
+	wmWelcome         = 0x8000 + 63
+	wmReturnToPlay    = 0x8000 + 64
+	wmUpdateAvailable = 0x8000 + 65
+	leaveGo           = 1
+	leaveCancel       = 2
 )
 
 // askSaveChoice shows the unsaved-changes prompt and returns IDYES (save),
@@ -332,11 +334,20 @@ func profileDialog(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmSignal:
 		e.invalidateSignal()
 		return 1
+	case wmReturnToPlay:
+		e.returnToPlay(hwnd)
+		return 1
+	case wmUpdateAvailable:
+		if availableVersion.Load() != nil {
+			e.text(updatesButton, "Update")
+		}
+		return 1
 	case wmLiveInput:
 		livePending.Store(false)
 		e.refresh(false)
 		return 1
 	case 0x82: // WM_NCDESTROY
+		playWindow.Store(nil)
 		e.shortcutPicker.stop()
 		e.pauseTest()
 		liveEditor.CompareAndSwap(hwnd, 0)
@@ -419,6 +430,9 @@ func (e *editor) init() {
 	e.initViews()
 	livePending.Store(false)
 	liveEditor.Store(hwnd)
+	if availableVersion.Load() != nil {
+		e.text(updatesButton, "Update")
+	}
 	e.loadProfiles()
 	e.syncDraft()
 }
@@ -442,6 +456,7 @@ func (e *editor) setMinimized(down bool) {
 		}
 	}
 	if down {
+		playWindow.Store(nil)
 		e.listenShortcut(false)
 		e.stopPick()
 		e.stopCapture()

@@ -124,9 +124,10 @@ func (s *PadRelay) runStandalone(ctx context.Context, st settings.Settings, app 
 				},
 			},
 			Settings: st, SettingsPath: mustSettingsPath(), LogDir: logDir, OpenProfiles: edit,
-			UpdateRequests: updates,
-			SetupQuit:      app.instance.setupQuit,
-			TrayClosed:     trayClosed,
+			UpdateRequests:  updates,
+			UpdateAvailable: standalone.NotifyUpdate,
+			SetupQuit:       app.instance.setupQuit,
+			TrayClosed:      trayClosed,
 			ReleaseEditor: func(changeMode bool) bool {
 				if changeMode {
 					switching.Store(true)

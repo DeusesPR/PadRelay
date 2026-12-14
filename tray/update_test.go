@@ -86,6 +86,8 @@ func (h *harness) autoCheck(ctx context.Context) {
 
 func TestAutoCheckFindsUpdateAndChangesMenu(t *testing.T) {
 	h := newHarness(t, "v0.3.0", true)
+	var available []string
+	h.tr.UpdateAvailable = func(v string) { available = append(available, v) }
 	h.autoCheck(t.Context())
 	if len(h.balloons) != 1 || h.balloons[0] != "PadRelay v0.4.0 is available" {
 		t.Fatalf("balloons %v", h.balloons)
@@ -102,6 +104,40 @@ func TestAutoCheckFindsUpdateAndChangesMenu(t *testing.T) {
 	h.autoCheck(t.Context())
 	if len(h.balloons) != 1 {
 		t.Fatal("balloon repeated")
+	}
+	if len(available) != 1 || available[0] != "0.4.0" {
+		t.Fatalf("editor updates: %v", available)
+	}
+}
+
+func TestDailyCheckSchedule(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	first := h.now.Add(autoCheckDelay)
+	check := func(want time.Duration) {
+		t.Helper()
+		if got := h.tr.autoCheckDelayUntil(first); got != want {
+			t.Fatalf("next check in %s, want %s", got, want)
+		}
+	}
+	check(30 * time.Second)
+	h.now = first
+	check(0)
+	h.autoCheck(t.Context())
+	check(24 * time.Hour)
+	h.now = h.now.Add(23 * time.Hour)
+	first = h.now.Add(autoCheckDelay) // restart doesn't reset the daily limit
+	check(time.Hour)
+	h.tr.Settings.AutoUpdate = false
+	if h.tr.autoCheckTimer(first) != nil {
+		t.Fatal("scheduled while disabled")
+	}
+	h.now = h.now.Add(2 * time.Hour)
+	h.tr.Settings.AutoUpdate = true
+	check(0)
+	h.autoCheck(t.Context())
+	check(24 * time.Hour)
+	if h.hits.Load() != 2 {
+		t.Fatal("missing daily check")
 	}
 }
 

@@ -60,7 +60,7 @@ To get a low-battery pop-up while playing, open **Vibration & alerts → Battery
 
 ### Verify your download
 
-PadRelay 1.1.1 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.1.2 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -154,7 +154,7 @@ Choose **Rapid** and adjust **Presses per second** from 1 to 25. Hold to repeat 
 
 1. In Standalone mode, choose the game profile and **Base controls**.
 2. Click **Steam** on the front view, or pick another button. Choose **PadRelay → Open PadRelay editor**. This replaces that button’s usual output.
-3. Choose **Save & play**. Press the button to open the active game’s controls. If the editor is minimized, it restores your existing draft. Game input pauses while you edit.
+3. Choose **Save & play**. Press the button to open the active game’s controls. If the editor is minimized, it restores your existing draft. Game input pauses while you edit. Press the same physical button again to minimize PadRelay and return to play. If you have unsaved changes, choose whether to save them, keep your draft or cancel. Test and button assignment keep the editor open.
 
 **Already using that button to switch sets?** If the switch is immediate, choose **Edit switch shortcut → After holding for 250 ms → Edit buttons** first. Return to **Base controls** and assign the editor action. Tap and release before the delay to open PadRelay, or keep holding to switch sets.
 
@@ -191,12 +191,12 @@ If a game sees extra controllers, check whether Steam is also mapping the virtua
 
 ## Updates and firmware
 
-Select **Updates** at the bottom of the editor.
+Select **Updates** at the bottom of the editor. If a new version is available, the button changes to **Update** and stays highlighted even if you miss the Windows notification. Choose **Review update** to see the installation prompt.
 
 - **PadRelay** — Choose **Check for updates** to look for a new version on GitHub. You decide whether to install it. Checking for PadRelay updates never opens Steam.
 - **Controller and puck** — Connect the device, choose **Open Steam Settings**, then **Controller**. Steam shows available firmware updates. Follow [Valve’s instructions](https://help.steampowered.com/en/faqs/view/33E8-5EDF-24E6-4CFB) and leave the device connected until it finishes.
 
-Both actions are also available by right-clicking the tray icon. **Check for PadRelay updates automatically** checks at startup at most once a day. The [latest installer](https://github.com/DeusesPR/PadRelay/releases/latest) is also available directly from GitHub.
+Both actions are also available by right-clicking the tray icon. **Check for PadRelay updates automatically** checks GitHub 30 seconds after startup if due, then once every 24 hours while PadRelay stays open. Restarting keeps the last automatic check time. A failed attempt also counts. You can always check manually. The [latest installer](https://github.com/DeusesPR/PadRelay/releases/latest) is also available directly from GitHub.
 
 ## Troubleshooting
 

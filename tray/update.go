@@ -94,14 +94,28 @@ func (t *tray) setCheckTitle(s string) {
 	}
 }
 
-func (t *tray) startupCheckTimer() <-chan time.Time {
-	if !t.client.Enabled() {
+// The tray waits for one deadline, even if PadRelay runs for weeks.
+// Returning nil disables the select case until the user opts back in.
+func (t *tray) autoCheckTimer(firstCheck time.Time) <-chan time.Time {
+	if !t.Settings.AutoUpdate || !t.client.Enabled() {
 		return nil
 	}
-	return time.After(autoCheckDelay)
+	return time.After(t.autoCheckDelayUntil(firstCheck))
 }
 
-// The tray loop owns all settings changes, including this one-shot timer.
+func (t *tray) autoCheckDelayUntil(firstCheck time.Time) time.Duration {
+	now := t.clock()
+	wait := max(0, firstCheck.Sub(now))
+	if last := t.Settings.LastUpdateCheck; last != 0 {
+		prev := time.Unix(last, 0)
+		if !update.Due(prev, now) {
+			wait = max(wait, update.CheckInterval-now.Sub(prev))
+		}
+	}
+	return wait
+}
+
+// The tray loop owns all settings changes.
 // Record the attempt before starting work so failures are throttled too.
 func (t *tray) autoCheckDue() bool {
 	if !t.Settings.AutoUpdate || !t.client.Enabled() {
@@ -117,7 +131,7 @@ func (t *tray) autoCheckDue() bool {
 }
 
 // The editor and the tray share one check, prompt and installer. A click
-// during startup upgrades the silent check to an interactive one.
+// during an automatic check upgrades the silent check to an interactive one.
 func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
 	if ctx.Err() != nil {
 		return
@@ -155,6 +169,9 @@ func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
 	}
 	t.mtx.Unlock()
 	if first && ctx.Err() == nil {
+		if t.UpdateAvailable != nil {
+			t.UpdateAvailable(info.Version)
+		}
 		t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", info.Version))
 	}
 	if mode == automaticCheck {

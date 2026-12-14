@@ -165,6 +165,8 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 	// with it still held must neither reopen the window nor send Xbox Guide.
 	requests := 0
 	g.openEditor = func() { requests++ }
+	returns := 0
+	g.minimizeEditor = func() { returns++ }
 	pads[count-1].press(sdl.GamepadButtonGuide, true)
 	flush()
 	g.setEditing(true, nil)
@@ -183,6 +185,27 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 	flush()
 	if requests != 2 || g.players[count-1].last.editor {
 		t.Fatalf("expected two distinct Steam taps, got %d requests", requests)
+	}
+	g.setEditing(true, nil)
+	flush()
+	pads[count-1].press(sdl.GamepadButtonSouth, true)
+	flush()
+	pads[count-1].press(sdl.GamepadButtonSouth, false)
+	flush()
+	if returns != 0 {
+		t.Fatal("opening press or unrelated button minimized editor")
+	}
+	pads[count-1].press(sdl.GamepadButtonGuide, true)
+	flush()
+	if returns != 1 || requests != 2 {
+		t.Fatalf("second press: returns=%d opens=%d", returns, requests)
+	}
+	g.setEditing(false, nil)
+	flush()
+	pads[count-1].press(sdl.GamepadButtonGuide, false)
+	flush()
+	if returns != 1 || requests != 2 {
+		t.Fatal("release reopened editor after returning to play")
 	}
 
 	// Distinct button presses (including custom mapping b -> rb) and distinct stick inputs.

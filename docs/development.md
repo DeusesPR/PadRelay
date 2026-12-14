@@ -2,7 +2,7 @@
 
 ## Developer build
 
-Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.1.1 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+Use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.1.2 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
 
 ```powershell
 Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe

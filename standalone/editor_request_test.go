@@ -103,3 +103,39 @@ func TestEditorRequestOnlyOnFreshPress(t *testing.T) {
 		}
 	}
 }
+
+func TestReturnToPlayGuards(t *testing.T) {
+	e := &editor{canvas: &controllerMap{}}
+	if !e.canReturnToPlay() {
+		t.Fatal("ordinary edit should allow returning to play")
+	}
+	for name, blocked := range map[string]*bool{
+		"test": &e.testing, "pick": &e.picking, "key": &e.listening,
+		"shortcut": &e.activating, "prompt": &e.asking, "inactive": &e.inactive,
+		"modal": &e.disabled, "dropdown": &e.dropdown, "minimized": &e.canvas.suspended,
+	} {
+		*blocked = true
+		if e.canReturnToPlay() {
+			t.Errorf("unexpected minimize during %s", name)
+		}
+		*blocked = false
+	}
+	requests := 0
+	i := sourceIndex["guide"]
+	s := session{group: &controllerGroup{minimizeEditor: func() { requests++ }}, returnButtons: 1 << i, returnHeld: 1 << i}
+	s.returnButton(i, true)
+	s.returnButton(i, false)
+	s.test = &testRun{}
+	s.returnButton(i, true)
+	s.test = nil
+	s.returnButton(i, true)
+	s.returnButton(i, false)
+	if requests != 0 {
+		t.Fatal("opening press or Test escaped to gameplay")
+	}
+	s.returnButton(i, true)
+	s.returnButton(i, true)
+	if requests != 1 {
+		t.Fatalf("expected one return on a fresh press, got %d", requests)
+	}
+}

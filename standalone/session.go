@@ -98,13 +98,14 @@ type session struct {
 	nextAttach   time.Time
 	workers      sync.WaitGroup
 
-	last     report
-	sent     xbox360.InputState
-	haveSent bool
-	editing  bool
-	live     liveState
-	test     *testRun
-	lastSet  int
+	last                      report
+	sent                      xbox360.InputState
+	haveSent                  bool
+	editing                   bool
+	returnButtons, returnHeld uint64
+	live                      liveState
+	test                      *testRun
+	lastSet                   int
 }
 
 // Run maps each Steam Controller to its own virtual Xbox controller. It
@@ -212,7 +213,13 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 	// Restoring an existing window may wait for the Windows UI thread.
 	controllers.openEditor = func() {
 		// Capture the active game's identity before focus moves to PadRelay.
+		rememberPlayWindow()
 		go showEditor(controllers.profiles.at(controllers.active).Executable)
+	}
+	controllers.minimizeEditor = func() {
+		if hwnd := liveEditor.Load(); hwnd != 0 {
+			postMessage.Call(hwnd, wmReturnToPlay, 0, 0)
+		}
 	}
 	startTray(func() { showEditor("") }, func(switching bool) bool {
 		// Runs on the tray goroutine. The prompt itself runs on the editor's
@@ -284,6 +291,9 @@ func (s *session) handleEvent(ev sdl.Event) bool {
 	switch e := ev.(type) {
 	case *sdl.GamepadButtonEvent:
 		if idx, ok := sdlSource[sdl.GamepadButton(e.Button)]; ok && s.accepts(e.Which) {
+			if s.editing && s.returnButtons != 0 {
+				s.returnButton(idx, e.Down)
+			}
 			if s.editing && s.selected() {
 				s.live.buttons = setLiveBit(s.live.buttons, uint64(1)<<idx, e.Down)
 				s.live.publish()
@@ -368,6 +378,9 @@ func (s *session) openController(id sdl.GamepadID) bool {
 	s.setOutputStatus(outputStarting)
 	s.nextAttach = time.Now()
 	s.resetProfile(s.active)
+	if s.editing {
+		s.armEditorReturn(s.engine.buttons)
+	}
 	slog.Info("Opened Steam Controller directly", "vendor", fmt.Sprintf("%04X", pad.Vendor()),
 		"product", fmt.Sprintf("%04X", pad.Product()), "id", id)
 	return true

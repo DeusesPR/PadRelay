@@ -3,6 +3,7 @@ package standalone
 import (
 	"runtime"
 	"runtime/cgo"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -22,6 +23,16 @@ const (
 )
 
 var updatesProc = windows.NewCallback(updatesDialog)
+
+var availableVersion atomic.Pointer[string]
+
+// NotifyUpdate runs on the tray's check worker. The UI owns its controls.
+func NotifyUpdate(version string) {
+	availableVersion.Store(&version)
+	if hwnd := liveEditor.Load(); hwnd != 0 {
+		postMessage.Call(hwnd, wmUpdateAvailable, 0, 0)
+	}
+}
 
 func updatesLayout(version string) dialogLayout {
 	const push = 0x1000b
@@ -83,6 +94,10 @@ func updatesDialog(hwnd, msg, w, l uintptr) uintptr {
 		d := cgo.Handle(l).Value().(*editor)
 		d.hwnd.Store(hwnd)
 		d.style = newEditorStyle(hwnd, updatesLayout(meta.Version))
+		if v := availableVersion.Load(); v != nil {
+			d.text(updateAppHint, "PadRelay v"+*v+" is available.")
+			d.text(checkAppButton, "Review update")
+		}
 		return 1
 	}
 	h, _, _ := getWindowLong.Call(hwnd, dialogUserData)

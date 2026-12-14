@@ -5,8 +5,8 @@
 [Setup]
 AppId={{9D3AF7D3-1AC5-4942-81B8-57FB06A5772C}
 AppName=PadRelay
-AppVersion=1.1.1
-VersionInfoVersion=1.1.1.0
+AppVersion=1.1.2
+VersionInfoVersion=1.1.2.0
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
 AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
@@ -69,7 +69,7 @@ PowerTask=Keep USB devices awake on this power plan (may reduce battery life)
 Name: standalone; Description: "Use Standalone mode to play without Steam (recommended)"; GroupDescription: "Controller mode"; Check: IsFirstConfiguration; Flags: exclusive
 Name: steaminput; Description: "Use Steam Input layouts while Steam is open"; GroupDescription: "Controller mode"; Check: IsFirstConfiguration; Flags: exclusive unchecked
 Name: startup; Description: "Start PadRelay in the background when I sign in"; GroupDescription: "Startup and updates"; Check: IsFirstConfiguration; Flags: unchecked
-Name: autoupdate; Description: "Check GitHub for updates when PadRelay starts (up to once a day)"; GroupDescription: "Startup and updates"; Check: IsFirstConfiguration
+Name: autoupdate; Description: "Check GitHub for updates automatically (at most once a day)"; GroupDescription: "Startup and updates"; Check: IsFirstConfiguration
 Name: steam; Description: "{cm:SteamTask}"; GroupDescription: "Advanced settings (optional)"; Check: IsFirstConfiguration; Flags: unchecked
 Name: power; Description: "{cm:PowerTask}"; GroupDescription: "Advanced settings (optional)"; Check: IsFirstConfiguration; Flags: unchecked
 

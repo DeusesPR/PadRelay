@@ -33,6 +33,8 @@ type Options struct {
 	OpenProfiles func()
 	// UpdateRequests carries explicit PadRelay app checks from the editor.
 	UpdateRequests <-chan struct{}
+	// UpdateAvailable keeps the editor informed even when Windows silences a balloon.
+	UpdateAvailable func(version string)
 	// SetupQuit requests a normal Quit after the user accepts in Setup.
 	SetupQuit <-chan struct{}
 	// ReleaseEditor asks the open editor, if any, whether PadRelay may quit or
@@ -170,7 +172,7 @@ func (t *tray) onReady(ctx context.Context) {
 	systray.AddSeparator()
 	t.autostartItem = systray.AddMenuItemCheckbox("Start with Windows", "", autostart.Enabled())
 	t.checkItem = systray.AddMenuItem(checkTitle, "Look for a newer version of the PadRelay app")
-	t.autoItem = systray.AddMenuItemCheckbox("Check for PadRelay updates automatically", "Check at startup at most once a day", t.Settings.AutoUpdate)
+	t.autoItem = systray.AddMenuItemCheckbox("Check for PadRelay updates automatically", "Check once a day while PadRelay is running", t.Settings.AutoUpdate)
 	t.logItem = systray.AddMenuItem("Open log folder", "")
 	t.quitItem = systray.AddMenuItem("Quit", "Exit PadRelay")
 
@@ -206,7 +208,8 @@ func (t *tray) addSteamItems() {
 
 func (t *tray) run(ctx context.Context) {
 	requests := t.UpdateRequests
-	startup := t.startupCheckTimer()
+	firstCheck := t.clock().Add(autoCheckDelay)
+	auto := t.autoCheckTimer(firstCheck)
 	typeClicks := make(chan string, 4)
 	for ct, item := range t.typeItems {
 		go func() {
@@ -256,13 +259,14 @@ func (t *tray) run(ctx context.Context) {
 				continue
 			}
 			go t.checkUpdates(ctx, manualCheck)
-		case <-startup:
-			startup = nil
+		case <-auto:
 			if ctx.Err() == nil && t.autoCheckDue() {
 				go t.checkUpdates(ctx, automaticCheck)
 			}
+			auto = t.autoCheckTimer(firstCheck)
 		case <-clicks(t.autoItem):
 			t.handleAutoUpdate()
+			auto = t.autoCheckTimer(firstCheck)
 		case <-clicks(t.logItem):
 			t.handleOpenLogs()
 		case <-clicks(t.quitItem):

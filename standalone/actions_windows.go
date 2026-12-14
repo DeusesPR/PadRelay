@@ -403,7 +403,10 @@ func (e *editor) updateRate() {
 		caption = help[mode]
 	}
 	if isEditor {
-		caption = "Opens or restores the PadRelay editor on a normal press."
+		caption = "Opens or restores the PadRelay editor."
+		if sources[e.button].button != synthetic {
+			caption = "Press to open the editor. Press again to return to your game."
+		}
 	}
 	if c.choice == 0 {
 		caption = "Choose an action above."

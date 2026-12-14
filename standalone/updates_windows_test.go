@@ -53,6 +53,22 @@ func TestUpdateActionsStaySeparate(t *testing.T) {
 	}
 }
 
+func TestUpdateVisibleAfterMissedNotification(t *testing.T) {
+	old := availableVersion.Swap(nil)
+	t.Cleanup(func() { availableVersion.Store(old) })
+	NotifyUpdate("2.0.1")
+	e := offlineEditor(t, newProfile(""))
+	if got := windowText(e.style.control(updatesButton)); got != "Update" {
+		t.Fatalf("editor action: %q", got)
+	}
+	d := &editor{ctx: t.Context()}
+	hiddenDialog(t, d, updatesLayout("v2.0.0").template(), updatesProc)
+	if windowText(d.style.control(updateAppHint)) != "PadRelay v2.0.1 is available." ||
+		windowText(d.style.control(checkAppButton)) != "Review update" {
+		t.Fatal("missing pending release details")
+	}
+}
+
 func TestUpdatesAtDisplayScales(t *testing.T) {
 	layout := updatesLayout("v1.0.0")
 	d := &editor{ctx: t.Context()}

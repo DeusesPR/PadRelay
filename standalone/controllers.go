@@ -46,6 +46,7 @@ type controllerGroup struct {
 	desktop         report
 	sendKeys        func(report, report)
 	openEditor      func()
+	minimizeEditor  func()
 }
 
 func newControllerGroup(ctx context.Context, bridge input.ViiperBridge, wake func(), profiles profileSet) *controllerGroup {
@@ -272,7 +273,13 @@ func (g *controllerGroup) setEditing(editing bool, saved *profileSet) {
 			s.detachTest()
 			s.stopMeter()
 		}
+		// Remember the active set's buttons before resetting the gameplay
+		// engine. The set may only have been active while holding a shortcut.
+		buttons := s.engine.buttons
 		s.resetProfile(g.active)
+		if editing {
+			s.armEditorReturn(buttons)
+		}
 		if editing && g.selected == i {
 			s.startLive(s.device.RealGamepad)
 		}

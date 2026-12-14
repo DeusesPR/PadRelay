@@ -11,7 +11,7 @@ var (
 	shell32          = windows.NewLazySystemDLL("shell32.dll")
 	user32           = windows.NewLazySystemDLL("user32.dll")
 	pShellNotifyIcon = shell32.NewProc("Shell_NotifyIconW")
-	pFindWindow      = user32.NewProc("FindWindowW")
+	pFindWindow      = user32.NewProc("FindWindowExW")
 )
 
 // notifyIconData mirrors NOTIFYICONDATAW.
@@ -34,10 +34,18 @@ type notifyIconData struct {
 // registers its window with class "SystrayClass" and icon ID 100.
 func Balloon(title, text string) {
 	class, _ := windows.UTF16PtrFromString("SystrayClass")
-	hwnd, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(class)), 0)
-	if hwnd == 0 {
-		slog.Debug("No tray window for notification", "title", title)
-		return
+	// Other apps using the same tray library share the class and icon ID.
+	var hwnd uintptr
+	for {
+		hwnd, _, _ = pFindWindow.Call(0, hwnd, uintptr(unsafe.Pointer(class)), 0)
+		if hwnd == 0 {
+			slog.Debug("No tray window for notification", "title", title)
+			return
+		}
+		var pid uint32
+		if _, err := windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid); err == nil && pid == windows.GetCurrentProcessId() {
+			break
+		}
 	}
 	const (
 		nimModify = 1
