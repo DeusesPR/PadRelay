@@ -196,3 +196,48 @@ fn windows_games_from_another_os_can_be_tried_without_reading_their_paths() {
     assert!(wire.contains("open-editor"));
     assert!(Layout::load(&path).is_err());
 }
+
+#[test]
+fn windows_steam_layout_previews_notes_without_reexporting_source() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Steam copy.json");
+    let path = dir.path().join("Shared.json");
+    let source = STANDARD.encode(b"original source contains a private path");
+    let layout = json!({
+        "format":"padrelay-layout-1", "Title":"Flight",
+        "Notes":["Skipped a Steam action\nReview X.", "A\u{202e}B"],
+        "SteamVDF":source,
+        "Profile":{"bindings":{"a":{"output":"x","mode":"held","rate":10}}}
+    });
+    fs::write(&file, layout.to_string()).unwrap();
+    let proposal = from_file(&file).unwrap().pop().unwrap();
+    assert_eq!(proposal.layout.digital(0, 0).output, 3);
+    assert!(proposal.warnings.iter().any(|s| s.contains("Review X.")));
+    assert!(proposal.warnings.iter().any(|s| s.contains("Steam source")));
+    assert!(
+        proposal
+            .warnings
+            .iter()
+            .all(|s| !s.contains(['\n', '\u{202e}']))
+    );
+    proposal.layout.save(&path).unwrap();
+    let exported = fs::read_to_string(&path).unwrap();
+    for private in ["Review X.", "SteamVDF", &source, "original source"] {
+        assert!(!exported.contains(private));
+    }
+    assert_eq!(Layout::load(&path).unwrap(), proposal.layout);
+    for bad in [
+        json!({"Notes":vec!["note";129]}),
+        json!({"Notes":["x".repeat(513)]}),
+        json!({"Notes":["bad\0note"]}),
+        json!({"SteamVDF":"not base64"}),
+        json!({"SteamVDF":STANDARD.encode(vec![0;4*1024*1024+1])}),
+    ] {
+        let mut bad_file = layout.clone();
+        for (key, value) in bad.as_object().unwrap() {
+            bad_file[key] = value.clone();
+        }
+        assert!(Layout::decode_exchange(&serde_json::to_vec(&bad_file).unwrap()).is_err());
+    }
+}

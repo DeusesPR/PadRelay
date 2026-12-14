@@ -51,7 +51,7 @@ impl Proposal {
             title,
             layout: exchange.layout,
             sounds: exchange.sounds,
-            warnings: vec![],
+            warnings: exchange.warnings,
             executables: vec![],
         }
     }
@@ -60,7 +60,7 @@ impl Proposal {
         let mut proposal = Self::from_exchange(exchange, &c.name);
         proposal.title = c.name;
         proposal.executables = c.executables;
-        proposal.warnings = c.warnings;
+        proposal.warnings.extend(c.warnings);
         Ok(proposal)
     }
     pub fn attachments(&self) -> usize {
@@ -164,7 +164,7 @@ pub fn from_file(path: &Path) -> Result<Vec<Proposal>, String> {
         let steam = steam_layout::convert(&read(path, 4 * MIB)?)?;
         let mut proposal =
             Proposal::from_exchange(Layout::decode_exchange(&steam.json)?, "Steam layout");
-        proposal.warnings = steam.warnings;
+        proposal.warnings.extend(steam.warnings);
         proposal
     } else if ext.eq_ignore_ascii_case("json") {
         Proposal::from_exchange(Layout::open_exchange(path)?, "PadRelay layout")

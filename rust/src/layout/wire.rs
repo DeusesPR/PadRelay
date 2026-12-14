@@ -5,6 +5,8 @@ use super::*;
 pub struct Exchange {
     pub title: String,
     pub layout: Layout,
+    /// Preview only. Never written to the profile or shared with the next recipient.
+    pub warnings: Vec<String>,
     /// Sanitized PCM with content-derived IDs. No file I/O occurs while decoding.
     pub sounds: BTreeMap<String, Vec<u8>>,
 }
@@ -46,6 +48,42 @@ fn as_u8(v: Option<i32>) -> Result<u8, String> {
     u8::try_from(v.unwrap_or(0)).map_err(|_| "Invalid feedback setting.".into())
 }
 
+// Older Windows exports can include the original Steam file. Only the
+// converted controls are authoritative. Bound and validate the attachment
+// without parsing it or saving a private source file on the receiving PC.
+fn import_notes(notes: Vec<String>, source: Option<String>) -> Result<Vec<String>, String> {
+    const MAX_VDF: usize = 4 * 1024 * 1024;
+    if notes.len() > 128
+        || notes
+            .iter()
+            .any(|n| n.chars().count() > 512 || n.contains('\0'))
+    {
+        return Err("Invalid layout notes.".into());
+    }
+    let mut warnings = Vec::new();
+    if let Some(encoded) = source.filter(|s| !s.is_empty()) {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        if encoded.len() > MAX_VDF.div_ceil(3) * 4
+            || !STANDARD
+                .decode(encoded)
+                .is_ok_and(|bytes| bytes.len() <= MAX_VDF)
+        {
+            return Err("Invalid or oversized embedded Steam layout.".into());
+        }
+        warnings.push(
+            "Using the converted controls. The attached Steam source stays in the original file."
+                .into(),
+        );
+    }
+    for note in notes {
+        let cleaned = note.replace(is_forbidden_label_char, " ");
+        if !cleaned.trim().is_empty() {
+            warnings.push(format!("Layout note · {}", cleaned.trim()));
+        }
+    }
+    Ok(warnings)
+}
+
 impl Exchange {
     pub fn without_audio(mut self) -> Layout {
         for layer in &mut self.layout.layers {
@@ -62,11 +100,7 @@ impl Exchange {
         if !title.is_empty() && !is_safe_label(&title, MAX_TITLE_CHARS) {
             return Err("Invalid layout title.".into());
         }
-        if file.notes.is_some_and(|n| !n.is_empty())
-            || file.steam_vdf.is_some_and(|b| !b.is_empty())
-        {
-            return Err("Choose a shared layout without embedded source files or notes.".into());
-        }
+        let warnings = import_notes(file.notes.unwrap_or_default(), file.steam_vdf)?;
         let p = file.profile;
         if p.title.is_some_and(|s| !s.is_empty())
             || p.executable.is_some_and(|s| !s.is_empty())
@@ -146,6 +180,7 @@ impl Exchange {
         Ok(Self {
             title,
             layout,
+            warnings,
             sounds,
         })
     }

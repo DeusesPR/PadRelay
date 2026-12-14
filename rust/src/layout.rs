@@ -2091,14 +2091,14 @@ mod tests {
                 "bad-title-bidi.json",
                 "{\"format\":\"padrelay-layout-1\",\"Title\":\"\u{202e}Spoof\",\"Profile\":{}}",
             ),
-            // Unsupported non-empty attachments & notes
+            // Invalid attachments and notes
             (
-                "nonempty-notes.json",
-                r#"{"format":"padrelay-layout-1","Notes":["Check me"],"Profile":{}}"#,
+                "malformed-notes.json",
+                r#"{"format":"padrelay-layout-1","Notes":[42],"Profile":{}}"#,
             ),
             (
-                "nonempty-vdf.json",
-                r#"{"format":"padrelay-layout-1","SteamVDF":"U3ludGhldGlj","Profile":{}}"#,
+                "malformed-vdf.json",
+                r#"{"format":"padrelay-layout-1","SteamVDF":"bad!","Profile":{}}"#,
             ),
             (
                 "nonempty-sounds.json",
