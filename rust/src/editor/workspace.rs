@@ -140,6 +140,27 @@ impl Workspace {
         })
     }
 
+    pub fn can_revert(&self) -> bool {
+        !self.recovery && self.parked.is_none() && self.library != self.saved
+    }
+
+    /// Undo all edits as a single undoable change. This never writes to disk.
+    pub fn revert(&mut self, players: &mut Players, layer: usize, source: usize) -> bool {
+        if !self.can_revert() {
+            return false;
+        }
+        self.remember(layer, source, true, "");
+        players.rebind(&self.library, &self.saved);
+        self.current = self
+            .current
+            .checked_sub(1)
+            .and_then(|i| self.library.games.get(i))
+            .and_then(|g| g.executables.iter().find_map(|p| self.saved.find(p)))
+            .unwrap_or(0);
+        self.library.clone_from(&self.saved);
+        true
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }
@@ -294,6 +315,44 @@ pub fn confirm(title: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn undo_all_is_one_reversible_edit_across_profiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        lib.add("Alpha", temp.path().join("Alpha.exe"), None)
+            .unwrap();
+        lib.add("Beta", temp.path().join("Beta.exe"), None).unwrap();
+        let mut book = Workspace::new(Store::open(temp.path()).unwrap(), lib);
+        book.save().unwrap();
+        let mut players = Players::default();
+        assert!(!book.revert(&mut players, 0, 0));
+        book.library.games.remove(0);
+        book.current = 1;
+        players.pinned[2] = Some(1);
+        book.library.battery_alert = 25;
+        let layer = book
+            .profile_mut()
+            .layout
+            .add_layer("Aim", 17, false, 0)
+            .unwrap();
+        let draft = book.library.clone();
+        assert!(book.revert(&mut players, layer, 17));
+        assert!(!book.dirty());
+        assert_eq!(book.current, 2);
+        assert_eq!(players.pinned[2], Some(2));
+        assert_eq!(book.travel(false, 0, 0), Some((layer, 17, true)));
+        assert_eq!(book.library, draft);
+        assert_eq!(book.current, 1);
+        book.travel(true, layer, 17).unwrap();
+        assert_eq!(book.current, 2);
+        assert_eq!(book.library, book.saved);
+        assert_eq!(book.store.load().unwrap(), book.saved);
+        book.recovery = true;
+        book.library.battery_alert = 15;
+        assert!(!book.revert(&mut players, 0, 0));
+        assert_eq!(book.library.battery_alert, 15);
+    }
+
     #[test]
     fn play_saved_preserves_draft_history_and_tracks_games_by_path() {
         let temp = tempfile::tempdir().unwrap();

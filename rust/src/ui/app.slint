@@ -1,3 +1,4 @@
+import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
@@ -12,7 +13,7 @@ import { TestPanel, Position } from "test.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-export { Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
@@ -117,10 +118,15 @@ export component App inherits Window {
     in property <bool> playing;
     in property <bool> ask-resume;
     in property <bool> resume-allowed;
+    // Closing a text entry destroys its focus target. Restore the editor's
+    // shortcuts without taking focus from a newly opened search field.
+    changed page => { if (page=="" || page=="tools" || page=="guide") && !ask-resume {shortcuts.focus();} }
     changed ask-resume => { if !self.ask-resume {shortcuts.focus();} }
     in property <bool> testing;
     in property <bool> can-play;
     in property <bool> can-undo;
+    in property <bool> can-revert;
+    in property <[ControlRow]> control-rows;
     in property <bool> can-redo;
     in property <bool> scanning;
     in property <int> player;
@@ -184,6 +190,7 @@ export component App inherits Window {
                 return accept;
             }
             if !root.playing && !root.creating && root.page=="" && e.modifiers.control && !e.modifiers.alt {
+                if e.text=="f" && !root.testing {root.command("find");return accept;}
                 if e.text=="s" && root.dirty {root.command("save");return accept;}
                 if e.text=="t" {root.command(root.testing?"edit":"test");return accept;}
                 if e.text=="z" && !e.modifiers.shift && root.can-undo {root.command("undo");return accept;}
@@ -387,14 +394,27 @@ export component App inherits Window {
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
+                    if root.page=="tools" && !root.playing && !root.creating : KeyButton {
+                        title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
+                        hit=>{root.command("undo-all");}
+                    }
+                    if root.page=="tools" && root.editing && !root.creating : KeyButton {
+                        title:"Find a control   Ctrl+F";icon:@image-url("icons/search.svg");
+                        hit=>{root.command("find");}
+                    }
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
                     if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
                         title:"Export for older versions…";hit=>{root.command("share-older");}
                     }
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                }
+                if root.page=="find" : FindControl {
+                    rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
+                    search(s)=>{root.search(s);}
+                    pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
                 }
                 if root.page=="alerts" : Alerts {
                     data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;

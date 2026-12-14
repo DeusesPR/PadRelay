@@ -43,7 +43,11 @@ impl Editor {
     }
 
     pub fn search(&mut self, w: &App, q: &str) {
-        self.filter_games(w, q, false);
+        if w.get_page() == "find" {
+            self.filter_controls(w, q);
+        } else {
+            self.filter_games(w, q, false);
+        }
     }
     pub(super) fn filter_games(&mut self, w: &App, q: &str, keep_manual: bool) {
         let selected = self.picker.current().map(|e| e.paths(self.picker.file));

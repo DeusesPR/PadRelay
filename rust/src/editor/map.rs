@@ -16,7 +16,7 @@ pub(super) fn members(id: usize, separated: bool) -> u64 {
     (1 << id) | extra
 }
 
-fn visible_axes(mut a: Axis, i: usize) -> Axis {
+pub(super) fn visible_axes(mut a: Axis, i: usize) -> Axis {
     // Imported layouts may spell out the default threshold, or remember
     // sensitivity for an output that's currently off.
     if a.target == Target::Off {

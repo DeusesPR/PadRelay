@@ -1,6 +1,7 @@
 mod alerts;
 mod client;
 mod diagnostics;
+mod find;
 mod focus;
 mod games;
 mod library;
@@ -333,6 +334,7 @@ impl Editor {
         w.set_chosen(self.source as i32);
         w.set_dirty(self.book.dirty());
         w.set_can_undo(self.book.can_undo());
+        w.set_can_revert(self.book.can_revert());
         w.set_can_redo(self.book.can_redo());
         self.refresh_library(w);
         self.refresh_alerts(w);
@@ -814,6 +816,18 @@ impl Editor {
                 }
             }
             "undo" | "redo" => self.travel(w, cmd == "redo"),
+            "find" => self.find_controls(w),
+            "undo-all" if !w.get_creating() => {
+                if self.book.revert(&mut self.players, self.layer, self.source) {
+                    self.layer = 0;
+                    self.close_panel(w);
+                    self.restart(w);
+                    w.set_hint(
+                        "All profiles reset to the last save. Choose Undo to bring back the draft."
+                            .into(),
+                    );
+                }
+            }
             "close" => {
                 w.set_page("".into());
             }
