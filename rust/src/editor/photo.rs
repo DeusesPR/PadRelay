@@ -7,6 +7,7 @@ use zeno::{Command, Point};
 
 mod highlight;
 mod stick;
+mod wire;
 pub(crate) use highlight::bind_highlights;
 
 type XY = (f32, f32);

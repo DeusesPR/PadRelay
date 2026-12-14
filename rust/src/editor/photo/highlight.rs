@@ -1,8 +1,8 @@
 //! Keep each contour in a tightly bounded image. Slint can reuse the
 //! stationary outlines while the live grip or touch position changes.
 //! Both use the same boundary as pointer picking in the original photo.
-use super::{Command, FRONT, Point, Region, SHAPES, XY, stick};
-use crate::ui::{App, Highlight, Pen, Trace};
+use super::{Command, Point, Region, SHAPES, XY, stick, wire};
+use crate::ui::{App, Highlight, Pen};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke, Transform};
 
@@ -17,21 +17,7 @@ pub(crate) fn bind_highlights(app: &App) {
         })
     });
     drawing.on_stick(stick::render);
-    drawing.on_connector(|front, index, trace, pen, pose| {
-        if front
-            && pose.active
-            && let Some(&(6 | 7, x, _)) = FRONT.get(index as usize)
-        {
-            let rim = stick::Stick::project(x as f32, &pose).outline();
-            return Region::connector(&rim, trace, &pen);
-        }
-        SHAPES.with(|sides| {
-            sides[front as usize]
-                .get(index as usize)
-                .map(|region| Region::connector(&region.polygon, trace, &pen))
-                .unwrap_or_default()
-        })
-    });
+    drawing.on_connector(wire::render);
 }
 
 impl Region {
@@ -46,27 +32,15 @@ impl Region {
         draw(mask, pen)
     }
 
-    fn connector(polygon: &[XY], t: Trace, pen: &Pen) -> Image {
-        let mut route = [
-            Point::new(t.start_x, t.start_y),
-            Point::new(t.lane, t.start_y + t.turn),
-            Point::new(t.corner, t.elbow),
-            Point::new(t.bend_x, t.bend_y),
-            Point::new(t.end_x, t.end_y),
-        ];
-        let origin = Point::new(t.origin_x, t.origin_y);
-        let Some(len) = Self::trim(polygon, &mut route, origin, t.scale) else {
-            return Image::default();
-        };
-        let mut path = route.map(Command::LineTo);
-        path[0] = Command::MoveTo(route[0]);
-        draw(Mask::new(&path[..len]), pen)
-    }
-
     // A wire can arrive from any side, and even meet a thin shoulder before
     // the last bend. Stop at the first crossing, in photo coordinates. A
     // radius or bounding box would leave a gap on diagonal approaches.
-    fn trim(polygon: &[XY], route: &mut [Point], origin: Point, scale: f32) -> Option<usize> {
+    pub(super) fn trim(
+        polygon: &[XY],
+        route: &mut [Point],
+        origin: Point,
+        scale: f32,
+    ) -> Option<usize> {
         if !scale.is_finite() || scale <= 0. {
             return None;
         }
@@ -80,20 +54,21 @@ impl Region {
             let mut first = f32::INFINITY;
             let &(x, y) = polygon.last()?;
             let mut a = Point::new(x, y);
+            let mut side = (a - start).cross(delta);
             for &(x, y) in polygon {
                 let b = Point::new(x, y);
-                let edge = b - a;
-                let gap = a - start;
+                // Share one signed distance at each vertex. Testing both
+                // edges separately can round a corner out of *both* edges.
+                let next = (b - start).cross(delta);
+                if (side <= 0. && next >= 0. || side >= 0. && next <= 0.) && side != next {
+                    let hit = a + (b - a) * (side / (side - next));
+                    let along = (hit - start).dot(delta) / delta.dot(delta);
+                    if (0.0..=1.0).contains(&along) {
+                        first = first.min(along);
+                    }
+                }
                 a = b;
-                let denom = delta.cross(edge);
-                if denom.abs() <= f32::EPSILON {
-                    continue;
-                }
-                let along = gap.cross(edge) / denom;
-                let across = gap.cross(delta) / denom;
-                if (0.0..=1.0).contains(&along) && (0.0..=1.0).contains(&across) {
-                    first = first.min(along);
-                }
+                side = next;
             }
             if first.is_finite() {
                 route[i] = route[i - 1] + (route[i] - route[i - 1]) * first;
@@ -104,7 +79,7 @@ impl Region {
     }
 }
 
-fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen) -> Image {
+pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen) -> Image {
     let (w, h) = (pen.width as u32, pen.height as u32);
     if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 4 * 1024 * 1024 {
         return Image::default();
@@ -133,6 +108,7 @@ fn scaled(value: u8, alpha: u16) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::FRONT;
     use super::*;
     use slint::Color;
 

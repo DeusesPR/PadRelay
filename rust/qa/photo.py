@@ -81,6 +81,20 @@ def connected(sample, bare, scale, control):
         # the green and blue channels change under a coral stroke.
         return sample[i + 2] - sample[i + 1] > bare[i + 2] - bare[i + 1] + 14
 
+    # A line can meet the intended rim perfectly yet cover another key.
+    # Keep the central patch of each other control clear too.
+    for other, _, _, ox, oy, _ in CONTROLS:
+        if other == name:
+            continue
+        point = w * round(oy * scale) + round(ox * scale)
+        span = round(3 * scale)
+        if any(
+            marked(point + j * w + i)
+            for j in range(-span, span + 1)
+            for i in range(-span, span + 1)
+        ):
+            raise AssertionError(f"{name} wire crosses {other}")
+
     edge = round((y + (19 if y < cy else -19)) * scale)
     follow(name, scale, marked, (cx, cy, radius), x, edge, 40)
 
@@ -117,6 +131,29 @@ def follow(name, scale, marked, control, x, edge, tolerance):
                 stack.append(other)
                 seen.add(other)
     raise AssertionError(f"{name} line stops short of its outline")
+
+
+def front(app):
+    app.click(1126, 119)
+    app.app.hover(app.px(718), app.px(28))
+    time.sleep(0.65)
+    neutral = app.frame()
+    # The single-face Steam link comes from the right-hand column. A
+    # direct path would run through the names stamped on X and B.
+    with highlight(app.app, app.px(1252), app.px(323), app.scale):
+        steam = app.frame()
+        require(
+            app.region(steam, 652, 282, 54, 54)
+            != app.region(neutral, 652, 282, 54, 54),
+            "Steam did not highlight",
+        )
+        for point in [(842, 309), (917, 312), (879, 274), (879, 345), (796, 266)]:
+            x, y = point
+            box = (x - 14, y - 12, 28, 24)
+            require(
+                app.region(steam, *box) == app.region(neutral, *box),
+                f"Steam wire obscures button at {point}",
+            )
 
 
 def motion(app):
@@ -193,6 +230,7 @@ def main():
                             else:
                                 time.sleep(0.06)
             require(not errors, " / ".join(errors))
+            front(app)
             motion(app)
             print(
                 f"All {len(CONTROLS)} controls, live stick outlines, lines and release passed at {options.scale:g}x"

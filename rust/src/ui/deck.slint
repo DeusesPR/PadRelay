@@ -7,11 +7,12 @@ export struct Pen { width:int, height:int, weight:float, tint:color }
 export struct Trace {
     origin-x:float, origin-y:float, scale:float,
     start-x:float, start-y:float, turn:float, lane:float, corner:float, elbow:float,
-    bend-x:float, bend-y:float, end-x:float, end-y:float,
+    lateral:bool, weight:float, tint:color,
 }
+export struct Wire { graphic:image, left:float, top:float }
 export global Highlight {
     pure callback outline(bool, int, Pen) -> image;
-    pure callback connector(bool, int, Trace, Pen, Position) -> image;
+    pure callback connector(bool, int, Trace, Position) -> Wire;
     pure callback stick(int, Position, image, Pen) -> image;
 }
 export struct Point {
@@ -227,7 +228,7 @@ export component Deck inherits Rectangle {
             if self.hovered { root.cap-hover = i; }
             else if root.cap-hover == i {root.cap-hover = -1;}
         }
-        if (chip.selected || p.lit) && p.cx > 0 : Rectangle {
+        if (chip.selected || p.lit) && p.cx > 0 : Image {
             // Thread the upper wires through gaps between the face buttons.
             property <bool> upper: !root.landscape && !root.detail && root.front && chip.chip-row==0 && chip.column!=2;
             property <length> face-gap:min(root.gap,10px);
@@ -251,37 +252,30 @@ export component Deck inherits Rectangle {
             property <length> origin-y: artwork.y + stage.y - chip.y;
             property <length> scale: stage.width / 800;
             property <float> direction: p.cx < 400 ? -1 : 1;
-            property <length> target-x: origin-x + scale * p.cx;
             property <length> target-y: origin-y + scale * p.cy;
-            property <length> bend-x: stick ? origin-x + scale * (400 + 188 * direction) : target-x;
-            property <length> bend-y: stick ? origin-y + scale * 195 : target-y;
-            property <color> tint: p.lit ? Ink.mint : Ink.coral;
-            // Only paint a tight rectangle around the connector.
-            x:min(self.start-x,self.target-x,self.path-x,self.bend-x) - 2px; y:min(self.start-y + self.detour,self.target-y,self.bend-y) - 2px;
-            width:max(self.start-x,self.target-x,self.path-x,self.bend-x) - self.x + 2px;
-            height:max(self.start-y,self.target-y,self.bend-y) - self.y + 2px;
-            Image {
-                width:round(parent.width / 1phx) * 1phx;
-                height:round(parent.height / 1phx) * 1phx;
-                // The bottom stick links must clear the face buttons.
-                property <bool> angled:root.landscape && parent.stick;
-                property <length> corner:angled ? parent.start-x + (parent.bend-x - parent.start-x) * 0.6 :
-                    root.detail || chip.diamond ? parent.path-x + (parent.target-x - parent.path-x) * 0.22 : parent.path-x;
-                property <length> elbow:angled ? parent.start-y - 9px : root.detail || chip.diamond ? parent.start-y + parent.detour : parent.upper ? parent.start-y + root.row-height + 9px : parent.start-y + (parent.target-y - parent.start-y) * 0.35;
-                source:Highlight.connector(root.front, i, {
-                    origin-x:(parent.origin-x - parent.x) / 1phx, origin-y:(parent.origin-y - parent.y) / 1phx,
-                    scale:parent.scale / 1phx,
-                    start-x:(parent.start-x - parent.x) / 1phx, start-y:(parent.start-y - parent.y) / 1phx,
-                    turn:(parent.upper ? 4px : parent.detour) / 1phx, lane:(parent.first-x - parent.x) / 1phx,
-                    corner:(self.corner - parent.x) / 1phx, elbow:(self.elbow - parent.y) / 1phx,
-                    bend-x:(parent.bend-x - parent.x) / 1phx, bend-y:(parent.bend-y - parent.y) / 1phx,
-                    end-x:(parent.target-x - parent.x) / 1phx, end-y:(parent.target-y - parent.y) / 1phx,
-                }, {
-                    width:round(self.width / 1phx), height:round(self.height / 1phx),
-                    weight:1.5px / 1phx, tint:parent.tint,
-                }, parent.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false});
-                accessible-role:none;
-            }
+            property <length> bend-x: origin-x + scale * (400 + 188 * direction);
+            // Slint supplies the start and the route between labels. The
+            // artwork renderer knows the free space between the controls.
+            property <bool> lateral: root.detail || chip.diamond;
+            property <length> corner: self.angled ? self.start-x + (self.bend-x - self.start-x) * 0.6 : self.path-x;
+            property <length> elbow: self.angled ? self.start-y - 9px :
+                self.lateral ? self.start-y + self.detour :
+                self.upper ? self.start-y + root.row-height + 9px :
+                self.start-y + (self.target-y - self.start-y) * 0.35;
+            property <bool> angled:root.landscape && self.stick;
+            property <Wire> wire:Highlight.connector(root.front, i, {
+                origin-x: self.origin-x / 1phx, origin-y: self.origin-y / 1phx,
+                scale: self.scale / 1phx, lateral: self.lateral,
+                start-x: self.start-x / 1phx, start-y: self.start-y / 1phx,
+                turn: (self.upper ? 4px : self.detour) / 1phx, lane: self.first-x / 1phx,
+                corner: self.corner / 1phx, elbow: self.elbow / 1phx,
+                weight: 1.5px / 1phx, tint: p.lit ? Ink.mint : Ink.coral,
+            }, self.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false});
+            x:self.wire.left * 1phx; y:self.wire.top * 1phx;
+            width:self.wire.graphic.width * 1phx;
+            height:self.wire.graphic.height * 1phx;
+            source:self.wire.graphic;
+            accessible-role:none;
         }
         if p.changed : Rectangle {
             x:parent.width - 7px; y:-2px; width:9px; height:9px; border-radius: 5px;
