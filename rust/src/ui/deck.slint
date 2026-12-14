@@ -7,14 +7,15 @@ export struct Pen { width:int, height:int, weight:float, tint:color }
 export struct Trace {
     origin-x:float, origin-y:float, scale:float,
     start-x:float, start-y:float, turn:float, lane:float, corner:float, elbow:float,
-    lateral:bool, weight:float, tint:color,
+    lateral:bool, weight:float, tint:color, depth:float,
 }
-export struct Wire { graphic:image, left:float, top:float }
+export struct Overlay { graphic:image, left:float, top:float }
 export global Highlight {
     in property <image> spotlight;
     pure callback outline(bool, int, Pen) -> image;
-    pure callback connector(bool, int, Trace, Position) -> Wire;
+    pure callback connector(bool, int, Trace, Position) -> Overlay;
     pure callback stick(int, Position, image, Pen) -> image;
+    pure callback lever(int, float, image, Pen) -> Overlay;
 }
 export struct Point {
     cap:Cap,
@@ -46,6 +47,17 @@ export component Deck inherits Rectangle {
     in property <bool> stages;
     in property <string> summary;
     in property <int> secondary: -1;
+    // A soft and a full pull share one moving face and one hinge. The
+    // two labels remain separate simulation targets in Test.
+    pure function depth(id:int, lit:bool) -> float {
+        if root.front || stage.pixels > 8192 || root.photo.width == 0 { return 0; }
+        if id >= 15 && id <= 18 && lit { return 1; }
+        if id >= 22 && id <= 25 {
+            let pull = root.pose[4 + mod(id,2)];
+            if pull.active && pull.dx >= 8 { return pull.dx * 0.01; }
+        }
+        return 0;
+    }
     pure callback locate(float, float) -> int;
     callback pick(int);
     callback measured(int);
@@ -105,7 +117,18 @@ export component Deck inherits Rectangle {
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
                 private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
-                if pad.highlighted && !pad.moving-stick : Image {
+                private property <float> depth: root.depth(p.id,p.lit);
+                if pad.depth > 0 && p.id < 24 : Image {
+                    property <Overlay> shot: Highlight.lever(i,pad.depth,root.photo,{
+                        width:stage.pixels, height:round(stage.height / 1phx),
+                        weight:clamp(stage.width / 390,1.5px,3.5px) / 1phx, tint:Ink.mint,
+                    });
+                    x:self.shot.left * 1phx; y:self.shot.top * 1phx;
+                    width:self.shot.graphic.width * 1phx; height:self.shot.graphic.height * 1phx;
+                    source:self.shot.graphic;
+                    accessible-role:none;
+                }
+                if pad.highlighted && !pad.moving-stick && pad.depth == 0 : Image {
                     property <length> weight: clamp(stage.width / 390,1.5px,3.5px);
                     x: -self.weight / 2; y: -self.weight / 2;
                     width: round((parent.width + self.weight) / 1phx) * 1phx;
@@ -144,7 +167,7 @@ export component Deck inherits Rectangle {
                 }
                 if pad.control >= 4 && pad.pos.active : Rectangle {
                     width: max(26px, parent.width * 0.7); height: 6px;
-                    x: (parent.width - self.width) / 2; y: parent.height + 3px;
+                    x: (parent.width - self.width) / 2; y: parent.height + stage.width * 11 / 800 + 3px;
                     border-width: 1px; border-color: Ink.surface(#101116); border-radius: 3px;
                     background: Ink.field;
                     Rectangle {x:1px; y:1px; width:(parent.width - 2px) * pad.pos.dx / 100;
@@ -277,9 +300,9 @@ export component Deck inherits Rectangle {
                 self.upper ? self.start-y + root.row-height + 9px :
                 self.start-y + (self.target-y - self.start-y) * 0.35;
             property <bool> angled:root.landscape && self.stick;
-            property <Wire> wire:Highlight.connector(root.front, i, {
+            property <Overlay> wire:Highlight.connector(root.front, i, {
                 origin-x: self.origin-x / 1phx, origin-y: self.origin-y / 1phx,
-                scale: self.scale / 1phx, lateral: self.lateral,
+                scale: self.scale / 1phx, lateral: self.lateral, depth: root.depth(p.id,p.lit),
                 start-x: self.start-x / 1phx, start-y: self.start-y / 1phx,
                 turn: (self.upper ? 4px : self.detour) / 1phx, lane: self.first-x / 1phx,
                 corner: self.corner / 1phx, elbow: self.elbow / 1phx,

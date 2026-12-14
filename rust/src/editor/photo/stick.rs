@@ -1,9 +1,12 @@
 //! Project the photographed thumb rest about its pivot. Dimensions and
 //! lighting follow standalone/photo_stick_windows.go, in 800 x 450 units.
 //! Only the small square around a displaced stick needs new pixels.
-use super::{FRONT, Point, XY};
+use super::{
+    FRONT, Point, XY,
+    texture::{Photo, Rgb},
+};
 use crate::ui::{Pen, Position};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Image, SharedPixelBuffer};
 use std::sync::LazyLock;
 
 const PITCH: f32 = 0.403;
@@ -152,54 +155,6 @@ impl Stick {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Rgb(f32, f32, f32);
-impl Rgb {
-    fn from(p: Rgba8Pixel) -> Self {
-        Self(p.r as f32, p.g as f32, p.b as f32)
-    }
-    fn mix(self, other: Self, f: f32) -> Self {
-        Self(
-            self.0 + f * (other.0 - self.0),
-            self.1 + f * (other.1 - self.1),
-            self.2 + f * (other.2 - self.2),
-        )
-    }
-    fn scale(self, f: f32) -> Self {
-        Self(self.0 * f, self.1 * f, self.2 * f)
-    }
-    fn pixel(self) -> Rgba8Pixel {
-        Rgba8Pixel {
-            r: self.0 as u8,
-            g: self.1 as u8,
-            b: self.2 as u8,
-            a: 255,
-        }
-    }
-}
-
-// An existing shared, premultiplied image. The whole photo stays in the
-// artwork cache. Only the visible patch is sampled on the editor thread.
-struct Photo<'a> {
-    pixels: &'a [Rgba8Pixel],
-    w: usize,
-    sx: f32,
-    sy: f32,
-}
-
-impl Photo<'_> {
-    fn sample(&self, x: f32, y: f32) -> Rgb {
-        // All samples are on the opaque interior around one of the two
-        // sticks. Source bounds are checked when creating the view.
-        let x = x * self.sx - 0.5;
-        let y = y * self.sy - 0.5;
-        let i = y as usize * self.w + x as usize;
-        let f = x - x.floor();
-        let row = |i: usize| Rgb::from(self.pixels[i]).mix(Rgb::from(self.pixels[i + 1]), f);
-        row(i).mix(row(i + self.w), y - y.floor())
-    }
-}
-
 pub(super) fn render(index: i32, position: Position, image: Image, pen: Pen) -> Image {
     let Some(&(6 | 7, cx, cy)) = FRONT.get(index as usize) else {
         return Image::default();
@@ -209,14 +164,11 @@ pub(super) fn render(index: i32, position: Position, image: Image, pen: Pen) -> 
         return Image::default();
     };
     let (w, h) = (pen.width as u32, pen.height as u32);
-    if buffer.width() < 16 || buffer.height() < 16 || w == 0 || w != h || w > 512 {
+    if w == 0 || w != h || w > 512 {
         return Image::default();
     }
-    let photo = Photo {
-        pixels: buffer.as_slice(),
-        w: buffer.width() as usize,
-        sx: buffer.width() as f32 / 800.,
-        sy: buffer.height() as f32 / 450.,
+    let Some(photo) = Photo::new(&buffer) else {
+        return Image::default();
     };
     let stick = Stick::project(x, &position);
     let tint = Rgb(

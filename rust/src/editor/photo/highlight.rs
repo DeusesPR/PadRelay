@@ -1,7 +1,7 @@
 //! Keep each contour in a tightly bounded image. Slint can reuse the
 //! stationary outlines while the live grip or touch position changes.
 //! Both use the same boundary as pointer picking in the original photo.
-use super::{Command, Point, Region, SHAPES, XY, stick, wire};
+use super::{Command, Point, Region, SHAPES, XY, lever, stick, wire};
 use crate::ui::{App, Cap, Highlight, Pen};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke, Transform};
@@ -18,6 +18,7 @@ pub(crate) fn bind_highlights(app: &App) {
         })
     });
     drawing.on_stick(stick::render);
+    drawing.on_lever(lever::render);
     drawing.on_connector(wire::render);
 }
 
@@ -26,14 +27,11 @@ pub(crate) fn bind_highlights(app: &App) {
 // A sub-level dither keeps the 17-step falloff smooth on wide displays.
 fn spotlight() -> Image {
     use slint::Rgb8Pixel;
-    const SIDE: u32 = 384;
-    let mut image = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE);
+    const SIDE: usize = 384;
+    let mut image = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE as u32, SIDE as u32);
     let mut state = 0x5bd1_e995u32;
-    for (row, line) in image
-        .make_mut_slice()
-        .chunks_exact_mut(SIDE as usize)
-        .enumerate()
-    {
+    let (rows, _) = image.make_mut_slice().as_chunks_mut::<SIDE>();
+    for (row, line) in rows.iter_mut().enumerate() {
         let y = (2 * row + 1) as f32 / SIDE as f32 - 1.;
         for (col, pixel) in line.iter_mut().enumerate() {
             let x = (2 * col + 1) as f32 / SIDE as f32 - 1.;

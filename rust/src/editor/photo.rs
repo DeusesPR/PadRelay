@@ -6,7 +6,9 @@ use crate::ui::{Cap, Position};
 use zeno::{Command, Point};
 
 mod highlight;
+mod lever;
 mod stick;
+mod texture;
 mod wire;
 pub(crate) use highlight::bind_highlights;
 
@@ -241,7 +243,14 @@ pub(super) fn cap(front: bool, index: usize) -> Cap {
     SHAPES.with(|shapes| shapes[front as usize][index].cap.clone())
 }
 
-pub(crate) fn locate_live(front: bool, x: f32, y: f32, left: Position, right: Position) -> i32 {
+pub(crate) fn locate_live(
+    front: bool,
+    x: f32,
+    y: f32,
+    left: Position,
+    right: Position,
+    paddles: i32,
+) -> i32 {
     // Keep the socket clickable even if the tilted grip no longer covers
     // it. Give the grip itself priority when it moves over another control.
     if front && (left.active || right.active) {
@@ -255,6 +264,12 @@ pub(crate) fn locate_live(front: bool, x: f32, y: f32, left: Position, right: Po
                 return i as i32;
             }
         }
+    }
+    if !front
+        && (paddles != 0 || left.active || right.active)
+        && let Some(index) = lever::hit(x, y, &left, &right, paddles)
+    {
+        return index;
     }
     locate(front, x, y)
 }

@@ -267,6 +267,7 @@ impl Editor {
         self.point_live(w);
         w.set_front(front);
         w.set_rear(rear);
+        w.set_paddles(((lights >> 15) & 15) as i32);
         w.set_front_summary(if testing {
             "Click to hold or release a control".into()
         } else {
@@ -282,6 +283,9 @@ impl Editor {
     // hover by keeping the same model until a mapping actually changes.
     pub(super) fn light(&self, w: &App, mask: u64, lights: u64) {
         let stages = w.get_testing() || w.get_creating();
+        if mask & (15 << 15) != 0 {
+            w.set_paddles(((lights >> 15) & 15) as i32);
+        }
         for (display, coords) in [
             (w.get_front(), FRONT.as_slice()),
             (w.get_rear(), REAR.as_slice()),

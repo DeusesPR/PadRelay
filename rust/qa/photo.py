@@ -201,6 +201,77 @@ def motion(app):
     )
 
 
+def levers(app):
+    # Base controls > Test > Both. The two stages of each trigger must
+    # share a face. Pulling farther moves the lip, not the top seam.
+    app.click(1075, 227)
+    app.click(1182, 119)
+
+    def capture():
+        app.app.hover(app.px(716), app.px(26))
+        return app.frame()
+
+    # Returning from the front-only view requests a new image size. Allow
+    # the HD worker to replace the preview before comparing exact pixels.
+    time.sleep(1.4)
+    neutral = capture()
+    for soft in (True, False):
+        r2 = 714 if soft else 638
+        l2 = 868 if soft else 792
+        app.click(r2, 216)
+        app.click(l2, 216)
+        if soft:
+            app.click(791, 678)
+            app.click(636, 678)
+        else:
+            app.click(715, 678)
+            app.click(870, 678)
+        shot = capture()
+
+        def ink(n):
+            i = 3 * n
+            return 0 <= i < len(shot) and shot[i + 1] - shot[i] > 18
+
+        def span(x):
+            return [
+                y
+                for y in range(app.px(310), app.px(353))
+                if ink(y * app.dimensions[0] + app.px(x))
+            ]
+
+        rt = span(621)
+        lt = span(885)
+        require(
+            lt and rt and abs(lt[0] - rt[0]) <= app.px(2),
+            "Trigger seam moved or missing",
+        )
+        travel = (lt[-1] - rt[-1]) * (1 if soft else -1)
+        require(
+            app.px(2) <= travel <= app.px(7),
+            f"Partial and full travel differ by {travel} pixels",
+        )
+        for name, lx, sy, cx, cy in [
+            ("R2", r2, 234, 621, 330),
+            ("L2", l2, 234, 885, 330),
+            ("L4", 791, 660, 872, 478) if soft else ("R4", 715, 660, 634, 478),
+            ("R5", 636, 660, 619, 542) if soft else ("L5", 870, 660, 888, 542),
+        ]:
+            center = app.dimensions[0] * app.px(cy) + app.px(cx)
+            for dy in range(-app.px(4), app.px(4) + 1):
+                for dx in range(-app.px(4), app.px(4) + 1):
+                    require(
+                        not ink(center + app.dimensions[0] * dy + dx),
+                        f"{name} marked inside",
+                    )
+            follow(name, app.scale, ink, (cx, cy, 31), lx, app.px(sy), 33)
+        app.click(1173, 478)  # Release all on an unmodified Base layout
+        crop = (518, 286, 472, 354)
+        require(
+            app.region(capture(), *crop) == app.region(neutral, *crop),
+            "Release left an imprint on the rear photo",
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
@@ -232,8 +303,9 @@ def main():
             require(not errors, " / ".join(errors))
             front(app)
             motion(app)
+            levers(app)
             print(
-                f"All {len(CONTROLS)} controls, live stick outlines, lines and release passed at {options.scale:g}x"
+                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, lines and release passed at {options.scale:g}x"
             )
         finally:
             win.finish()

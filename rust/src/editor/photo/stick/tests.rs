@@ -1,6 +1,6 @@
 use super::super::{locate, locate_live};
 use super::*;
-use slint::Color;
+use slint::{Color, Rgba8Pixel};
 
 fn pose(dx: i32, dy: i32) -> Position {
     Position {
@@ -43,13 +43,16 @@ fn pointer_tracks_the_cap_and_keeps_the_socket_clickable() {
         assert_ne!(locate(true, edge, 141.), index);
         for x in [edge, socket] {
             assert_eq!(
-                locate_live(true, x, 141., pose(-100, 0), pose(100, 0)),
+                locate_live(true, x, 141., pose(-100, 0), pose(100, 0), 0),
                 index
             );
         }
-        assert_ne!(locate_live(true, edge, 141., pose(0, 0), pose(0, 0)), index);
+        assert_ne!(
+            locate_live(true, edge, 141., pose(0, 0), pose(0, 0), 0),
+            index
+        );
         assert_eq!(
-            locate_live(false, edge, 141., pose(-100, 0), pose(100, 0)),
+            locate_live(false, edge, 141., pose(-100, 0), pose(100, 0), 0),
             locate(false, edge, 141.)
         );
     }

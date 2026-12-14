@@ -1,27 +1,31 @@
 //! Keep the link out of nearby controls. Label spacing changes with DPI and
 //! window size, but the gaps between the buttons in a photo stay fixed.
 use super::{Command, Control, FRONT, Point, REAR, Region, SHAPES, XY, highlight, stick};
-use crate::ui::{Pen, Position, Trace, Wire};
+use crate::ui::{Overlay, Pen, Position, Trace};
 use zeno::Mask;
 
-pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Wire {
+pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Overlay {
     let controls = if front {
         FRONT.as_slice()
     } else {
         REAR.as_slice()
     };
     let Some(&control) = controls.get(index as usize) else {
-        return Wire::default();
+        return Overlay::default();
     };
     if !t.scale.is_finite() || t.scale <= 0. || !t.weight.is_finite() || t.weight <= 0. {
-        return Wire::default();
+        return Overlay::default();
     }
     SHAPES.with(|sides| {
         let regions = &sides[front as usize];
         let tilted;
+        let moved;
         let shape = if front && matches!(control.0, 6 | 7) && pose.active {
             tilted = stick::Stick::project(control.1 as f32, &pose).outline();
             &tilted[..]
+        } else if !front && let Some(lever) = super::lever::Lever::new(control.0, t.depth) {
+            moved = lever.outline(&regions[index as usize]);
+            moved.as_slice()
         } else {
             regions[index as usize].polygon.as_slice()
         };
@@ -128,9 +132,9 @@ impl Route {
         self.push(goal);
     }
 
-    fn render(mut self, t: &Trace, shape: &[XY]) -> Wire {
+    fn render(mut self, t: &Trace, shape: &[XY]) -> Overlay {
         let Some(n) = Region::trim(shape, &mut self.knots[..self.count], Point::ZERO, 1.) else {
-            return Wire::default();
+            return Overlay::default();
         };
         let origin = Point::new(t.origin_x, t.origin_y);
         let points = &mut self.knots[..n];
@@ -139,7 +143,7 @@ impl Route {
         for p in points.iter_mut() {
             *p = origin + *p * t.scale;
             if !p.x.is_finite() || !p.y.is_finite() {
-                return Wire::default();
+                return Overlay::default();
             }
             low.x = low.x.min(p.x);
             low.y = low.y.min(p.y);
@@ -158,7 +162,7 @@ impl Route {
         };
         let mut path = self.knots.map(|p| Command::LineTo(p - offset));
         path[0] = Command::MoveTo(self.knots[0] - offset);
-        Wire {
+        Overlay {
             graphic: highlight::draw(Mask::new(&path[..n]), &pen, None),
             left: offset.x,
             top: offset.y,
