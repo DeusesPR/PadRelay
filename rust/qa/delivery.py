@@ -71,11 +71,11 @@ def summary(paths):
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for (kind, pads), group in groups.items():
 
-        def median(field):
-            return statistics.median(float(r[field]) for r in group)
+        def median(field, rows=group):
+            return statistics.median(float(r[field]) for r in rows)
 
-        def count(field):
-            return sum(int(r[field]) for r in group)
+        def count(field, rows=group):
+            return sum(int(r[field]) for r in rows)
 
         peak = max(int(r["readmax_ns"]) for r in group)
         print(

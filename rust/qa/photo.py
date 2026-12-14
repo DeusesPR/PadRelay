@@ -215,7 +215,7 @@ def motion(app):
         app.click(1076 + dx * 51, 310 + dy * 51)
         shot = app.frame()
 
-        def ink(n):
+        def ink(n, shot=shot):
             i = 3 * n
             return 0 <= i < len(shot) and shot[i + 1] - shot[i] > 22
 
@@ -274,7 +274,7 @@ def levers(app):
             app.click(870, 678)
         shot = capture()
 
-        def ink(n):
+        def ink(n, shot=shot):
             i = 3 * n
             return 0 <= i < len(shot) and shot[i + 1] - shot[i] > 18
 
@@ -367,7 +367,7 @@ def slider_drag(app):
     # on each side of the thumb during the same uninterrupted drag.
     for name, y in (("L2", 388), ("R2", 424)):
 
-        def check(x):
+        def check(x, y=y, name=name):
             shot = app.frame()
             for at, expected in ((x - 24, True), (x + 24, False)):
                 if 1064 <= at <= 1278:

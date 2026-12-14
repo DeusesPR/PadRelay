@@ -204,7 +204,7 @@ class Window:
                 func(k, "GetExitCodeProcess", BOOL, HANDLE, c.POINTER(DWORD))(
                     p.proc, c.byref(status)
                 )
-                raise RuntimeError("App exited %s" % status.value)
+                raise RuntimeError(f"App exited {status.value}")
             if self.find():
                 time.sleep(settle)
                 return

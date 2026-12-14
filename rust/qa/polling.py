@@ -84,10 +84,8 @@ def summary(paths):
         def cpu(rows):
             return statistics.median(float(row["core_pct"]) for row in rows)
 
-        def time(p):
-            return (
-                statistics.median(int(row[f"delivery{p}_ns"]) for row in active) / 1e6
-            )
+        def time(p, rows=active):
+            return statistics.median(int(row[f"delivery{p}_ns"]) for row in rows) / 1e6
 
         peak = max(int(row["max_ns"]) for row in active) / 1e6
         changes = sum(int(row["edges"]) for row in active)

@@ -87,9 +87,9 @@ def measure_motion(win, scale):
         ("trigger", (830, 302, 120, 76)),
     ):
 
-        def position(index):
+        def position(index, control=name):
             phase = math.tau * index / rate
-            if name == "stick":
+            if control == "stick":
                 return app.px(1076 + 44 * math.cos(phase)), app.px(
                     310 + 44 * math.sin(phase)
                 )
@@ -137,14 +137,14 @@ def run(win, seconds, resize=None, sweeps=0, scale=1, motion=False):
     time.sleep(seconds)
     end = stats(win)[0]
     span = time.perf_counter() - begin
-    result = dict(
-        window_ms=(visible - start) * 1000,
-        startup_cpu_ms=cpu * 1000,
-        resident_mib=initial / 2**20,
-        peak_mib=peak / 2**20,
-        idle_cpu_ms=(end - cpu) * 1000,
-        idle_core_percent=100 * (end - cpu) / span,
-    )
+    result = {
+        "window_ms": (visible - start) * 1000,
+        "startup_cpu_ms": cpu * 1000,
+        "resident_mib": initial / 2**20,
+        "peak_mib": peak / 2**20,
+        "idle_cpu_ms": (end - cpu) * 1000,
+        "idle_core_percent": 100 * (end - cpu) / span,
+    }
     if resize:
         width, height = (int(part) for part in resize.split("x"))
         win.resize(width, height)
@@ -239,19 +239,21 @@ def main():
             win.finish()
     print(
         json.dumps(
-            dict(
-                platform=sys.platform,
-                scale=options.scale,
-                idle_seconds=options.idle,
-                resize=options.resize,
-                sweeps=options.sweeps,
-                motion=options.motion,
-                median={
+            {
+                "platform": sys.platform,
+                "scale": options.scale,
+                "idle_seconds": options.idle,
+                "resize": options.resize,
+                "sweeps": options.sweeps,
+                "motion": options.motion,
+                "median": {
                     k: round(statistics.median(row[k] for row in samples), 3)
                     for k in samples[0]
                 },
-                samples=[{k: round(v, 3) for k, v in row.items()} for row in samples],
-            ),
+                "samples": [
+                    {k: round(v, 3) for k, v in row.items()} for row in samples
+                ],
+            },
             indent=2,
         )
     )

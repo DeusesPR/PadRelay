@@ -20,6 +20,7 @@ def terminal(executable: Path, directory: Path) -> Callable[..., str]:
     def run(*args: str, script: str = "") -> str:
         result = subprocess.run(
             [executable, *args],
+            check=False,
             cwd=directory,
             env=env,
             input=script,
