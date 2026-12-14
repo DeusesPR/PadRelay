@@ -1,9 +1,9 @@
 //! Native Linux StatusNotifierItem + DBusMenu tray implementation via `zbus`.
 //!
 //! Compiled with full D-Bus support when the `editor` feature is enabled.
-//! Without a StatusNotifierItem host (or without a session D-Bus), `start()`
-//! succeeds gracefully in a dormant no-tray state so window minimize remains
-//! usable with zero background threads and zero idle CPU.
+//! Without a panel, D-Bus notifications still work. Watch for a panel
+//! starting or restarting at sign-in without polling. No session bus means
+//! the app runs without desktop integration and keeps its normal window.
 
 use super::{Command, TrayState};
 
@@ -11,16 +11,17 @@ use super::{Command, TrayState};
 mod impl_sni {
     use std::collections::HashMap;
     use std::io::Cursor;
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread::{self, JoinHandle};
 
+    use futures_lite::StreamExt;
     use zbus::blocking::{Connection, connection::Builder as ConnectionBuilder};
     use zbus::object_server::SignalEmitter;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
     use super::{Command, TrayState};
-    use crate::tray::APP_NAME;
+    use crate::tray::{APP_NAME, menu};
 
     const ICON_PNG_32: &[u8] = include_bytes!("../../../assets/logo/padrelay-32.png");
     const ICON_PNG_128: &[u8] = include_bytes!("../../../assets/logo/padrelay-128.png");
@@ -32,23 +33,6 @@ mod impl_sni {
     const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
 
     const ID_ROOT: i32 = 0;
-    const ID_EDITOR: i32 = 1;
-    const ID_TEST: i32 = 2;
-    const ID_PLAYERS: i32 = 3;
-    const ID_SEP_1: i32 = 4;
-    const ID_PLAY: i32 = 5;
-    const ID_SEP_2: i32 = 6;
-    const ID_UPDATES: i32 = 7;
-    const ID_STARTUP: i32 = 8;
-    const ID_SEP_3: i32 = 9;
-    const ID_QUIT: i32 = 10;
-    const ID_INPUT: i32 = 11;
-
-    const ALL_MENU_IDS: [i32; 11] = [
-        ID_EDITOR, ID_TEST, ID_PLAYERS, ID_INPUT, ID_SEP_1, ID_PLAY, ID_SEP_2, ID_UPDATES,
-        ID_STARTUP, ID_SEP_3, ID_QUIT,
-    ];
-
     static INSTANCE_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
     pub(super) type IconPixmap = (i32, i32, Vec<u8>);
@@ -105,20 +89,6 @@ mod impl_sni {
         out
     }
 
-    const fn menu_id_to_command(id: i32) -> Option<Command> {
-        match id {
-            ID_EDITOR => Some(Command::Editor),
-            ID_TEST => Some(Command::Test),
-            ID_PLAYERS => Some(Command::Players),
-            ID_INPUT => Some(Command::Input),
-            ID_PLAY => Some(Command::Play),
-            ID_UPDATES => Some(Command::Updates),
-            ID_STARTUP => Some(Command::Startup),
-            ID_QUIT => Some(Command::Quit),
-            _ => None,
-        }
-    }
-
     fn owned_str(s: &str) -> OwnedValue {
         OwnedValue::try_from(Value::from(s)).expect("string OwnedValue")
     }
@@ -143,64 +113,20 @@ mod impl_sni {
             }
         };
 
-        match id {
-            ID_ROOT => {
-                insert("children-display", owned_str("submenu"));
-            }
-            ID_SEP_1 | ID_SEP_2 | ID_SEP_3 => {
-                insert("type", owned_str("separator"));
-                insert("visible", owned_bool(true));
-            }
-            ID_EDITOR => {
-                insert("label", owned_str("_Open Editor"));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_TEST => {
-                insert("label", owned_str("_Test Controller"));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_PLAYERS => {
-                insert("label", owned_str("P_layer profiles"));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_INPUT => {
-                insert("label", owned_str("Controller _input…"));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_PLAY => {
-                insert("label", owned_str("_Play Mode"));
+        if id == ID_ROOT {
+            insert("children-display", owned_str("submenu"));
+        } else if let Some(action) = menu::command(id) {
+            let (label, checked) = menu::describe(action, state);
+            insert("label", owned_str(label));
+            insert("enabled", owned_bool(true));
+            insert("visible", owned_bool(true));
+            if let Some(value) = checked {
                 insert("toggle-type", owned_str("checkmark"));
-                insert("toggle-state", owned_i32(i32::from(state.playing)));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
+                insert("toggle-state", owned_i32(i32::from(value)));
             }
-            ID_UPDATES => {
-                let label = if state.update {
-                    "Update _Available…"
-                } else {
-                    "Check for _Updates"
-                };
-                insert("label", owned_str(label));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_STARTUP => {
-                insert("label", owned_str("_Start at Sign-in"));
-                insert("toggle-type", owned_str("checkmark"));
-                insert("toggle-state", owned_i32(i32::from(state.startup)));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            ID_QUIT => {
-                insert("label", owned_str("_Quit"));
-                insert("enabled", owned_bool(true));
-                insert("visible", owned_bool(true));
-            }
-            _ => {}
+        } else if (1..=menu::ITEMS.len() as i32).contains(&id) {
+            insert("type", owned_str("separator"));
+            insert("visible", owned_bool(true));
         }
         props
     }
@@ -213,9 +139,8 @@ mod impl_sni {
     ) -> MenuLayoutNode {
         let props = build_item_props(parent_id, state, filter);
         let children = if parent_id == ID_ROOT && recursion_depth != 0 {
-            ALL_MENU_IDS
-                .iter()
-                .map(|&child_id| {
+            (1..=menu::ITEMS.len() as i32)
+                .map(|child_id| {
                     let child_props = build_item_props(child_id, state, filter);
                     let child_tuple: MenuLayoutNode = (child_id, child_props, Vec::new());
                     OwnedValue::try_from(Value::from(child_tuple)).expect("menu node OwnedValue")
@@ -230,6 +155,7 @@ mod impl_sni {
     struct Shared {
         state: Mutex<TrayState>,
         revision: AtomicU32,
+        active: AtomicBool,
         tx: mpsc::Sender<Command>,
     }
 
@@ -400,7 +326,7 @@ mod impl_sni {
 
         fn event(&self, id: i32, event_id: &str, _data: OwnedValue, _timestamp: u32) {
             if event_id == "clicked"
-                && let Some(cmd) = menu_id_to_command(id)
+                && let Some(cmd) = menu::command(id)
             {
                 let _ = self.shared.tx.send(cmd);
             }
@@ -409,7 +335,7 @@ mod impl_sni {
         fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
             for (id, event_id, _, _) in events {
                 if event_id == "clicked"
-                    && let Some(cmd) = menu_id_to_command(id)
+                    && let Some(cmd) = menu::command(id)
                 {
                     let _ = self.shared.tx.send(cmd);
                 }
@@ -441,26 +367,77 @@ mod impl_sni {
     }
 
     enum Action {
+        HostChanged,
         StatusChanged,
         Notify { title: String, body: String },
         Quit,
     }
 
-    fn watcher_has_host(conn: &Connection) -> bool {
-        let reply = conn.call_method(
-            Some(WATCHER_SERVICE),
-            WATCHER_PATH,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(WATCHER_IFACE, "IsStatusNotifierHostRegistered"),
-        );
-        let Ok(msg) = reply else {
-            return false;
-        };
-        let Ok(val) = msg.body().deserialize::<OwnedValue>() else {
-            return false;
-        };
-        bool::try_from(val).unwrap_or(false)
+    /// Subscribe before the initial query. A desktop can start the watcher
+    /// before its panel, or replace the entire watcher when the panel restarts.
+    async fn watch_panel(
+        conn: &zbus::Connection,
+        tx: mpsc::Sender<Action>,
+    ) -> zbus::Result<zbus::Task<()>> {
+        let watcher = zbus::Proxy::new(conn, WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE).await?;
+        let owners = watcher.receive_owner_changed().await?.map(|_| ());
+        let hosts = watcher
+            .receive_all_signals()
+            .await?
+            .filter(|msg| {
+                matches!(
+                    msg.header().member().map(|m| m.as_str()),
+                    Some("StatusNotifierHostRegistered" | "StatusNotifierHostUnregistered")
+                )
+            })
+            .map(|_| ());
+        Ok(conn.executor().spawn(
+            async move {
+                let mut changes = owners.or(hosts);
+                while changes.next().await.is_some() {
+                    if tx.send(Action::HostChanged).is_err() {
+                        return;
+                    }
+                }
+                let _ = tx.send(Action::HostChanged);
+            },
+            "padrelay-panel",
+        ))
+    }
+
+    fn panel_owner(conn: &Connection) -> Option<String> {
+        let reply = conn
+            .call_method(
+                Some(WATCHER_SERVICE),
+                WATCHER_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(WATCHER_IFACE, "IsStatusNotifierHostRegistered"),
+            )
+            .ok()?;
+        let value = reply.body().deserialize::<OwnedValue>().ok()?;
+        if !bool::try_from(value).ok()? {
+            return None;
+        }
+        Some(reply.header().sender()?.as_str().to_owned())
+    }
+
+    fn register(conn: &Connection, name: &str, current: &mut Option<String>, shared: &Shared) {
+        let owner = panel_owner(conn);
+        if owner == *current {
+            return;
+        }
+        *current = owner.filter(|dest| {
+            conn.call_method(
+                Some(dest.as_str()),
+                WATCHER_PATH,
+                Some(WATCHER_IFACE),
+                "RegisterStatusNotifierItem",
+                &(name,),
+            )
+            .is_ok()
+        });
+        shared.active.store(current.is_some(), Ordering::Release);
     }
 
     fn send_freedesktop_notification(conn: &Connection, title: &str, body: &str) {
@@ -475,7 +452,7 @@ mod impl_sni {
         );
     }
 
-    fn connect_and_register(shared: Arc<Shared>) -> Option<Connection> {
+    fn connect(shared: Arc<Shared>) -> Option<(Connection, String)> {
         let seq = INSTANCE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let service_name = format!("org.kde.StatusNotifierItem-{}-{}", std::process::id(), seq);
 
@@ -487,6 +464,7 @@ mod impl_sni {
 
         let conn = ConnectionBuilder::session()
             .ok()?
+            .method_timeout(std::time::Duration::from_secs(2))
             .name(service_name.as_str())
             .ok()?
             .serve_at(SNI_PATH, sni)
@@ -496,32 +474,25 @@ mod impl_sni {
             .build()
             .ok()?;
 
-        if !watcher_has_host(&conn) {
-            return None;
-        }
-
-        if conn
-            .call_method(
-                Some(WATCHER_SERVICE),
-                WATCHER_PATH,
-                Some(WATCHER_IFACE),
-                "RegisterStatusNotifierItem",
-                &(service_name.as_str(),),
-            )
-            .is_err()
-        {
-            return None;
-        }
-
-        Some(conn)
+        Some((conn, service_name))
     }
 
-    fn run_tray_thread(conn: Connection, shared: Arc<Shared>, action_rx: mpsc::Receiver<Action>) {
+    fn run_tray_thread(
+        conn: Connection,
+        shared: Arc<Shared>,
+        action_rx: mpsc::Receiver<Action>,
+        name: String,
+        mut panel: Option<String>,
+    ) {
         // Blocks on `action_rx.recv()` with zero polling and zero idle CPU.
         // Incoming D-Bus method calls are served by zbus's internal reactor.
         while let Ok(action) = action_rx.recv() {
             match action {
+                Action::HostChanged => register(&conn, &name, &mut panel, &shared),
                 Action::StatusChanged => {
+                    if panel.is_none() {
+                        continue;
+                    }
                     let rev = shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
                     if let Ok(iface) = conn
                         .object_server()
@@ -553,6 +524,7 @@ mod impl_sni {
         shared: Arc<Shared>,
         action_tx: Option<mpsc::Sender<Action>>,
         thread: Option<JoinHandle<()>>,
+        watcher: Option<zbus::Task<()>>,
     }
 
     impl LinuxTray {
@@ -560,26 +532,29 @@ mod impl_sni {
             let (cmd_tx, cmd_rx) = mpsc::channel();
             let shared = Arc::new(Shared {
                 state: Mutex::new(TrayState::default()),
+                active: AtomicBool::new(false),
                 revision: AtomicU32::new(1),
                 tx: cmd_tx,
             });
 
-            let Some(conn) = connect_and_register(Arc::clone(&shared)) else {
-                // No StatusNotifierItem host (or no session bus): run cleanly
-                // in dormant no-tray mode so window minimize stays usable.
+            let Some((conn, name)) = connect(Arc::clone(&shared)) else {
                 return Ok(Self {
                     rx: cmd_rx,
                     shared,
                     action_tx: None,
                     thread: None,
+                    watcher: None,
                 });
             };
 
             let (action_tx, action_rx) = mpsc::channel();
+            let watcher = zbus::block_on(watch_panel(conn.inner(), action_tx.clone())).ok();
+            let mut panel = None;
+            register(&conn, &name, &mut panel, &shared);
             let thread_shared = Arc::clone(&shared);
             let handle = thread::Builder::new()
                 .name("padrelay-tray".to_string())
-                .spawn(move || run_tray_thread(conn, thread_shared, action_rx))
+                .spawn(move || run_tray_thread(conn, thread_shared, action_rx, name, panel))
                 .map_err(|e| format!("failed to spawn Linux tray thread: {e}"))?;
 
             Ok(Self {
@@ -587,6 +562,7 @@ mod impl_sni {
                 shared,
                 action_tx: Some(action_tx),
                 thread: Some(handle),
+                watcher,
             })
         }
 
@@ -608,8 +584,9 @@ mod impl_sni {
                 if update_became_true {
                     let _ = tx.send(Action::Notify {
                         title: APP_NAME.to_string(),
-                        body: "An update is available. Open the tray menu to check for updates."
-                            .to_string(),
+                        body:
+                            "An update is available. Open Tools → Updates & startup to review it."
+                                .to_string(),
                     });
                 }
             }
@@ -625,12 +602,13 @@ mod impl_sni {
         }
 
         pub(crate) fn is_active(&self) -> bool {
-            self.action_tx.is_some()
+            self.shared.active.load(Ordering::Acquire)
         }
     }
 
     impl Drop for LinuxTray {
         fn drop(&mut self) {
+            self.watcher.take();
             if let Some(tx) = self.action_tx.take() {
                 let _ = tx.send(Action::Quit);
             }
@@ -665,6 +643,7 @@ mod impl_sni {
                     startup: true,
                     update: true,
                 }),
+                active: AtomicBool::new(false),
                 revision: AtomicU32::new(2),
                 tx,
             });
@@ -676,34 +655,25 @@ mod impl_sni {
             assert_eq!(rev, 2);
             assert_eq!(root_id, ID_ROOT);
             assert!(root_props.contains_key("children-display"));
-            assert_eq!(children.len(), ALL_MENU_IDS.len());
+            assert_eq!(children.len(), menu::ITEMS.len());
 
             // Verify toggle-state and dynamic update label.
-            let play_state = menu.get_property(ID_PLAY, "toggle-state".into()).unwrap();
+            let play_state = menu.get_property(6, "toggle-state".into()).unwrap();
             assert_eq!(i32::try_from(play_state).unwrap(), 1);
-            let update_label = menu.get_property(ID_UPDATES, "label".into()).unwrap();
+            let update_label = menu.get_property(8, "label".into()).unwrap();
             assert_eq!(
                 String::try_from(update_label).unwrap(),
-                "Update _Available…"
+                "Update _available…"
             );
 
             // Simulate clicks on every command item.
             let dummy = OwnedValue::from(0i32);
-            for (id, expected) in [
-                (ID_EDITOR, Command::Editor),
-                (ID_TEST, Command::Test),
-                (ID_PLAYERS, Command::Players),
-                (ID_INPUT, Command::Input),
-                (ID_PLAY, Command::Play),
-                (ID_UPDATES, Command::Updates),
-                (ID_STARTUP, Command::Startup),
-                (ID_QUIT, Command::Quit),
-            ] {
-                menu.event(id, "clicked", dummy.try_clone().unwrap(), 0);
-                assert_eq!(rx.try_recv().ok(), Some(expected));
+            for (index, &expected) in menu::ITEMS.iter().enumerate() {
+                menu.event(index as i32 + 1, "clicked", dummy.try_clone().unwrap(), 0);
+                assert_eq!(rx.try_recv().ok(), expected);
             }
             // Non-click events are ignored.
-            menu.event(ID_QUIT, "hovered", dummy, 0);
+            menu.event(12, "hovered", dummy, 0);
             assert_eq!(rx.try_recv().ok(), None);
         }
 
@@ -712,6 +682,7 @@ mod impl_sni {
             let (tx, rx) = mpsc::channel();
             let shared = Arc::new(Shared {
                 state: Mutex::new(TrayState::default()),
+                active: AtomicBool::new(false),
                 revision: AtomicU32::new(1),
                 tx,
             });

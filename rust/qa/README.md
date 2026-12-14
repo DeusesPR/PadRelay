@@ -61,6 +61,10 @@ On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scalin
 
 For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrelay-next --runs 5 --idle 10`. The output covers only the offline editor process. Window time ends when its window becomes visible, before all the artwork necessarily finishes. Startup CPU covers launch and the first 1.5 seconds after the window appears. Idle CPU is a percentage of one logical core. Short intervals may fall under the OS accounting resolution. Resident memory is the Windows working set or Linux VmRSS. No measurements here include gameplay, controller latency or the compositor.
 
+## Linux tray and notifications
+
+Run `cargo test --manifest-path rust/Cargo.toml --locked --test tray_session` on Linux with `dbus-run-session` installed. The test starts a private session bus and supplies its own notification and panel services. It checks one update notice before the panel appears, menu activation, panel loss, re-registration and replacement of the watcher. It never opens Steam or displays a notification on the host desktop.
+
 ## Build and verify desktop packages
 
 Use the **Build and verify desktop packages** workspace task or run `./rust/Package-Preview.ps1` in PowerShell on Windows with WSL. Add `-AllScales` for all four scale comparisons or `-WindowsOnly` for a local Windows build. A native Linux checkout can use `bash rust/Package-Preview.sh`. See the [Linux packaging requirements](../packaging/linux/README.md). Windows also needs Inno Setup 6, Python 3.10 or newer and a working Windows editor build environment.

@@ -26,6 +26,7 @@ pub enum Command {
     Input,
     Play,
     Updates,
+    Firmware,
     Startup,
     Quit,
 }
@@ -60,6 +61,87 @@ impl TrayState {
     }
 }
 
+/// A single menu for Win32 and D-Bus. Index zero means "no selection"
+/// in Win32 and the root menu in D-Bus, so item IDs begin at one.
+#[cfg(any(windows, all(target_os = "linux", feature = "editor"), test))]
+mod menu {
+    use super::{Command, TrayState};
+
+    pub const ITEMS: &[Option<Command>] = &[
+        Some(Command::Editor),
+        Some(Command::Test),
+        Some(Command::Players),
+        Some(Command::Input),
+        None,
+        Some(Command::Play),
+        None,
+        Some(Command::Updates),
+        Some(Command::Firmware),
+        Some(Command::Startup),
+        None,
+        Some(Command::Quit),
+    ];
+
+    pub fn command(id: i32) -> Option<Command> {
+        let index = usize::try_from(id).ok()?.checked_sub(1)?;
+        ITEMS.get(index).copied().flatten()
+    }
+
+    /// Underscore marks the mnemonic. Windows replaces it with an ampersand.
+    pub fn describe(item: Command, state: TrayState) -> (&'static str, Option<bool>) {
+        match item {
+            Command::Editor => ("_Open editor", None),
+            Command::Test => ("_Test controller", None),
+            Command::Players => ("P_layer profiles…", None),
+            Command::Input => ("Controller _input…", None),
+            Command::Play => ("_Play mode", Some(state.playing)),
+            Command::Updates if state.update => ("Update _available…", None),
+            Command::Updates => ("Check for _updates", None),
+            Command::Firmware => ("Check _firmware in Steam…", None),
+            Command::Startup => ("_Start at sign-in", Some(state.startup)),
+            Command::Quit => ("_Quit", None),
+        }
+    }
+
+    #[test]
+    fn menu_commands_have_unique_mnemonics_and_independent_checks() {
+        use Command::*;
+        assert_eq!(
+            ITEMS.iter().flatten().copied().collect::<Vec<_>>(),
+            [
+                Editor, Test, Players, Input, Play, Updates, Firmware, Startup, Quit
+            ]
+        );
+        for id in [i32::MIN, -1, 0, ITEMS.len() as i32 + 1, i32::MAX] {
+            assert_eq!(command(id), None);
+        }
+        for on in [true, false] {
+            let state = TrayState {
+                playing: on,
+                startup: !on,
+                update: on,
+            };
+            let mut keys = std::collections::HashSet::new();
+            for (i, &item) in ITEMS.iter().enumerate() {
+                assert_eq!(command(i as i32 + 1), item);
+                let Some(action) = item else { continue };
+                let (label, checked) = describe(action, state);
+                let key = label.split_once('_').unwrap().1.chars().next().unwrap();
+                assert!(keys.insert(key.to_ascii_lowercase()), "{label}");
+                assert_eq!(
+                    checked,
+                    match action {
+                        Play => Some(on),
+                        Startup => Some(!on),
+                        _ => None,
+                    }
+                );
+            }
+            assert_eq!(describe(Updates, state).0.contains("available"), on);
+        }
+    }
+}
+
 /// Native system tray controller.
 ///
 /// Dropping `Tray` cleanly removes the tray icon and joins its background
@@ -79,10 +161,9 @@ struct UnsupportedTray;
 impl Tray {
     /// Starts the native system tray icon.
     ///
-    /// On Linux hosts without a StatusNotifierItem tray host (or without a
-    /// D-Bus session), this succeeds in a dormant no-tray state so the main
-    /// window can still minimize and run normally; [`Tray::is_active`] reports
-    /// whether a tray host is attached.
+    /// On Linux, [`Tray::is_active`] follows panel restarts. A desktop
+    /// without a tray can still show notifications on the session bus.
+    /// Without a session bus the window can still minimize normally.
     pub fn start() -> Result<Self, String> {
         #[cfg(windows)]
         {

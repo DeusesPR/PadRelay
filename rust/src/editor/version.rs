@@ -203,6 +203,36 @@ impl Version {
 }
 
 impl Editor {
+    pub(super) fn updates_from_tray(&mut self, w: &App, firmware: bool) -> Result<(), String> {
+        if firmware
+            && !self.shell.offline
+            && !super::confirm(
+                "Controller and puck firmware",
+                "Open Steam Settings to check for firmware updates?\n\nChoose Controller in Steam to see what’s available.",
+            )
+        {
+            return Ok(());
+        }
+        // Changing pages cancels an active transfer. A second tray click
+        // should simply bring that existing download or review forward.
+        if w.get_page() == "release" {
+            return if firmware {
+                self.update_command(w, "update-steam")
+            } else {
+                Ok(())
+            };
+        }
+        self.update_command(w, "updates")?;
+        let action = if firmware {
+            "update-steam"
+        } else if w.get_update_ready() {
+            "update-review"
+        } else {
+            "update-check"
+        };
+        self.update_command(w, action)
+    }
+
     pub(super) fn update_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if cmd == "updates" {
             self.version.cancel();

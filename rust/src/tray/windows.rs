@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-use super::{APP_NAME, Command, TrayState};
+use super::{APP_NAME, Command, TrayState, menu};
 
 const ICON_ICO: &[u8] = include_bytes!("../../../assets/logo/padrelay.ico");
 
@@ -76,15 +76,6 @@ const IDI_APPLICATION: usize = 32512;
 const GWLP_USERDATA: i32 = -21;
 
 const TRAY_ICON_ID: u32 = 1;
-
-const ID_EDITOR: u32 = 1001;
-const ID_TEST: u32 = 1002;
-const ID_PLAYERS: u32 = 1003;
-const ID_PLAY: u32 = 1004;
-const ID_UPDATES: u32 = 1005;
-const ID_STARTUP: u32 = 1006;
-const ID_QUIT: u32 = 1007;
-const ID_INPUT: u32 = 1008;
 
 static CLASS_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -324,20 +315,6 @@ fn load_embedded_icon() -> (HIcon, bool) {
     (fallback, false)
 }
 
-const fn menu_id_to_command(id: u32) -> Option<Command> {
-    match id {
-        ID_EDITOR => Some(Command::Editor),
-        ID_TEST => Some(Command::Test),
-        ID_PLAYERS => Some(Command::Players),
-        ID_INPUT => Some(Command::Input),
-        ID_PLAY => Some(Command::Play),
-        ID_UPDATES => Some(Command::Updates),
-        ID_STARTUP => Some(Command::Startup),
-        ID_QUIT => Some(Command::Quit),
-        _ => None,
-    }
-}
-
 struct Shared {
     state: Mutex<TrayState>,
     pending_notify: Mutex<Option<(String, String)>>,
@@ -425,37 +402,19 @@ impl WindowContext {
             return;
         }
 
-        let append_item = |flags: u32, id: u32, text: &str| {
-            let wide = to_wide(text);
-            unsafe {
-                AppendMenuW(hmenu, flags, id as usize, wide.as_ptr());
+        for (index, &item) in menu::ITEMS.iter().enumerate() {
+            let id = index + 1;
+            if let Some(action) = item {
+                let (label, checked) = menu::describe(action, state);
+                let flags = MF_STRING | if checked == Some(true) { MF_CHECKED } else { 0 };
+                let wide = to_wide(&label.replace('_', "&"));
+                unsafe { AppendMenuW(hmenu, flags, id, wide.as_ptr()) };
+                if action == Command::Editor {
+                    unsafe { SetMenuDefaultItem(hmenu, id as u32, 0) };
+                }
+            } else {
+                unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null()) };
             }
-        };
-        let append_sep = || unsafe {
-            AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
-        };
-
-        append_item(MF_STRING, ID_EDITOR, "&Open Editor");
-        append_item(MF_STRING, ID_TEST, "&Test Controller");
-        append_item(MF_STRING, ID_PLAYERS, "P&layer profiles");
-        append_item(MF_STRING, ID_INPUT, "Controller &input…");
-        append_sep();
-        let play_flags = MF_STRING | if state.playing { MF_CHECKED } else { 0 };
-        append_item(play_flags, ID_PLAY, "&Play Mode");
-        append_sep();
-        let updates_text = if state.update {
-            "Update &Available…"
-        } else {
-            "Check for &Updates"
-        };
-        append_item(MF_STRING, ID_UPDATES, updates_text);
-        let startup_flags = MF_STRING | if state.startup { MF_CHECKED } else { 0 };
-        append_item(startup_flags, ID_STARTUP, "&Start at Sign-in");
-        append_sep();
-        append_item(MF_STRING, ID_QUIT, "&Quit");
-
-        unsafe {
-            SetMenuDefaultItem(hmenu, ID_EDITOR, 0);
         }
 
         let mut pt = Point { x: 0, y: 0 };
@@ -482,7 +441,7 @@ impl WindowContext {
             PostMessageW(hwnd, WM_NULL, 0, 0);
 
             if chosen > 0
-                && let Some(cmd) = menu_id_to_command(chosen as u32)
+                && let Some(cmd) = menu::command(chosen)
             {
                 let _ = self.shared.tx.send(cmd);
             }
@@ -803,18 +762,5 @@ mod tests {
         let mut short = [0xFFFFu16; 16];
         copy_utf16_fixed(&mut short, "OK");
         assert_eq!(&short[..3], &[b'O' as u16, b'K' as u16, 0]);
-    }
-
-    #[test]
-    fn menu_ids_map_to_all_commands() {
-        assert_eq!(menu_id_to_command(ID_EDITOR), Some(Command::Editor));
-        assert_eq!(menu_id_to_command(ID_TEST), Some(Command::Test));
-        assert_eq!(menu_id_to_command(ID_PLAYERS), Some(Command::Players));
-        assert_eq!(menu_id_to_command(ID_INPUT), Some(Command::Input));
-        assert_eq!(menu_id_to_command(ID_PLAY), Some(Command::Play));
-        assert_eq!(menu_id_to_command(ID_UPDATES), Some(Command::Updates));
-        assert_eq!(menu_id_to_command(ID_STARTUP), Some(Command::Startup));
-        assert_eq!(menu_id_to_command(ID_QUIT), Some(Command::Quit));
-        assert_eq!(menu_id_to_command(0), None);
     }
 }

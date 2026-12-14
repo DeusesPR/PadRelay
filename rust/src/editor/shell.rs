@@ -45,7 +45,6 @@ impl Shell {
         match rx.try_recv() {
             Ok((tray, startup)) => {
                 self.tray = tray;
-                w.set_has_tray(self.tray.as_ref().is_some_and(Tray::is_active));
                 self.startup = startup;
                 w.set_startup(startup);
                 w.set_can_startup(cfg!(any(windows, target_os = "linux")));
@@ -57,6 +56,10 @@ impl Shell {
         self.status = None;
     }
     fn sync(&mut self, w: &App) {
+        let attached = self.tray.as_ref().is_some_and(Tray::is_active);
+        if w.get_has_tray() != attached {
+            w.set_has_tray(attached);
+        }
         let state = (w.get_playing(), self.startup, w.get_update_ready());
         if self.status != Some(state) {
             if let Some(tray) = &mut self.tray {
@@ -234,16 +237,13 @@ impl Editor {
                 }
                 Ok(())
             }
-            Command::Players | Command::Updates => {
+            Command::Players => {
                 super::focus::show(w);
-                self.command(
-                    w,
-                    if cmd == Command::Players {
-                        "players"
-                    } else {
-                        "updates"
-                    },
-                )
+                self.command(w, "players")
+            }
+            Command::Updates | Command::Firmware => {
+                super::focus::show(w);
+                self.updates_from_tray(w, cmd == Command::Firmware)
             }
             Command::Startup => self.shell.toggle_startup(w),
             Command::Quit => {

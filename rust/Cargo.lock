@@ -3043,6 +3043,7 @@ name = "padrelay"
 version = "0.1.0-dev"
 dependencies = [
  "base64 0.22.1",
+ "futures-lite",
  "libc",
  "libloading",
  "png",
