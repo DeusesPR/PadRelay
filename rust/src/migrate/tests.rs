@@ -403,6 +403,28 @@ a = y
 }
 
 #[test]
+fn linux_explains_the_new_precedence_for_overlapping_momentary_switches() {
+    let pair = "[set.Pair]\ntrigger = l4\nsecond = r4\n";
+    for (trigger, options, warn) in [
+        ("r4", "", true),
+        ("l4", "", true),
+        ("l4", "toggle = true", false),
+        ("l4", "hold_ms = 250", false),
+        ("l5", "", false),
+    ] {
+        let single = format!("[set.Single]\ntrigger = {trigger}\n{options}\n");
+        for text in [format!("{pair}{single}"), format!("{single}{pair}")] {
+            let import = linux(text.as_bytes()).unwrap();
+            assert_eq!(
+                import.warnings.iter().any(|w| w.contains("pair priority")),
+                warn,
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn linux_rejects_invalid_conf_inputs() {
     // Empty / no sections
     assert!(linux(b"# just a comment\n").is_err());

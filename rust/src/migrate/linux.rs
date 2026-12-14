@@ -560,6 +560,24 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
         });
     }
 
+    // The original Linux mapper kept an immediate momentary switch armed
+    // even when the pair was already down. Next gives the pair priority
+    // on both platforms and never invents a press on release.
+    if sets.iter().any(|single| {
+        single.second.is_empty()
+            && single.hold_ms == 0
+            && !single.toggle
+            && sets.iter().any(|pair| {
+                !pair.second.is_empty()
+                    && (pair.trigger == single.trigger || pair.second == single.trigger)
+            })
+    }) {
+        push_warning(
+            &mut warnings,
+            "Two shortcuts share a button. Pressing both buttons together gives the pair priority. Release both before using the single-button shortcut.",
+        );
+    }
+
     let wire_profile = WireProfile {
         game_rumble_reduction: (reduction != 0).then_some(reduction),
         sets: (!wire_sets.is_empty()).then_some(wire_sets),
