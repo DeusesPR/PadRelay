@@ -934,8 +934,13 @@ pub struct Output {
 
 impl Output {
     pub fn new(slot: usize) -> Result<Self, String> {
-        let backend = UinputBackend::open()
-            .map_err(|e| format!("uinput slot {slot}: failed to open uinput device: {e}"))?;
+        let backend = UinputBackend::open().map_err(|error| match error.kind() {
+            io::ErrorKind::PermissionDenied =>
+                "Linux denied access to /dev/uinput. Open Tools → Check setup for device permissions.".to_owned(),
+            io::ErrorKind::NotFound =>
+                "Linux has no uinput device. Open Tools → Check setup for installation help.".to_owned(),
+            _ => format!("Could not open the virtual controller device. {error}"),
+        })?;
         let core = OutputCore::init(slot, backend)?;
         Ok(Self { core })
     }

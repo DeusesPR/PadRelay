@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Run the actual Linux relay and evdev reader in a disposable, diskless guest.
+# No root, network, shared directories or input permissions on the build host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+kernel=$(printenv PADRELAY_GUEST_KERNEL || echo "/boot/vmlinuz-$(uname -r)")
+qemu=$(printenv QEMU || echo qemu-system-x86_64)
+busybox=$(command -v busybox)
+[[ -r "$kernel" ]] || { echo 'Set PADRELAY_GUEST_KERNEL to a readable x86_64 kernel with built-in evdev and uinput.' >&2; exit 1; }
+file "$busybox" | grep -q 'statically linked' || { echo 'Use busybox-static.' >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+umask 022
+root="$work/root"
+mkdir -p "$root"/{bin,dev,proc,sys,run,tmp,relay}
+export CARGO_TARGET_DIR=$(realpath -m "$(printenv CARGO_TARGET_DIR || echo target)")
+cargo test --release --locked --no-run --test linux_guest --message-format=json > "$work/build.json"
+runner=$(python3 - "$work/build.json" <<'PY'
+import json,sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    obj = json.loads(line)
+    if obj.get("target",{}).get("name") == "linux_guest" and obj.get("executable"):
+        print(obj["executable"])
+        break
+else:
+    raise SystemExit("Cargo did not produce the Linux guest test binary")
+PY
+)
+cp "$runner" "$root/bin/verify"
+cp "$CARGO_TARGET_DIR/release/padrelay" "$root/relay/padrelay"
+rustc --edition 2024 --crate-type cdylib --crate-name sdl3 -C panic=abort -C opt-level=2 \
+    tests/fixtures/fake_sdl.rs -o "$root/relay/libSDL3.so.0"
+cp "$busybox" "$root/bin/busybox"
+ln -s busybox "$root/bin/sh"
+for file in "$root"/relay/* "$root/bin/verify"; do
+    ldd "$file" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | while read -r lib; do
+        cp -L --parents "$lib" "$root"
+    done
+done
+cat > "$root/init" <<'INIT'
+#!/bin/sh
+set -e
+export PATH=/bin HOME=/run XDG_CONFIG_HOME=/run TMPDIR=/tmp
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+busybox mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+busybox uname -srv
+if [ -c /dev/uinput ]; then
+    busybox chmod 1777 /tmp
+    busybox chmod 0600 /dev/uinput
+    busybox chown 1000:1000 /dev/uinput /run
+    if /bin/verify --ignored --test-threads=1 --nocapture ; then
+        echo 'PadRelay guest test finished.'
+    fi
+else
+    echo 'No /dev/uinput. Choose a guest kernel with CONFIG_INPUT_UINPUT=y.'
+fi
+busybox poweroff -f
+INIT
+chmod 755 "$root/init" "$root" "$root/relay" "$root/relay/padrelay"
+chmod 644 "$root/relay/libSDL3.so.0"
+(cd "$root" && find . -print0 | cpio -o --null --quiet --owner=0:0 -H newc | gzip -1) > "$work/guest.gz"
+extra=()
+if [[ -n "$(printenv PADRELAY_QEMU_DATA || true)" ]]; then
+    extra+=(-L "$PADRELAY_QEMU_DATA")
+fi
+timeout 110 "$qemu" "${extra[@]}" -nodefaults -no-user-config -no-reboot -nic none \
+    -machine pc,accel=tcg -cpu max -smp 2 -m 512 -display none -serial stdio -monitor none \
+    -kernel "$kernel" -initrd "$work/guest.gz" \
+    -append 'console=ttyS0 quiet panic=-1 padrelay_qa_guest=1' | tee "$work/serial.log"
+grep -q 'PadRelay kernel relay checks passed' "$work/serial.log"
+grep -q 'PadRelay guest test finished' "$work/serial.log"

@@ -76,6 +76,19 @@
         "problemMatcher": []
       },
       {
+        "label": "Test Linux relay in an isolated Ubuntu guest",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/ubuntu-guest.sh"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/ubuntu-guest.sh"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Measure controller mapping",
         "type": "process",
         "command": "cargo",
