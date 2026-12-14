@@ -13,12 +13,16 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
 
 from controller import ControllerView
+import backups
+import players
+from feedback import Feedback
 from games import GameLibrary
 
 from widgets import box, put, button, label, short, clear, combo, slider, question, style
 from profile_model import Draft, atomic, read, dump, parse, name
 from inspector import Inspector
-from tools_dialog import settings, output_ready
+from navigation import Navigation, icon_button
+from tools_dialog import settings, output_ready, Desktop
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin/padrelay"
@@ -31,24 +35,38 @@ if not BINARY.exists():
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "padrelay"
 
 
-class Editor(Gtk.ApplicationWindow, Inspector):
+class Editor(Gtk.ApplicationWindow, Inspector, Navigation):
     def __init__(self, app):
         super().__init__(application=app, title="PadRelay")
         monitor = self.get_display().get_primary_monitor() or self.get_display().get_monitor(0)
         space = monitor.get_workarea()
-        self.set_default_size(min(1250, space.width - 30), min(790, space.height - 70))
+        self.set_default_size(min(1360, space.width - 30), min(845, space.height - 70))
         self.set_position(Gtk.WindowPosition.CENTER)
         self.temp = tempfile.TemporaryDirectory(prefix="padrelay-")
         self.snapshot = Path(self.temp.name) / "controls.conf"
         self.defaults = read(BINARY, self.snapshot)
         self.library = GameLibrary(CONFIG)
         self.game = self.selected = ""
-        self.draft = Draft(read(BINARY, self.path()), self.defaults)
+        self.pins = [None]*4
+        self.events = self.return_player = 0
+        self.return_ready = False
+        self.feedback = Feedback(self, CONFIG, ICON, self.rumble_cue)
+        try:
+            text = read(BINARY, self.path())
+        except (ValueError, OSError):
+            text = backups.restore(self, self.path(), self.validate)
+            if not text:
+                raise
+            backups.save(self.path(), text, self.validate)
+        self.draft = Draft(text, self.defaults)
         self.mode = "both"
         self.setting = self.listening = self.testing = self.playing = False
         self.child = None
         self.watch = self.reload_id = 0
         self.held = set()
+        self.shortcut_held = []
+        self.release_timer = 0
+        self.example = ""
         self.state = {}
         self.set_icon_from_file(str(ICON))
         header = Gtk.HeaderBar(show_close_button=True)
@@ -57,19 +75,27 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         header.pack_start(nav)
         put(nav, Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(ICON), 32, 32, True)))
         put(nav, label("PadRelay    ", "brand"))
-        self.edit_tab = put(nav, button("Edit", lambda: self.test(False), "nav"))
-        self.test_tab = put(nav, button("Test", lambda: self.test(True), "nav"))
-        self.share = put(nav, button("Layouts & sharing", self.layouts, "nav"))
-        put(nav, button("Guide", self.guide, "nav"))
-        put(nav, button("Settings", lambda: settings(self, CONFIG), "nav"))
-        self.status = short("Connecting…", 23, "signal")
+        self.edit_tab = put(nav, icon_button("Edit", "input-gaming-symbolic", lambda: self.test(False), "nav"))
+        self.test_tab = put(nav, icon_button("Test", "utilities-system-monitor-symbolic", lambda: self.test(True), "nav"))
+        self.share = put(nav, icon_button("Layouts & sharing", "view-grid-symbolic", self.layouts, "nav"))
+        self.tools = put(nav, icon_button("Tools", "emblem-system-symbolic", lambda: self.tools_menu(self.tools), "nav"))
+        self.status = short("Connecting…", 25, "signal")
         header.pack_end(self.status)
+        self.slot = combo({str(i): "Pad " + str(i) for i in range(1, 5)}, "1", self.change_player, 5)
+        self.slot.set_no_show_all(True)
+        header.pack_end(self.slot)
+        self.connect("key-press-event", self.shortcut_key)
         body = box(True, 0)
         self.add(body)
         self.bar = put(body, box(gap=16, margin=14))
         put(body, Gtk.Separator())
         area = put(body, box(gap=0, css="canvas"), True)
-        self.view = put(area, ControllerView(str(ART), self.pick), True)
+        self.mouse_key = ""
+        self.view = put(area, ControllerView(str(ART), self.diagram_press), True)
+        for canvas in (self.view.front_canvas, self.view.back_canvas):
+            canvas.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
+            canvas.connect("button-release-event", self.diagram_release)
+            canvas.connect("grab-broken-event", self.diagram_release)
         self.scroll = put(area, style(Gtk.ScrolledWindow(), "panel"))
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroll.set_size_request(328, -1)
@@ -78,19 +104,19 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         put(body, Gtk.Separator())
         foot = put(body, box(margin=12))
         self.actions = put(foot, box())
-        put(self.actions, button("Vibration", self.rumble))
-        self.listen = put(self.actions, button("Press to edit", self.arm))
-        self.undo_btn = put(self.actions, button("Undo", lambda: self.undo(-1), "flat"))
-        self.redo_btn = put(self.actions, button("Redo", lambda: self.undo(1), "flat"))
+        self.alerts = put(self.actions, icon_button("Vibration & alerts", "preferences-system-symbolic", self.rumble))
+        put(self.actions, icon_button("Updates", "view-refresh-symbolic", lambda: settings(self, CONFIG)))
+        self.listen = put(self.actions, icon_button("Press to edit", "input-mouse-symbolic", self.arm))
         self.hint = put(foot, short("", 42, "dim-label"), True)
-        self.save_btn = put(foot, button("Save", self.save))
-        self.play_btn = put(foot, button("Save & play", self.play, "suggested-action"))
+        self.play_btn = put(foot, button("Minimize to play", lambda: self.save() if self.draft.dirty else self.play()))
+        self.save_btn = put(foot, button("Save changes", self.play, "suggested-action"))
         self.toolbar()
         self.connect("delete-event", lambda *_: not self.confirm())
         self.connect("destroy", self.shutdown)
         self.connect("window-state-event", self.window_state)
         self.show_all()
         self.done()
+        self.desktop = Desktop(self, CONFIG)
         self.preview()
 
     def info(self, title, text):
@@ -101,7 +127,7 @@ class Editor(Gtk.ApplicationWindow, Inspector):
                         "Connect your Steam Controller by USB-C, puck or Bluetooth. You can also edit and test offline.\n\n"
                         "Click a control to change it. Choose Switch sets to give a button a second layout while held.\n\n"
                         "Test shows what the game would receive. Save & play minimizes PadRelay and starts game input. Restore the window to pause and edit.",
-                        "Customize controls", "Open Test"):
+                        "Customize controls", "Open Test", close_accepts=True):
             self.test(True)
         else:
             self.test(False)
@@ -110,29 +136,14 @@ class Editor(Gtk.ApplicationWindow, Inspector):
     def path(self):
         return self.library.path(self.game) if self.game else CONFIG / "profile.conf"
 
-    def toolbar(self):
-        clear(self.bar)
-        def group(title):
-            col = put(self.bar, box(True, 5))
-            put(col, label(title, "small dim-label"))
-            return put(col, box(gap=5))
-        games = group("Game profile")
-        put(games, combo({"": "Default profile", **self.library.profiles()}, self.game, self.choose, 16))
-        put(games, button("+ Add game", self.add_game))
-        sets = group("Editing set")
-        put(sets, combo({"": "Base controls", **{s: s.title() for s in self.draft.layers()}},
-                        self.draft.layer, self.select_layer, 14))
-        put(sets, button("+ New set", self.set_editor))
-        if self.draft.layer:
-            layer = self.draft.layer
-            put(sets, button("Shortcut", lambda: self.set_editor(self.draft.data["set."+layer]["trigger"], layer)))
-        put(self.bar, box(), True)
-        views = group("Controller view")
-        for mode in ("both", "front", "back"):
-            put(views, button(mode.title(), lambda m=mode: self.set_view(m),
-                              "chosen" if mode == self.mode else "flat"))
-        put(views, button("Gyro", lambda: self.pick("gyro"), "flat"))
-        self.bar.show_all()
+    def check_setup(self):
+        status = self.status.get_text()
+        output = "Available" if output_ready() else "Install the PadRelay package and restart Linux."
+        self.info("Check setup", f"Controller · {status}\nXbox output · {output}\n\nIf controls appear twice, close any other controller relay or Steam Input session.")
+
+    def change_player(self, player):
+        self.send("player " + player)
+        self.return_ready = False
 
     def set_view(self, mode):
         self.mode = mode
@@ -171,8 +182,11 @@ class Editor(Gtk.ApplicationWindow, Inspector):
             self.info("Could not open profile", str(exc))
             self.toolbar()
             return
+        testing = self.testing
         self.draft = draft
         self.select_layer("")
+        if testing:
+            self.test(True)
         self.changed()
         if new:
             self.hint.set_text("Copied from Default profile. Save to activate.")
@@ -185,6 +199,12 @@ class Editor(Gtk.ApplicationWindow, Inspector):
                 data = parse(self.validate(text))
             except (ValueError, OSError) as exc:
                 return self.info("Cannot import layout", str(exc))
+            if any(part.startswith(("key-", "mouse-", "wheel-")) or part in ("mouse", "open-editor")
+                   for section in data.values() for value in section.values()
+                   for part in value.split(",")[0].split("+")):
+                if not question(self, "This layout can control your desktop",
+                                "Keyboard, mouse or app actions can affect other windows while playing. Only use layouts you trust. Review the controls in Test before saving.", "Review in editor"):
+                    return
             self.draft.data = data
             self.select_layer("")
             self.changed()
@@ -197,8 +217,7 @@ class Editor(Gtk.ApplicationWindow, Inspector):
     def save(self):
         try:
             text = dump(self.draft.data)
-            self.validate(text)
-            atomic(self.path(), text)
+            backups.save(self.path(), text, self.validate)
         except (OSError, ValueError) as exc:
             self.info("Could not save controls", str(exc))
             return False
@@ -242,16 +261,30 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         self.listening = not self.listening
         self.refresh()
 
+    def rumble_cue(self, player, low, high, ms):
+        self.send(f"rumble {player} {low} {high} {ms}")
+
     def rumble(self):
-        self.done()
-        self.panel("Vibration")
-        general = self.draft.data["general"]
-        def adjust(value):
-            general["rumble_scale"] = value
+        self.feedback.configure(self.game, self.draft.layers())
+
+    def calibrate(self):
+        import calibration
+        self.test(False)
+        self.send("calibrate on")
+        try:
+            calibration.show(self, CONFIG)
+        finally:
+            self.send("calibrate off")
+        players.sync_calibration(CONFIG, self.snapshot.parent)
+        self.send("reload")
+
+    def restore(self):
+        text = backups.restore(self, self.path(), self.validate)
+        if text:
+            self.test(False)
+            self.draft.data = parse(text)
+            self.select_layer("")
             self.changed()
-        slider(self.side, "Game vibration", general["rumble_scale"], 0, 100, adjust)
-        put(self.side, label("Adjust the strength of vibration from games. Choose 0% to turn it off.", "dim-label", True))
-        self.side.show_all()
 
     def undo(self, delta):
         self.draft.undo(delta)
@@ -275,16 +308,16 @@ class Editor(Gtk.ApplicationWindow, Inspector):
     def refresh(self):
         self.labels, self.marked = self.draft.labels()
         self.draw_state()
-        self.bar.set_sensitive(not (self.testing or self.setting))
-        self.actions.set_sensitive(not (self.testing or self.setting))
+        self.bar.set_sensitive(not self.setting)
+        self.actions.set_sensitive(not self.setting)
+        self.listen.set_visible(not self.testing)
         self.share.set_sensitive(not (self.testing or self.setting))
         self.save_btn.set_sensitive(self.draft.dirty and not self.setting)
         self.play_btn.set_sensitive(not self.setting)
-        self.play_btn.set_label("Save & play" if self.draft.dirty else "Minimize to play")
-        self.undo_btn.set_sensitive(self.draft.index > 0)
-        self.redo_btn.set_sensitive(self.draft.index < len(self.draft.history)-1)
+        self.play_btn.set_label("Save" if self.draft.dirty else "Minimize to play")
+        self.save_btn.set_label("Save & play" if self.draft.dirty else "Save changes")
         self.listen.set_label("Listening…" if self.listening else "Press to edit")
-        self.hint.set_text("Test only · Game input paused" if self.testing else
+        self.hint.set_text("Testing only. Nothing goes to the game." if self.testing else
                            "Choose a shortcut" if self.setting else "Press a controller button" if self.listening else
                            "Unsaved changes" if self.draft.dirty else "Click a control to edit")
         for tab, active in [(self.edit_tab, not self.testing), (self.test_tab, self.testing)]:
@@ -296,24 +329,33 @@ class Editor(Gtk.ApplicationWindow, Inspector):
 
 
     def test(self, enabled):
+        self.feedback.reset()
         self.release_all()
         self.testing = False
         self.done()
+        self.toolbar()
         if not enabled:
             return
         self.testing = True
+        self.example = self.draft.layer
+        self.toolbar()
         if self.reload_id:
             GLib.source_remove(self.reload_id)
             self.reload_preview()
         self.panel("Test controls")
-        put(self.side, combo({str(i): "Pad " + str(i) for i in range(1, 5)}, str(self.state.get("player", 1)),
-                             lambda i: self.send("player " + i)))
-        put(self.side, label("Click controls to hold them. Click again to release. Try your set shortcut first.", "dim-label", True))
-        self.values = []
-        for title in ("Active set", "Controller input", "Game receives"):
-            put(self.side, label(title, "dim-label"))
-            self.values.append(put(self.side, label("—", "accent" if len(self.values) == 2 else "", True)))
+        self.tips = put(self.side, label("Choose Hold shortcut above to test a set, then click and hold a control." if self.example else "Click and hold a control on the picture to test it.", "dim-label", True))
+        self.values = [None]*3
+        self.input_title = put(self.side, label("Simulated input", "dim-label"))
+        self.values[1] = put(self.side, label("—", "title", True))
+        put(self.side, label("Mapped action", "dim-label"))
+        self.values[2] = put(self.side, label("—", "title signal", True))
         self.repeat = put(self.side, label("", "signal"))
+        row = put(self.side, box())
+        put(row, label("Active set", "dim-label"), True)
+        self.values[0] = put(row, short("Base controls", 20, "signal"))
+        put(self.side, Gtk.Separator())
+        put(self.side, label("Input timing in PadRelay", "title"))
+        self.timing = put(self.side, label("", "small dim-label", True))
         self.axes = []
         for title in ("Left stick", "Right stick", "L2", "R2"):
             bar = put(self.side, Gtk.ProgressBar(show_text=True, text=title))
@@ -326,11 +368,17 @@ class Editor(Gtk.ApplicationWindow, Inspector):
 
     def show_sample(self):
         s = self.state
+        if s:
+            self.feedback.update(s["player"], self.game, s["set"], s["battery"], testing=True)
+        self.input_title.set_text("Simulated input" if self.held or not s.get("connected") else "Controller input")
+        self.timing.set_text(f"Mapping time  ·  {s['mapping_us']:.1f} µs" if "mapping_us" in s else "Connect a controller to measure mapping time.")
+        for bar in self.axes:
+            bar.set_visible(bool(s.get("connected")))
         outputs = s.get("outputs", [])
         rapid = s.get("rapid", 0)
         if outputs or not rapid:
             self.values[2].set_text(" + ".join(outputs) or "—")
-        self.values[0].set_text(s.get("set") or "Base controls")
+        self.values[0].set_text((s.get("set") or "Base controls").capitalize())
         self.values[1].set_text(" + ".join(map(name, s.get("pressed", []))) or "—")
         self.repeat.set_text(f"Rapid · {rapid}/s     Presses  {s['count']}" if rapid else "")
         x, y, u, v, lt, rt = s.get("axes", [0]*6)
@@ -350,10 +398,13 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         self.held.symmetric_difference_update({key})
 
     def release_all(self):
+        self.diagram_release()
+        self.release_shortcut()
         for key in list(self.held):
             self.simulate(key)
 
     def preview(self):
+        players.sync_calibration(CONFIG, self.snapshot.parent)
         atomic(self.snapshot, dump(self.draft.data))
         self.state = {}
         self.buffer = b""
@@ -374,9 +425,24 @@ class Editor(Gtk.ApplicationWindow, Inspector):
             was = set(self.state.get("pressed", []))
             buttons = set(s["pressed"])
             self.state = s
+            self.slot.set_visible(s["players"] > 1 or s["player"] != 1)
+            if self.slot.get_active_id() != str(s["player"]):
+                self.slot.set_active_id(str(s["player"]))
             status = f"{s['players']} connected" if s["players"] else "Offline"
             if s["battery"] >= 0:
                 status += f"  ·  {s['battery']}%"
+            if s.get("rssi"):
+                status += f"  ·  {s['rssi']} dBm"
+            if self.return_player == s["player"] and not self.testing:
+                keys = self.draft.return_keys()
+                if not buttons & keys:
+                    self.return_ready = True
+                elif self.return_ready and (buttons-was) & keys and not self.setting and not self.listening:
+                    self.return_ready = False
+                    if not self.draft.dirty and self.is_active() and not Gtk.grab_get_current():
+                        GLib.idle_add(self.play)
+                    elif self.draft.dirty:
+                        self.hint.set_text("Save or undo changes before returning to the game.")
             if status != self.status.get_text():
                 self.status.set_text(status)
             if self.testing:
@@ -389,6 +455,11 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         return True
 
     def stop(self):
+        self.feedback.reset()
+        self.return_player = 0
+        if self.events:
+            GLib.source_remove(self.events)
+            self.events = 0
         if self.watch:
             GLib.source_remove(self.watch)
             self.watch = 0
@@ -409,9 +480,15 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         if self.reload_id:
             GLib.source_remove(self.reload_id)
         self.stop()
+        if self.release_timer:
+            GLib.source_remove(self.release_timer)
+        self.desktop.close()
+        self.feedback.close()
         self.temp.cleanup()
 
     def play(self):
+        if self.playing or self.setting:
+            return
         if self.draft.dirty and not self.save():
             return
         if not output_ready():
@@ -421,7 +498,7 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         self.test(False)
         self.stop()
         self.playing = True
-        self.active = None
+        self.active = [None]*4
         self.generation = object()
         self.iconify()
         self.connect_restore = self.connect("focus-in-event", lambda *_: self.resume())
@@ -431,32 +508,66 @@ class Editor(Gtk.ApplicationWindow, Inspector):
         if not self.playing:
             return
         token = self.generation
+        pid, pins, active = players.foreground_pid(), self.pins[:], self.active[:]
         def detect():
             try:
-                game = self.library.running()
-                path = self.library.path(game) if game else CONFIG / "profile.conf"
-                if not path.is_file():
-                    path = CONFIG / "profile.conf"
-                text = read(BINARY, path) if path != self.active else None
-                GLib.idle_add(self.run_game, token, path, text)
+                result = players.resolve(self.library, CONFIG, pins, pid, active, lambda p: read(BINARY, p))
+                GLib.idle_add(self.run_game, token, result, None, pid)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 GLib.idle_add(self.run_game, token, None, str(exc))
         threading.Thread(target=detect, daemon=True).start()
 
-    def run_game(self, token, path, text):
+    def run_game(self, token, result, error, pid=None):
         if not self.playing or token is not self.generation:
             return
-        if path is None or (self.child and self.child.poll() is not None):
-            self.present()
+        if error or (self.child and self.child.poll() is not None):
             self.resume()
-            self.info("Game output stopped", text if path is None else "Reconnect the controller and check Linux input permissions.")
+            self.present()
+            self.info("Game output stopped", error or "Reconnect the controller and check Linux input permissions.")
             return
-        if text is not None:
-            atomic(self.snapshot, text)
-            self.active = path
+        runtime = self.snapshot.with_name("runtime.conf")
+        for i, (key, text) in enumerate(result):
+            if text is not None:
+                atomic(runtime.with_name(f"player{i+1}.conf"), text)
+                self.active[i] = key
         if not self.child:
-            self.child = subprocess.Popen([BINARY, "run", "--profile", self.snapshot])
-        self.watch = GLib.timeout_add_seconds(2, self.next_check)
+            atomic(runtime, self.defaults)
+            self.child = subprocess.Popen([BINARY, "run", "--profile", runtime],
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.buffer = b""
+            self.events = GLib.io_add_watch(self.child.stdout, GLib.PRIORITY_DEFAULT,
+                                            GLib.IO_IN | GLib.IO_HUP, self.game_events)
+        self.watch = GLib.timeout_add(550 if pid else 2000, self.next_check)
+
+    def game_events(self, pipe, condition):
+        chunk = os.read(pipe.fileno(), 65536)
+        if not chunk:
+            self.events = 0
+            return False
+        *lines, self.buffer = (self.buffer + chunk).split(b"\n")
+        for line in lines:
+            if not line.startswith(b"{"):
+                continue
+            try:
+                s = json.loads(line)
+                player = s["player"]
+                if not 1 <= player <= 4:
+                    continue
+            except (ValueError, TypeError, KeyError):
+                continue
+            game = self.active[player-1] or ""
+            if s.get("open"):
+                self.events = 0
+                self.resume()
+                if game != self.game:
+                    self.choose(game, True)
+                self.send(f"player {player}")
+                self.return_player = player
+                self.return_ready = False
+                self.present()
+                return False
+            self.feedback.update(player, game, s.get("set") or "Base controls", s.get("battery", -1))
+        return True
 
     def next_check(self):
         self.watch = 0

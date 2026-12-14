@@ -62,70 +62,34 @@ std::optional<bool> parse_bool_strict(std::string_view sv) {
     return std::nullopt;
 }
 
-bool parse_binding_value(std::string_view value, ButtonBinding* out, std::string* err) {
-    // Syntax: <output>[,<mode>[,<rate_hz>]]  e.g. "a", "b,toggle", "a,rapid,12", "none"
-    std::vector<std::string_view> parts;
-    std::size_t start = 0;
-    while (start <= value.size()) {
-        const std::size_t comma = value.find(',', start);
-        if (comma == std::string_view::npos) {
-            parts.push_back(trim_sv(value.substr(start)));
-            break;
-        }
-        parts.push_back(trim_sv(value.substr(start, comma - start)));
-        start = comma + 1;
-    }
-    if (parts.empty()) {
-        *err = "empty button binding";
-        return false;
-    }
-    const auto parsed_out = parse_xbox_output(parts[0]);
-    if (!parsed_out) {
-        *err = "unknown Xbox output '" + std::string(parts[0]) + "'";
-        return false;
-    }
-    ButtonBinding b;
-    b.output = *parsed_out;
-    b.mode = ButtonMode::Held;
-    b.rate_hz = kDefaultRapidRate;
-    if (parts.size() >= 2 && !parts[1].empty()) {
-        const auto parsed_mode = parse_button_mode(parts[1]);
-        if (!parsed_mode) {
-            *err = "unknown button mode '" + std::string(parts[1]) + "'";
-            return false;
-        }
-        b.mode = *parsed_mode;
-    }
-    if (parts.size() >= 3 && !parts[2].empty()) {
-        const auto parsed_rate = parse_int_strict(parts[2]);
-        if (!parsed_rate) {
-            *err = "invalid rapid rate '" + std::string(parts[2]) + "'";
-            return false;
-        }
-        b.rate_hz = std::clamp(*parsed_rate, kMinRapidRate, kMaxRapidRate);
-    }
-    if (parts.size() > 3) {
-        *err = "too many fields in button binding";
-        return false;
-    }
-    *out = b;
-    return true;
-}
+void sanitize_binding(ButtonBinding& b) {
+    const std::string prim = b.output_id();
+    const std::string sec = b.also;
+    b.set_output(prim);
+    b.set_also(sec);
+    b.rate_hz = std::clamp(b.rate_hz, kMinRapidRate, kMaxRapidRate);
 
-std::string format_binding_value(const ButtonBinding& b) {
-    std::string out = xbox_output_name(b.output);
-    if (b.output == XboxOutput::None) {
-        return out;
+    if (!b.is_assigned()) {
+        b.mode = ButtonMode::Held;
+        b.delay_ms = 0;
+        return;
     }
-    if (b.mode != ButtonMode::Held) {
-        out += ",";
-        out += button_mode_name(b.mode);
-        if (b.mode == ButtonMode::Rapid) {
-            out += ",";
-            out += std::to_string(b.rate_hz);
+    if (b.output_id() == "open-editor") {
+        b.mode = ButtonMode::Held;
+        b.also.clear();
+        b.delay_ms = 0;
+        return;
+    }
+    if (static_cast<std::size_t>(b.mode) >= static_cast<std::size_t>(ButtonMode::Count)) {
+        b.mode = ButtonMode::Held;
+    }
+    if (button_mode_uses_delay(b.mode)) {
+        if (b.delay_ms != 0) {
+            b.delay_ms = std::clamp(b.delay_ms, kMinDelayMs, kMaxDelayMs);
         }
+    } else {
+        b.delay_ms = 0;
     }
-    return out;
 }
 
 AxisConfig default_axis_for(AxisSource src) {
@@ -134,6 +98,7 @@ AxisConfig default_axis_for(AxisSource src) {
     cfg.sensitivity = 100;
     cfg.curve = ResponseCurve::Linear;
     cfg.threshold = 60;
+    cfg.soft_threshold = 0;
     switch (src) {
         case AxisSource::LeftStick:
             cfg.target = AxisTarget::LeftStick;
@@ -178,13 +143,20 @@ void sanitize_axis(AxisSource src, AxisConfig& cfg) {
     if (!axis_target_allowed(src, cfg.target)) {
         cfg.target = AxisTarget::Off;
     }
-    cfg.deadzone = std::clamp(cfg.deadzone, 0, 50);
-    cfg.sensitivity = std::clamp(cfg.sensitivity, 25, 300);
-    cfg.threshold = std::clamp(cfg.threshold, 10, 95);
+    cfg.deadzone = std::clamp(cfg.deadzone, 0, 95);
+    cfg.sensitivity = std::clamp(cfg.sensitivity, 1, 300);
+    cfg.threshold = std::clamp(cfg.threshold, 1, 100);
+    if (cfg.soft_threshold <= 0 || cfg.threshold <= 1) {
+        cfg.soft_threshold = 0;
+    } else {
+        cfg.soft_threshold = std::clamp(cfg.soft_threshold, 1, cfg.threshold - 1);
+    }
     if (!cfg.activation.empty()) {
-        const std::string lower = to_lower_ascii(cfg.activation);
-        if (lower == "always" || parse_button_source(lower).has_value()) {
+        const std::string lower = to_lower_ascii(trim_sv(cfg.activation));
+        if (lower == "always") {
             cfg.activation = lower;
+        } else if (const auto parsed = parse_button_source(lower)) {
+            cfg.activation = button_source_name(*parsed);
         } else {
             cfg.activation.clear();
         }
@@ -208,7 +180,7 @@ bool apply_axis_kv(AxisSource src, AxisConfig& cfg, std::string_view key, std::s
             *err = "invalid deadzone '" + std::string(val) + "'";
             return false;
         }
-        cfg.deadzone = std::clamp(*v, 0, 50);
+        cfg.deadzone = std::clamp(*v, 0, 95);
         return true;
     }
     if (k == "sensitivity") {
@@ -217,7 +189,7 @@ bool apply_axis_kv(AxisSource src, AxisConfig& cfg, std::string_view key, std::s
             *err = "invalid sensitivity '" + std::string(val) + "'";
             return false;
         }
-        cfg.sensitivity = std::clamp(*v, 25, 300);
+        cfg.sensitivity = std::clamp(*v, 1, 300);
         return true;
     }
     if (k == "curve") {
@@ -253,13 +225,26 @@ bool apply_axis_kv(AxisSource src, AxisConfig& cfg, std::string_view key, std::s
             *err = "invalid threshold '" + std::string(val) + "'";
             return false;
         }
-        cfg.threshold = std::clamp(*v, 10, 95);
+        cfg.threshold = std::clamp(*v, 1, 100);
+        return true;
+    }
+    if (k == "soft_threshold" || k == "soft-threshold" || k == "soft") {
+        const auto v = parse_int_strict(val);
+        if (!v || *v < 0) {
+            *err = "invalid soft_threshold '" + std::string(val) + "'";
+            return false;
+        }
+        cfg.soft_threshold = (*v == 0) ? 0 : std::clamp(*v, 1, 99);
         return true;
     }
     if (k == "activation") {
         const std::string lower = to_lower_ascii(trim_sv(val));
-        if (lower.empty() || lower == "always" || parse_button_source(lower).has_value()) {
+        if (lower.empty() || lower == "always") {
             cfg.activation = lower;
+            return true;
+        }
+        if (const auto parsed = parse_button_source(lower)) {
+            cfg.activation = button_source_name(*parsed);
             return true;
         }
         *err = "unknown activation source '" + std::string(val) + "'";
@@ -270,6 +255,334 @@ bool apply_axis_kv(AxisSource src, AxisConfig& cfg, std::string_view key, std::s
 }
 
 }  // namespace
+
+std::string ButtonBinding::output_id() const {
+    if (!action.empty()) {
+        if (const auto info = parse_output_action(action)) {
+            return info->id;
+        }
+        return "none";
+    }
+    return xbox_output_name(output);
+}
+
+std::string ButtonBinding::also_id() const {
+    if (also.empty()) {
+        return "";
+    }
+    const std::string prim = output_id();
+    if (prim == "none" || prim == "open-editor") {
+        return "";
+    }
+    if (const auto info = parse_output_action(also)) {
+        if (info->kind != OutputKind::None &&
+            info->kind != OutputKind::Editor &&
+            prim != info->id) {
+            return info->id;
+        }
+    }
+    return "";
+}
+
+bool ButtonBinding::is_assigned() const {
+    return output_id() != "none";
+}
+
+int ButtonBinding::effective_delay_ms() const {
+    if (delay_ms <= 0) {
+        return kDefaultDelayMs;
+    }
+    return std::clamp(delay_ms, kMinDelayMs, kMaxDelayMs);
+}
+
+void ButtonBinding::set_output(std::string_view id) {
+    const auto info = parse_output_action(id);
+    if (!info || info->kind == OutputKind::None) {
+        output = XboxOutput::None;
+        action.clear();
+        also.clear();
+        return;
+    }
+    if (info->kind == OutputKind::XboxButton || info->kind == OutputKind::XboxTrigger) {
+        output = info->xbox;
+        action.clear();
+    } else {
+        output = XboxOutput::None;
+        action = info->id;
+    }
+    if (info->kind == OutputKind::Editor) {
+        also.clear();
+        mode = ButtonMode::Held;
+        delay_ms = 0;
+    } else if (!also.empty() && also_id().empty()) {
+        also.clear();
+    }
+}
+
+void ButtonBinding::set_also(std::string_view id) {
+    const auto info = parse_output_action(id);
+    const std::string prim = output_id();
+    if (!info ||
+        info->kind == OutputKind::None ||
+        info->kind == OutputKind::Editor ||
+        prim == "none" ||
+        prim == "open-editor" ||
+        prim == info->id) {
+        also.clear();
+        return;
+    }
+    also = info->id;
+}
+
+ButtonBinding ButtonBinding::from_id(std::string_view out_id,
+                                     ButtonMode mode,
+                                     int rate_hz,
+                                     int delay_ms,
+                                     std::string_view also_id) {
+    ButtonBinding b;
+    b.mode = mode;
+    b.rate_hz = rate_hz;
+    b.delay_ms = delay_ms;
+    b.set_output(out_id);
+    b.set_also(also_id);
+    sanitize_binding(b);
+    return b;
+}
+
+bool ButtonBinding::operator==(const ButtonBinding& other) const {
+    if (output_id() != other.output_id() ||
+        also_id() != other.also_id() ||
+        mode != other.mode ||
+        rate_hz != other.rate_hz) {
+        return false;
+    }
+    if (button_mode_uses_delay(mode)) {
+        return effective_delay_ms() == other.effective_delay_ms();
+    }
+    return delay_ms == other.delay_ms;
+}
+
+int AxisConfig::effective_soft_threshold() const {
+    if (soft_threshold > 0) {
+        return std::min(soft_threshold, std::max(0, threshold - 1));
+    }
+    return std::max(0, std::min(15, threshold - 1));
+}
+
+bool parse_binding_text(std::string_view value, ButtonBinding* out, std::string* error_out) {
+    std::string local_err;
+    std::string* err = error_out ? error_out : &local_err;
+
+    // Syntax: <output>[+<also>][,<mode>[,<rate_or_delay>]]
+    // Also accepts optional key=value tokens: also=<id>, mode=<mode>, rate=<hz>, delay=<ms>
+    std::vector<std::string_view> parts;
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        if (comma == std::string_view::npos) {
+            parts.push_back(trim_sv(value.substr(start)));
+            break;
+        }
+        parts.push_back(trim_sv(value.substr(start, comma - start)));
+        start = comma + 1;
+    }
+    if (parts.empty()) {
+        *err = "empty button binding";
+        return false;
+    }
+
+    ButtonBinding b;
+    b.mode = ButtonMode::Held;
+    b.rate_hz = kDefaultRapidRate;
+    b.delay_ms = 0;
+
+    const std::string_view head = parts[0];
+    const std::size_t plus = head.find('+');
+    bool has_secondary = false;
+    std::string secondary_id;
+
+    if (plus != std::string_view::npos) {
+        const std::string_view prim_sv = trim_sv(head.substr(0, plus));
+        const std::string_view sec_sv = trim_sv(head.substr(plus + 1));
+        if (prim_sv.empty() || sec_sv.empty() || sec_sv.find('+') != std::string_view::npos) {
+            *err = "invalid combined output '" + std::string(head) + "'";
+            return false;
+        }
+        const auto prim = parse_output_action(prim_sv);
+        if (!prim) {
+            *err = "unknown output '" + std::string(prim_sv) + "'";
+            return false;
+        }
+        const auto sec = parse_output_action(sec_sv);
+        if (!sec || sec->kind == OutputKind::None) {
+            *err = "unknown secondary output '" + std::string(sec_sv) + "'";
+            return false;
+        }
+        if (prim->kind == OutputKind::None) {
+            *err = "secondary output requires a primary output";
+            return false;
+        }
+        if (prim->kind == OutputKind::Editor || sec->kind == OutputKind::Editor) {
+            *err = "open-editor cannot be combined with a secondary output";
+            return false;
+        }
+        if (std::string_view(prim->id) == std::string_view(sec->id)) {
+            *err = "secondary output must differ from primary output";
+            return false;
+        }
+        b.set_output(prim->id);
+        has_secondary = true;
+        secondary_id = sec->id;
+    } else {
+        const auto prim = parse_output_action(head);
+        if (!prim) {
+            *err = "unknown output '" + std::string(head) + "'";
+            return false;
+        }
+        b.set_output(prim->id);
+    }
+
+    bool saw_mode = false;
+    bool saw_positional_param = false;
+    std::optional<int> explicit_rate;
+    std::optional<int> explicit_delay;
+
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        const std::string_view tok = parts[i];
+        if (tok.empty()) {
+            continue;
+        }
+        const std::size_t eq = tok.find('=');
+        if (eq != std::string_view::npos) {
+            const std::string k = to_lower_ascii(trim_sv(tok.substr(0, eq)));
+            const std::string_view v = trim_sv(tok.substr(eq + 1));
+            if (k == "also") {
+                const auto sec = parse_output_action(v);
+                if (!sec) {
+                    *err = "unknown secondary output '" + std::string(v) + "'";
+                    return false;
+                }
+                if (sec->kind == OutputKind::None) {
+                    has_secondary = false;
+                    secondary_id.clear();
+                } else {
+                    if (sec->kind == OutputKind::Editor || b.output_id() == "open-editor") {
+                        *err = "open-editor cannot be combined with a secondary output";
+                        return false;
+                    }
+                    if (!b.is_assigned()) {
+                        *err = "secondary output requires a primary output";
+                        return false;
+                    }
+                    if (b.output_id() == sec->id) {
+                        *err = "secondary output must differ from primary output";
+                        return false;
+                    }
+                    has_secondary = true;
+                    secondary_id = sec->id;
+                }
+            } else if (k == "mode") {
+                const auto pm = parse_button_mode(v);
+                if (!pm) {
+                    *err = "unknown button mode '" + std::string(v) + "'";
+                    return false;
+                }
+                b.mode = *pm;
+                saw_mode = true;
+            } else if (k == "rate") {
+                const auto pr = parse_int_strict(v);
+                if (!pr) {
+                    *err = "invalid rapid rate '" + std::string(v) + "'";
+                    return false;
+                }
+                explicit_rate = std::clamp(*pr, kMinRapidRate, kMaxRapidRate);
+            } else if (k == "delay" || k == "delay_ms") {
+                const auto pd = parse_int_strict(v);
+                if (!pd) {
+                    *err = "invalid delay '" + std::string(v) + "'";
+                    return false;
+                }
+                explicit_delay = (*pd == 0) ? 0 : std::clamp(*pd, kMinDelayMs, kMaxDelayMs);
+            } else {
+                *err = "unknown binding attribute '" + std::string(k) + "'";
+                return false;
+            }
+            continue;
+        }
+
+        if (!saw_mode) {
+            const auto parsed_mode = parse_button_mode(tok);
+            if (!parsed_mode) {
+                *err = "unknown button mode '" + std::string(tok) + "'";
+                return false;
+            }
+            b.mode = *parsed_mode;
+            saw_mode = true;
+        } else if (!saw_positional_param) {
+            const auto parsed_num = parse_int_strict(tok);
+            if (!parsed_num) {
+                *err = "invalid numeric parameter '" + std::string(tok) + "'";
+                return false;
+            }
+            saw_positional_param = true;
+            if (button_mode_uses_delay(b.mode)) {
+                explicit_delay = (*parsed_num == 0) ? 0 : std::clamp(*parsed_num, kMinDelayMs, kMaxDelayMs);
+            } else {
+                explicit_rate = std::clamp(*parsed_num, kMinRapidRate, kMaxRapidRate);
+            }
+        } else {
+            *err = "too many fields in button binding";
+            return false;
+        }
+    }
+
+    if (b.output_id() == "open-editor" && (b.mode != ButtonMode::Held || has_secondary)) {
+        *err = "open-editor only supports held mode without a secondary output";
+        return false;
+    }
+
+    if (has_secondary) {
+        b.set_also(secondary_id);
+    }
+    if (explicit_rate) {
+        b.rate_hz = *explicit_rate;
+    }
+    if (explicit_delay) {
+        b.delay_ms = *explicit_delay;
+    }
+
+    sanitize_binding(b);
+    if (out) {
+        *out = std::move(b);
+    }
+    return true;
+}
+
+std::string format_binding_text(const ButtonBinding& binding) {
+    const std::string prim = binding.output_id();
+    if (prim == "none") {
+        return "none";
+    }
+    std::string out = prim;
+    const std::string sec = binding.also_id();
+    if (!sec.empty()) {
+        out += "+";
+        out += sec;
+    }
+    if (prim == "open-editor" || binding.mode == ButtonMode::Held) {
+        return out;
+    }
+    out += ",";
+    out += button_mode_name(binding.mode);
+    if (button_mode_is_rapid(binding.mode)) {
+        out += ",";
+        out += std::to_string(std::clamp(binding.rate_hz, kMinRapidRate, kMaxRapidRate));
+    } else if (button_mode_uses_delay(binding.mode) && binding.delay_ms > 0) {
+        out += ",";
+        out += std::to_string(std::clamp(binding.delay_ms, kMinDelayMs, kMaxDelayMs));
+    }
+    return out;
+}
 
 Profile Profile::defaults() {
     Profile p;
@@ -306,7 +619,17 @@ Profile Profile::defaults() {
     set_btn(ButtonSource::RPadLeft, XboxOutput::Left);
     set_btn(ButtonSource::RPadRight, XboxOutput::Right);
 
-    // Extra 2026 Steam Controller controls (L4, R4, L5, R5, Quick, pad clicks)
+    // Stick directional defaults (active when stick target is d-pad)
+    set_btn(ButtonSource::LSUp, XboxOutput::Up);
+    set_btn(ButtonSource::LSDown, XboxOutput::Down);
+    set_btn(ButtonSource::LSLeft, XboxOutput::Left);
+    set_btn(ButtonSource::LSRight, XboxOutput::Right);
+    set_btn(ButtonSource::RSUp, XboxOutput::Up);
+    set_btn(ButtonSource::RSDown, XboxOutput::Down);
+    set_btn(ButtonSource::RSLeft, XboxOutput::Left);
+    set_btn(ButtonSource::RSRight, XboxOutput::Right);
+
+    // Extra 2026 Steam Controller controls (paddles, quick, pad clicks, soft pulls, capacitive touch)
     // default to unassigned so standard Xbox behavior is predictable until remapped.
 
     for (std::size_t i = 0; i < kAxisSourceCount; ++i) {
@@ -320,7 +643,6 @@ void Profile::sanitize() {
     if (name.empty()) {
         name = "default";
     }
-    // Strip control characters from name
     name.erase(std::remove_if(name.begin(), name.end(), [](unsigned char c) {
         return c < 0x20 || c == 0x7f;
     }), name.end());
@@ -329,7 +651,7 @@ void Profile::sanitize() {
     }
     rumble_scale = std::clamp(rumble_scale, 0, 100);
     for (auto& b : buttons) {
-        b.rate_hz = std::clamp(b.rate_hz, kMinRapidRate, kMaxRapidRate);
+        sanitize_binding(b);
     }
     for (std::size_t i = 0; i < kAxisSourceCount; ++i) {
         sanitize_axis(static_cast<AxisSource>(i), axes[i]);
@@ -341,9 +663,16 @@ void Profile::sanitize() {
         if (s.name.empty()) {
             s.name = "shift";
         }
+        if (!can_activate_set(s.trigger)) {
+            s.trigger = ButtonSource::L5;
+        }
+        if (s.second.has_value() && (!can_activate_set(*s.second) || *s.second == s.trigger)) {
+            s.second = std::nullopt;
+        }
+        s.hold_ms = std::clamp(s.hold_ms, 0, kMaxHoldMs);
         for (auto& [src, b] : s.buttons) {
             (void)src;
-            b.rate_hz = std::clamp(b.rate_hz, kMinRapidRate, kMaxRapidRate);
+            sanitize_binding(b);
         }
         for (auto& [src, a] : s.axes) {
             sanitize_axis(src, a);
@@ -391,7 +720,6 @@ ProfileParseResult parse_profile_text(std::string_view text) {
         if (!raw_line.empty() && raw_line.back() == '\r') {
             raw_line.remove_suffix(1);
         }
-        // Strip comments (# or ;)
         for (std::size_t i = 0; i < raw_line.size(); ++i) {
             if (raw_line[i] == '#' || raw_line[i] == ';') {
                 raw_line = raw_line.substr(0, i);
@@ -489,11 +817,11 @@ ProfileParseResult parse_profile_text(std::string_view text) {
                             return result;
                         }
                         ButtonBinding b;
-                        if (!parse_binding_value(val, &b, &err)) {
+                        if (!parse_binding_text(val, &b, &err)) {
                             result.error = "line " + std::to_string(line_no) + ": " + err;
                             return result;
                         }
-                        p.buttons[static_cast<std::size_t>(*src)] = b;
+                        p.buttons[static_cast<std::size_t>(*src)] = std::move(b);
                         break;
                     }
 
@@ -506,13 +834,25 @@ ProfileParseResult parse_profile_text(std::string_view text) {
 
                     case SectionKind::Set: {
                         ActionSet& set = p.sets[current_set_idx];
-                        if (klower == "trigger") {
+                        if (klower == "trigger" || klower == "hold") {
                             const auto trig = parse_button_source(val);
-                            if (!trig) {
-                                result.error = "line " + std::to_string(line_no) + ": unknown trigger source '" + std::string(val) + "'";
+                            if (!trig || !can_activate_set(*trig)) {
+                                result.error = "line " + std::to_string(line_no) + ": invalid trigger source '" + std::string(val) + "'";
                                 return result;
                             }
                             set.trigger = *trig;
+                        } else if (klower == "second") {
+                            const std::string lower_val = to_lower_ascii(val);
+                            if (lower_val.empty() || lower_val == "none" || lower_val == "off") {
+                                set.second = std::nullopt;
+                            } else {
+                                const auto sec = parse_button_source(val);
+                                if (!sec || !can_activate_set(*sec)) {
+                                    result.error = "line " + std::to_string(line_no) + ": invalid second source '" + std::string(val) + "'";
+                                    return result;
+                                }
+                                set.second = *sec;
+                            }
                         } else if (klower == "toggle") {
                             const auto b = parse_bool_strict(val);
                             if (!b) {
@@ -520,6 +860,13 @@ ProfileParseResult parse_profile_text(std::string_view text) {
                                 return result;
                             }
                             set.toggle = *b;
+                        } else if (klower == "hold_ms" || klower == "hold-ms") {
+                            const auto v = parse_int_strict(val);
+                            if (!v || *v < 0) {
+                                result.error = "line " + std::to_string(line_no) + ": invalid hold_ms value";
+                                return result;
+                            }
+                            set.hold_ms = std::clamp(*v, 0, kMaxHoldMs);
                         } else {
                             const auto src = parse_button_source(key);
                             if (!src) {
@@ -527,11 +874,11 @@ ProfileParseResult parse_profile_text(std::string_view text) {
                                 return result;
                             }
                             ButtonBinding b;
-                            if (!parse_binding_value(val, &b, &err)) {
+                            if (!parse_binding_text(val, &b, &err)) {
                                 result.error = "line " + std::to_string(line_no) + ": " + err;
                                 return result;
                             }
-                            set.buttons[*src] = b;
+                            set.buttons[*src] = std::move(b);
                         }
                         break;
                     }
@@ -557,6 +904,13 @@ ProfileParseResult parse_profile_text(std::string_view text) {
         pos = nl + 1;
     }
 
+    for (const auto& s : p.sets) {
+        if (s.second.has_value() && *s.second == s.trigger) {
+            result.error = "action set '" + s.name + "' requires two distinct chord buttons";
+            return result;
+        }
+    }
+
     p.sanitize();
     result.ok = true;
     result.profile = std::move(p);
@@ -578,13 +932,11 @@ std::string serialize_profile_text(const Profile& profile) {
     os << "[buttons]\n";
     for (const auto& info : all_button_sources()) {
         const auto idx = static_cast<std::size_t>(info.id);
-        os << info.name << " = " << format_binding_value(clean.buttons[idx]) << "\n";
+        os << info.name << " = " << format_binding_text(clean.buttons[idx]) << "\n";
     }
     os << "\n";
 
-    for (const auto& info : all_axis_sources()) {
-        const auto& ax = clean.axes[static_cast<std::size_t>(info.id)];
-        os << "[axis." << info.name << "]\n";
+    auto write_axis_fields = [&](const AxisConfig& ax) {
         os << "target = " << axis_target_name(ax.target) << "\n";
         os << "deadzone = " << ax.deadzone << "\n";
         os << "sensitivity = " << ax.sensitivity << "\n";
@@ -592,32 +944,38 @@ std::string serialize_profile_text(const Profile& profile) {
         os << "invert_x = " << (ax.invert_x ? "true" : "false") << "\n";
         os << "invert_y = " << (ax.invert_y ? "true" : "false") << "\n";
         os << "threshold = " << ax.threshold << "\n";
+        if (ax.soft_threshold > 0) {
+            os << "soft_threshold = " << ax.soft_threshold << "\n";
+        }
         if (!ax.activation.empty()) {
             os << "activation = " << ax.activation << "\n";
         }
+    };
+
+    for (const auto& info : all_axis_sources()) {
+        const auto& ax = clean.axes[static_cast<std::size_t>(info.id)];
+        os << "[axis." << info.name << "]\n";
+        write_axis_fields(ax);
         os << "\n";
     }
 
     for (const auto& set : clean.sets) {
         os << "[set." << set.name << "]\n";
         os << "trigger = " << button_source_name(set.trigger) << "\n";
+        if (set.second.has_value()) {
+            os << "second = " << button_source_name(*set.second) << "\n";
+        }
         os << "toggle = " << (set.toggle ? "true" : "false") << "\n";
+        if (set.hold_ms > 0) {
+            os << "hold_ms = " << set.hold_ms << "\n";
+        }
         for (const auto& [src, b] : set.buttons) {
-            os << button_source_name(src) << " = " << format_binding_value(b) << "\n";
+            os << button_source_name(src) << " = " << format_binding_text(b) << "\n";
         }
         os << "\n";
         for (const auto& [src, ax] : set.axes) {
             os << "[set." << set.name << ".axis." << axis_source_name(src) << "]\n";
-            os << "target = " << axis_target_name(ax.target) << "\n";
-            os << "deadzone = " << ax.deadzone << "\n";
-            os << "sensitivity = " << ax.sensitivity << "\n";
-            os << "curve = " << response_curve_name(ax.curve) << "\n";
-            os << "invert_x = " << (ax.invert_x ? "true" : "false") << "\n";
-            os << "invert_y = " << (ax.invert_y ? "true" : "false") << "\n";
-            os << "threshold = " << ax.threshold << "\n";
-            if (!ax.activation.empty()) {
-                os << "activation = " << ax.activation << "\n";
-            }
+            write_axis_fields(ax);
             os << "\n";
         }
     }
@@ -626,12 +984,28 @@ std::string serialize_profile_text(const Profile& profile) {
 }
 
 std::string default_profile_path() {
-    const char* xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && *xdg) {
+    auto read_env = [](const char* key) -> std::string {
+#ifdef _WIN32
+        char* buf = nullptr;
+        std::size_t len = 0;
+        if (_dupenv_s(&buf, &len, key) == 0 && buf != nullptr) {
+            std::string val(buf);
+            std::free(buf);
+            return val;
+        }
+        return {};
+#else
+        const char* val = std::getenv(key);
+        return val ? std::string(val) : std::string{};
+#endif
+    };
+
+    const std::string xdg = read_env("XDG_CONFIG_HOME");
+    if (!xdg.empty()) {
         return (std::filesystem::path(xdg) / "padrelay" / "profile.conf").string();
     }
-    const char* home = std::getenv("HOME");
-    if (home && *home) {
+    const std::string home = read_env("HOME");
+    if (!home.empty()) {
         return (std::filesystem::path(home) / ".config" / "padrelay" / "profile.conf").string();
     }
     return "padrelay-profile.conf";
@@ -686,6 +1060,12 @@ bool save_profile_file(const std::string& path, const Profile& profile, std::str
         }
     }
     std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(target, rm_ec);
+        ec.clear();
+        std::filesystem::rename(tmp, target, ec);
+    }
     if (ec) {
         std::filesystem::remove(tmp, ec);
         if (error_out) *error_out = "could not atomically save profile: " + path;

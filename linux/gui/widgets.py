@@ -75,13 +75,14 @@ def slider(parent, title, value, low, high, changed, unit="%"):
     return put(parent, scale)
 
 
-def question(parent, title, text, accept="Continue", cancel="Cancel"):
+def question(parent, title, text, accept="Continue", cancel="Cancel", *, close_accepts=False):
     d = Gtk.MessageDialog(transient_for=parent, modal=True, text=title)
     d.format_secondary_text(text)
     if cancel:
         d.add_button(cancel, Gtk.ResponseType.CANCEL)
     style(d.add_button(accept, Gtk.ResponseType.OK), "suggested-action")
-    accepted = d.run() == Gtk.ResponseType.OK
+    response = d.run()
+    accepted = response == Gtk.ResponseType.OK or (close_accepts and response == Gtk.ResponseType.DELETE_EVENT)
     d.destroy()
     return accepted
 

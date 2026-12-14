@@ -2,7 +2,10 @@
 
 #include "mapping.hpp"
 #include "preview.hpp"
+#include "calibration.hpp"
+#include "puck_signal.hpp"
 #include "profile.hpp"
+#include "uinput_desktop.hpp"
 #include "uinput_xbox.hpp"
 #include "version.hpp"
 
@@ -87,6 +90,19 @@ std::string format_power_state(SDL_Gamepad* pad) {
     }
 }
 
+int query_gamepad_battery_percent(SDL_Gamepad* gamepad) {
+    if (!gamepad) return -1;
+    int percent = -1;
+    const SDL_PowerState st = SDL_GetGamepadPowerInfo(gamepad, &percent);
+    if (percent >= 0) {
+        return std::clamp(percent, 0, 100);
+    }
+    if (st == SDL_POWERSTATE_CHARGED) {
+        return 100;
+    }
+    return -1;
+}
+
 bool is_steam_triton_id(uint16_t vendor, uint16_t product) {
     return vendor == 0x28de &&
            (product == 0x1302 || product == 0x1303 || product == 0x1304 || product == 0x1305);
@@ -140,19 +156,85 @@ constexpr std::array<ButtonSdlPair, 22> kSdlButtonMap = {{
     {ButtonSource::LPadClick, SDL_GAMEPAD_BUTTON_TOUCHPAD},
 }};
 
+constexpr std::array<SDL_GamepadCapSenseType, 4> kSdlCapSenseTypes = {{
+    SDL_GAMEPAD_CAPSENSE_LEFT_STICK,
+    SDL_GAMEPAD_CAPSENSE_RIGHT_STICK,
+    SDL_GAMEPAD_CAPSENSE_LEFT_GRIP,
+    SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP,
+}};
+
+template <typename BtnEnum = ButtonSource>
+std::optional<BtnEnum> capsense_to_button_source(int capsense_type) {
+    switch (capsense_type) {
+        case SDL_GAMEPAD_CAPSENSE_LEFT_STICK:
+            if constexpr (requires { BtnEnum::LSTouch; }) {
+                return BtnEnum::LSTouch;
+            } else {
+                return parse_button_source("ls-touch");
+            }
+        case SDL_GAMEPAD_CAPSENSE_RIGHT_STICK:
+            if constexpr (requires { BtnEnum::RSTouch; }) {
+                return BtnEnum::RSTouch;
+            } else {
+                return parse_button_source("rs-touch");
+            }
+        case SDL_GAMEPAD_CAPSENSE_LEFT_GRIP:
+            if constexpr (requires { BtnEnum::LGTouch; }) {
+                return BtnEnum::LGTouch;
+            } else {
+                return parse_button_source("lg-touch");
+            }
+        case SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP:
+            if constexpr (requires { BtnEnum::RGTouch; }) {
+                return BtnEnum::RGTouch;
+            } else {
+                return parse_button_source("rg-touch");
+            }
+        default:
+            return std::nullopt;
+    }
+}
+
+template <typename FrameT>
+void set_frame_gyro_timestamp_ns(FrameT& frame, uint64_t ts_ns) {
+    if constexpr (requires { frame.gyro_timestamp_ns = ts_ns; }) {
+        frame.gyro_timestamp_ns = ts_ns;
+    }
+}
+
+void sample_capsense_buttons(SDL_Gamepad* gamepad, RawControllerFrame& frame) {
+    if (!gamepad) return;
+    for (const SDL_GamepadCapSenseType cs : kSdlCapSenseTypes) {
+        if (const auto src = capsense_to_button_source(static_cast<int>(cs))) {
+            const auto idx = static_cast<std::size_t>(*src);
+            if (idx < frame.buttons.size()) {
+                frame.buttons[idx] = SDL_GetGamepadCapSense(gamepad, cs);
+            }
+        }
+    }
+}
+
 struct ControllerSlot {
     SDL_JoystickID id = 0;
     SDL_Gamepad* gamepad = nullptr;
     UInputXboxPad uinput;
     MappingEngine engine;
+    VibrationMixer vibration;
     RawControllerFrame last_frame{};
     float gyro[3] = {0.0f, 0.0f, 0.0f};
+    uint64_t gyro_timestamp_ns = 0;
     bool gyro_enabled = false;
     uint16_t vendor = 0;
     uint16_t product = 0;
     int last_reported_set = 0;
+    std::string last_json_set = kRuntimeBaseSetLabel;
+    int last_json_battery = -1;
 
     bool active() const { return gamepad != nullptr; }
+
+    int battery_percent() const {
+        return query_gamepad_battery_percent(gamepad);
+    }
 
     void sync_gyro_setting() {
         if (!gamepad) return;
@@ -163,6 +245,7 @@ struct ControllerSlot {
             }
             if (!want) {
                 gyro[0] = gyro[1] = gyro[2] = 0.0f;
+                gyro_timestamp_ns = 0;
             }
         }
     }
@@ -175,6 +258,7 @@ struct ControllerSlot {
             f.buttons[static_cast<std::size_t>(entry.src)] =
                 SDL_GetGamepadButton(gamepad, entry.sdl_btn);
         }
+        sample_capsense_buttons(gamepad, f);
 
         f.left_x = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX);
         f.left_y = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
@@ -204,6 +288,7 @@ struct ControllerSlot {
             f.gyro_x = gyro[0];
             f.gyro_y = gyro[1];
             f.gyro_z = gyro[2];
+            set_frame_gyro_timestamp_ns(f, gyro_timestamp_ns);
         }
         return f;
     }
@@ -222,42 +307,40 @@ struct ControllerSlot {
         vendor = 0;
         product = 0;
         gyro[0] = gyro[1] = gyro[2] = 0.0f;
+        gyro_timestamp_ns = 0;
         last_reported_set = 0;
         last_frame = {};
+        vibration.reset();
         engine.reset_state();
     }
 };
 
-std::filesystem::file_time_type get_mtime_safe(const std::string& path, bool* exists) {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
-        if (exists) *exists = false;
-        return {};
-    }
-    if (exists) *exists = true;
-    const auto t = std::filesystem::last_write_time(path, ec);
-    return ec ? std::filesystem::file_time_type{} : t;
-}
-
 }  // namespace
 
 int run_relay(const RelayOptions& opts) {
+    const int max_players = std::clamp(opts.max_players, 1, 4);
+    std::array<Calibration, 4> calibration{};
+    const std::string profile_path = opts.profile_path.empty() ? default_profile_path() : opts.profile_path;
+
+    for (int i = 0; i < max_players; ++i) calibration[i].load(profile_path, i + 1);
+    SlotProfileManager profiles;
+    {
+        std::string prof_err;
+        if (!profiles.init(profile_path, max_players, &prof_err)) {
+            std::cerr << "[padrelay] profile error (" << profile_path << "): " << prof_err << "\n";
+            return 1;
+        }
+    }
+    const bool runtime_mode = profiles.is_runtime_mode();
+
+    if (runtime_mode) {
+        std::signal(SIGPIPE, SIG_IGN);
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    }
+
     if (geteuid() == 0) {
         std::cerr << "[padrelay] warning: running as root is unnecessary and discouraged.\n"
                   << "[padrelay] install udev rules once with 'sudo ./setup-udev.sh', then run padrelay as your regular user.\n";
-    }
-
-    const int max_players = std::clamp(opts.max_players, 1, 4);
-    const std::string profile_path = opts.profile_path.empty() ? default_profile_path() : opts.profile_path;
-
-    Profile active_profile = Profile::defaults();
-    {
-        const auto loaded = load_profile_file(profile_path);
-        if (!loaded.ok) {
-            std::cerr << "[padrelay] profile error (" << profile_path << "): " << loaded.error << "\n";
-            return 1;
-        }
-        active_profile = loaded.profile;
     }
 
     std::string sdl_err;
@@ -272,9 +355,106 @@ int run_relay(const RelayOptions& opts) {
     slots.reserve(static_cast<std::size_t>(max_players));
     for (int i = 0; i < max_players; ++i) {
         auto slot = std::make_unique<ControllerSlot>();
-        slot->engine.set_profile(active_profile);
+        slot->engine.set_profile(profiles.slot_profile(i));
         slots.push_back(std::move(slot));
     }
+
+    DesktopStateMerger desktop_merger;
+    UInputDesktop desktop_uinput;
+
+    auto any_desktop_opted_in = [&]() -> bool {
+        for (int i = 0; i < max_players; ++i) {
+            if (engine_uses_desktop_output(slots[static_cast<std::size_t>(i)]->engine)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto flush_desktop_output = [&](uint64_t now_ms) {
+        const bool opted_in = any_desktop_opted_in();
+        const DesktopState merged = desktop_merger.take_merged();
+        if (!desktop_uinput.is_open() && !opted_in && merged.empty()) {
+            return;
+        }
+        std::string derr;
+        if (!desktop_uinput.submit(merged, now_ms, opted_in, &derr)) {
+            if (desktop_uinput.should_log_failure(now_ms)) {
+                std::cerr << "[padrelay] desktop uinput output failed: " << derr << "\n";
+            }
+        } else {
+            uint64_t suppressed = 0;
+            if (desktop_uinput.take_recovery_notice(&suppressed)) {
+                std::cerr << "[padrelay] desktop uinput output recovered";
+                if (suppressed > 0) {
+                    std::cerr << " (" << suppressed << " suppressed errors)";
+                }
+                std::cerr << ".\n";
+            }
+        }
+    };
+
+    auto slot_set_label = [&](int idx) -> std::string {
+        const auto& slot = *slots[static_cast<std::size_t>(idx)];
+        const int set_idx = slot.engine.active_set();
+        const Profile& prof = profiles.slot_profile(idx);
+        if (set_idx > 0 && static_cast<std::size_t>(set_idx - 1) < prof.sets.size()) {
+            return prof.sets[static_cast<std::size_t>(set_idx - 1)].name;
+        }
+        return kRuntimeBaseSetLabel;
+    };
+
+    auto maybe_emit_runtime_status = [&](int idx, bool open_requested, bool force) {
+        if (!runtime_mode || idx < 0 || idx >= max_players) {
+            return;
+        }
+        auto& slot = *slots[static_cast<std::size_t>(idx)];
+        const std::string cur_set = slot.active() ? slot_set_label(idx) : std::string(kRuntimeBaseSetLabel);
+        const int cur_bat = slot.active() ? slot.battery_percent() : -1;
+
+        if (!force && !open_requested &&
+            cur_set == slot.last_json_set &&
+            cur_bat == slot.last_json_battery) {
+            return;
+        }
+
+        slot.last_json_set = cur_set;
+        slot.last_json_battery = cur_bat;
+
+        RuntimePlayerStatus st;
+        st.player = idx + 1;
+        st.set = cur_set;
+        st.battery = cur_bat;
+        st.open = open_requested;
+        std::cout << format_runtime_status_json(st) << '\n' << std::flush;
+    };
+
+    auto evaluate_and_submit_slot = [&](int idx, uint64_t now_ms, bool log_xbox_errors) {
+        auto& slot = *slots[static_cast<std::size_t>(idx)];
+        const XboxReport report = slot.engine.update(slot.last_frame, now_ms);
+
+        if (opts.verbose && slot.engine.active_set() != slot.last_reported_set) {
+            slot.last_reported_set = slot.engine.active_set();
+            const Profile& prof = profiles.slot_profile(idx);
+            std::cout << "[padrelay] Slot " << (idx + 1) << " active set -> "
+                      << (slot.last_reported_set == 0
+                              ? "base"
+                              : prof.sets[static_cast<std::size_t>(slot.last_reported_set - 1)].name)
+                      << "\n" << std::flush;
+        }
+
+        std::string submit_err;
+        if (!slot.uinput.submit(report, log_xbox_errors ? &submit_err : nullptr) && log_xbox_errors) {
+            std::cerr << "[padrelay] Slot " << (idx + 1) << " uinput write failed: " << submit_err << "\n";
+        }
+
+        const DesktopState dstate = extract_engine_desktop_state(slot.engine);
+        desktop_merger.update_slot(idx, dstate);
+        flush_desktop_output(now_ms);
+
+        const bool open_req = extract_engine_editor_requested(slot.engine);
+        maybe_emit_runtime_status(idx, open_req, false);
+    };
 
     auto find_slot_by_id = [&](SDL_JoystickID id) -> int {
         for (int i = 0; i < max_players; ++i) {
@@ -332,8 +512,17 @@ int run_relay(const RelayOptions& opts) {
         slot.gamepad = pad;
         slot.vendor = vid;
         slot.product = pid;
-        slot.engine.set_profile(active_profile);
+        slot.last_frame = {};
+        slot.gyro[0] = slot.gyro[1] = slot.gyro[2] = 0.0f;
+        slot.gyro_timestamp_ns = 0;
+        slot.last_reported_set = 0;
+        slot.vibration.reset();
+        slot.engine.set_profile(profiles.slot_profile(free_idx));
         slot.sync_gyro_setting();
+
+        // Release any stale desktop state for this slot on connect/reconnect.
+        desktop_merger.clear_slot(free_idx);
+        flush_desktop_output(monotonic_ms());
 
         const char* name = SDL_GetGamepadName(pad);
         std::cout << "[padrelay] Slot " << (free_idx + 1) << " connected: "
@@ -346,33 +535,56 @@ int run_relay(const RelayOptions& opts) {
             std::cout << " (" << slot.uinput.sysname() << ")";
         }
         std::cout << "\n" << std::flush;
+
+        maybe_emit_runtime_status(free_idx, false, true);
     };
 
     auto close_controller = [&](SDL_JoystickID id) {
         const int idx = find_slot_by_id(id);
         if (idx < 0) return;
+        desktop_merger.clear_slot(idx);
+        flush_desktop_output(monotonic_ms());
         slots[static_cast<std::size_t>(idx)]->close();
         std::cout << "[padrelay] Slot " << (idx + 1)
                   << " disconnected (virtual Xbox 360 removed).\n" << std::flush;
+        maybe_emit_runtime_status(idx, false, true);
     };
 
-    auto apply_profile_reload = [&]() {
-        const auto loaded = load_profile_file(profile_path);
-        if (!loaded.ok) {
-            std::cerr << "[padrelay] keeping previous profile; reload failed: " << loaded.error << "\n";
+    auto apply_profile_reload = [&](bool force_reload) {
+        std::vector<std::string> errors;
+        const std::vector<int> changed_slots = profiles.poll_reload(force_reload, &errors);
+        for (const auto& err : errors) {
+            std::cerr << "[padrelay] " << err << "\n";
+        }
+        if (changed_slots.empty()) {
             return;
         }
-        active_profile = loaded.profile;
-        for (auto& slot : slots) {
-            slot->engine.set_profile(active_profile);
-            slot->sync_gyro_setting();
+        const uint64_t now_ms = monotonic_ms();
+        for (int idx : changed_slots) {
+            auto& slot = *slots[static_cast<std::size_t>(idx)];
+            slot.engine.set_profile(profiles.slot_profile(idx));
+            slot.last_reported_set = 0;
+            slot.sync_gyro_setting();
+            desktop_merger.clear_slot(idx);
+            if (slot.active()) {
+                maybe_emit_runtime_status(idx, false, false);
+            }
         }
-        std::cout << "[padrelay] reloaded profile '" << active_profile.name
-                  << "' from " << profile_path << "\n" << std::flush;
+        flush_desktop_output(now_ms);
+
+        if (!runtime_mode) {
+            std::cout << "[padrelay] reloaded profile '" << profiles.base_profile().name
+                      << "' from " << profile_path << "\n" << std::flush;
+        } else if (opts.verbose) {
+            for (int idx : changed_slots) {
+                std::cout << "[padrelay] Slot " << (idx + 1) << " reloaded profile '"
+                          << profiles.slot_profile(idx).name << "'\n" << std::flush;
+            }
+        }
     };
 
     std::cout << "[padrelay] " << kAppName << " " << PADRELAY_LINUX_VERSION
-              << " ready (profile: " << active_profile.name
+              << " ready (profile: " << profiles.base_profile().name
               << ", path: " << profile_path
               << ", max players: " << max_players << ").\n"
               << "[padrelay] waiting for 2026 Steam Controller over USB-C, wireless puck, or Bluetooth... (Ctrl+C to stop)\n"
@@ -387,32 +599,101 @@ int run_relay(const RelayOptions& opts) {
         SDL_free(ids);
     }
 
-    bool profile_exists = false;
-    auto last_mtime = get_mtime_safe(profile_path, &profile_exists);
+    int orig_stdin_flags = -1;
+    bool stdin_active = false;
+    std::string stdin_buf;
+    if (runtime_mode) {
+        orig_stdin_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+        if (orig_stdin_flags >= 0 && fcntl(STDIN_FILENO, F_SETFL, orig_stdin_flags | O_NONBLOCK) >= 0) {
+            stdin_active = true;
+            stdin_buf.reserve(256);
+        }
+    }
+
+    auto process_runtime_stdin_line = [&](std::string_view line, uint64_t now_ms) {
+        const auto cmd = parse_runtime_rumble_command(line);
+        if (!cmd) {
+            return;
+        }
+        const int idx = cmd->player - 1;
+        if (idx < 0 || idx >= max_players) {
+            return;
+        }
+        auto& slot = *slots[static_cast<std::size_t>(idx)];
+        if (!slot.active()) {
+            return;
+        }
+        const RumbleState mixed = slot.vibration.trigger_cue(
+            cmd->low_frequency, cmd->high_frequency, cmd->duration_ms, now_ms);
+        if (mixed.changed) {
+            SDL_RumbleGamepad(slot.gamepad, mixed.low_frequency, mixed.high_frequency, mixed.duration_ms);
+        }
+    };
+
+    auto drain_runtime_stdin = [&](uint64_t now_ms) {
+        if (!stdin_active) {
+            return;
+        }
+        char buf[256];
+        for (;;) {
+            const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
+            if (n > 0) {
+                stdin_buf.append(buf, static_cast<std::size_t>(n));
+                std::size_t nl = std::string::npos;
+                while ((nl = stdin_buf.find('\n')) != std::string::npos) {
+                    const std::string line = stdin_buf.substr(0, nl);
+                    stdin_buf.erase(0, nl + 1);
+                    process_runtime_stdin_line(line, now_ms);
+                }
+                if (stdin_buf.size() > 4096) {
+                    stdin_buf.clear();
+                }
+                continue;
+            }
+            if (n == 0) {
+                if (!stdin_buf.empty()) {
+                    process_runtime_stdin_line(stdin_buf, now_ms);
+                    stdin_buf.clear();
+                }
+                stdin_active = false;
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            stdin_active = false;
+            break;
+        }
+    };
+
+    // If any profile opts into desktop output at startup, open uinput desktop proactively.
+    flush_desktop_output(monotonic_ms());
+
     uint64_t next_mtime_check_ms = monotonic_ms() + 500;
 
     while (!g_stop_requested) {
         if (g_reload_requested) {
             g_reload_requested = 0;
-            apply_profile_reload();
-            last_mtime = get_mtime_safe(profile_path, &profile_exists);
+            apply_profile_reload(true);
         }
 
         const uint64_t now = monotonic_ms();
         if (opts.watch_profile && now >= next_mtime_check_ms) {
             next_mtime_check_ms = now + 500;
-            bool exists_now = false;
-            const auto mtime_now = get_mtime_safe(profile_path, &exists_now);
-            if (exists_now != profile_exists || (exists_now && mtime_now != last_mtime)) {
-                profile_exists = exists_now;
-                last_mtime = mtime_now;
-                apply_profile_reload();
-            }
+            apply_profile_reload(false);
+        }
+
+        if (runtime_mode) {
+            drain_runtime_stdin(now);
         }
 
         int wait_ms = 100;
         for (const auto& slot : slots) {
             if (!slot->active()) continue;
+            wait_ms = std::min(wait_ms, 4);
             if (const auto wake = slot->engine.next_wakeup_ms()) {
                 if (*wake <= now) {
                     wait_ms = 1;
@@ -420,9 +701,14 @@ int run_relay(const RelayOptions& opts) {
                     const int delta = static_cast<int>(std::min<uint64_t>(*wake - now, 4));
                     wait_ms = std::min(wait_ms, std::max(1, delta));
                 }
-            } else {
-                // Active controller: poll rumble & SDL events promptly (~4ms = 250Hz fallback)
-                wait_ms = std::min(wait_ms, 4);
+            }
+            if (const auto rwake = slot->vibration.next_wakeup_ms()) {
+                if (*rwake <= now) {
+                    wait_ms = 1;
+                } else {
+                    const int delta = static_cast<int>(std::min<uint64_t>(*rwake - now, 4));
+                    wait_ms = std::min(wait_ms, std::max(1, delta));
+                }
             }
         }
 
@@ -445,9 +731,22 @@ int run_relay(const RelayOptions& opts) {
                     for (const auto& entry : kSdlButtonMap) {
                         if (entry.sdl_btn != ev.gbutton.button) continue;
                         slot.last_frame.buttons[static_cast<std::size_t>(entry.src)] = ev.gbutton.down;
-                        const auto report = slot.engine.update(slot.last_frame, monotonic_ms());
-                        slot.uinput.submit(report, nullptr);
+                        evaluate_and_submit_slot(idx, monotonic_ms(), false);
                         break;
+                    }
+                    break;
+                }
+                case SDL_EVENT_GAMEPAD_CAPSENSE_TOUCH:
+                case SDL_EVENT_GAMEPAD_CAPSENSE_RELEASE: {
+                    const int idx = find_slot_by_id(ev.gcapsense.which);
+                    if (idx < 0) break;
+                    if (const auto src = capsense_to_button_source(static_cast<int>(ev.gcapsense.capsense))) {
+                        auto& slot = *slots[static_cast<std::size_t>(idx)];
+                        const auto btn_idx = static_cast<std::size_t>(*src);
+                        if (btn_idx < slot.last_frame.buttons.size()) {
+                            slot.last_frame.buttons[btn_idx] = ev.gcapsense.down;
+                            evaluate_and_submit_slot(idx, monotonic_ms(), false);
+                        }
                     }
                     break;
                 }
@@ -459,6 +758,9 @@ int run_relay(const RelayOptions& opts) {
                             s.gyro[0] = ev.gsensor.data[0];
                             s.gyro[1] = ev.gsensor.data[1];
                             s.gyro[2] = ev.gsensor.data[2];
+                            s.gyro_timestamp_ns = ev.gsensor.sensor_timestamp
+                                                      ? ev.gsensor.sensor_timestamp
+                                                      : ev.gsensor.timestamp;
                         }
                     }
                     break;
@@ -472,35 +774,34 @@ int run_relay(const RelayOptions& opts) {
         }
 
         const uint64_t frame_ms = monotonic_ms();
+        if (runtime_mode) {
+            drain_runtime_stdin(frame_ms);
+        }
+
         for (int i = 0; i < max_players; ++i) {
             auto& slot = *slots[static_cast<std::size_t>(i)];
             if (!slot.active()) continue;
 
             slot.last_frame = slot.sample_frame();
-            const XboxReport report = slot.engine.update(slot.last_frame, frame_ms);
+            calibration[i].apply(slot.last_frame);
+            evaluate_and_submit_slot(i, frame_ms, true);
 
-            if (opts.verbose && slot.engine.active_set() != slot.last_reported_set) {
-                slot.last_reported_set = slot.engine.active_set();
-                std::cout << "[padrelay] Slot " << (i + 1) << " active set -> "
-                          << (slot.last_reported_set == 0
-                                  ? "base"
-                                  : active_profile.sets[static_cast<std::size_t>(slot.last_reported_set - 1)].name)
-                          << "\n" << std::flush;
-            }
-
-            std::string submit_err;
-            if (!slot.uinput.submit(report, &submit_err)) {
-                std::cerr << "[padrelay] Slot " << (i + 1) << " uinput write failed: " << submit_err << "\n";
-            }
-
-            const RumbleState rumble = slot.uinput.poll_rumble(frame_ms, active_profile.rumble_scale);
-            if (rumble.changed) {
-                SDL_RumbleGamepad(slot.gamepad, rumble.low_frequency, rumble.high_frequency, rumble.duration_ms);
+            const RumbleState game_rumble =
+                slot.uinput.poll_rumble(frame_ms, profiles.slot_profile(i).rumble_scale);
+            const RumbleState mixed = slot.vibration.update_game(game_rumble, frame_ms);
+            if (mixed.changed) {
+                SDL_RumbleGamepad(slot.gamepad, mixed.low_frequency, mixed.high_frequency, mixed.duration_ms);
             }
         }
     }
 
+    if (orig_stdin_flags >= 0) {
+        (void)fcntl(STDIN_FILENO, F_SETFL, orig_stdin_flags);
+    }
+
     std::cout << "[padrelay] shutting down cleanly...\n";
+    desktop_merger.clear_all();
+    desktop_uinput.close();
     for (auto& slot : slots) {
         slot->close();
     }
@@ -674,6 +975,7 @@ struct PreviewSdlSlot {
     SDL_JoystickID id = 0;
     SDL_Gamepad* gamepad = nullptr;
     float gyro[3] = {0.0f, 0.0f, 0.0f};
+    uint64_t gyro_timestamp_ns = 0;
     bool gyro_enabled = false;
     RawControllerFrame last_frame{};
 
@@ -687,21 +989,13 @@ struct PreviewSdlSlot {
             }
             if (!want) {
                 gyro[0] = gyro[1] = gyro[2] = 0.0f;
+                gyro_timestamp_ns = 0;
             }
         }
     }
 
     int battery_percent() const {
-        if (!gamepad) return -1;
-        int percent = -1;
-        const SDL_PowerState st = SDL_GetGamepadPowerInfo(gamepad, &percent);
-        if (percent >= 0) {
-            return std::clamp(percent, 0, 100);
-        }
-        if (st == SDL_POWERSTATE_CHARGED) {
-            return 100;
-        }
-        return -1;
+        return query_gamepad_battery_percent(gamepad);
     }
 
     RawControllerFrame sample_frame() const {
@@ -712,6 +1006,7 @@ struct PreviewSdlSlot {
             f.buttons[static_cast<std::size_t>(entry.src)] =
                 SDL_GetGamepadButton(gamepad, entry.sdl_btn);
         }
+        sample_capsense_buttons(gamepad, f);
 
         f.left_x = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX);
         f.left_y = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
@@ -741,6 +1036,7 @@ struct PreviewSdlSlot {
             f.gyro_x = gyro[0];
             f.gyro_y = gyro[1];
             f.gyro_z = gyro[2];
+            set_frame_gyro_timestamp_ns(f, gyro_timestamp_ns);
         }
         return f;
     }
@@ -756,6 +1052,7 @@ struct PreviewSdlSlot {
         }
         id = 0;
         gyro[0] = gyro[1] = gyro[2] = 0.0f;
+        gyro_timestamp_ns = 0;
         last_frame = {};
     }
 };
@@ -783,6 +1080,7 @@ bool preview_significant_axis_change(const std::array<int, 6>& a, const std::arr
 }  // namespace
 
 int run_preview(const PreviewOptions& opts) {
+    // Preview never opens or emits desktop or Xbox uinput devices.
     std::signal(SIGPIPE, SIG_IGN);
     install_signal_handlers();
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -807,6 +1105,27 @@ int run_preview(const PreviewOptions& opts) {
     }
 
     std::array<PreviewSdlSlot, kPreviewMaxPlayers> sdl_slots{};
+    std::array<PuckSignal, kPreviewMaxPlayers> puck;
+    std::array<Calibration, kPreviewMaxPlayers> calibration{};
+    std::array<uint64_t, kPreviewMaxPlayers> last_sample{};
+    bool calibrating = false;
+    auto read_calibration = [&]() {
+        for (int index=0; index<kPreviewMaxPlayers; ++index) {
+            calibration[index].load(profile_path, index+1);
+        }
+    };
+    read_calibration();
+    auto sample = [&](int index) {
+        const auto& slot = sdl_slots[index];
+        auto adjusted = slot.last_frame;
+        calibration[index].apply(adjusted);
+        session.set_slot_physical_state(index, true, slot.battery_percent(), adjusted);
+        const auto now = SDL_GetTicksNS();
+        const auto last = last_sample[index];
+        last_sample[index] = now;
+        session.set_measurement(index, slot.last_frame, puck[index].sample(now/1000000),
+                                last && now > last ? (now-last)/1000.0 : 0.0);
+    };
 
     auto find_slot_by_id = [&](SDL_JoystickID id) -> int {
         for (int i = 0; i < kPreviewMaxPlayers; ++i) {
@@ -819,7 +1138,7 @@ int run_preview(const PreviewOptions& opts) {
     };
 
     auto sync_all_gyro = [&]() {
-        const bool want = session.uses_gyro();
+        const bool want = calibrating || session.uses_gyro();
         for (auto& slot : sdl_slots) {
             slot.sync_gyro(want);
         }
@@ -851,15 +1170,18 @@ int run_preview(const PreviewOptions& opts) {
         auto& slot = sdl_slots[static_cast<std::size_t>(free_idx)];
         slot.id = id;
         slot.gamepad = pad;
-        slot.sync_gyro(session.uses_gyro());
+        puck[free_idx].attach(SDL_GetGamepadPath(pad), SDL_GetGamepadProduct(pad));
+        slot.sync_gyro(calibrating || session.uses_gyro());
         slot.last_frame = slot.sample_frame();
-        session.set_slot_physical_state(free_idx, true, slot.battery_percent(), slot.last_frame);
+        sample(free_idx);
     };
 
     auto close_preview_controller = [&](SDL_JoystickID id) {
         const int idx = find_slot_by_id(id);
         if (idx < 0) return;
         sdl_slots[static_cast<std::size_t>(idx)].close();
+        puck[idx].reset();
+        last_sample[idx] = 0;
         session.reset_slot(idx);
     };
 
@@ -893,7 +1215,8 @@ int run_preview(const PreviewOptions& opts) {
             const bool axis_due = axis_changed &&
                                   ((now_ms >= last_emit_ms && (now_ms - last_emit_ms) >= 16) ||
                                    preview_significant_axis_change(snap.axes, last_emitted.axes));
-            should_emit = non_axis || heartbeat || axis_due;
+            should_emit = non_axis || heartbeat || axis_due ||
+                          (calibrating && snap.connected && now_ms >= last_emit_ms + 16);
         }
         if (!should_emit) {
             return;
@@ -916,6 +1239,7 @@ int run_preview(const PreviewOptions& opts) {
         }
         active_profile = loaded.profile;
         session.set_profile(active_profile);
+        read_calibration();
         sync_all_gyro();
     };
 
@@ -929,6 +1253,21 @@ int run_preview(const PreviewOptions& opts) {
     stdin_buf.reserve(512);
 
     auto process_command_line = [&](std::string_view line) {
+        if (line == "calibrate on" || line == "calibrate off") {
+            calibrating = line == "calibrate on";
+            sync_all_gyro();
+            return;
+        }
+        if (line.starts_with("rumble ")) {
+            std::istringstream args{std::string(line.substr(7))};
+            int player, low, high, duration;
+            if (args >> player >> low >> high >> duration && player >= 1 && player <= kPreviewMaxPlayers &&
+                low >= 0 && low <= 65535 && high >= 0 && high <= 65535 && duration >= 0 && duration <= 1000) {
+                auto& pad = sdl_slots[player-1];
+                if (pad.active()) SDL_RumbleGamepad(pad.gamepad, low, high, duration);
+            }
+            return;
+        }
         const PreviewCommand cmd = parse_preview_command(line);
         switch (cmd.kind) {
             case PreviewCommandKind::Quit:
@@ -957,8 +1296,20 @@ int run_preview(const PreviewOptions& opts) {
                 }
                 return;
             }
+            case PreviewCommandKind::Invalid: {
+                if (const auto rumble = parse_runtime_rumble_command(line)) {
+                    const int idx = rumble->player - 1;
+                    if (idx >= 0 && idx < kPreviewMaxPlayers &&
+                        sdl_slots[static_cast<std::size_t>(idx)].active()) {
+                        SDL_RumbleGamepad(sdl_slots[static_cast<std::size_t>(idx)].gamepad,
+                                          rumble->low_frequency,
+                                          rumble->high_frequency,
+                                          rumble->duration_ms);
+                    }
+                }
+                return;
+            }
             case PreviewCommandKind::None:
-            case PreviewCommandKind::Invalid:
             default:
                 return;
         }
@@ -1041,12 +1392,30 @@ int run_preview(const PreviewOptions& opts) {
                         for (const auto& entry : kSdlButtonMap) {
                             if (entry.sdl_btn != ev.gbutton.button) continue;
                             slot.last_frame.buttons[static_cast<std::size_t>(entry.src)] = ev.gbutton.down;
-                            session.set_slot_physical_state(idx, true, slot.battery_percent(), slot.last_frame);
+                            sample(idx);
                             if (idx == session.selected_player() - 1) {
                                 const uint64_t now = monotonic_ms();
                                 maybe_emit(session.evaluate(now), now, false);
                             }
                             break;
+                        }
+                        break;
+                    }
+                    case SDL_EVENT_GAMEPAD_CAPSENSE_TOUCH:
+                    case SDL_EVENT_GAMEPAD_CAPSENSE_RELEASE: {
+                        const int idx = find_slot_by_id(ev.gcapsense.which);
+                        if (idx < 0) break;
+                        if (const auto src = capsense_to_button_source(static_cast<int>(ev.gcapsense.capsense))) {
+                            auto& slot = sdl_slots[static_cast<std::size_t>(idx)];
+                            const auto btn_idx = static_cast<std::size_t>(*src);
+                            if (btn_idx < slot.last_frame.buttons.size()) {
+                                slot.last_frame.buttons[btn_idx] = ev.gcapsense.down;
+                                sample(idx);
+                                if (idx == session.selected_player() - 1) {
+                                    const uint64_t now = monotonic_ms();
+                                    maybe_emit(session.evaluate(now), now, false);
+                                }
+                            }
                         }
                         break;
                     }
@@ -1058,6 +1427,9 @@ int run_preview(const PreviewOptions& opts) {
                                 s.gyro[0] = ev.gsensor.data[0];
                                 s.gyro[1] = ev.gsensor.data[1];
                                 s.gyro[2] = ev.gsensor.data[2];
+                                s.gyro_timestamp_ns = ev.gsensor.sensor_timestamp
+                                                          ? ev.gsensor.sensor_timestamp
+                                                          : ev.gsensor.timestamp;
                             }
                         }
                         break;
@@ -1073,7 +1445,7 @@ int run_preview(const PreviewOptions& opts) {
                 auto& slot = sdl_slots[static_cast<std::size_t>(i)];
                 if (!slot.active()) continue;
                 slot.last_frame = slot.sample_frame();
-                session.set_slot_physical_state(i, true, slot.battery_percent(), slot.last_frame);
+                sample(i);
             }
         }
 

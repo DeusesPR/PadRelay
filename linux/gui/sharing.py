@@ -2,30 +2,33 @@
 
 Supports:
 - Importing and exporting clean Linux PadRelay `.conf` profiles
+- Safe importing of Steam Input `controller_mappings` `.vdf` files
 - Bidirectional conversion with Windows PadRelay `padrelay-layout-1` `.json` files
+  with full parity across all newly supported Linux actions, chords, modes, and axes
 - Explicit limitation reporting and user confirmation before any lossy conversion
 - Local personal named `.conf` presets under `$XDG_CONFIG_HOME/padrelay/layouts`
 
 Privacy & safety invariants:
-- Never imports personal executable paths, aliases, `# Profile path:` comments,
-  Steam VDF payloads, or attached custom audio/sounds.
-- Never writes to or overwrites the live PadRelay config (`profile.conf`);
-  returning a `.conf` draft from `choose_layout()` hands it back to the caller.
+- Never imports or exports personal executable paths, aliases, `# Profile path:`
+  comments, raw embedded Steam VDF blobs, or attached custom audio/sounds.
+- Never writes to or overwrites the live PadRelay config (`profile.conf`),
+  game profiles (`games/`), or local backups (`backups/`); returning a `.conf`
+  draft from `choose_layout()` hands it back to the caller.
 - All file operations are local, regular-file checked, and strictly size-bounded.
 """
 
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass, field
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import tempfile
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import unicodedata
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import gi
 
@@ -35,25 +38,37 @@ from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Constants & protocol tables (aligned with linux/src/{controls,profile}.cpp
-# and standalone/{controls,layout,profiles,share_windows}.go)
+# and standalone/{controls,layout,profiles,steam_layout,share_windows}.go)
 # ---------------------------------------------------------------------------
 
 MAX_CONF_BYTES = 512 * 1024          # 512 KiB (matches kMaxProfileBytes)
+MAX_VDF_BYTES = 4 * 1024 * 1024      # 4 MiB (matches maxVDF)
 MAX_JSON_BYTES = 8 * 1024 * 1024     # 8 MiB (matches 2 * maxVDF)
 MAX_ACTION_SETS = 8                  # matches kMaxActionSets
 MAX_PRESETS = 256
-MAX_LIMITATIONS = 64
+MAX_LIMITATIONS = 80
 MAX_LAYOUT_ROWS = 4096
 MAX_JSON_OBJECTS = MAX_LAYOUT_ROWS * 3
 MAX_JSON_DEPTH = 32
+
+MAX_VDF_TOKENS = 160_000
+MAX_VDF_DEPTH = 48
+MAX_STEAM_PRESETS = 64
+MAX_STEAM_INPUT_USES = 5000
 
 MIN_RAPID_RATE = 1
 MAX_RAPID_RATE = 25
 DEFAULT_RAPID_RATE = 10
 
+MIN_DELAY_MS = 50
+MAX_DELAY_MS = 3000
+DEFAULT_DELAY_MS = 250
+
+MAX_HOLD_MS = 3000
+
 WINDOWS_LAYOUT_FORMAT = "padrelay-layout-1"
 
-# Exact order of kButtonSources in linux/src/controls.cpp
+# Full 48 button sources (original 34 + 14 soft-pull, cap-sense touch, and stick directional sources)
 BUTTON_SOURCES: Tuple[Tuple[str, str, bool], ...] = (
     ("a", "A", False),
     ("b", "B", False),
@@ -89,6 +104,20 @@ BUTTON_SOURCES: Tuple[Tuple[str, str, bool], ...] = (
     ("rpad-down", "Right pad D-pad down", True),
     ("rpad-left", "Right pad D-pad left", True),
     ("rpad-right", "Right pad D-pad right", True),
+    ("lt-soft", "L2 soft pull", True),
+    ("rt-soft", "R2 soft pull", True),
+    ("ls-touch", "Left stick touch", True),
+    ("rs-touch", "Right stick touch", True),
+    ("lg-touch", "Left grip touch", True),
+    ("rg-touch", "Right grip touch", True),
+    ("ls-up", "Left stick up", True),
+    ("ls-down", "Left stick down", True),
+    ("ls-left", "Left stick left", True),
+    ("ls-right", "Left stick right", True),
+    ("rs-up", "Right stick up", True),
+    ("rs-down", "Right stick down", True),
+    ("rs-left", "Right stick left", True),
+    ("rs-right", "Right stick right", True),
 )
 
 BUTTON_SOURCE_ORDER: Tuple[str, ...] = tuple(s[0] for s in BUTTON_SOURCES)
@@ -102,30 +131,14 @@ BUTTON_SOURCE_ALIASES: Dict[str, str] = {
     "qam": "quick",
 }
 
-# Windows-only button sources not present in Linux PadRelay
-WINDOWS_ONLY_SOURCES: Dict[str, str] = {
-    "lt-soft": "L2 soft pull",
-    "rt-soft": "R2 soft pull",
-    "ls-touch": "Left stick touch",
-    "rs-touch": "Right stick touch",
-    "lg-touch": "Left grip touch",
-    "rg-touch": "Right grip touch",
-    "ls-up": "Left stick up",
-    "ls-down": "Left stick down",
-    "ls-left": "Left stick left",
-    "ls-right": "Left stick right",
-    "rs-up": "Right stick up",
-    "rs-down": "Right stick down",
-    "rs-left": "Right stick left",
-    "rs-right": "Right stick right",
-}
-
-ALL_WINDOWS_SOURCES = BUTTON_SOURCE_SET | frozenset(WINDOWS_ONLY_SOURCES)
+# Retained as empty map for API compatibility: all 48 Windows sources are now supported on Linux.
+WINDOWS_ONLY_SOURCES: Dict[str, str] = {}
+ALL_WINDOWS_SOURCES = BUTTON_SOURCE_SET
 
 # Sources allowed by Windows `canActivate` (standalone/profiles.go)
 WINDOWS_CAN_ACTIVATE_LINUX = frozenset(
     sid for sid, _, synth in BUTTON_SOURCES
-    if (not synth) or sid in ("lt", "rt", "lpad-touch", "rpad-touch")
+    if (not synth) or sid in ("lt", "rt", "lt-soft", "rt-soft") or sid.endswith("-touch")
 )
 
 XBOX_OUTPUTS: Tuple[Tuple[str, str], ...] = (
@@ -151,15 +164,8 @@ XBOX_OUTPUTS: Tuple[Tuple[str, str], ...] = (
 
 XBOX_OUTPUT_LABELS: Dict[str, str] = dict(XBOX_OUTPUTS)
 XBOX_OUTPUT_SET = frozenset(XBOX_OUTPUT_LABELS)
-XBOX_OUTPUT_ALIASES: Dict[str, str] = {
-    "": "none",
-    "off": "none",
-    "unassigned": "none",
-    "view": "back",
-    "menu": "start",
-}
 
-WINDOWS_DESKTOP_ACTIONS: Dict[str, str] = {
+DESKTOP_ACTIONS: Dict[str, str] = {
     "mouse-left": "Mouse left button",
     "mouse-right": "Mouse right button",
     "mouse-middle": "Mouse middle button",
@@ -170,7 +176,7 @@ WINDOWS_DESKTOP_ACTIONS: Dict[str, str] = {
     "open-editor": "Open PadRelay editor",
 }
 
-_WINDOWS_KEY_NAMES: Dict[int, str] = {
+_CANONICAL_KEY_NAMES: Dict[int, str] = {
     0x20: "Space", 0x0D: "Enter", 0x1B: "Escape", 0x09: "Tab", 0x08: "Backspace",
     0xA0: "Left Shift", 0xA1: "Right Shift", 0xA2: "Left Ctrl", 0xA3: "Right Ctrl",
     0xA4: "Left Alt", 0xA5: "Right Alt", 0x26: "Up", 0x28: "Down", 0x25: "Left",
@@ -181,16 +187,48 @@ _WINDOWS_KEY_NAMES: Dict[int, str] = {
     220: "\\", 221: "]", 222: "'",
 }
 for _c in range(ord("A"), ord("Z") + 1):
-    _WINDOWS_KEY_NAMES[_c] = chr(_c)
+    _CANONICAL_KEY_NAMES[_c] = chr(_c)
 for _d in range(ord("0"), ord("9") + 1):
-    _WINDOWS_KEY_NAMES[_d] = chr(_d)
+    _CANONICAL_KEY_NAMES[_d] = chr(_d)
 for _fi in range(1, 25):
-    _WINDOWS_KEY_NAMES[0x6F + _fi] = f"F{_fi}"
-for _ni, _nname in enumerate(("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "+", "Separator", "-", ".", "/")):
-    _WINDOWS_KEY_NAMES[96 + _ni] = f"Numpad {_nname}"
+    _CANONICAL_KEY_NAMES[0x6F + _fi] = f"F{_fi}"
+for _ni, _nname in enumerate((
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "*", "+", "Separator", "-", ".", "/",
+)):
+    _CANONICAL_KEY_NAMES[96 + _ni] = f"Numpad {_nname}"
 
-for _vk, _kname in _WINDOWS_KEY_NAMES.items():
-    WINDOWS_DESKTOP_ACTIONS[f"key-{_vk}"] = f"Keyboard {_kname}"
+for _vk, _kname in _CANONICAL_KEY_NAMES.items():
+    DESKTOP_ACTIONS[f"key-{_vk}"] = f"Keyboard {_kname}"
+
+# Backward-compatible alias name
+WINDOWS_DESKTOP_ACTIONS = DESKTOP_ACTIONS
+
+ALL_OUTPUT_LABELS: Dict[str, str] = {**XBOX_OUTPUT_LABELS, **DESKTOP_ACTIONS}
+ALL_OUTPUT_SET = frozenset(ALL_OUTPUT_LABELS)
+
+OUTPUT_ALIASES: Dict[str, str] = {
+    "": "none",
+    "off": "none",
+    "unassigned": "none",
+    "view": "back",
+    "menu": "start",
+}
+
+# Lookup from lowercase `"keyboard <name>"` -> `"key-<vk>"` for Steam VDF `key_press`
+_STEAM_KEY_LOOKUP: Dict[str, str] = {
+    f"keyboard {_kname}".lower(): f"key-{_vk}"
+    for _vk, _kname in _CANONICAL_KEY_NAMES.items()
+}
+
+RAPID_BUTTON_MODES = frozenset({"rapid", "rapid-toggle"})
+TIMED_BUTTON_MODES = frozenset({"tap", "long", "double"})
+EDGE_BUTTON_MODES = frozenset({"press", "release", "press-release"})
+
+LINUX_BUTTON_MODES = frozenset({
+    "held", "toggle", "rapid", "rapid-toggle",
+    "tap", "long", "double", "press", "release", "press-release",
+})
 
 WINDOWS_BUTTON_MODES = frozenset({
     "held", "toggle", "rapid-held", "rapid-toggle",
@@ -212,24 +250,16 @@ AXIS_SOURCE_LABELS: Dict[str, str] = dict(AXIS_SOURCES)
 AXIS_SOURCE_SET = frozenset(AXIS_SOURCE_ORDER)
 
 AXIS_ALLOWED_TARGETS: Dict[str, frozenset] = {
-    "left-stick": frozenset({"off", "left-stick", "right-stick", "d-pad"}),
-    "right-stick": frozenset({"off", "left-stick", "right-stick", "d-pad"}),
+    "left-stick": frozenset({"off", "left-stick", "right-stick", "d-pad", "mouse"}),
+    "right-stick": frozenset({"off", "left-stick", "right-stick", "d-pad", "mouse"}),
     "left-trigger": frozenset({"off", "left-trigger", "right-trigger"}),
     "right-trigger": frozenset({"off", "left-trigger", "right-trigger"}),
-    "left-pad": frozenset({"off", "left-stick", "right-stick", "d-pad", "click-d-pad"}),
-    "right-pad": frozenset({"off", "left-stick", "right-stick", "d-pad", "click-d-pad"}),
-    "gyro": frozenset({"off", "left-stick", "right-stick"}),
+    "left-pad": frozenset({"off", "left-stick", "right-stick", "d-pad", "click-d-pad", "mouse"}),
+    "right-pad": frozenset({"off", "left-stick", "right-stick", "d-pad", "click-d-pad", "mouse"}),
+    "gyro": frozenset({"off", "left-stick", "right-stick", "mouse"}),
 }
 
-WINDOWS_AXIS_ALLOWED_TARGETS: Dict[str, frozenset] = {
-    "left-stick": AXIS_ALLOWED_TARGETS["left-stick"] | {"mouse"},
-    "right-stick": AXIS_ALLOWED_TARGETS["right-stick"] | {"mouse"},
-    "left-trigger": AXIS_ALLOWED_TARGETS["left-trigger"],
-    "right-trigger": AXIS_ALLOWED_TARGETS["right-trigger"],
-    "left-pad": AXIS_ALLOWED_TARGETS["left-pad"] | {"mouse"},
-    "right-pad": AXIS_ALLOWED_TARGETS["right-pad"] | {"mouse"},
-    "gyro": AXIS_ALLOWED_TARGETS["gyro"] | {"mouse"},
-}
+WINDOWS_AXIS_ALLOWED_TARGETS = AXIS_ALLOWED_TARGETS
 
 AXIS_TARGET_LABELS: Dict[str, str] = {
     "off": "Off",
@@ -244,9 +274,35 @@ AXIS_TARGET_LABELS: Dict[str, str] = {
 
 RESPONSE_CURVES = frozenset({"linear", "precision", "aggressive"})
 
-_DIRECTIONAL_PADS = {
-    "lpad-up": "left-pad", "lpad-down": "left-pad", "lpad-left": "left-pad", "lpad-right": "left-pad",
-    "rpad-up": "right-pad", "rpad-down": "right-pad", "rpad-left": "right-pad", "rpad-right": "right-pad",
+_STEAM_BUTTONS: Dict[str, str] = {
+    "button_a": "a",
+    "button_b": "b",
+    "button_x": "x",
+    "button_y": "y",
+    "button_back_left": "l4",
+    "button_back_right": "r4",
+    "button_menu": "back",
+    "button_escape": "start",
+    "left_bumper": "lb",
+    "right_bumper": "rb",
+    "button_back_left_upper": "l4",
+    "button_back_right_upper": "r4",
+    "button_back_left_lower": "l5",
+    "button_back_right_lower": "r5",
+    "dpad_north": "up",
+    "dpad_south": "down",
+    "dpad_east": "right",
+    "dpad_west": "left",
+}
+
+_STEAM_AXIS_GROUPS: Dict[str, Tuple[str, str]] = {
+    "joystick": ("left-stick", "ls"),
+    "right_joystick": ("right-stick", "rs"),
+    "left_trigger": ("left-trigger", "lt"),
+    "right_trigger": ("right-trigger", "rt"),
+    "left_trackpad": ("left-pad", "lpad"),
+    "right_trackpad": ("right-pad", "rpad"),
+    "gyro": ("gyro", ""),
 }
 
 
@@ -263,34 +319,89 @@ class ButtonBinding:
     output: str = "none"
     mode: str = "held"
     rate_hz: int = DEFAULT_RAPID_RATE
+    also: str = ""
+    delay_ms: int = 0
 
     def sanitize(self) -> None:
-        if self.output not in XBOX_OUTPUT_SET:
-            self.output = "none"
-        if self.mode not in ("held", "toggle", "rapid"):
-            self.mode = "held"
-        self.rate_hz = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, int(self.rate_hz)))
+        out_parsed = parse_output_action(self.output)
+        self.output = out_parsed if out_parsed is not None else "none"
         if self.output == "none":
+            self.also = ""
             self.mode = "held"
             self.rate_hz = DEFAULT_RAPID_RATE
+            self.delay_ms = 0
+            return
+
+        also_parsed = parse_output_action(self.also) if self.also else "none"
+        if (
+            also_parsed is None
+            or also_parsed == "none"
+            or also_parsed == self.output
+            or also_parsed == "open-editor"
+            or self.output == "open-editor"
+        ):
+            self.also = ""
+        else:
+            self.also = also_parsed
+
+        if self.output == "open-editor":
+            self.mode = "held"
+            self.rate_hz = DEFAULT_RAPID_RATE
+            self.delay_ms = 0
+            return
+
+        if self.mode == "rapid-held":
+            self.mode = "rapid"
+        if self.mode not in LINUX_BUTTON_MODES:
+            self.mode = "held"
+
+        if self.mode in RAPID_BUTTON_MODES:
+            self.rate_hz = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, int(self.rate_hz)))
+            self.delay_ms = 0
+        elif self.mode in TIMED_BUTTON_MODES:
+            self.rate_hz = DEFAULT_RAPID_RATE
+            d = int(self.delay_ms)
+            self.delay_ms = 0 if d <= 0 else max(MIN_DELAY_MS, min(MAX_DELAY_MS, d))
+        else:
+            self.rate_hz = DEFAULT_RAPID_RATE
+            self.delay_ms = 0
 
     def format_conf(self) -> str:
         if self.output == "none":
             return "none"
+        head = f"{self.output}+{self.also}" if self.also else self.output
         if self.mode == "held":
-            return self.output
-        if self.mode == "toggle":
-            return f"{self.output},toggle"
-        return f"{self.output},rapid,{self.rate_hz}"
+            return head
+        if self.mode in RAPID_BUTTON_MODES:
+            return f"{head},{self.mode},{self.rate_hz}"
+        if self.mode in TIMED_BUTTON_MODES:
+            if self.delay_ms > 0:
+                return f"{head},{self.mode},{self.delay_ms}"
+            return f"{head},{self.mode}"
+        return f"{head},{self.mode}"
 
     def describe(self) -> str:
         if self.output == "none":
             return "Unassigned"
-        out = XBOX_OUTPUT_LABELS.get(self.output, self.output)
+        out = ALL_OUTPUT_LABELS.get(self.output, self.output)
+        if self.also:
+            out += " + " + ALL_OUTPUT_LABELS.get(self.also, self.also)
         if self.mode == "toggle":
             return f"{out}  ·  Toggle"
         if self.mode == "rapid":
             return f"{out}  ·  Rapid ({self.rate_hz} Hz)"
+        if self.mode == "rapid-toggle":
+            return f"{out}  ·  Rapid toggle ({self.rate_hz} Hz)"
+        if self.mode in TIMED_BUTTON_MODES:
+            ms = self.delay_ms if self.delay_ms > 0 else DEFAULT_DELAY_MS
+            labels = {"tap": "Tap", "long": "Long press", "double": "Double press"}
+            return f"{out}  ·  {labels[self.mode]} ({ms} ms)"
+        if self.mode == "press":
+            return f"{out}  ·  Once on press"
+        if self.mode == "release":
+            return f"{out}  ·  Once on release"
+        if self.mode == "press-release":
+            return f"{out}  ·  Once on press & release"
         return out
 
 
@@ -304,18 +415,25 @@ class AxisConfig:
     invert_y: bool = False
     threshold: int = 60
     activation: str = ""
+    soft_threshold: int = 0
 
     def sanitize(self, source: str) -> None:
         allowed = AXIS_ALLOWED_TARGETS.get(source, frozenset({"off"}))
         if self.target not in allowed:
             self.target = "off"
-        self.deadzone = max(0, min(50, int(self.deadzone)))
-        self.sensitivity = max(25, min(300, int(self.sensitivity)))
+        self.deadzone = max(0, min(95, int(self.deadzone)))
+        self.sensitivity = max(1, min(300, int(self.sensitivity)))
         if self.curve not in RESPONSE_CURVES:
             self.curve = "linear"
         self.invert_x = bool(self.invert_x)
         self.invert_y = bool(self.invert_y)
-        self.threshold = max(10, min(95, int(self.threshold)))
+        self.threshold = max(1, min(100, int(self.threshold)))
+        if source in ("left-trigger", "right-trigger"):
+            self.soft_threshold = max(0, min(99, int(self.soft_threshold)))
+            if self.soft_threshold >= self.threshold:
+                self.soft_threshold = max(0, self.threshold - 1)
+        else:
+            self.soft_threshold = 0
         act = self.activation.strip().lower()
         if act in ("", "always"):
             self.activation = act
@@ -331,6 +449,8 @@ class ActionSet:
     toggle: bool = False
     buttons: Dict[str, ButtonBinding] = field(default_factory=dict)
     axes: Dict[str, AxisConfig] = field(default_factory=dict)
+    second: str = ""
+    hold_ms: int = 0
 
 
 @dataclass
@@ -388,7 +508,10 @@ class LinuxProfile:
             s.name = sanitize_conf_set_name(s.name, used_names)
             if s.trigger not in BUTTON_SOURCE_SET:
                 s.trigger = "l5"
+            sec = parse_button_source(s.second) if s.second else None
+            s.second = sec if (sec is not None and sec != s.trigger) else ""
             s.toggle = bool(s.toggle)
+            s.hold_ms = max(0, min(MAX_HOLD_MS, int(s.hold_ms)))
             s.buttons = {
                 k: _sanitized_binding(v)
                 for k, v in s.buttons.items()
@@ -451,6 +574,7 @@ def windows_default_axis_for(source: str) -> AxisConfig:
         invert_y=False,
         threshold=70,
         activation="",
+        soft_threshold=0,
     )
 
 
@@ -458,7 +582,7 @@ def windows_default_axis_for(source: str) -> AxisConfig:
 class ConversionResult:
     profile: LinuxProfile
     title: str
-    source_format: str            # "linux-conf" | "windows-json" | "preset" | "current" | "defaults"
+    source_format: str   # "linux-conf" | "windows-json" | "steam-vdf" | "preset" | "current" | "defaults"
     limitations: List[str] = field(default_factory=list)
     source_notes: List[str] = field(default_factory=list)
 
@@ -504,6 +628,19 @@ def is_safe_label(text: str, max_len: int = 128) -> bool:
     if not isinstance(text, str) or len(text) > max_len:
         return False
     return not any(_is_forbidden_label_char(ch) for ch in text)
+
+
+def steam_label(raw: str, fallback: str) -> str:
+    """Matches standalone/steam_layout.go steamLabel(): keeps up to 128 safe runes."""
+    if not isinstance(raw, str):
+        return fallback
+    chars: List[str] = []
+    for ch in raw.strip():
+        if len(chars) == 128:
+            break
+        chars.append(" " if _is_forbidden_label_char(ch) else ch)
+    clean = "".join(chars).strip()
+    return clean if clean else fallback
 
 
 def sanitize_profile_name(raw: str, fallback: str = "default", max_len: int = 64) -> str:
@@ -557,17 +694,17 @@ def _add_limitation(items: List[str], message: str) -> None:
     if not msg:
         return
     if len(msg) > 220:
-        msg = msg[:216].rstrip() + "…"
+        msg = msg[:210] + "…"
     if msg in items:
         return
     if len(items) < MAX_LIMITATIONS:
         items.append(msg)
     elif len(items) == MAX_LIMITATIONS:
-        items.append("Additional unsupported settings were omitted.")
+        items.append("Additional unsupported settings omitted.")
 
 
 # ---------------------------------------------------------------------------
-# Token parsers aligned with linux/src/controls.cpp
+# Token parsers aligned with linux/src/controls.cpp & standalone/controls.go
 # ---------------------------------------------------------------------------
 
 def parse_button_source(raw: str) -> Optional[str]:
@@ -578,8 +715,15 @@ def parse_button_source(raw: str) -> Optional[str]:
 
 def parse_xbox_output(raw: str) -> Optional[str]:
     lower = raw.strip().lower()
-    lower = XBOX_OUTPUT_ALIASES.get(lower, lower)
+    lower = OUTPUT_ALIASES.get(lower, lower)
     return lower if lower in XBOX_OUTPUT_SET else None
+
+
+def parse_output_action(raw: str) -> Optional[str]:
+    """Parse any canonical PadRelay output action (`none`, Xbox, mouse, wheel, `key-<vk>`, `open-editor`)."""
+    lower = raw.strip().lower()
+    lower = OUTPUT_ALIASES.get(lower, lower)
+    return lower if lower in ALL_OUTPUT_SET else None
 
 
 def parse_button_mode_conf(raw: str) -> Optional[str]:
@@ -590,6 +734,8 @@ def parse_button_mode_conf(raw: str) -> Optional[str]:
         return "toggle"
     if lower in ("rapid", "rapid-held", "turbo"):
         return "rapid"
+    if lower in ("rapid-toggle", "tap", "long", "double", "press", "release", "press-release"):
+        return lower
     return None
 
 
@@ -597,7 +743,7 @@ def parse_axis_target(raw: str) -> Optional[str]:
     lower = raw.strip().lower()
     if lower in ("off", "none"):
         return "off"
-    if lower in ("left-stick", "right-stick", "left-trigger", "right-trigger"):
+    if lower in ("left-stick", "right-stick", "left-trigger", "right-trigger", "mouse"):
         return lower
     if lower in ("d-pad", "dpad"):
         return "d-pad"
@@ -637,29 +783,58 @@ def _is_strict_int(val: Any) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Linux .conf parser & serializer (faithful to linux/src/profile.cpp)
+# Linux .conf parser & serializer (aligned with core agent profile.cpp contract)
 # ---------------------------------------------------------------------------
 
 def _parse_conf_binding(value: str) -> ButtonBinding:
     parts = [p.strip() for p in value.split(",")]
     if not parts or len(parts) > 3:
         raise LayoutError(f"invalid button binding '{value}'")
-    out = parse_xbox_output(parts[0])
-    if out is None:
-        raise LayoutError(f"unknown Xbox output '{parts[0]}'")
+
+    head = parts[0]
+    if "+" in head:
+        chord_parts = [p.strip() for p in head.split("+")]
+        if len(chord_parts) != 2 or not chord_parts[0] or not chord_parts[1]:
+            raise LayoutError(f"invalid simultaneous output binding '{head}'")
+        out = parse_output_action(chord_parts[0])
+        also = parse_output_action(chord_parts[1])
+        if out is None or out == "none":
+            raise LayoutError(f"unknown primary output '{chord_parts[0]}'")
+        if also is None or also == "none":
+            raise LayoutError(f"unknown secondary output '{chord_parts[1]}'")
+        if also == out:
+            raise LayoutError(f"duplicate simultaneous output '{out}'")
+        if out == "open-editor" or also == "open-editor":
+            raise LayoutError("open-editor cannot be combined with a secondary output")
+    else:
+        out = parse_output_action(head)
+        if out is None:
+            raise LayoutError(f"unknown output '{head}'")
+        also = ""
+
     mode = "held"
     rate = DEFAULT_RAPID_RATE
+    delay_ms = 0
+
     if len(parts) >= 2 and parts[1]:
         parsed_mode = parse_button_mode_conf(parts[1])
         if parsed_mode is None:
             raise LayoutError(f"unknown button mode '{parts[1]}'")
         mode = parsed_mode
+
+    if out == "open-editor" and mode != "held":
+        raise LayoutError("open-editor only supports normal held mode")
+
     if len(parts) >= 3 and parts[2]:
-        parsed_rate = _parse_int_strict(parts[2])
-        if parsed_rate is None:
-            raise LayoutError(f"invalid rapid rate '{parts[2]}'")
-        rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, parsed_rate))
-    b = ButtonBinding(output=out, mode=mode, rate_hz=rate)
+        parsed_param = _parse_int_strict(parts[2])
+        if parsed_param is None:
+            raise LayoutError(f"invalid mode parameter '{parts[2]}'")
+        if mode in RAPID_BUTTON_MODES:
+            rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, parsed_param))
+        elif mode in TIMED_BUTTON_MODES:
+            delay_ms = 0 if parsed_param == 0 else max(MIN_DELAY_MS, min(MAX_DELAY_MS, parsed_param))
+
+    b = ButtonBinding(output=out, mode=mode, rate_hz=rate, also=also, delay_ms=delay_ms)
     b.sanitize()
     return b
 
@@ -676,13 +851,13 @@ def _apply_conf_axis_kv(source: str, cfg: AxisConfig, key: str, val: str) -> Non
         v = _parse_int_strict(val)
         if v is None:
             raise LayoutError(f"invalid deadzone '{val}'")
-        cfg.deadzone = max(0, min(50, v))
+        cfg.deadzone = max(0, min(95, v))
         return
     if k == "sensitivity":
         v = _parse_int_strict(val)
         if v is None:
             raise LayoutError(f"invalid sensitivity '{val}'")
-        cfg.sensitivity = max(25, min(300, v))
+        cfg.sensitivity = max(1, min(300, v))
         return
     if k == "curve":
         c = parse_response_curve(val)
@@ -706,7 +881,13 @@ def _apply_conf_axis_kv(source: str, cfg: AxisConfig, key: str, val: str) -> Non
         v = _parse_int_strict(val)
         if v is None:
             raise LayoutError(f"invalid threshold '{val}'")
-        cfg.threshold = max(10, min(95, v))
+        cfg.threshold = max(1, min(100, v))
+        return
+    if k in ("soft_threshold", "soft-threshold", "soft"):
+        v = _parse_int_strict(val)
+        if v is None or v < 0 or v > 99:
+            raise LayoutError(f"invalid soft_threshold '{val}'")
+        cfg.soft_threshold = v
         return
     if k == "activation":
         lower = val.strip().lower()
@@ -840,11 +1021,25 @@ def parse_conf_text(text: str, base: Optional[LinuxProfile] = None) -> LinuxProf
                 if trig is None:
                     raise LayoutError(f"line {line_no}: unknown trigger source '{val}'")
                 aset.trigger = trig
+            elif klower == "second":
+                vlow = val.strip().lower()
+                if vlow in ("", "none", "off"):
+                    aset.second = ""
+                else:
+                    sec = parse_button_source(vlow)
+                    if sec is None:
+                        raise LayoutError(f"line {line_no}: unknown second trigger source '{val}'")
+                    aset.second = sec
             elif klower == "toggle":
                 b = _parse_bool_strict(val)
                 if b is None:
                     raise LayoutError(f"line {line_no}: invalid toggle value")
                 aset.toggle = b
+            elif klower in ("hold_ms", "hold-ms"):
+                v = _parse_int_strict(val)
+                if v is None or v < 0 or v > MAX_HOLD_MS:
+                    raise LayoutError(f"line {line_no}: invalid hold_ms '{val}'")
+                aset.hold_ms = v
             else:
                 src = parse_button_source(key)
                 if src is None:
@@ -863,8 +1058,30 @@ def parse_conf_text(text: str, base: Optional[LinuxProfile] = None) -> LinuxProf
     if not saw_section:
         raise LayoutError("file does not contain any PadRelay profile sections")
 
+    for aset in p.sets:
+        if aset.second and aset.second == aset.trigger:
+            raise LayoutError(f"action set '{aset.name}' cannot use '{aset.trigger}' as both trigger and second")
+
     p.sanitize()
     return p
+
+
+def _append_axis_conf_lines(lines: List[str], section_header: str, ax: AxisConfig) -> None:
+    lines.extend([
+        section_header,
+        f"target = {ax.target}",
+        f"deadzone = {ax.deadzone}",
+        f"sensitivity = {ax.sensitivity}",
+        f"curve = {ax.curve}",
+        f"invert_x = {'true' if ax.invert_x else 'false'}",
+        f"invert_y = {'true' if ax.invert_y else 'false'}",
+        f"threshold = {ax.threshold}",
+    ])
+    if ax.soft_threshold > 0:
+        lines.append(f"soft_threshold = {ax.soft_threshold}")
+    if ax.activation:
+        lines.append(f"activation = {ax.activation}")
+    lines.append("")
 
 
 def serialize_conf_text(profile: LinuxProfile) -> str:
@@ -887,49 +1104,590 @@ def serialize_conf_text(profile: LinuxProfile) -> str:
     lines.append("")
 
     for aid in AXIS_SOURCE_ORDER:
-        ax = clean.axes[aid]
-        lines.extend([
-            f"[axis.{aid}]",
-            f"target = {ax.target}",
-            f"deadzone = {ax.deadzone}",
-            f"sensitivity = {ax.sensitivity}",
-            f"curve = {ax.curve}",
-            f"invert_x = {'true' if ax.invert_x else 'false'}",
-            f"invert_y = {'true' if ax.invert_y else 'false'}",
-            f"threshold = {ax.threshold}",
-        ])
-        if ax.activation:
-            lines.append(f"activation = {ax.activation}")
-        lines.append("")
+        _append_axis_conf_lines(lines, f"[axis.{aid}]", clean.axes[aid])
 
     for aset in clean.sets:
-        lines.extend([
-            f"[set.{aset.name}]",
-            f"trigger = {aset.trigger}",
-            f"toggle = {'true' if aset.toggle else 'false'}",
-        ])
+        lines.append(f"[set.{aset.name}]")
+        lines.append(f"trigger = {aset.trigger}")
+        if aset.second:
+            lines.append(f"second = {aset.second}")
+        lines.append(f"toggle = {'true' if aset.toggle else 'false'}")
+        if aset.hold_ms > 0:
+            lines.append(f"hold_ms = {aset.hold_ms}")
         for sid in BUTTON_SOURCE_ORDER:
             if sid in aset.buttons:
                 lines.append(f"{sid} = {aset.buttons[sid].format_conf()}")
         lines.append("")
         for aid in AXIS_SOURCE_ORDER:
             if aid in aset.axes:
-                ax = aset.axes[aid]
-                lines.extend([
-                    f"[set.{aset.name}.axis.{aid}]",
-                    f"target = {ax.target}",
-                    f"deadzone = {ax.deadzone}",
-                    f"sensitivity = {ax.sensitivity}",
-                    f"curve = {ax.curve}",
-                    f"invert_x = {'true' if ax.invert_x else 'false'}",
-                    f"invert_y = {'true' if ax.invert_y else 'false'}",
-                    f"threshold = {ax.threshold}",
-                ])
-                if ax.activation:
-                    lines.append(f"activation = {ax.activation}")
-                lines.append("")
+                _append_axis_conf_lines(lines, f"[set.{aset.name}.axis.{aid}]", aset.axes[aid])
 
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Safe Steam Controller VDF (`controller_mappings`) Parser & Converter
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _KVNode:
+    key: str = ""
+    value: str = ""
+    children: List["_KVNode"] = field(default_factory=list)
+
+    def child(self, key: str) -> "_KVNode":
+        klow = key.lower()
+        for c in self.children:
+            if c.key == klow:
+                return c
+        return _KVNode()
+
+    def get(self, key: str) -> str:
+        return self.child(key).value
+
+
+def _parse_steam_kv(text: str) -> _KVNode:
+    """Iterative, token- and depth-bounded Valve KeyValues parser preserving duplicate keys."""
+    bad = LayoutError("invalid or incomplete Steam text layout")
+    if not isinstance(text, str) or "\x00" in text:
+        raise bad
+    if len(text.encode("utf-8")) > MAX_VDF_BYTES:
+        raise LayoutError("Steam VDF exceeds the 4 MiB size limit")
+
+    if text.startswith("\ufeff"):
+        text = text[1:]
+
+    root = _KVNode()
+    stack: List[_KVNode] = [root]
+    pending_key = ""
+    count = 0
+    n = len(text)
+    i = 0
+
+    while i < n:
+        # Skip ASCII whitespace
+        while i < n and text[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            break
+
+        # Skip `//` line comments
+        if text[i] == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl < 0:
+                break
+            i = nl + 1
+            continue
+
+        count += 1
+        if count > MAX_VDF_TOKENS:
+            raise bad
+
+        parent = stack[-1]
+        ch = text[i]
+        if ch == "{":
+            if not pending_key or len(stack) > MAX_VDF_DEPTH:
+                raise bad
+            node = _KVNode(key=pending_key)
+            parent.children.append(node)
+            stack.append(node)
+            pending_key = ""
+            i += 1
+            continue
+
+        if ch == "}":
+            if pending_key or len(stack) == 1:
+                raise bad
+            stack.pop()
+            i += 1
+            continue
+
+        if ch == '"':
+            i += 1
+            chars: List[str] = []
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in ("\\", '"'):
+                    i += 1
+                chars.append(text[i])
+                i += 1
+            if i >= n:
+                raise bad
+            i += 1  # closing quote
+            tok = "".join(chars)
+        else:
+            start = i
+            while i < n and text[i] not in ' \t\r\n{}"':
+                i += 1
+            tok = text[start:i]
+
+        if not pending_key:
+            if not tok:
+                raise bad
+            pending_key = tok.lower()
+        else:
+            parent.children.append(_KVNode(key=pending_key, value=tok))
+            pending_key = ""
+
+    if pending_key or len(stack) != 1 or len(root.children) != 1:
+        raise bad
+    return root.children[0]
+
+
+@dataclass(frozen=True)
+class _SteamSwitch:
+    key: str
+    target: str
+    delay: int
+
+
+@dataclass
+class _SteamPreset:
+    name: str
+    buttons: Dict[str, ButtonBinding]
+    axes: Dict[str, AxisConfig]
+    changes: List[_SteamSwitch] = field(default_factory=list)
+
+
+def _steam_output(kind: str, name: str) -> str:
+    """Convert a Steam VDF binding pair `(kind, name)` to a canonical PadRelay output ID."""
+    if kind == "xinput_button":
+        x_aliases = {
+            "select": "back",
+            "shoulder_left": "lb",
+            "shoulder_right": "rb",
+            "joystick_left": "ls",
+            "joystick_right": "rs",
+            "trigger_left": "lt",
+            "trigger_right": "rt",
+        }
+        if name in x_aliases:
+            return x_aliases[name]
+        stripped = name[5:] if name.startswith("dpad_") else name
+        if stripped in XBOX_OUTPUT_SET and stripped != "none":
+            return stripped
+        return ""
+
+    if kind == "mouse_button":
+        cand = f"mouse-{name}"
+        if cand in ("mouse-left", "mouse-right", "mouse-middle", "mouse-back", "mouse-forward"):
+            return cand
+        return ""
+
+    if kind == "mouse_wheel":
+        if name == "scroll_up":
+            return "wheel-up"
+        if name == "scroll_down":
+            return "wheel-down"
+        return ""
+
+    if kind == "key_press":
+        k_aliases = {
+            "return": "enter",
+            "capslock": "caps_lock",
+            "forward_slash": "/",
+            "single_quote": "'",
+            "backslash": "\\",
+            "comma": ",",
+            "period": ".",
+            "semicolon": ";",
+            "minus": "-",
+            "equal": "=",
+        }
+        mapped = k_aliases.get(name, name)
+        if mapped.endswith("_arrow"):
+            mapped = mapped[:-6]
+        mapped = mapped.replace("control", "ctrl")
+        lookup_key = ("keyboard " + mapped.replace("_", " ")).lower()
+        return _STEAM_KEY_LOOKUP.get(lookup_key, "")
+
+    return ""
+
+
+def _convert_steam_activators(
+    preset: _SteamPreset,
+    source_id: str,
+    acts: _KVNode,
+    limitations: List[str],
+) -> ButtonBinding:
+    result = ButtonBinding(output="none", mode="held", rate_hz=DEFAULT_RAPID_RATE)
+    for act in acts.children:
+        settings = act.child("settings")
+        b = ButtonBinding(output="none", mode="held", rate_hz=DEFAULT_RAPID_RATE)
+
+        if act.key == "soft_press":
+            _add_limitation(
+                limitations,
+                f"{source_id} uses a physical press instead of a Steam pressure threshold.",
+            )
+        elif act.key == "full_press":
+            pass
+        elif act.key == "start_press":
+            b.mode = "press"
+        elif act.key in ("release", "release_press"):
+            b.mode = "release"
+        elif act.key == "long_press":
+            if settings.get("long_press_time") != "0":
+                b.mode = "long"
+                b.delay_ms = 500
+        elif act.key == "double_press":
+            if settings.get("double_press_time") != "0":
+                b.mode = "double"
+                b.delay_ms = DEFAULT_DELAY_MS
+        else:
+            _add_limitation(limitations, f"{source_id} skipped {act.key}")
+            continue
+
+        if settings.get("toggle") == "1":
+            b.mode = "toggle"
+            b.delay_ms = 0
+        if settings.get("hold_repeats") == "1":
+            b.mode = "rapid-toggle" if settings.get("toggle") == "1" else "rapid"
+            b.rate_hz = DEFAULT_RAPID_RATE
+            b.delay_ms = 0
+            _add_limitation(
+                limitations,
+                f"{BUTTON_SOURCE_LABELS[source_id]} repeats {DEFAULT_RAPID_RATE} times per second. "
+                f"Adjust it if Steam's speed ({settings.get('repeat_rate')}) feels different.",
+            )
+
+        for cmd in act.child("bindings").children:
+            if cmd.key != "binding":
+                _add_limitation(limitations, f"Unsupported binding: {cmd.key}")
+                continue
+            raw = cmd.value.split(",", 1)[0]
+            words = raw.lower().split()
+            if len(words) < 2:
+                _add_limitation(limitations, f"Skipped: {raw}")
+                continue
+            if words[0] == "controller_action" and words[1] == "change_preset" and len(words) >= 3:
+                if act.key == "long_press":
+                    delay = 500
+                elif act.key == "full_press":
+                    delay = 0
+                else:
+                    _add_limitation(limitations, f"Skipped set change on {act.key}")
+                    continue
+                preset.changes.append(_SteamSwitch(key=source_id, target=words[2], delay=delay))
+                continue
+
+            out = _steam_output(words[0], words[1])
+            if not out:
+                _add_limitation(limitations, f"{source_id} skipped: {raw}")
+                continue
+            if b.output == "none":
+                b.output = out
+            elif out != b.output and not b.also and out != "open-editor" and b.output != "open-editor":
+                b.also = out
+            else:
+                _add_limitation(limitations, f"{source_id} skipped extra output: {raw}")
+
+        if b.output == "none":
+            continue
+        if result.output == "none":
+            result = b
+            continue
+        if (
+            result.output == b.output
+            and result.also == b.also
+            and (
+                (result.mode == "press" and b.mode == "release")
+                or (result.mode == "release" and b.mode == "press")
+            )
+        ):
+            result.mode = "press-release"
+            continue
+        _add_limitation(limitations, f"{source_id} skipped additional activator: {act.key}")
+
+    result.sanitize()
+    return result
+
+
+def _convert_steam_group(
+    preset: _SteamPreset,
+    src: str,
+    group: _KVNode,
+    limitations: List[str],
+) -> None:
+    mode = group.get("mode").strip().lower()
+    settings = group.child("settings")
+    axis_entry = _STEAM_AXIS_GROUPS.get(src)
+    analog = ""
+
+    if axis_entry is not None:
+        ax_id, prefix = axis_entry
+        ax = copy.copy(preset.axes[ax_id])
+        out_joy = settings.get("output_joystick").strip()
+        if mode in ("joystick_move", "mouse_joystick"):
+            ax.target = "left-stick"
+            if ax_id in ("right-stick", "right-pad") or out_joy == "2":
+                ax.target = "right-stick"
+            if out_joy == "1":
+                ax.target = "left-stick"
+            if mode == "mouse_joystick":
+                _add_limitation(
+                    limitations,
+                    f"{src} uses stick movement without Steam trackball physics.",
+                )
+        elif mode == "trigger":
+            ax.threshold = 85
+            ax.soft_threshold = 15
+            out_trig = settings.get("output_trigger").strip()
+            if out_trig == "1":
+                ax.target = "left-trigger"
+                analog = "lt"
+            elif out_trig == "2":
+                ax.target = "right-trigger"
+                analog = "rt"
+        elif mode == "joystick_mouse":
+            ax.target = "mouse"
+            ax.deadzone = 18
+            _add_limitation(limitations, f"{src} uses PadRelay mouse speed.")
+        elif mode == "absolute_mouse":
+            ax.target = "mouse"
+            _add_limitation(
+                limitations,
+                f"{src} uses relative mouse movement with PadRelay sensitivity.",
+            )
+        elif mode == "dpad":
+            ax.target = "d-pad"
+            if ax_id in ("left-stick", "right-stick"):
+                ax.deadzone = 24
+            elif settings.get("requires_click").strip() != "0":
+                ax.target = "click-d-pad"
+        elif mode == "single_button":
+            pass
+        else:
+            _add_limitation(limitations, f"Movement skipped: {src} / {mode}")
+
+        if ax.target not in AXIS_ALLOWED_TARGETS[ax_id]:
+            ax.target = "off"
+            _add_limitation(limitations, f"Unsupported movement: {src} / {mode}")
+        if ax_id == "gyro" and ax.target != "off" and not ax.activation:
+            ax.activation = "always"
+        ax.sanitize(ax_id)
+        preset.axes[ax_id] = ax
+    elif src not in ("switch", "button_diamond", "dpad"):
+        _add_limitation(limitations, f"Source skipped: {src}")
+        return
+    else:
+        ax_id, prefix = "", ""
+
+    inputs_node = group.child("inputs")
+    for inp in inputs_node.children:
+        if axis_entry is not None:
+            if inp.key == "click":
+                sid = f"{prefix}-click" if ax_id in ("left-pad", "right-pad") else prefix
+            elif inp.key == "edge":
+                sid = f"{prefix}-soft" if mode == "trigger" else ""
+            elif inp.key == "touch":
+                sid = f"{prefix}-touch" if prefix else ""
+            elif mode == "dpad" and inp.key in _STEAM_BUTTONS and prefix:
+                sid = f"{prefix}-{_STEAM_BUTTONS[inp.key]}"
+            else:
+                sid = ""
+        else:
+            sid = _STEAM_BUTTONS.get(inp.key, "")
+
+        if sid not in BUTTON_SOURCE_SET:
+            _add_limitation(limitations, f"Input skipped: {src} / {inp.key}")
+            continue
+
+        binding = _convert_steam_activators(preset, sid, inp.child("activators"), limitations)
+        if binding.output != "none":
+            if analog and binding.output == analog and binding.mode == "held" and not binding.also:
+                continue
+            if analog and (binding.output == analog or binding.also == analog):
+                _add_limitation(
+                    limitations,
+                    f"{src} analog travel may mask digital presses.",
+                )
+            preset.buttons[sid] = binding
+
+    if (
+        axis_entry is not None
+        and mode == "trigger"
+        and prefix
+        and not inputs_node.child("click").key
+        and preset.buttons[f"{prefix}-soft"].output != "none"
+    ):
+        preset.buttons[prefix] = copy.copy(preset.buttons[f"{prefix}-soft"])
+
+
+def import_steam_vdf_text(text: str) -> ConversionResult:
+    """Safely convert a Steam `controller_mappings` VDF document to a Linux profile.
+
+    Reports every skipped or approximated Steam feature in `limitations` so no
+    conversion loss is ever silent. Never retains raw VDF blobs in `.conf`.
+    """
+    root = _parse_steam_kv(text)
+    if root.key != "controller_mappings":
+        raise LayoutError("choose a Steam controller_mappings VDF")
+
+    raw_title = root.get("title")
+    if not raw_title or raw_title.startswith("#"):
+        raw_title = root.child("localization").child("english").get("title")
+    title = steam_label(raw_title, "Steam controller layout")
+
+    groups: Dict[str, _KVNode] = {}
+    for child in root.children:
+        if child.key == "group":
+            groups[child.get("id")] = child
+
+    limitations: List[str] = []
+    presets: Dict[str, _SteamPreset] = {}
+    order: List[str] = []
+    uses = 0
+
+    for child in root.children:
+        if child.key != "preset":
+            continue
+        raw_id = child.get("id").strip()
+        if not re.fullmatch(r"\d{1,6}", raw_id):
+            raise LayoutError("invalid Steam preset index")
+        preset_idx = int(raw_id)
+        if preset_idx < 0 or preset_idx > 100000 or len(order) >= MAX_STEAM_PRESETS:
+            raise LayoutError("invalid Steam preset index")
+
+        num = str(preset_idx + 1)
+        if num in presets:
+            raise LayoutError("duplicate Steam preset")
+
+        pname = child.get("name")
+        action_title = root.child("actions").child(pname).get("title")
+        if action_title:
+            pname = action_title
+        pname = steam_label(pname, f"Set {num}")
+        if pname.lower() == "base":
+            pname = f"Set {num}"
+
+        # Steam leaves unassigned controls silent rather than passing Xbox buttons through.
+        silent_buttons = {
+            sid: ButtonBinding(output="none", mode="held", rate_hz=DEFAULT_RAPID_RATE)
+            for sid in BUTTON_SOURCE_ORDER
+        }
+        silent_axes: Dict[str, AxisConfig] = {}
+        for aid in AXIS_SOURCE_ORDER:
+            ax = windows_default_axis_for(aid)
+            ax.target = "off"
+            if aid == "gyro":
+                ax.activation = "always"
+            silent_axes[aid] = ax
+
+        sp = _SteamPreset(name=pname, buttons=silent_buttons, axes=silent_axes)
+        presets[num] = sp
+        order.append(num)
+
+        seen_sources: set[str] = set()
+        for entry in child.child("group_source_bindings").children:
+            fields = entry.value.lower().split()
+            if len(fields) < 2 or fields[1] == "inactive":
+                continue
+            grp = groups.get(entry.key)
+            if grp is None or len(fields) != 2 or fields[1] != "active" or fields[0] in seen_sources:
+                _add_limitation(limitations, f"Skipped missing or shifted group: {entry.value}")
+                continue
+            seen_sources.add(fields[0])
+            uses += len(grp.child("inputs").children) + 1
+            if uses > MAX_STEAM_INPUT_USES:
+                raise LayoutError("too many Steam inputs")
+            _convert_steam_group(sp, fields[0], grp, limitations)
+
+    base = presets.get("1")
+    if base is None:
+        raise LayoutError("no default Steam preset")
+
+    profile = LinuxProfile(
+        name=sanitize_profile_name(title, fallback="Steam controller layout"),
+        rumble_scale=100,
+        buttons=copy.deepcopy(base.buttons),
+        axes=copy.deepcopy(base.axes),
+        sets=[],
+    )
+
+    used_set_names: set[str] = set()
+    used_triggers: set[str] = set()
+    paired_sets_count = 0
+    dropped_extra_sets = 0
+
+    for num in order:
+        if num == "1":
+            continue
+        sp = presets[num]
+        added = False
+        for sw in base.changes:
+            if sw.target != num:
+                continue
+            if _SteamSwitch(key=sw.key, target="1", delay=sw.delay) not in sp.changes:
+                continue
+            if sw.key not in WINDOWS_CAN_ACTIVATE_LINUX or sw.key in used_triggers:
+                continue
+            paired_sets_count += 1
+            if len(profile.sets) >= MAX_ACTION_SETS:
+                dropped_extra_sets += 1
+                added = True
+                break
+
+            used_triggers.add(sw.key)
+            conf_set_name = sanitize_conf_set_name(sp.name, used_set_names)
+            diff_buttons = {
+                sid: copy.copy(b)
+                for sid, b in sp.buttons.items()
+                if b != base.buttons[sid]
+            }
+            diff_axes = {
+                aid: copy.copy(a)
+                for aid, a in sp.axes.items()
+                if a != base.axes[aid]
+            }
+            profile.sets.append(
+                ActionSet(
+                    name=conf_set_name,
+                    trigger=sw.key,
+                    toggle=True,
+                    hold_ms=sw.delay,
+                    buttons=diff_buttons,
+                    axes=diff_axes,
+                )
+            )
+            added = True
+            if sw.delay != 0:
+                _add_limitation(
+                    limitations,
+                    "A short tap keeps its normal action. You can change the hold time under Shortcut.",
+                )
+            if len(sp.changes) > 1:
+                _add_limitation(
+                    limitations,
+                    f"Additional switches in {sp.name} were skipped.",
+                )
+            break
+
+        if not added:
+            _add_limitation(
+                limitations,
+                f"Skipped set {sp.name} — no matching two-way button switch.",
+            )
+
+    if len(base.changes) != paired_sets_count:
+        _add_limitation(limitations, "Some Steam set changes could not be paired.")
+    if dropped_extra_sets:
+        _add_limitation(
+            limitations,
+            f"PadRelay supports up to {MAX_ACTION_SETS} action sets; {dropped_extra_sets} extra set(s) were omitted.",
+        )
+
+    _add_limitation(
+        limitations,
+        "PadRelay uses its own timing and movement settings. Steam haptics are skipped.",
+    )
+
+    profile.sanitize()
+    return ConversionResult(
+        profile=profile,
+        title=title,
+        source_format="steam-vdf",
+        limitations=limitations,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -980,32 +1738,17 @@ def _lookup_ci(mapping: Dict[str, Any], *names: str) -> Tuple[Optional[str], Any
     return None, None
 
 
-def _windows_action_label(action_id: str) -> str:
-    if action_id in XBOX_OUTPUT_LABELS:
-        return XBOX_OUTPUT_LABELS[action_id]
-    if action_id in WINDOWS_DESKTOP_ACTIONS:
-        return WINDOWS_DESKTOP_ACTIONS[action_id]
-    if action_id.startswith("key-"):
-        return f"Keyboard ({action_id})"
-    return action_id
-
-
 def _is_known_windows_action(action_id: str) -> bool:
-    if action_id == "" or action_id in XBOX_OUTPUT_SET or action_id in WINDOWS_DESKTOP_ACTIONS:
+    if action_id == "":
         return True
-    if action_id.startswith("key-") and action_id[4:].isdigit():
-        vk = int(action_id[4:])
-        return 1 <= vk <= 255
-    return False
+    return action_id != "none" and action_id in ALL_OUTPUT_SET
 
 
 def _convert_windows_binding(
     source_id: str,
     raw_binding: Any,
-    limitations: List[str],
-    context_prefix: str = "",
-) -> Optional[ButtonBinding]:
-    """Convert one Windows `binding` object to Linux `ButtonBinding`."""
+) -> ButtonBinding:
+    """Convert one Windows `binding` object losslessly to Linux `ButtonBinding`."""
     if not isinstance(raw_binding, dict):
         raise LayoutError(f"invalid button binding for '{source_id}'")
 
@@ -1032,6 +1775,8 @@ def _convert_windows_binding(
         raise LayoutError(f"invalid secondary output '{also_str}' for '{source_id}'")
     if mode_str not in WINDOWS_BUTTON_MODES:
         raise LayoutError(f"invalid button mode '{mode_str}' for '{source_id}'")
+    if also_str == "open-editor" or (output_str == "open-editor" and (also_str != "" or mode_str != "held")):
+        raise LayoutError(f"open-editor must be used alone with held mode for '{source_id}'")
 
     rate = DEFAULT_RAPID_RATE
     if mode_str in ("rapid-held", "rapid-toggle"):
@@ -1041,70 +1786,27 @@ def _convert_windows_binding(
     elif rate_val is not None:
         if not _is_strict_int(rate_val):
             raise LayoutError(f"invalid rapid rate for '{source_id}'")
-        rate = rate_val
+        rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, rate_val))
 
     delay_ms = 0
     if delay_val is not None:
         if not _is_strict_int(delay_val):
             raise LayoutError(f"invalid delayMs for '{source_id}'")
-        if delay_val != 0 and (delay_val < 50 or delay_val > 3000):
+        if delay_val != 0 and (delay_val < MIN_DELAY_MS or delay_val > MAX_DELAY_MS):
             raise LayoutError(f"delayMs out of range (50–3000) for '{source_id}'")
         delay_ms = delay_val
-
-    # Check if source is Windows-only
-    if source_id in WINDOWS_ONLY_SOURCES:
-        if output_str:
-            src_label = WINDOWS_ONLY_SOURCES[source_id]
-            _add_limitation(
-                limitations,
-                f"{context_prefix}Input '{src_label}' ({source_id}) is not supported on Linux and was skipped.",
-            )
-        return None
-
-    src_label = BUTTON_SOURCE_LABELS[source_id]
 
     if output_str == "":
         return ButtonBinding(output="none", mode="held", rate_hz=DEFAULT_RAPID_RATE)
 
-    if also_str:
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{src_label}: secondary simultaneous output "
-            f"'{_windows_action_label(also_str)}' is not supported on Linux and was omitted.",
-        )
-
-    if output_str not in XBOX_OUTPUT_SET or output_str == "none":
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{src_label}: desktop action '{_windows_action_label(output_str)}' "
-            f"is not supported on Linux and was cleared.",
-        )
-        return ButtonBinding(output="none", mode="held", rate_hz=DEFAULT_RAPID_RATE)
-
-    # Supported Xbox output; convert mode
-    if mode_str == "held":
-        linux_mode = "held"
-    elif mode_str == "toggle":
-        linux_mode = "toggle"
-    elif mode_str == "rapid-held":
-        linux_mode = "rapid"
-    elif mode_str == "rapid-toggle":
-        linux_mode = "rapid"
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{src_label}: 'rapid-toggle' mode is not supported on Linux; "
-            f"converted to 'rapid' (hold to repeat).",
-        )
-    else:
-        linux_mode = "held"
-        extra = f" ({delay_ms} ms)" if delay_ms else ""
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{src_label}: '{mode_str}'{extra} activator mode is not supported "
-            f"on Linux; converted to normal held press.",
-        )
-
-    b = ButtonBinding(output=output_str, mode=linux_mode, rate_hz=rate)
+    linux_mode = "rapid" if mode_str == "rapid-held" else mode_str
+    b = ButtonBinding(
+        output=output_str,
+        mode=linux_mode,
+        rate_hz=rate,
+        also=also_str,
+        delay_ms=delay_ms if linux_mode in TIMED_BUTTON_MODES else 0,
+    )
     b.sanitize()
     return b
 
@@ -1112,10 +1814,8 @@ def _convert_windows_binding(
 def _convert_windows_axis(
     axis_id: str,
     raw_axis: Any,
-    limitations: List[str],
-    context_prefix: str = "",
 ) -> AxisConfig:
-    """Convert one Windows `axisOptions` object to Linux `AxisConfig`."""
+    """Convert one Windows `axisOptions` object losslessly to Linux `AxisConfig`."""
     if not isinstance(raw_axis, dict):
         raise LayoutError(f"invalid axis settings for '{axis_id}'")
 
@@ -1142,7 +1842,7 @@ def _convert_windows_axis(
     axis_label = AXIS_SOURCE_LABELS[axis_id]
 
     target = win_def.target if target_val is None else target_val
-    if not isinstance(target, str) or target not in WINDOWS_AXIS_ALLOWED_TARGETS[axis_id]:
+    if not isinstance(target, str) or target not in AXIS_ALLOWED_TARGETS[axis_id]:
         raise LayoutError(f"invalid target '{target}' for {axis_label}")
 
     dz = 0 if dz_val is None else dz_val
@@ -1168,74 +1868,23 @@ def _convert_windows_axis(
         raise LayoutError(f"invalid soft trigger threshold for {axis_label}")
     if not isinstance(act, str):
         raise LayoutError(f"invalid activation for {axis_label}")
-    if axis_id == "gyro" and act != "" and act not in ALL_WINDOWS_SOURCES:
+    if axis_id == "gyro" and act != "" and act not in BUTTON_SOURCE_SET:
         raise LayoutError(f"invalid gyro activation button '{act}'")
 
     if axis_id in ("left-trigger", "right-trigger"):
         effective_thresh = thresh if thresh > 0 else 70
         if effective_thresh < 1 or effective_thresh > 100 or soft >= effective_thresh:
             raise LayoutError(f"{axis_label} full pull must exceed soft pull and be 1–100%")
-        if soft > 0:
-            _add_limitation(
-                limitations,
-                f"{context_prefix}{axis_label}: soft-pull threshold ({soft}%) is not supported "
-                f"on Linux and was omitted.",
-            )
+        effective_soft = soft
     else:
         effective_thresh = thresh if thresh > 0 else linux_def.threshold
-
-    if target == "mouse":
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{axis_label}: mouse output target is not supported on Linux and was turned off.",
-        )
-        target = "off"
-
-    if dz > 50:
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{axis_label}: deadzone ({dz}%) was clamped to Linux maximum (50%).",
-        )
-        dz = 50
-
-    if sens < 25:
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{axis_label}: sensitivity ({sens}%) was clamped to Linux minimum (25%).",
-        )
-        sens = 25
-
-    if effective_thresh < 10:
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{axis_label}: threshold ({effective_thresh}%) was clamped to Linux minimum (10%).",
-        )
-        effective_thresh = 10
-    elif effective_thresh > 95:
-        _add_limitation(
-            limitations,
-            f"{context_prefix}{axis_label}: threshold ({effective_thresh}%) was clamped to Linux maximum (95%).",
-        )
-        effective_thresh = 95
+        effective_soft = 0
 
     linux_act = ""
     if axis_id == "gyro":
-        if act == "":
-            # Windows empty activation means always-on; preserve explicitly on Linux
-            # because Linux defaults gyro activation to "lt".
-            linux_act = "always"
-        elif act in BUTTON_SOURCE_SET:
-            linux_act = act
-        else:
-            win_label = WINDOWS_ONLY_SOURCES.get(act, act)
-            if target != "off":
-                _add_limitation(
-                    limitations,
-                    f"{context_prefix}Gyro: activation '{win_label}' ({act}) is not supported on Linux; "
-                    f"gyro was turned off.",
-                )
-                target = "off"
-            linux_act = "lt"
+        # Windows empty activation means always-on; preserve explicitly on Linux
+        # because Linux defaults gyro activation to "lt".
+        linux_act = "always" if act == "" else act
 
     cfg = AxisConfig(
         target=target,
@@ -1246,6 +1895,7 @@ def _convert_windows_axis(
         invert_y=inv_y,
         threshold=effective_thresh,
         activation=linux_act,
+        soft_threshold=effective_soft,
     )
     cfg.sanitize(axis_id)
     return cfg
@@ -1254,8 +1904,10 @@ def _convert_windows_axis(
 def import_windows_json_text(text: str) -> ConversionResult:
     """Parse a Windows PadRelay `padrelay-layout-1` JSON string into a Linux profile.
 
-    Explicitly ignores personal paths (`executable`, `aliases`, `Profile.title`),
-    embedded `SteamVDF`, and attached `sounds` while recording clear limitations.
+    Transfers all newly supported Linux actions, chords, modes, soft-pull thresholds,
+    mouse targets, and touch/stick-direction sources losslessly while explicitly
+    ignoring personal paths, embedded raw `SteamVDF` attachments, attached `sounds`,
+    and Windows-only overlay/audio/haptic set feedback with clear limitations.
     """
     if not isinstance(text, str):
         raise LayoutError("JSON content must be text")
@@ -1311,7 +1963,7 @@ def import_windows_json_text(text: str) -> ConversionResult:
     if raw_vdf:
         _add_limitation(
             limitations,
-            "Embedded Steam VDF data is not supported on Linux and was ignored.",
+            "Embedded raw Steam VDF attachment is not stored in Linux .conf profiles and was omitted.",
         )
 
     _, raw_sounds = _lookup_ci(doc, "sounds", "Sounds")
@@ -1347,9 +1999,6 @@ def import_windows_json_text(text: str) -> ConversionResult:
             "Windows local game title was ignored.",
         )
 
-    # Build Linux profile starting from defaults, then apply Windows axis defaults
-    # for axes not explicitly specified in Windows JSON (only when explicitly overridden
-    # in Windows JSON do we overwrite Linux defaults, preserving clean defaults for empty {}).
     profile = LinuxProfile.defaults()
     profile.name = sanitize_profile_name(title, fallback="default")
 
@@ -1364,11 +2013,9 @@ def import_windows_json_text(text: str) -> ConversionResult:
         if not isinstance(raw_bindings, dict) or len(raw_bindings) > MAX_LAYOUT_ROWS:
             raise LayoutError("invalid bindings map in Profile")
         for src_id, raw_b in raw_bindings.items():
-            if not isinstance(src_id, str) or src_id not in ALL_WINDOWS_SOURCES:
+            if not isinstance(src_id, str) or src_id not in BUTTON_SOURCE_SET:
                 raise LayoutError(f"unknown button source '{src_id}'")
-            converted = _convert_windows_binding(src_id, raw_b, limitations)
-            if converted is not None:
-                profile.buttons[src_id] = converted
+            profile.buttons[src_id] = _convert_windows_binding(src_id, raw_b)
 
     _, raw_axes = _lookup_ci(raw_profile, "axes")
     if raw_axes is not None:
@@ -1377,7 +2024,7 @@ def import_windows_json_text(text: str) -> ConversionResult:
         for ax_id, raw_ax in raw_axes.items():
             if not isinstance(ax_id, str) or ax_id not in AXIS_SOURCE_SET:
                 raise LayoutError(f"unknown axis source '{ax_id}'")
-            profile.axes[ax_id] = _convert_windows_axis(ax_id, raw_ax, limitations)
+            profile.axes[ax_id] = _convert_windows_axis(ax_id, raw_ax)
 
     _, raw_sets = _lookup_ci(raw_profile, "sets")
     if raw_sets is not None:
@@ -1387,7 +2034,7 @@ def import_windows_json_text(text: str) -> ConversionResult:
             raise LayoutError("too many action sets in layout")
 
         used_set_names: set[str] = set()
-        used_triggers: set[str] = set()
+        used_masks: set[frozenset[str]] = set()
         dropped_extra = 0
 
         for idx, raw_set in enumerate(raw_sets):
@@ -1414,45 +2061,30 @@ def import_windows_json_text(text: str) -> ConversionResult:
             _, s_bindings = _lookup_ci(raw_set, "bindings")
             _, s_axes = _lookup_ci(raw_set, "axes")
 
-            if not isinstance(s_name, str) or not s_name.strip() or not is_safe_label(s_name, max_len=128):
+            if (
+                not isinstance(s_name, str)
+                or not s_name.strip()
+                or s_name.strip().lower() == "base"
+                or not is_safe_label(s_name, max_len=128)
+            ):
                 raise LayoutError(f"invalid name for action set {idx + 1}")
-            if not isinstance(s_hold, str) or s_hold not in ALL_WINDOWS_SOURCES:
+            if not isinstance(s_hold, str) or s_hold not in BUTTON_SOURCE_SET:
                 raise LayoutError(f"invalid hold button for action set '{s_name}'")
-            if s_second is not None and (not isinstance(s_second, str) or (s_second != "" and s_second not in ALL_WINDOWS_SOURCES)):
+            second_str = "" if s_second is None else s_second
+            if not isinstance(second_str, str) or (
+                second_str != "" and (second_str not in BUTTON_SOURCE_SET or second_str == s_hold)
+            ):
                 raise LayoutError(f"invalid second button for action set '{s_name}'")
             if s_toggle is not None and not isinstance(s_toggle, bool):
                 raise LayoutError(f"invalid toggle flag for action set '{s_name}'")
-            if s_holdms is not None and (not _is_strict_int(s_holdms) or s_holdms < 0 or s_holdms > 3000):
+            if s_holdms is not None and (not _is_strict_int(s_holdms) or s_holdms < 0 or s_holdms > MAX_HOLD_MS):
                 raise LayoutError(f"invalid holdMs for action set '{s_name}'")
 
             if len(profile.sets) >= MAX_ACTION_SETS:
                 dropped_extra += 1
                 continue
 
-            if s_hold not in BUTTON_SOURCE_SET:
-                win_label = WINDOWS_ONLY_SOURCES.get(s_hold, s_hold)
-                _add_limitation(
-                    limitations,
-                    f"Action set '{s_name.strip()}': trigger '{win_label}' ({s_hold}) is not supported "
-                    f"on Linux; action set was skipped.",
-                )
-                continue
-
             prefix = f"Set '{s_name.strip()}' — "
-            if s_second:
-                sec_label = BUTTON_SOURCE_LABELS.get(s_second, WINDOWS_ONLY_SOURCES.get(s_second, s_second))
-                hold_label = BUTTON_SOURCE_LABELS[s_hold]
-                _add_limitation(
-                    limitations,
-                    f"{prefix}two-button chord ({hold_label} + {sec_label}) is not supported on Linux; "
-                    f"using {hold_label} alone.",
-                )
-            if s_holdms:
-                _add_limitation(
-                    limitations,
-                    f"{prefix}hold delay ({s_holdms} ms) is not supported on Linux; set activates immediately.",
-                )
-
             feedback_parts = []
             if s_onsound or s_offsound:
                 feedback_parts.append("sound cues")
@@ -1467,29 +2099,33 @@ def import_windows_json_text(text: str) -> ConversionResult:
                     f"and was omitted.",
                 )
 
-            if s_hold in used_triggers:
+            chord_mask = frozenset({s_hold, second_str} - {""})
+            if chord_mask in used_masks:
+                chord_lbl = BUTTON_SOURCE_LABELS[s_hold] + (
+                    f" + {BUTTON_SOURCE_LABELS[second_str]}" if second_str else ""
+                )
                 _add_limitation(
                     limitations,
-                    f"{prefix}trigger '{BUTTON_SOURCE_LABELS[s_hold]}' is also used by an earlier action set.",
+                    f"{prefix}trigger '{chord_lbl}' is also used by an earlier action set.",
                 )
-            used_triggers.add(s_hold)
+            used_masks.add(chord_mask)
 
             set_conf_name = sanitize_conf_set_name(s_name, used_set_names)
             aset = ActionSet(
                 name=set_conf_name,
                 trigger=s_hold,
                 toggle=bool(s_toggle) if s_toggle is not None else False,
+                second=second_str,
+                hold_ms=int(s_holdms) if s_holdms is not None else 0,
             )
 
             if s_bindings is not None:
                 if not isinstance(s_bindings, dict) or len(s_bindings) > MAX_LAYOUT_ROWS:
                     raise LayoutError(f"invalid bindings in action set '{s_name}'")
                 for src_id, raw_b in s_bindings.items():
-                    if not isinstance(src_id, str) or src_id not in ALL_WINDOWS_SOURCES:
+                    if not isinstance(src_id, str) or src_id not in BUTTON_SOURCE_SET:
                         raise LayoutError(f"unknown button source '{src_id}' in action set '{s_name}'")
-                    converted = _convert_windows_binding(src_id, raw_b, limitations, context_prefix=prefix)
-                    if converted is not None:
-                        aset.buttons[src_id] = converted
+                    aset.buttons[src_id] = _convert_windows_binding(src_id, raw_b)
 
             if s_axes is not None:
                 if not isinstance(s_axes, dict):
@@ -1497,7 +2133,7 @@ def import_windows_json_text(text: str) -> ConversionResult:
                 for ax_id, raw_ax in s_axes.items():
                     if not isinstance(ax_id, str) or ax_id not in AXIS_SOURCE_SET:
                         raise LayoutError(f"unknown axis source '{ax_id}' in action set '{s_name}'")
-                    aset.axes[ax_id] = _convert_windows_axis(ax_id, raw_ax, limitations, context_prefix=prefix)
+                    aset.axes[ax_id] = _convert_windows_axis(ax_id, raw_ax)
 
             profile.sets.append(aset)
 
@@ -1521,11 +2157,15 @@ def _binding_to_windows_dict(b: ButtonBinding) -> Dict[str, Any]:
     out = "" if b.output == "none" else b.output
     if out == "":
         return {"output": "", "mode": "held"}
-    if b.mode == "rapid":
-        return {"output": out, "mode": "rapid-held", "rate": b.rate_hz}
-    if b.mode == "toggle":
-        return {"output": out, "mode": "toggle"}
-    return {"output": out, "mode": "held"}
+    win_mode = "rapid-held" if b.mode == "rapid" else b.mode
+    entry: Dict[str, Any] = {"output": out, "mode": win_mode}
+    if b.also:
+        entry["also"] = b.also
+    if b.mode in RAPID_BUTTON_MODES:
+        entry["rate"] = b.rate_hz
+    elif b.mode in TIMED_BUTTON_MODES and b.delay_ms > 0:
+        entry["delayMs"] = b.delay_ms
+    return entry
 
 
 def _axis_to_windows_dict(axis_id: str, ax: AxisConfig) -> Dict[str, Any]:
@@ -1541,6 +2181,8 @@ def _axis_to_windows_dict(axis_id: str, ax: AxisConfig) -> Dict[str, Any]:
         entry["invertY"] = True
     if axis_id in ("left-trigger", "right-trigger"):
         entry["threshold"] = ax.threshold
+        if ax.soft_threshold > 0:
+            entry["soft"] = ax.soft_threshold
     if axis_id == "gyro" and ax.activation and ax.activation != "always":
         entry["activation"] = ax.activation
     return entry
@@ -1557,7 +2199,11 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     clean.sanitize()
     defaults = LinuxProfile.defaults()
 
-    export_title = sanitize_profile_name(title if title is not None else clean.name, fallback="PadRelay layout", max_len=128)
+    export_title = sanitize_profile_name(
+        title if title is not None else clean.name,
+        fallback="PadRelay layout",
+        max_len=128,
+    )
     limitations: List[str] = []
 
     win_profile: Dict[str, Any] = {}
@@ -1582,7 +2228,7 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     if win_bindings:
         win_profile["bindings"] = win_bindings
 
-    # Base axes (emit explicitly when differing from Windows defaults so deadzone/threshold/activation transfer accurately)
+    # Base axes (emit explicitly when differing from Windows defaults)
     win_axes: Dict[str, Any] = {}
     for aid in AXIS_SOURCE_ORDER:
         ax = clean.axes[aid]
@@ -1601,10 +2247,10 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     if win_axes:
         win_profile["axes"] = win_axes
 
-    # Action sets (enforce Windows unique names, unique triggers, non-"Base", and canActivate)
+    # Action sets (enforce Windows unique names, unique trigger/chord masks, non-"Base", and canActivate)
     win_sets: List[Dict[str, Any]] = []
     seen_names_ci: set[str] = set()
-    seen_triggers: set[str] = set()
+    seen_masks: set[frozenset[str]] = set()
 
     for aset in clean.sets:
         if aset.trigger not in WINDOWS_CAN_ACTIVATE_LINUX:
@@ -1614,14 +2260,28 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
                 f"cannot activate a set on Windows; set was omitted.",
             )
             continue
-        if aset.trigger in seen_triggers:
+
+        second_btn = aset.second
+        if second_btn and second_btn not in WINDOWS_CAN_ACTIVATE_LINUX:
             _add_limitation(
                 limitations,
-                f"Action set '{aset.name}': duplicate trigger '{BUTTON_SOURCE_LABELS[aset.trigger]}' "
+                f"Action set '{aset.name}': second chord button '{BUTTON_SOURCE_LABELS[second_btn]}' "
+                f"cannot activate a set on Windows and was omitted.",
+            )
+            second_btn = ""
+
+        mask = frozenset({aset.trigger, second_btn} - {""})
+        if mask in seen_masks:
+            chord_lbl = BUTTON_SOURCE_LABELS[aset.trigger] + (
+                f" + {BUTTON_SOURCE_LABELS[second_btn]}" if second_btn else ""
+            )
+            _add_limitation(
+                limitations,
+                f"Action set '{aset.name}': duplicate trigger '{chord_lbl}' "
                 f"is not supported on Windows; set was omitted.",
             )
             continue
-        seen_triggers.add(aset.trigger)
+        seen_masks.add(mask)
 
         win_set_name = aset.name
         if win_set_name.lower() == "base":
@@ -1641,8 +2301,12 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
             "name": win_set_name,
             "hold": aset.trigger,
         }
+        if second_btn:
+            set_obj["second"] = second_btn
         if aset.toggle:
             set_obj["toggle"] = True
+        if aset.hold_ms > 0:
+            set_obj["holdMs"] = aset.hold_ms
         if aset.buttons:
             set_obj["bindings"] = {
                 sid: _binding_to_windows_dict(aset.buttons[sid])
@@ -1712,7 +2376,11 @@ def read_bounded_local_file(path: str | Path, max_bytes: int) -> bytes:
         if not stat.S_ISREG(st.st_mode):
             raise LayoutError("choose a regular local file")
         if st.st_size > max_bytes:
-            limit_label = f"{max_bytes // 1024} KiB" if max_bytes < 1024 * 1024 else f"{max_bytes // (1024 * 1024)} MiB"
+            limit_label = (
+                f"{max_bytes // 1024} KiB"
+                if max_bytes < 1024 * 1024
+                else f"{max_bytes // (1024 * 1024)} MiB"
+            )
             raise LayoutError(f"file exceeds the {limit_label} size limit")
         chunks: List[bytes] = []
         total = 0
@@ -1722,7 +2390,11 @@ def read_bounded_local_file(path: str | Path, max_bytes: int) -> bytes:
                 break
             total += len(chunk)
             if total > max_bytes:
-                limit_label = f"{max_bytes // 1024} KiB" if max_bytes < 1024 * 1024 else f"{max_bytes // (1024 * 1024)} MiB"
+                limit_label = (
+                    f"{max_bytes // 1024} KiB"
+                    if max_bytes < 1024 * 1024
+                    else f"{max_bytes // (1024 * 1024)} MiB"
+                )
                 raise LayoutError(f"file exceeds the {limit_label} size limit")
             chunks.append(chunk)
         data = b"".join(chunks)
@@ -1755,7 +2427,7 @@ def _same_path_or_file(candidate: Path, protected: Path) -> bool:
 
 
 def check_export_destination(path: str | Path, required_ext: str) -> Path:
-    """Validate an export destination and protect PadRelay's live profile.conf."""
+    """Validate an export destination and protect PadRelay's live configs and backups."""
     p = Path(path)
     if p.suffix.lower() != required_ext.lower():
         raise LayoutError(f"choose a file name ending in {required_ext}")
@@ -1778,16 +2450,17 @@ def check_export_destination(path: str | Path, required_ext: str) -> Path:
             raise LayoutError(
                 "choose a different file so you do not overwrite PadRelay's active configuration"
             )
-    games_dir = cfg_dir / "games"
-    try:
-        cand_parent = Path(os.path.realpath(str(p.parent)))
-        games_real = Path(os.path.realpath(str(games_dir)))
-        if cand_parent == games_real or games_real in cand_parent.parents:
-            raise LayoutError(
-                "choose a different folder outside PadRelay's internal game profiles directory"
-            )
-    except OSError:
-        pass
+
+    for protected_dir in (cfg_dir / "games", cfg_dir / "backups"):
+        try:
+            cand_parent = Path(os.path.realpath(str(p.parent)))
+            dir_real = Path(os.path.realpath(str(protected_dir)))
+            if cand_parent == dir_real or dir_real in cand_parent.parents:
+                raise LayoutError(
+                    "choose a different folder outside PadRelay's internal profiles and backups directories"
+                )
+        except OSError:
+            pass
     return p
 
 
@@ -1818,7 +2491,7 @@ def write_atomic_text(path: Path, text: str, mode: int = 0o644) -> None:
 
 
 def import_layout_file(path: str | Path) -> ConversionResult:
-    """Read and parse a local `.conf` or Windows `.json` layout file."""
+    """Read and parse a local Linux `.conf`, Windows `.json`, or Steam `.vdf` layout file."""
     p = Path(path)
     ext = p.suffix.lower()
     if ext == ".conf":
@@ -1841,7 +2514,14 @@ def import_layout_file(path: str | Path) -> ConversionResult:
         except UnicodeDecodeError as exc:
             raise LayoutError("JSON layout file is not valid UTF-8 text") from exc
         return import_windows_json_text(text)
-    raise LayoutError("choose a Linux .conf profile or a Windows PadRelay .json layout")
+    if ext == ".vdf":
+        raw = read_bounded_local_file(p, MAX_VDF_BYTES)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise LayoutError("Steam VDF layout file is not valid UTF-8 text") from exc
+        return import_steam_vdf_text(text)
+    raise LayoutError("choose a Linux .conf profile, Windows PadRelay .json layout, or Steam .vdf layout")
 
 
 def export_conf_file(profile: LinuxProfile, path: str | Path) -> Path:
@@ -1980,7 +2660,12 @@ def _axis_summary_line(aid: str, ax: AxisConfig) -> str:
         parts.append(f"Sens {ax.sensitivity}%")
         if ax.curve != "linear":
             parts.append(ax.curve.capitalize())
-        if aid in ("left-trigger", "right-trigger") or ax.target in ("d-pad", "click-d-pad"):
+        if aid in ("left-trigger", "right-trigger"):
+            if ax.soft_threshold > 0:
+                parts.append(f"Soft {ax.soft_threshold}% / Full {ax.threshold}%")
+            else:
+                parts.append(f"Threshold {ax.threshold}%")
+        elif ax.target in ("d-pad", "click-d-pad"):
             parts.append(f"Threshold {ax.threshold}%")
     invs = []
     if ax.invert_x:
@@ -2012,7 +2697,10 @@ def summarize_profile(profile: LinuxProfile, defaults: LinuxProfile) -> Dict[str
     set_summaries: List[Dict[str, Any]] = []
     for aset in profile.sets:
         trig_lbl = BUTTON_SOURCE_LABELS.get(aset.trigger, aset.trigger)
+        if aset.second:
+            trig_lbl += f" + {BUTTON_SOURCE_LABELS.get(aset.second, aset.second)}"
         mode_lbl = "Toggle" if aset.toggle else "Hold"
+        timing_lbl = f", {aset.hold_ms} ms" if aset.hold_ms > 0 else ""
         btn_rows = [
             (BUTTON_SOURCE_LABELS[sid], aset.buttons[sid].describe())
             for sid in BUTTON_SOURCE_ORDER
@@ -2025,7 +2713,7 @@ def summarize_profile(profile: LinuxProfile, defaults: LinuxProfile) -> Dict[str
         ]
         set_summaries.append({
             "name": aset.name,
-            "header": f"{aset.name}  ({mode_lbl} {trig_lbl})",
+            "header": f"{aset.name}  ({mode_lbl} {trig_lbl}{timing_lbl})",
             "buttons": btn_rows,
             "axes": ax_rows,
         })
@@ -2219,7 +2907,7 @@ class LayoutsDialog(Gtk.Dialog):
         title_lbl = Gtk.Label(label="Layouts & Sharing", xalign=0.0)
         title_lbl.get_style_context().add_class("title")
         sub_lbl = Gtk.Label(
-            label="Import or export Linux .conf and Windows PadRelay .json layouts locally",
+            label="Import Linux .conf, Windows PadRelay .json, or Steam .vdf layouts locally",
             xalign=0.0,
         )
         sub_lbl.get_style_context().add_class("dim-label")
@@ -2238,7 +2926,7 @@ class LayoutsDialog(Gtk.Dialog):
         self.export_conf_btn.connect("clicked", self._on_export_conf_clicked)
         actions_box.pack_start(self.export_conf_btn, False, False, 0)
 
-        self.export_json_btn = Gtk.Button(label="Export Windows .json…")
+        self.export_json_btn = Gtk.Button(label="Share layout (.json)…")
         self.export_json_btn.connect("clicked", self._on_export_json_clicked)
         actions_box.pack_start(self.export_json_btn, False, False, 0)
 
@@ -2544,6 +3232,7 @@ class LayoutsDialog(Gtk.Dialog):
             "preset": "Saved Preset (.conf)",
             "linux-conf": "Linux .conf Import",
             "windows-json": "Windows JSON → Linux .conf",
+            "steam-vdf": "Steam VDF → Linux .conf",
         }
         self.preview_format_badge.set_text(fmt_labels.get(res.source_format, res.source_format))
 
@@ -2554,7 +3243,7 @@ class LayoutsDialog(Gtk.Dialog):
         if res.is_lossy:
             self.compat_box.get_style_context().add_class("pr-share-warn-box")
             self.compat_title_lbl.set_text(
-                f"Lossy conversion — {len(res.limitations)} limitation"
+                f"Conversion notes — {len(res.limitations)} limitation"
                 f"{'s' if len(res.limitations) != 1 else ''} (confirmation required before applying)"
             )
             shown = res.limitations[:6]
@@ -2563,7 +3252,7 @@ class LayoutsDialog(Gtk.Dialog):
                 bullets += f"\n• …and {len(res.limitations) - 6} more (see full list below)"
             self.compat_body_lbl.set_text(bullets)
             self.compat_box.show_all()
-        elif res.source_format in ("windows-json", "linux-conf"):
+        elif res.source_format in ("windows-json", "linux-conf", "steam-vdf"):
             self.compat_box.get_style_context().add_class("pr-share-ok-box")
             self.compat_title_lbl.set_text("Fully compatible — all features supported")
             self.compat_body_lbl.set_text("No controls or settings were dropped during import.")
@@ -2636,7 +3325,7 @@ class LayoutsDialog(Gtk.Dialog):
     # ---- Programmatic & UI actions ----
 
     def load_external_file(self, path: str | Path) -> bool:
-        """Import a `.conf` or Windows `.json` file into the preview list (never saves live config)."""
+        """Import a `.conf`, Windows `.json`, or Steam `.vdf` file into the preview list."""
         p = Path(path)
         try:
             res = import_layout_file(p)
@@ -2647,9 +3336,12 @@ class LayoutsDialog(Gtk.Dialog):
 
         item_id = f"import:{os.path.realpath(str(p))}"
         self._imported_items = [x for x in self._imported_items if x.item_id != item_id]
-        badge = "JSON · LOSSY" if (res.source_format == "windows-json" and res.is_lossy) else (
-            "IMPORT .JSON" if res.source_format == "windows-json" else "IMPORT .CONF"
-        )
+        if res.source_format == "steam-vdf":
+            badge = "VDF · CONVERTED" if res.is_lossy else "IMPORT .VDF"
+        elif res.source_format == "windows-json":
+            badge = "JSON · LOSSY" if res.is_lossy else "IMPORT .JSON"
+        else:
+            badge = "IMPORT .CONF"
         badge_style = "warn" if res.is_lossy else "ok"
         self._imported_items.insert(
             0,
@@ -2765,9 +3457,9 @@ class LayoutsDialog(Gtk.Dialog):
         res = self._selected.result
         if res.is_lossy:
             confirmed = self._confirm_lossy(
-                "Confirm Lossy Conversion",
-                f"'{res.title}' contains settings not supported on Linux PadRelay. "
-                "Review the changes below before loading into the editor draft:",
+                "Confirm Layout Conversion",
+                f"'{res.title}' includes converted or omitted settings. "
+                "Review the notes below before loading into the editor draft:",
                 res.limitations,
                 proceed_label="Load Converted Draft",
             )
@@ -2783,7 +3475,7 @@ class LayoutsDialog(Gtk.Dialog):
 
     def _on_import_clicked(self, *_args: Any) -> None:
         chooser = Gtk.FileChooserDialog(
-            title="Import PadRelay Layout",
+            title="Import PadRelay or Steam Layout",
             parent=self,
             action=Gtk.FileChooserAction.OPEN,
         )
@@ -2792,9 +3484,10 @@ class LayoutsDialog(Gtk.Dialog):
             "Open", Gtk.ResponseType.ACCEPT,
         )
         flt_all = Gtk.FileFilter()
-        flt_all.set_name("PadRelay Layouts (*.conf, *.json)")
+        flt_all.set_name("Supported Layouts (*.conf, *.json, *.vdf)")
         flt_all.add_pattern("*.conf")
         flt_all.add_pattern("*.json")
+        flt_all.add_pattern("*.vdf")
         chooser.add_filter(flt_all)
 
         flt_conf = Gtk.FileFilter()
@@ -2806,6 +3499,11 @@ class LayoutsDialog(Gtk.Dialog):
         flt_json.set_name("Windows PadRelay Layout (*.json)")
         flt_json.add_pattern("*.json")
         chooser.add_filter(flt_json)
+
+        flt_vdf = Gtk.FileFilter()
+        flt_vdf.set_name("Steam Controller Layout (*.vdf)")
+        flt_vdf.add_pattern("*.vdf")
+        chooser.add_filter(flt_vdf)
 
         try:
             if chooser.run() == Gtk.ResponseType.ACCEPT:
@@ -2847,8 +3545,6 @@ class LayoutsDialog(Gtk.Dialog):
         if not self._selected or self._selected.result is None:
             return
         res = self._selected.result
-        # Pre-check lossy limitations before opening the save picker so the user
-        # immediately sees what will change, or confirm right before writing.
         chooser = Gtk.FileChooserDialog(
             title="Export Compatible Windows PadRelay Layout (.json)",
             parent=self,

@@ -96,7 +96,7 @@ mkdir -p \
 cat > "${STAGE_DIR}/bin/padrelay" <<'EOF'
 #!/usr/bin/env bash
 case "${1:-}" in
-    version) echo "PadRelay 0.2.0 (Linux, fixture)" ;;
+    version) echo "PadRelay 0.3.0 (Linux, fixture)" ;;
     doctor)  echo "doctor: ok (synthetic fixture)" ;;
     *)       echo "padrelay fixture: $*" ;;
 esac
@@ -187,7 +187,7 @@ assert_file "${PORTABLE}/packaging/padrelay.desktop"
 assert_file "${PORTABLE}/packaging/60-padrelay.rules"
 assert_file "${PORTABLE}/packaging/padrelay-uinput.conf"
 assert_exec "${PORTABLE}/packaging/setup-udev.sh"
-assert_contains "$(cat "${PORTABLE}/SOURCE-REVISION.txt")" "PadRelay-Linux 0.2.0" "SOURCE-REVISION.txt"
+assert_contains "$(cat "${PORTABLE}/SOURCE-REVISION.txt")" "PadRelay-Linux 0.3.0" "SOURCE-REVISION.txt"
 
 # Test portable launcher from both root and bin/
 OUT_ROOT="$(env -u DISPLAY -u WAYLAND_DISPLAY "${PORTABLE}/padrelay-gui" --demo)"
@@ -264,7 +264,7 @@ assert_contains "$(cat "${FAKE_HOME}/.config/padrelay/profile.conf")" "rumble_sc
 echo "==> [test 5/8] Verifying .deb metadata, contents, desktop entry, and postinst/postrm"
 DEB_INFO="$(dpkg-deb --info "${DEB_PATH}")"
 assert_contains "${DEB_INFO}" "Package: padrelay" ".deb control"
-assert_contains "${DEB_INFO}" "Version: 0.2.0" ".deb control"
+assert_contains "${DEB_INFO}" "Version: 0.3.0" ".deb control"
 assert_contains "${DEB_INFO}" "Architecture: amd64" ".deb control"
 assert_contains "${DEB_INFO}" "python3-gi" ".deb Depends"
 assert_contains "${DEB_INFO}" "python3-gi-cairo" ".deb Depends"
@@ -353,7 +353,7 @@ assert_file "${FAKE_HOME}/.config/padrelay/profile.conf"
 echo "==> [test 6/8] Verifying .rpm metadata, requires, scripts, and file ownership"
 RPM_INFO="$(rpm -qp --info "${RPM_PATH}")"
 assert_contains "${RPM_INFO}" "Name        : padrelay" ".rpm info"
-assert_contains "${RPM_INFO}" "Version     : 0.2.0" ".rpm info"
+assert_contains "${RPM_INFO}" "Version     : 0.3.0" ".rpm info"
 assert_contains "${RPM_INFO}" "Release     : 1" ".rpm info"
 assert_contains "${RPM_INFO}" "Architecture: x86_64" ".rpm info"
 assert_contains "${RPM_INFO}" "GPL-3.0-or-later" ".rpm license"

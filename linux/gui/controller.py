@@ -294,7 +294,7 @@ FRONT_LEFT_CONTROLS: tuple[ControlSpec, ...] = (
         single_anchor=(261, 127), paired_x_pct=39.5, paired_row=1, paired_anchor=(274, 100),
     ),
     ControlSpec(
-        source="left-stick", aliases=("left-stick", "ls"), display_name="Left stick",
+        source="left-stick", aliases=("left-stick", "ls", "ls-touch", "ls-left", "ls-right", "ls-up", "ls-down"), display_name="Left stick",
         cap_label="LS", paired_label="LS",
         x=321, y=143, rx=32, ry=32, radius=0, rotation=0,
         contour_kind="stick",
@@ -356,7 +356,7 @@ FRONT_RIGHT_CONTROLS: tuple[ControlSpec, ...] = (
         round_cap=True,
     ),
     ControlSpec(
-        source="right-stick", aliases=("right-stick", "rs"), display_name="Right stick",
+        source="right-stick", aliases=("right-stick", "rs", "rs-touch", "rs-left", "rs-right", "rs-up", "rs-down"), display_name="Right stick",
         cap_label="RS", paired_label="RS",
         x=479, y=143, rx=32, ry=32, radius=0, rotation=0,
         contour_kind="stick",
@@ -382,7 +382,6 @@ FRONT_RIGHT_CONTROLS: tuple[ControlSpec, ...] = (
 )
 
 # Rear controls (viewer's left = physical right side of controller)
-# Only sources present in linux/src/controls.cpp (no grip-touch sensors)
 REAR_LEFT_CONTROLS: tuple[ControlSpec, ...] = (
     ControlSpec(
         source="rb", aliases=("rb",), display_name="Right bumper",
@@ -392,7 +391,7 @@ REAR_LEFT_CONTROLS: tuple[ControlSpec, ...] = (
         single_anchor=(213, 37), paired_x_pct=17.0, paired_row=0, paired_anchor=(211, 28),
     ),
     ControlSpec(
-        source="right-trigger", aliases=("right-trigger", "rt"), display_name="Right trigger",
+        source="right-trigger", aliases=("right-trigger", "rt", "rt-soft"), display_name="Right trigger",
         cap_label="R2", paired_label="R2",
         x=231, y=62, rx=43, ry=12, radius=10, rotation=-10,
         contour_kind="rear_trigger", mirror_contour=False,
@@ -406,11 +405,17 @@ REAR_LEFT_CONTROLS: tuple[ControlSpec, ...] = (
         single_anchor=(225, 243), paired_x_pct=36.0, paired_row=2, paired_anchor=(259, 273),
     ),
     ControlSpec(
+        source="rg-touch", aliases=("rg-touch",), display_name="Right grip",
+        cap_label="R grip", paired_label="R grip", wide_cap="wide",
+        x=159, y=285, rx=21, ry=57, radius=16, rotation=13,
+        single_anchor=(159, 285), paired_x_pct=9.0, paired_row=2, paired_anchor=(159, 337),
+    ),
+    ControlSpec(
         source="r5", aliases=("r5",), display_name="R5",
         cap_label="R5", paired_label="R5",
         x=227, y=325, rx=17, ry=31, radius=0, rotation=13,
         contour_kind="lower_paddle", mirror_contour=False,
-        single_anchor=(210, 323), paired_x_pct=21.0, paired_row=2, paired_anchor=(229, 356),
+        single_anchor=(210, 323), paired_x_pct=24.0, paired_row=2, paired_anchor=(229, 356),
     ),
 )
 
@@ -423,7 +428,7 @@ REAR_RIGHT_CONTROLS: tuple[ControlSpec, ...] = (
         single_anchor=(587, 37), paired_x_pct=83.0, paired_row=0, paired_anchor=(589, 28),
     ),
     ControlSpec(
-        source="left-trigger", aliases=("left-trigger", "lt"), display_name="Left trigger",
+        source="left-trigger", aliases=("left-trigger", "lt", "lt-soft"), display_name="Left trigger",
         cap_label="L2", paired_label="L2",
         x=569, y=62, rx=43, ry=12, radius=10, rotation=10,
         contour_kind="rear_trigger", mirror_contour=True,
@@ -437,11 +442,17 @@ REAR_RIGHT_CONTROLS: tuple[ControlSpec, ...] = (
         single_anchor=(575, 243), paired_x_pct=64.0, paired_row=2, paired_anchor=(541, 274),
     ),
     ControlSpec(
+        source="lg-touch", aliases=("lg-touch",), display_name="Left grip",
+        cap_label="L grip", paired_label="L grip", wide_cap="wide",
+        x=641, y=285, rx=21, ry=57, radius=16, rotation=-13,
+        single_anchor=(641, 285), paired_x_pct=91.0, paired_row=2, paired_anchor=(641, 337),
+    ),
+    ControlSpec(
         source="l5", aliases=("l5",), display_name="L5",
         cap_label="L5", paired_label="L5",
         x=573, y=325, rx=17, ry=31, radius=0, rotation=-13,
         contour_kind="lower_paddle", mirror_contour=True,
-        single_anchor=(590, 323), paired_x_pct=79.0, paired_row=2, paired_anchor=(571, 356),
+        single_anchor=(590, 323), paired_x_pct=76.0, paired_row=2, paired_anchor=(571, 356),
     ),
 )
 
@@ -776,7 +787,7 @@ class _ControllerCanvas(Gtk.DrawingArea):
             photo_zone_bottom = bottom_row_y - pill_r - 10.0 * u
 
             avail_h = max(40.0, photo_zone_bottom - photo_zone_top)
-            avail_w = max(60.0, width - 18.0 * u)
+            avail_w = max(60.0, width * 0.86)
 
             # Shell fills ~71% of art width (133..666 front, 118..682 rear) and
             # ~88% of art height (40..420 front, 24..426 rear).
@@ -1684,7 +1695,7 @@ class _ControllerCanvas(Gtk.DrawingArea):
                 shown = f"{shown}, +{len(changed_names) - 3}"
             summary = f"● {len(changed_names)} remapped ({shown})"
         elif self._rear:
-            summary = "Click a trigger, bumper, or back paddle to remap"
+            summary = "Use New set to switch controls with a hold or a tap"
         else:
             summary = "Click any control to change what it does"
 

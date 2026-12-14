@@ -133,6 +133,8 @@ If you change windows while holding a control, release it before trying its new 
 
 ## Share a layout
 
+**Moving between Windows and Linux?** Export a JSON layout from **Layouts & sharing**, send the file and import it on the other computer. Review any conversion warnings, try the controls in **Test**, then save. Choose the game locally on each PC. [Linux setup and screenshots](../linux/README.md)
+
 Choose **Layouts & sharing → Community** to [browse shared controls](https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout). To [post your own](https://github.com/DeusesPR/PadRelay/issues/new?template=layout.md), review your export before sharing it publicly. Only import files from sources you trust. Inspect keyboard and mouse actions and try them in **Test** before saving.
 
 **On your PC**

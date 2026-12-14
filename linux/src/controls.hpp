@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace padrelay {
 
@@ -32,7 +33,7 @@ enum class ButtonSource : uint8_t {
     Quick,
     RPadClick,
     LPadClick,
-    // Synthetic inputs derived from analog triggers and trackpads
+    // Synthetic inputs derived from analog triggers, trackpads, capacitive touch, and sticks
     LT,
     RT,
     LPadTouch,
@@ -45,10 +46,25 @@ enum class ButtonSource : uint8_t {
     RPadDown,
     RPadLeft,
     RPadRight,
+    LTSoft,
+    RTSoft,
+    LSTouch,
+    RSTouch,
+    LGTouch,
+    RGTouch,
+    LSUp,
+    LSDown,
+    LSLeft,
+    LSRight,
+    RSUp,
+    RSDown,
+    RSLeft,
+    RSRight,
     Count
 };
 
 inline constexpr std::size_t kButtonSourceCount = static_cast<std::size_t>(ButtonSource::Count);
+static_assert(kButtonSourceCount <= 64, "ButtonSource bitmasks fit in uint64_t");
 
 enum class XboxOutput : uint8_t {
     None = 0,
@@ -74,10 +90,37 @@ enum class XboxOutput : uint8_t {
 
 inline constexpr std::size_t kXboxOutputCount = static_cast<std::size_t>(XboxOutput::Count);
 
+enum class OutputKind : uint8_t {
+    None = 0,
+    XboxButton,
+    XboxTrigger,
+    Key,
+    MouseButton,
+    Editor
+};
+
+// Mouse button and wheel bitmask positions (matches Windows standalone report.mouse)
+enum MouseButtonBit : uint8_t {
+    kMouseBitLeft      = 1u << 0,
+    kMouseBitRight     = 1u << 1,
+    kMouseBitMiddle    = 1u << 2,
+    kMouseBitBack      = 1u << 3,
+    kMouseBitForward   = 1u << 4,
+    kMouseBitWheelUp   = 1u << 5,
+    kMouseBitWheelDown = 1u << 6,
+};
+
 enum class ButtonMode : uint8_t {
     Held = 0,
     Toggle,
     Rapid,
+    RapidToggle,
+    Tap,
+    Long,
+    Double,
+    Press,
+    Release,
+    PressRelease,
     Count
 };
 
@@ -102,6 +145,7 @@ enum class AxisTarget : uint8_t {
     RightTrigger,
     DPad,
     ClickDPad,
+    Mouse,
     Count
 };
 
@@ -123,6 +167,14 @@ struct XboxOutputInfo {
     XboxOutput id;
     const char* name;
     const char* label;
+};
+
+struct OutputActionInfo {
+    const char* id;
+    const char* label;
+    OutputKind kind;
+    uint32_t code;
+    XboxOutput xbox;
 };
 
 struct AxisSourceInfo {
@@ -152,19 +204,27 @@ enum XboxButtonBit : uint16_t {
 
 const std::array<ButtonSourceInfo, kButtonSourceCount>& all_button_sources();
 const std::array<XboxOutputInfo, kXboxOutputCount>& all_xbox_outputs();
+const std::vector<OutputActionInfo>& all_output_actions();
 const std::array<AxisSourceInfo, kAxisSourceCount>& all_axis_sources();
 
 std::optional<ButtonSource> parse_button_source(std::string_view name);
 const char* button_source_name(ButtonSource src);
 const char* button_source_label(ButtonSource src);
+bool can_activate_set(ButtonSource src);
 
 std::optional<XboxOutput> parse_xbox_output(std::string_view name);
 const char* xbox_output_name(XboxOutput out);
 const char* xbox_output_label(XboxOutput out);
 uint16_t xbox_output_button_bit(XboxOutput out);
 
+std::optional<OutputActionInfo> parse_output_action(std::string_view id);
+const char* output_action_label(std::string_view id);
+uint16_t windows_vk_to_linux_key(uint16_t vk);
+
 std::optional<ButtonMode> parse_button_mode(std::string_view name);
 const char* button_mode_name(ButtonMode mode);
+bool button_mode_is_rapid(ButtonMode mode);
+bool button_mode_uses_delay(ButtonMode mode);
 
 std::optional<AxisSource> parse_axis_source(std::string_view name);
 const char* axis_source_name(AxisSource src);

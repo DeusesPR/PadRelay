@@ -156,3 +156,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Source.ps1
 5. Verify anonymous downloads and SHA-256 against local files. Confirm that an older client sees the new release and a current one sees no update. The stable [direct download](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) should return the latest installer. The site is published from `main/docs`.
 
 The updater reads stable release metadata from `DeusesPR/PadRelay`. Forks distributing their own binaries should change `update.DefaultRepo`, publisher URLs and site links. The test API override accepts loopback addresses only. The app checks the release URL, digest and size and asks before installing. A digest protects integrity relative to the release. It does not establish the publisher’s identity.
+
+## Cross-platform checks
+
+Run `cmake -S portable -B build/portable`, `cmake --build build/portable --config Release` and `ctest --test-dir build/portable -C Release --output-on-failure` to exercise the C++ mapping engine without controller hardware. The portable workflow covers Windows, Linux and both Intel and Apple silicon Macs. It does not build a macOS driver or app.
+
+On Windows, run `tools/Test-Exchange.ps1 -Distribution Ubuntu` with your WSL distribution name and the [Linux desktop dependencies](../linux/README.md). The test uses a temporary Windows layout, edits it in the Linux profile model, and validates the JSON returned to the Windows importer.

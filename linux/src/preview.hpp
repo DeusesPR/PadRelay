@@ -24,6 +24,11 @@ struct PreviewSnapshot {
     int players = 0;
     int player = 1;
     int battery = -1;
+    bool connected = false;
+    int rssi = 0;
+    double mapping_us = 0;
+    double interval_us = 0;
+    std::array<float, 3> gyro{};
     std::vector<std::string> pressed;
     std::vector<std::string> outputs;
     std::string set = kPreviewBaseSetLabel;
@@ -84,6 +89,7 @@ public:
     // Update physical controller presence, battery (-1 or 0..100), and raw SDL frame for slot 0..3.
     void set_slot_physical_state(int slot_idx, bool connected, int battery, const RawControllerFrame& frame);
     void reset_slot(int slot_idx);
+    void set_measurement(int index, const RawControllerFrame& raw, int rssi, double interval_us);
 
     // Evaluate the selected player slot (and active physical slots) at monotonic time now_ms.
     PreviewSnapshot evaluate(uint64_t now_ms);
@@ -101,12 +107,6 @@ private:
         int16_t right_stick_y = 0;
     };
 
-    struct RapidButtonTracker {
-        bool prev_raw = false;
-        bool rapid_high = false;
-        uint64_t next_edge_ms = 0;
-    };
-
     struct SlotState {
         SlotState() = default;
         MappingEngine engine;
@@ -114,20 +114,15 @@ private:
         bool had_sim = false;
         int battery = -1;
         RawControllerFrame physical_frame{};
-        std::array<RapidButtonTracker, kButtonSourceCount> rapid_rt{};
-        int active_rapid_hz = 0;
-        int rapid_count = 0;
+        RawControllerFrame raw{};
+        int rssi = 0;
+        double interval_us = 0;
     };
 
     RawControllerFrame build_merged_frame(const SlotState& slot, bool include_sim) const;
-    std::array<bool, kButtonSourceCount> derive_raw_inputs(const RawControllerFrame& frame, int set_idx) const;
-    bool is_modifier_source(ButtonSource src) const;
-    ButtonBinding effective_binding(ButtonSource src, int set_idx) const;
-    XboxReport step_slot(SlotState& slot, const RawControllerFrame& frame, uint64_t now_ms);
     std::vector<std::string> collect_pressed(const RawControllerFrame& phys,
                                              const RawControllerFrame& merged,
                                              bool include_sim) const;
-    static std::vector<std::string> collect_outputs(const XboxReport& report);
     std::string active_set_name(int set_idx) const;
 
     Profile profile_;

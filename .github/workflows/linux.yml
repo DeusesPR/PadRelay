@@ -25,7 +25,7 @@ jobs:
             cmake \
             ninja-build \
             pkg-config \
-            libudev-dev rpm cpio desktop-file-utils xvfb xauth python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0
+            libudev-dev rpm cpio desktop-file-utils xvfb xauth python3-xlib python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0
 
       - name: Initialize pinned SDL submodule
         run: |
@@ -36,7 +36,7 @@ jobs:
           export PYTHONDONTWRITEBYTECODE=1 GDK_BACKEND=x11
           bash linux/scripts/build-package.sh
           bash linux/tests/run_preview_tests.sh dist/linux/build/padrelay
-          xvfb-run -a /usr/bin/python3 -m unittest discover -s linux/tests
+          PADRELAY_XVFB_TEST=1 xvfb-run -a /usr/bin/python3 -m unittest discover -s linux/tests
           bash linux/scripts/package-desktop.sh dist/linux/PadRelay-linux-x86_64
           if [[ -n "$(git status --porcelain --ignore-submodules=none)" ]]; then
             echo "Unexpected working tree or submodule changes after build:" >&2

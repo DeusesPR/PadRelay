@@ -43,3 +43,17 @@ tooltip, tooltip label { background: #282a32; color: white; }
 
 progressbar text { color: #eceef5; }
 label.dim-label { opacity: 1; }
+
+headerbar button.titlebutton { background: transparent; border: none; padding: 5px 8px; }
+headerbar button.titlebutton:hover { background: #30323a; }
+.linked button { border-radius: 0; }
+.linked button:first-child, .linked combobox:first-child button { border-radius: 8px 0 0 8px; }
+.linked button:last-child { border-radius: 0 8px 8px 0; }
+.linked combobox:only-child button { border-radius: 8px; }
+button.secondary label, button.view label { color: #c1c5d2; }
+button.view { background: #24262e; border-color: #24262e; }
+button.view.active { background: #343743; }
+button.view:hover { background: #393b46; }
+button.view.active label, button:hover label { color: #fff; }
+button.suggested-action:hover label { color: #240b04; }
+button.suggested-action:disabled { background: #21222a; border-color: #2c2e35; }

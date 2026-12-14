@@ -1,6 +1,7 @@
 #include "preview.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -44,19 +45,6 @@ bool parse_preview_int(const std::string& token, int* out) {
     }
     *out = static_cast<int>(neg ? -val : val);
     return true;
-}
-
-template <typename Arr>
-void reset_rapid_trackers(const std::array<bool, kButtonSourceCount>* preserve_prev_raw,
-                          Arr& rapid_rt, int& active_hz, int& count) {
-    for (std::size_t i = 0; i < kButtonSourceCount; ++i) {
-        const bool prev = preserve_prev_raw ? (*preserve_prev_raw)[i] : false;
-        rapid_rt[i].prev_raw = prev;
-        rapid_rt[i].rapid_high = false;
-        rapid_rt[i].next_edge_ms = 0;
-    }
-    active_hz = 0;
-    count = 0;
 }
 
 }  // namespace
@@ -168,7 +156,18 @@ std::string format_preview_json(const PreviewSnapshot& snapshot) {
        << snapshot.axes[2] << ',' << snapshot.axes[3] << ','
        << snapshot.axes[4] << ',' << snapshot.axes[5]
        << "],\"rapid\":" << snapshot.rapid
-       << ",\"count\":" << snapshot.count << '}';
+       << ",\"count\":" << snapshot.count;
+    if (snapshot.connected) {
+        os << ",\"connected\":true,\"mapping_us\":" << snapshot.mapping_us
+           << ",\"interval_us\":" << snapshot.interval_us
+           << ",\"rssi\":" << snapshot.rssi << ",\"gyro\":[";
+        for (int i = 0; i < 3; ++i) {
+            if (i) os << ',';
+            os << (std::isfinite(snapshot.gyro[i]) ? snapshot.gyro[i] : 0.0f);
+        }
+        os << ']';
+    }
+    os << '}';
     return os.str();
 }
 
@@ -181,7 +180,6 @@ void PreviewSession::set_profile(Profile profile) {
     profile_.sanitize();
     for (auto& slot : slots_) {
         slot.engine.set_profile(profile_);
-        reset_rapid_trackers(nullptr, slot.rapid_rt, slot.active_rapid_hz, slot.rapid_count);
     }
 }
 
@@ -242,6 +240,14 @@ void PreviewSession::set_slot_physical_state(int slot_idx, bool connected, int b
     slot.connected = connected;
     slot.battery = connected ? (battery >= 0 ? std::clamp(battery, 0, 100) : -1) : -1;
     slot.physical_frame = connected ? frame : RawControllerFrame{};
+    slot.raw = slot.physical_frame;
+}
+
+void PreviewSession::set_measurement(int index, const RawControllerFrame& raw, int rssi, double interval_us) {
+    auto& s = slots_.at(index);
+    s.raw = raw;
+    s.rssi = rssi;
+    s.interval_us = interval_us;
 }
 
 void PreviewSession::reset_slot(int slot_idx) {
@@ -253,7 +259,6 @@ void PreviewSession::reset_slot(int slot_idx) {
     slot.battery = -1;
     slot.physical_frame = RawControllerFrame{};
     slot.engine.reset_state();
-    reset_rapid_trackers(nullptr, slot.rapid_rt, slot.active_rapid_hz, slot.rapid_count);
 }
 
 RawControllerFrame PreviewSession::build_merged_frame(const SlotState& slot, bool include_sim) const {
@@ -269,6 +274,18 @@ RawControllerFrame PreviewSession::build_merged_frame(const SlotState& slot, boo
             f.buttons[i] = true;
         }
     }
+
+    for (auto source : {ButtonSource::LSTouch, ButtonSource::RSTouch, ButtonSource::LGTouch, ButtonSource::RGTouch}) {
+        auto i = static_cast<std::size_t>(source);
+        f.buttons[i] = f.buttons[i] || sim_.buttons[i];
+    }
+    // Aim between activation thresholds for simulated soft pulls.
+    auto soft = [&](AxisSource axis) {
+        const auto& cfg = profile_.axes[static_cast<std::size_t>(axis)];
+        return static_cast<int16_t>((cfg.threshold + cfg.effective_soft_threshold()) * 32767 / 200);
+    };
+    if (sim_.buttons[static_cast<std::size_t>(ButtonSource::LTSoft)]) f.left_trigger = soft(AxisSource::LeftTrigger);
+    if (sim_.buttons[static_cast<std::size_t>(ButtonSource::RTSoft)]) f.right_trigger = soft(AxisSource::RightTrigger);
 
     // Triggers (left-trigger / lt, right-trigger / rt)
     if (sim_.axes[static_cast<std::size_t>(AxisSource::LeftTrigger)] ||
@@ -344,163 +361,6 @@ RawControllerFrame PreviewSession::build_merged_frame(const SlotState& slot, boo
     return f;
 }
 
-std::array<bool, kButtonSourceCount> PreviewSession::derive_raw_inputs(const RawControllerFrame& frame,
-                                                                       int set_idx) const {
-    std::array<bool, kButtonSourceCount> raw = frame.buttons;
-
-    auto axis_cfg = [&](AxisSource src) -> AxisConfig {
-        if (set_idx > 0 && static_cast<std::size_t>(set_idx - 1) < profile_.sets.size()) {
-            const auto& m = profile_.sets[static_cast<std::size_t>(set_idx - 1)].axes;
-            if (const auto it = m.find(src); it != m.end()) {
-                return it->second;
-            }
-        }
-        return profile_.axes[static_cast<std::size_t>(src)];
-    };
-
-    const double lt_thresh = axis_cfg(AxisSource::LeftTrigger).threshold / 100.0;
-    const double rt_thresh = axis_cfg(AxisSource::RightTrigger).threshold / 100.0;
-    raw[static_cast<std::size_t>(ButtonSource::LT)] =
-        (static_cast<double>(frame.left_trigger) / 32767.0) >= lt_thresh;
-    raw[static_cast<std::size_t>(ButtonSource::RT)] =
-        (static_cast<double>(frame.right_trigger) / 32767.0) >= rt_thresh;
-
-    raw[static_cast<std::size_t>(ButtonSource::LPadTouch)] = frame.left_pad.touching;
-    raw[static_cast<std::size_t>(ButtonSource::RPadTouch)] = frame.right_pad.touching;
-
-    auto update_pad_dirs = [&](const TouchpadInput& pad, bool clicked, AxisSource axis_src,
-                               ButtonSource up_s, ButtonSource down_s,
-                               ButtonSource left_s, ButtonSource right_s) {
-        const AxisConfig cfg = axis_cfg(axis_src);
-        const bool active =
-            (cfg.target == AxisTarget::DPad && pad.touching) ||
-            (cfg.target == AxisTarget::ClickDPad && pad.touching && clicked);
-        if (!active) {
-            raw[static_cast<std::size_t>(up_s)] = false;
-            raw[static_cast<std::size_t>(down_s)] = false;
-            raw[static_cast<std::size_t>(left_s)] = false;
-            raw[static_cast<std::size_t>(right_s)] = false;
-            return;
-        }
-        double px = (static_cast<double>(pad.x) - 0.5) * 2.0;
-        double py = (static_cast<double>(pad.y) - 0.5) * 2.0;
-        if (cfg.invert_x) px = -px;
-        if (cfg.invert_y) py = -py;
-        const double th = std::clamp(cfg.threshold, 10, 95) / 100.0;
-        raw[static_cast<std::size_t>(left_s)]  = (px <= -th);
-        raw[static_cast<std::size_t>(right_s)] = (px >= th);
-        raw[static_cast<std::size_t>(up_s)]    = (py <= -th);
-        raw[static_cast<std::size_t>(down_s)]  = (py >= th);
-    };
-
-    update_pad_dirs(frame.left_pad, raw[static_cast<std::size_t>(ButtonSource::LPadClick)],
-                    AxisSource::LeftPad, ButtonSource::LPadUp, ButtonSource::LPadDown,
-                    ButtonSource::LPadLeft, ButtonSource::LPadRight);
-    update_pad_dirs(frame.right_pad, raw[static_cast<std::size_t>(ButtonSource::RPadClick)],
-                    AxisSource::RightPad, ButtonSource::RPadUp, ButtonSource::RPadDown,
-                    ButtonSource::RPadLeft, ButtonSource::RPadRight);
-
-    return raw;
-}
-
-bool PreviewSession::is_modifier_source(ButtonSource src) const {
-    for (const auto& set : profile_.sets) {
-        if (set.trigger == src) {
-            return true;
-        }
-    }
-    return false;
-}
-
-ButtonBinding PreviewSession::effective_binding(ButtonSource src, int set_idx) const {
-    if (set_idx > 0 && static_cast<std::size_t>(set_idx - 1) < profile_.sets.size()) {
-        const auto& m = profile_.sets[static_cast<std::size_t>(set_idx - 1)].buttons;
-        if (const auto it = m.find(src); it != m.end()) {
-            return it->second;
-        }
-    }
-    return profile_.buttons[static_cast<std::size_t>(src)];
-}
-
-XboxReport PreviewSession::step_slot(SlotState& slot, const RawControllerFrame& frame, uint64_t now_ms) {
-    const int prev_set = slot.engine.active_set();
-    const auto raw = derive_raw_inputs(frame, prev_set);
-    const XboxReport report = slot.engine.update(frame, now_ms);
-    const int cur_set = slot.engine.active_set();
-
-    if (cur_set != prev_set) {
-        std::array<bool, kButtonSourceCount> prev_raws{};
-        for (std::size_t i = 0; i < kButtonSourceCount; ++i) {
-            prev_raws[i] = slot.rapid_rt[i].prev_raw;
-        }
-        reset_rapid_trackers(&prev_raws, slot.rapid_rt, slot.active_rapid_hz, slot.rapid_count);
-    }
-
-    int max_rapid_hz = 0;
-    for (std::size_t i = 0; i < kButtonSourceCount; ++i) {
-        const ButtonSource src = static_cast<ButtonSource>(i);
-        const bool is_down = raw[i];
-        auto& rt = slot.rapid_rt[i];
-        const bool rising = is_down && !rt.prev_raw;
-        rt.prev_raw = is_down;
-
-        if (is_modifier_source(src)) {
-            bool overridden_here = false;
-            if (cur_set > 0 && static_cast<std::size_t>(cur_set - 1) < profile_.sets.size()) {
-                const auto& set_map = profile_.sets[static_cast<std::size_t>(cur_set - 1)].buttons;
-                overridden_here = (set_map.find(src) != set_map.end());
-            }
-            if (!overridden_here) {
-                rt.rapid_high = false;
-                rt.next_edge_ms = 0;
-                continue;
-            }
-        }
-
-        const ButtonBinding b = effective_binding(src, cur_set);
-        if (b.output == XboxOutput::None || b.mode != ButtonMode::Rapid) {
-            rt.rapid_high = false;
-            rt.next_edge_ms = 0;
-            continue;
-        }
-
-        const int hz = std::clamp(b.rate_hz, kMinRapidRate, kMaxRapidRate);
-        const uint64_t half_period_ms = std::max<uint64_t>(1, 500ULL / static_cast<uint64_t>(hz));
-        if (!is_down) {
-            rt.rapid_high = false;
-            rt.next_edge_ms = 0;
-            continue;
-        }
-
-        max_rapid_hz = std::max(max_rapid_hz, hz);
-        if (rising || rt.next_edge_ms == 0) {
-            rt.rapid_high = true;
-            rt.next_edge_ms = now_ms + half_period_ms;
-            if (slot.rapid_count < std::numeric_limits<int>::max()) {
-                ++slot.rapid_count;
-            }
-        } else if (now_ms >= rt.next_edge_ms) {
-            const uint64_t elapsed = now_ms - rt.next_edge_ms;
-            const uint64_t toggles = (elapsed / half_period_ms) + 1;
-            const uint64_t rising_edges = rt.rapid_high ? (toggles / 2) : ((toggles + 1) / 2);
-            const uint64_t next_count = static_cast<uint64_t>(slot.rapid_count) + rising_edges;
-            slot.rapid_count = static_cast<int>(
-                std::min<uint64_t>(next_count, static_cast<uint64_t>(std::numeric_limits<int>::max())));
-            if (toggles % 2 == 1) {
-                rt.rapid_high = !rt.rapid_high;
-            }
-            rt.next_edge_ms += toggles * half_period_ms;
-        }
-    }
-
-    slot.active_rapid_hz = max_rapid_hz;
-    if (max_rapid_hz == 0) {
-        slot.rapid_count = 0;
-    }
-
-    return report;
-}
-
 std::vector<std::string> PreviewSession::collect_pressed(const RawControllerFrame& phys,
                                                          const RawControllerFrame& merged,
                                                          bool include_sim) const {
@@ -508,7 +368,7 @@ std::vector<std::string> PreviewSession::collect_pressed(const RawControllerFram
     const auto& btn_infos = all_button_sources();
     for (const auto& info : btn_infos) {
         const auto idx = static_cast<std::size_t>(info.id);
-        if (!info.synthetic) {
+        if (!info.synthetic || (info.id >= ButtonSource::LSTouch && info.id <= ButtonSource::RGTouch)) {
             if (merged.buttons[idx]) {
                 pressed.emplace_back(info.name);
             }
@@ -550,29 +410,6 @@ std::vector<std::string> PreviewSession::collect_pressed(const RawControllerFram
     return pressed;
 }
 
-std::vector<std::string> PreviewSession::collect_outputs(const XboxReport& report) {
-    std::vector<std::string> outputs;
-    for (const auto& info : all_xbox_outputs()) {
-        const uint16_t bit = xbox_output_button_bit(info.id);
-        if (bit != 0 && (report.buttons & bit) != 0) {
-            outputs.emplace_back(info.label);
-        }
-    }
-    if (report.left_trigger > 0) {
-        outputs.emplace_back("Xbox LT");
-    }
-    if (report.right_trigger > 0) {
-        outputs.emplace_back("Xbox RT");
-    }
-    if (report.left_x != 0 || report.left_y != 0) {
-        outputs.emplace_back("Xbox Left Stick");
-    }
-    if (report.right_x != 0 || report.right_y != 0) {
-        outputs.emplace_back("Xbox Right Stick");
-    }
-    return outputs;
-}
-
 std::string PreviewSession::active_set_name(int set_idx) const {
     if (set_idx > 0 && static_cast<std::size_t>(set_idx - 1) < profile_.sets.size()) {
         return profile_.sets[static_cast<std::size_t>(set_idx - 1)].name;
@@ -590,6 +427,8 @@ PreviewSnapshot PreviewSession::evaluate(uint64_t now_ms) {
 
     const int sel_idx = selected_player_ - 1;
     XboxReport selected_report{};
+    DesktopReport desktop{};
+    double mapping_us = 0;
     RawControllerFrame selected_merged{};
     RawControllerFrame selected_phys{};
 
@@ -600,10 +439,19 @@ PreviewSnapshot PreviewSession::evaluate(uint64_t now_ms) {
             continue;
         }
         const RawControllerFrame merged = build_merged_frame(slot, is_selected);
-        const XboxReport report = step_slot(slot, merged, now_ms);
+        const auto begin = std::chrono::steady_clock::now();
+        const XboxReport report = slot.engine.update(merged, now_ms);
+        const auto movement = slot.engine.take_mouse_motion();
+        if (is_selected) {
+            mapping_us = std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now() - begin).count();
+        }
         slot.had_sim = is_selected;
         if (is_selected) {
             selected_report = report;
+            desktop = slot.engine.desktop_report();
+            desktop.mouse_dx = movement.dx;
+            desktop.mouse_dy = movement.dy;
             selected_merged = merged;
             selected_phys = slot.connected ? slot.physical_frame : RawControllerFrame{};
         }
@@ -616,8 +464,17 @@ PreviewSnapshot PreviewSession::evaluate(uint64_t now_ms) {
     snap.player = selected_player_;
     snap.battery = sel_slot.connected ? sel_slot.battery : -1;
     snap.pressed = collect_pressed(selected_phys, selected_merged, true);
-    snap.outputs = collect_outputs(selected_report);
+    snap.outputs = collect_report_output_labels(selected_report, desktop);
     snap.set = active_set_name(sel_slot.engine.active_set());
+    snap.connected = sel_slot.connected;
+    snap.rssi = sel_slot.rssi;
+    snap.mapping_us = mapping_us;
+    snap.interval_us = sel_slot.interval_us;
+    const auto& raw = sel_slot.raw;
+    snap.gyro = {raw.gyro_x, raw.gyro_y, raw.gyro_z};
+    if (sel_slot.connected && std::none_of(sim_.axes.begin(), sim_.axes.end(), [](bool b) {return b;})) {
+        selected_merged = raw;
+    }
     snap.axes = {{
         static_cast<int>(selected_merged.left_x),
         static_cast<int>(selected_merged.left_y),
@@ -626,8 +483,8 @@ PreviewSnapshot PreviewSession::evaluate(uint64_t now_ms) {
         static_cast<int>(selected_merged.left_trigger),
         static_cast<int>(selected_merged.right_trigger),
     }};
-    snap.rapid = sel_slot.active_rapid_hz;
-    snap.count = sel_slot.rapid_count;
+    snap.rapid = sel_slot.engine.active_rapid_hz();
+    snap.count = sel_slot.engine.rapid_pulse_count();
     return snap;
 }
 

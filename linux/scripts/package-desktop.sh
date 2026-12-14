@@ -39,10 +39,10 @@ GUI_SRC_DIR="${PADRELAY_GUI_DIR:-${LINUX_DIR}/gui}"
 ART_SRC_DIR="${PADRELAY_ART_DIR:-${REPO_ROOT}/standalone/art}"
 LOGO_SRC_DIR="${PADRELAY_LOGO_DIR:-${REPO_ROOT}/assets/logo}"
 
-VERSION="${PADRELAY_LINUX_VERSION:-0.2.0}"
+VERSION="${PADRELAY_LINUX_VERSION:-0.3.0}"
 RPM_RELEASE_BASE="${PADRELAY_RPM_RELEASE:-1}"
 
-# Derive Debian- and RPM-safe version strings while keeping 0.2.0 clean.
+# Derive Debian- and RPM-safe version strings while keeping 0.3.0 clean.
 if [[ "${VERSION}" == *-* ]]; then
     BASE_VER="${VERSION%%-*}"
     SUFFIX_VER="${VERSION#*-}"
@@ -265,7 +265,7 @@ Maintainer: PadRelay Contributors <padrelay@users.noreply.github.com>
 Homepage: https://github.com/DeusesPR/PadRelay
 Installed-Size: ${INSTALLED_SIZE}
 Depends: python3 (>= 3.10), python3-gi, python3-gi-cairo, python3-cairo, gir1.2-gtk-3.0, libc6 (>= 2.35), libstdc++6
-Recommends: hicolor-icon-theme, udev
+Recommends: hicolor-icon-theme, udev, python3-xlib, pulseaudio-utils
 Description: Use your 2026 Steam Controller as an Xbox 360 gamepad
  PadRelay relays the 2026 Steam Controller (USB-C, Wireless Puck, or
  Bluetooth LE) as a standard Xbox 360 virtual controller on Linux without

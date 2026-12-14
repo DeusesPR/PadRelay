@@ -1,5 +1,6 @@
 """Exercise the desktop with native preview, private settings and no game output."""
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -36,7 +37,7 @@ def click(parent, title):
 
 class Desktop(unittest.TestCase):
     def test_release_channel(self):
-        self.assertEqual(newer(["padrelay-v1.2.0", "linux-v0.2.1", "linux-v0.3.0-beta"]), (0, 2, 1))
+        self.assertEqual(newer(["padrelay-v1.2.0", "linux-v0.3.1", "linux-v0.3.0-beta"]), (0, 3, 1))
 
     def test_edit_test_save(self):
         temp = tempfile.TemporaryDirectory()
@@ -56,6 +57,29 @@ class Desktop(unittest.TestCase):
                 image = Gdk.pixbuf_get_from_window(w.get_window(), 0, 0, w.get_allocated_width(), w.get_allocated_height())
                 image.savev(os.path.join(os.environ["SHOTS"], filename+".png"), "png", [], [])
                 image.scale_simple(740, 468, 2).savev(os.path.join(os.environ["SHOTS"], filename+"-sm.png"), "png", [], [])
+        def compare_windows(*ids):
+            windows = Path(__file__).resolve().parents[2] / "standalone/editor_windows.go"
+            if not windows.exists():
+                return  # The Linux-only source archive excludes the Windows editor.
+            source = windows.read_text(encoding="utf-8")
+            def texts(root):
+                if not root.get_visible():
+                    return
+                if isinstance(root, Gtk.Label):
+                    yield root.get_text().removeprefix("+ ")
+                elif isinstance(root, Gtk.Container):
+                    for child in root.get_children():
+                        yield from texts(child)
+            visible = set(texts(w)) | set(texts(w.get_titlebar()))
+            for key in ids:
+                match = re.search(r'\{' + key + r', [^\n"]*"([^"]+)"\}', source)
+                self.assertIsNotNone(match, key)
+                self.assertIn(match[1], visible, key)
+
+        compare_windows("editorHome", "testButton", "guideButton", "layoutsButton", "profileHeading",
+                        "setHeading", "viewHeading", "addGameButton", "newSet", "bothButton",
+                        "frontButton", "rearButton", "gyroButton", "feedbackButton", "updatesButton",
+                        "pickButton", "playButton", "saveProfiles")
         shot("linux")
         w.pick("l4")
         self.assertTrue(click(w.side, "A"))
@@ -71,13 +95,15 @@ class Desktop(unittest.TestCase):
         w.pick("a")
         w.change("a", "x,rapid,12")
         w.test(True)
-        w.pick("back")
+        compare_windows("testSetLabel", "testShortcutButton", "returnToEdit")
+        self.assertTrue(click(w.bar, "Hold shortcut"))
         wait(lambda: w.state["set"].lower() == "custom")
-        w.pick("a")
+        w.diagram_press("a")
         wait(lambda: w.state["count"] >= 3)
         self.assertIn("Xbox X", w.values[2].get_text())
         shot("linux-test")
-        w.release_all()
+        w.diagram_release()
+        self.assertTrue(click(w.bar, "Release shortcut"))
         wait(lambda: not w.state["pressed"] and not w.state["outputs"])
         w.test(False)
         self.assertTrue(w.save())

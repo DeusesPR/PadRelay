@@ -142,9 +142,8 @@ class TestControllerView(unittest.TestCase):
             "right-pad",
         ):
             self.assertIn(axis, ALL_CONTROLLER_SOURCES)
-        # Ensure Windows-only grip sensors absent from Linux controls.cpp are not emitted
-        self.assertNotIn("lg-touch", ALL_CONTROLLER_SOURCES)
-        self.assertNotIn("rg-touch", ALL_CONTROLLER_SOURCES)
+        self.assertIn("lg-touch", ALL_CONTROLLER_SOURCES)
+        self.assertIn("rg-touch", ALL_CONTROLLER_SOURCES)
 
     def test_minimum_size_bounds_in_all_modes(self) -> None:
         for mode in ("both", "front", "back"):

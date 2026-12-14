@@ -1189,7 +1189,7 @@ class GameLibrary:
         finally:
             dialog.destroy()
 
-    def running(self) -> str:
+    def running(self, foreground: int | None = None) -> str:
         """Return the ``game_id`` of the currently running associated game, or ``''``.
 
         Designed to be called at ~2s intervals from a worker thread while active.
@@ -1206,6 +1206,7 @@ class GameLibrary:
             install_dirs = self._install_dir_index
 
         return self._scan_proc(
+            foreground=foreground,
             appid_idx=appid_idx,
             exe_path_idx=exe_path_idx,
             drive_c_idx=drive_c_idx,
@@ -1476,6 +1477,7 @@ class GameLibrary:
     def _scan_proc(
         self,
         *,
+        foreground: int | None = None,
         appid_idx: dict[str, str],
         exe_path_idx: dict[str, str],
         drive_c_idx: dict[str, str],
@@ -1498,6 +1500,8 @@ class GameLibrary:
         with it:
             for dirent in it:
                 pid_name = dirent.name
+                if foreground and pid_name != str(foreground):
+                    continue
                 if not pid_name.isdigit() or pid_name == my_pid:
                     continue
                 if my_uid >= 0:

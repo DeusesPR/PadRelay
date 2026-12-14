@@ -1,27 +1,29 @@
-# PadRelay for Linux · Desktop preview 0.2.0
+# PadRelay for Linux · Desktop preview 0.3.0
 
 Use a 2026 Steam Controller as an Xbox controller without running Steam. This x86-64 preview includes a graphical editor and offline testing. Physical controllers and games still need field testing.
 
-[**Ubuntu / Debian (.deb)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.deb) · [**Fedora (.rpm)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.rpm) · [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.tar.gz)
+[**Ubuntu / Debian (.deb)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.deb) · [**Fedora (.rpm)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.rpm) · [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.tar.gz)
 
 ## Start playing
 
 1. Open the package for your distribution in its software installer. Choose **Install** and approve the system prompt. The package sets up controller permissions. Reconnect your controller or puck after installation.
 2. Open **PadRelay** from Applications. Plug in via USB-C, use your wireless puck or pair via Bluetooth. You can edit and test offline.
-3. Click a control on either side of the controller. Choose an Xbox action and press style. For an alternate set, click the button you want to hold, choose **Switch sets**, then **Only while held** and **Edit buttons**. Change any controls in the new set.
-4. Open **Test**. Press buttons on your controller or click the diagram once to hold and again to release. Check **Active set** and **Game receives**. Game output stays paused while editing and testing.
+3. Click a control on either side of the controller. Choose an Xbox, keyboard, mouse or PadRelay action. For an alternate set, click the button you want to hold, choose **Switch sets**, then **While held** and **Edit buttons**. Change any controls in the new set.
+4. Open **Test**. Press buttons on your controller or click and hold a control on the diagram. Check **Active set** and **Mapped action**. Game output stays paused while editing and testing.
 5. Choose **Save & play** or **Minimize to play**, then start the game. Restore PadRelay to edit. Closing the app stops the relay.
 
 ![PadRelay desktop with front and back controls](../docs/media/linux.png)
 
-**Add game** starts a profile from your default controls. Save it to activate automatic switching while you play. PadRelay checks running games locally, so close one game before opening another. All connected controllers use the same active profile.
+**Add game** starts a profile from your default controls. Save it to activate automatic switching while you play. PadRelay checks running games locally. On X11 it can use window focus with python3-xlib. On Wayland, close one game before opening another or choose **Tools → Player profiles** to select a saved profile for each controller.
 
-**Layouts & sharing** saves reusable controls and exchanges Linux profiles and compatible Windows JSON layouts. Check conversion warnings before applying a layout. Linux focuses on Xbox output and lacks some Windows actions, including keyboard and mouse mappings.
+**Layouts & sharing** saves reusable controls and exchanges Linux profiles and compatible Windows JSON layouts. Check conversion warnings before applying a layout. Use JSON to share between Windows and Linux. Try the layout in **Test** before saving, especially if it can send keyboard or mouse input.
+
+Open **Tools → Calibration & diagnostics** to measure stick drift, trigger travel or gyro bias. **Tools → Restore a backup** brings a previous save back into the editor. Use **Vibration & alerts** for action set feedback and battery warnings.
 
 ![Button editor](../docs/media/linux-edit.png)
 ![Offline testing](../docs/media/linux-test.png)
 
-If your software installer cannot open a downloaded package, run `sudo apt install ./PadRelay-linux-x86_64.deb` or `sudo dnf install ./PadRelay-linux-x86_64.rpm` from the download folder. Packages target modern x86-64 desktop systems with Python 3.10+, GTK 3 and glibc 2.35+. Open **Settings** to check permissions or look for Linux updates. Stop any earlier PadRelay terminal relay or user service before using the desktop app.
+If your software installer cannot open a downloaded package, run `sudo apt install ./PadRelay-linux-x86_64.deb` or `sudo dnf install ./PadRelay-linux-x86_64.rpm` from the download folder. Packages target modern x86-64 desktop systems with Python 3.10+, GTK 3 and glibc 2.35+. Choose **Tools → Check setup** for permissions or **Updates** for Linux releases. Stop any earlier PadRelay terminal relay or user service before using the desktop app.
 
 ## How it works
 

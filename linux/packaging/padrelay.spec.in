@@ -18,6 +18,8 @@ Requires:       (python3-cairo or python3-pycairo)
 Requires:       (gtk3 or typelib-1_0-Gtk-3_0)
 Recommends:     python3-gobject-cairo
 Recommends:     hicolor-icon-theme
+Recommends:     python3-xlib
+Recommends:     pulseaudio-utils
 Recommends:     (systemd-udev or udev)
 
 %description
