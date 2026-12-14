@@ -104,6 +104,8 @@ On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scalin
 
 For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrelay-next --runs 5 --idle 10`. The output covers only the offline editor process. Window time ends when its window becomes visible, before all the artwork necessarily finishes. Startup CPU covers launch and the first 1.5 seconds after the window appears. Idle CPU is a percentage of one logical core. Short intervals may fall under the OS accounting resolution. Resident memory is the Windows working set or Linux VmRSS. No measurements here include gameplay, controller latency or the compositor.
 
+Add `--resize 3840x2160` for a 4K resize after the idle sample. Choose a release build and repeat on the same machine. `resize_cpu_ms` covers the resize through 1.5 seconds after the request settles, including controller artwork and redraws. `resized_mib` is the process footprint then. `resized_peak_mib` is the highest resident footprint since launch. The requested client dimensions are physical pixels, independent of `--scale`.
+
 ## Linux tray and notifications
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test tray_session` on Linux with `dbus-run-session` installed. The test starts a private session bus and supplies its own notification and panel services. It reads the initial contrast preference, verifies a live change, and checks one update notice before the panel appears, menu activation, panel loss, re-registration and replacement of the watcher. It never opens Steam or displays a notification on the host desktop.

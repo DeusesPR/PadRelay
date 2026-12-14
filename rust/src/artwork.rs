@@ -23,16 +23,17 @@ fn pixels(bytes: &[u8], width: u32) -> SharedPixelBuffer<Rgba8Pixel> {
     SharedPixelBuffer::clone_from_slice(bytes, width, raster::height(width))
 }
 fn frame(side: usize, width: u32) -> SharedPixelBuffer<Rgba8Pixel> {
+    let mut buffer = SharedPixelBuffer::new(width, raster::height(width));
     if width <= THUMB {
-        pixels(&raster::resize(PREVIEWS[side], THUMB, width), width)
+        let (lines, _) = PREVIEWS[side].as_chunks::<{ (THUMB * 4) as usize }>();
+        let mut rows = lines.iter();
+        raster::sample_rows(THUMB, width, buffer.make_mut_bytes(), |row| {
+            row.copy_from_slice(rows.next().expect("complete preview"))
+        });
     } else {
-        let source = raster::decode(ORIGINALS[side]);
-        if width == MASTER {
-            pixels(&source, width)
-        } else {
-            pixels(&raster::resize(&source, MASTER, width), width)
-        }
+        raster::render_png(ORIGINALS[side], width, buffer.make_mut_bytes());
     }
+    buffer
 }
 
 #[derive(Default)]

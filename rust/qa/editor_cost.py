@@ -61,7 +61,7 @@ else:
         )
 
 
-def run(win, seconds):
+def run(win, seconds, resize=None):
     start = time.perf_counter()
     win.start(settle=0)
     visible = time.perf_counter()
@@ -73,8 +73,7 @@ def run(win, seconds):
     time.sleep(seconds)
     end = stats(win)[0]
     span = time.perf_counter() - begin
-    win.stop()
-    return dict(
+    result = dict(
         window_ms=(visible - start) * 1000,
         startup_cpu_ms=cpu * 1000,
         resident_mib=initial / 2**20,
@@ -82,6 +81,20 @@ def run(win, seconds):
         idle_cpu_ms=(end - cpu) * 1000,
         idle_core_percent=100 * (end - cpu) / span,
     )
+    if resize:
+        width, height = (int(part) for part in resize.split("x"))
+        win.resize(width, height)
+        time.sleep(1.5)
+        if win.size() != (width, height):
+            raise RuntimeError(f"Expected {resize} client pixels, got {win.size()}")
+        resized, resident, peak = stats(win)
+        result.update(
+            resize_cpu_ms=(resized - end) * 1000,
+            resized_mib=resident / 2**20,
+            resized_peak_mib=peak / 2**20,
+        )
+    win.stop()
+    return result
 
 
 def main():
@@ -92,13 +105,20 @@ def main():
         "--idle", type=float, default=5, help="Idle measurement in seconds"
     )
     parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 2), default=1)
+    parser.add_argument(
+        "--resize",
+        choices=("1360x810", "1920x1080", "2560x1440", "3840x2160"),
+        help="After measuring idle, resize the client area in physical pixels",
+    )
     options = parser.parse_args()
     if options.runs < 1 or options.idle < 0.25:
         parser.error("Choose one or more runs and at least 0.25 seconds idle")
     with tempfile.TemporaryDirectory(prefix="padrelay-cost-") as home:
         win = Window(options.exe, home, options.scale)
         try:
-            samples = [run(win, options.idle) for _ in range(options.runs)]
+            samples = [
+                run(win, options.idle, options.resize) for _ in range(options.runs)
+            ]
         finally:
             win.finish()
     print(
@@ -107,6 +127,7 @@ def main():
                 platform=sys.platform,
                 scale=options.scale,
                 idle_seconds=options.idle,
+                resize=options.resize,
                 median={
                     k: round(statistics.median(row[k] for row in samples), 3)
                     for k in samples[0]

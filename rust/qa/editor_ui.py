@@ -100,6 +100,13 @@ class Editor:
             time.sleep(0.16)
             raw = self.app.snapshot()
             if raw == last:
+                # A slow disk can leave two identical frames of the pressed
+                # Save changes button before the Saved state is painted.
+                if name == "saved":
+                    face = self.region(raw, 846, 618, 16, 5, channels=4)
+                    disabled = bytes.fromhex("28201d")  # BGRA on the test surface
+                    if not self.file.is_file() or disabled not in face:
+                        continue
                 if name == "controls" or same_map:
                     art = self.region(raw, 916, 396, 216, 108, channels=4)
                     if same_map and art != self.controller_art:

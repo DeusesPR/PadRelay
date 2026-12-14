@@ -18,8 +18,9 @@ fn main() {
         for name in ["front", "rear"] {
             let path = format!("../standalone/art/{name}.png");
             println!("cargo:rerun-if-changed={path}");
-            let rgba = raster::decode(&fs::read(path).unwrap());
-            let small = raster::resize(&rgba, raster::MASTER, raster::THUMB);
+            let w = raster::THUMB;
+            let mut small = vec![0; (w * raster::height(w) * 4) as usize];
+            raster::render_png(&fs::read(path).unwrap(), w, &mut small);
             fs::write(out.join(format!("{name}.rgba")), small).unwrap();
         }
     }
