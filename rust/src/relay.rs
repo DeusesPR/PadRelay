@@ -5,6 +5,7 @@ mod delivery;
 mod timing;
 use crate::{
     actions::{EDITOR, Outputs},
+    axis::{Axis, Target},
     calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
     feedback,
@@ -94,11 +95,14 @@ pub enum Notice {
 }
 
 /// Avoid turning an existing hold into a new press or release in a different
-/// profile. Analog groups stay suppressed through intermediate release samples.
+/// profile. Movement should resume immediately. Stick gestures bound to
+/// mouse or D-pad actions must return to center before beginning a new press.
 #[derive(Default)]
 struct Gate {
+    initial: Option<Frame>,
+    modifiers: u64,
     buttons: u64,
-    sticks: [bool; 2],
+    sticks: [Option<Axis>; 2],
     triggers: [bool; 2],
     pads: [bool; 2],
 }
@@ -106,23 +110,42 @@ struct Gate {
 impl Gate {
     fn at(f: &Frame) -> Self {
         Self {
+            initial: Some(*f),
+            modifiers: 0,
             buttons: f.buttons,
-            sticks: std::array::from_fn(|i| Self::deflected(f, i)),
+            sticks: [None; 2],
             triggers: std::array::from_fn(|i| f.axes[i + 4] > 512),
             pads: f.pads.map(|p| p.is_some()),
         }
     }
-    fn deflected(f: &Frame, i: usize) -> bool {
-        f.axes[i * 2..i * 2 + 2]
-            .iter()
-            .any(|n| n.unsigned_abs() > 6000)
+    fn deflected(f: &Frame, i: usize, axis: Axis) -> bool {
+        let x = f32::from(f.axes[2 * i]) / 32768.0;
+        let y = f32::from(f.axes[2 * i + 1]) / 32768.0;
+        axis.vector(x, y) != [0.0; 2]
     }
-    fn filter(&mut self, mut f: Frame) -> Frame {
+
+    fn filter(&mut self, mapper: &mut Mapper, mut f: Frame, now: u64) -> (Frame, u64) {
+        if let Some(initial) = self.initial.take() {
+            let (modifiers, axes) = mapper.resume(&initial, now);
+            self.modifiers = modifiers;
+            for (i, axis) in axes.into_iter().enumerate() {
+                if matches!(axis.target, Target::DPad | Target::Mouse)
+                    && Self::deflected(&initial, i, axis)
+                {
+                    self.sticks[i] = Some(axis);
+                }
+            }
+        }
+        if self.modifiers != 0 {
+            self.modifiers &= mapper.held_modifiers(&f);
+        }
         self.buttons &= f.buttons;
         f.buttons &= !self.buttons;
         for i in 0..2 {
-            if self.sticks[i] {
-                self.sticks[i] = Self::deflected(&f, i);
+            if let Some(axis) = self.sticks[i] {
+                if !Self::deflected(&f, i, axis) {
+                    self.sticks[i] = None;
+                }
                 f.axes[i * 2..i * 2 + 2].fill(0);
             }
             if self.triggers[i] {
@@ -134,7 +157,7 @@ impl Gate {
                 f.pads[i] = None;
             }
         }
-        f
+        (f, self.modifiers)
     }
 }
 
@@ -266,6 +289,7 @@ impl Play {
             p.gate = Gate::at(&f);
             Mapper::new(&data.layout, data.tuning.clone())
         });
+        let (filtered, modifiers) = p.gate.filter(mapper, f, now);
         let Sample {
             actions,
             buttons,
@@ -273,7 +297,7 @@ impl Play {
             motion,
             layer,
             ..
-        } = mapper.update(&p.gate.filter(f), 0, now);
+        } = mapper.update(&filtered, modifiers, now);
         if actions.contains(EDITOR) {
             p.layer = layer;
             return Ok(Some(Event::Open));

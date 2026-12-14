@@ -393,3 +393,39 @@ fn only_new_sensor_reports_move_the_pointer_and_stale_aim_expires() {
     f.gyro_ns = Some(1_610_000_000);
     assert_eq!(mouse.update(&f, 0, 190).motion, [0; 2]);
 }
+
+#[test]
+fn small_stick_jitter_does_not_consume_the_first_direction_when_switching() {
+    for (x, y) in [(100, -80), (-24000, 0), (0, 30000)] {
+        let mut layout = Layout::default();
+        layout
+            .set_axis(
+                0,
+                0,
+                Axis {
+                    deadzone: 10,
+                    ..Axis::stock(0)
+                },
+            )
+            .unwrap();
+        layout.add_layer("Navigation", 8, false, 0).unwrap();
+        layout.set_binding(
+            1,
+            43,
+            Binding {
+                mode: Mode::Toggle,
+                ..held(3)
+            },
+        );
+        let mut m = Mapper::from_layout(&layout);
+        let mut f = Frame {
+            axes: [x, y, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        m.update(&f, 0, 0);
+        f.axes = [30000, 0, 0, 0, 0, 0];
+        assert_eq!(m.update(&f, 1 << 8, 4).buttons, 1 << 3, "({x},{y})");
+        f.axes = [0; 6];
+        assert_eq!(m.update(&f, 1 << 8, 7).buttons, 1 << 3);
+    }
+}

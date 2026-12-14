@@ -59,6 +59,7 @@ struct State {
     down: u64,
     deep: [bool; 2],
     active_groups: u64,
+    previous_sticks: [i16; 4],
     pad_pos: [Option<[f32; 2]>; 2],
     stick_mouse: [bool; 2],
     gyro: GyroClock,
@@ -153,6 +154,12 @@ impl Router {
         buttons
     }
 
+    pub(super) fn seed(&mut self, modifiers: u64, layer: usize) -> [Axis; 2] {
+        self.state.down = modifiers;
+        let axes = &self.routes[layer].axes;
+        [axes[0], axes[1]]
+    }
+
     pub fn project(&mut self, f: &Frame, mut pressed: u64, ms: u64, layer: usize) -> Projected {
         let state = &mut self.state;
         let previous = &self.routes[state.layer];
@@ -195,7 +202,7 @@ impl Router {
                 axis.soft_threshold(),
                 was_down & soft != 0 || state.deep[side],
             );
-            if raw > 0 {
+            if low || high {
                 groups |= mask;
             }
             if self.modifiers & full == 0 && high {
@@ -227,8 +234,17 @@ impl Router {
             let s = axes[side];
             let x = f.axes[side * 2];
             let y = f.axes[side * 2 + 1];
-            if x != 0 || y != 0 {
-                groups |= 15 << (40 + side * 4);
+            if switching && s.target == Target::DPad {
+                // Preserve only the direction the player was actually holding.
+                // A resting stick can fluctuate a few counts around zero.
+                let mut prior = s;
+                prior.deadzone = prior.deadzone.max(previous.axes[side].deadzone).max(3);
+                let [a, b] = [
+                    state.previous_sticks[side * 2],
+                    state.previous_sticks[side * 2 + 1],
+                ];
+                result.digital.carried |=
+                    directions(prior.vector(normalize(a), normalize(b))) << (40 + side * 4);
             }
             if s.target != Target::Off && (x != 0 || y != 0) {
                 let v = s.vector(normalize(x), normalize(y));
@@ -255,8 +271,10 @@ impl Router {
                 && x.is_finite()
                 && y.is_finite()
             {
-                groups |= 15 << (32 + side * 4);
                 let v = pad.vector(2.0 * x.clamp(0.0, 1.0) - 1.0, 2.0 * y.clamp(0.0, 1.0) - 1.0);
+                if pad.target != Target::ClickDPad || pressed & (1 << (21 - side)) != 0 {
+                    groups |= directions(v) << (32 + side * 4);
+                }
                 match pad.target {
                     Target::DPad | Target::ClickDPad => {
                         if pad.target == Target::DPad || pressed & (1 << (21 - side)) != 0 {
@@ -303,9 +321,10 @@ impl Router {
         }
         result.digital.pressed = pressed;
         if switching {
-            result.digital.carried = state.active_groups;
+            result.digital.carried |= state.active_groups;
         }
         state.active_groups = groups;
+        state.previous_sticks.copy_from_slice(&f.axes[..4]);
         state.layer = layer;
         state.down = pressed;
         state.last_ms = Some(ms);

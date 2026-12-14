@@ -225,6 +225,21 @@ impl Engine {
     pub(crate) fn modifier_mask(&self) -> u64 {
         self.modifier_mask
     }
+    /// Seed an otherwise fresh engine at resume. An existing hold can keep
+    /// a momentary set active, but cannot latch a toggle or produce a tap.
+    pub(crate) fn restore_modifiers(&mut self, held: u64, now_ms: u64) -> usize {
+        self.held = held & self.modifier_mask;
+        self.consumed = self.held;
+        for s in &mut self.switches {
+            if !s.toggle && s.mask != 0 && self.held & s.mask == s.mask {
+                s.armed = true;
+                s.due = Some(now_ms.saturating_add(s.hold_ms));
+            }
+        }
+        self.expire_switches(now_ms);
+        self.next_layer()
+    }
+
     pub(crate) fn consumed(&self) -> u64 {
         self.held & self.consumed
     }

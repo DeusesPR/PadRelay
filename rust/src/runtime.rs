@@ -80,6 +80,16 @@ impl Mapper {
         }
     }
 
+    pub(crate) fn held_modifiers(&self, frame: &Frame) -> u64 {
+        self.router.physical(frame, 0) & self.mapping.modifier_mask()
+    }
+
+    pub(crate) fn resume(&mut self, frame: &Frame, ms: u64) -> (u64, [crate::axis::Axis; 2]) {
+        let held = self.held_modifiers(frame);
+        let layer = self.mapping.restore_modifiers(held, ms);
+        (held, self.router.seed(held, layer))
+    }
+
     pub fn update(&mut self, frame: &Frame, simulated: u64, ms: u64) -> Sample {
         let input = self.router.physical(frame, simulated);
         let mut sample = axes::Projected::default();

@@ -266,3 +266,124 @@ fn vibration_setting_scales_only_game_motors_and_cues_end_cleanly() {
     assert_eq!(m.update(102), Some((2000, 9000)));
     assert_eq!(m.update(150), Some((0, 0)));
 }
+
+#[test]
+fn resume_passes_stick_motion_and_restores_only_momentary_shortcuts() {
+    let mut lib = Library::default();
+    let l = &mut lib.default.layout;
+    l.add_layer("Glide", 18, false, 0).unwrap();
+    l.add_layer("Toggle", 5, true, 0).unwrap();
+    l.add_layer("Delayed", 8, false, 250).unwrap();
+    l.set_digital(
+        0,
+        8,
+        Binding {
+            output: EDITOR,
+            ..Default::default()
+        },
+    );
+    l.set_digital(
+        1,
+        0,
+        Binding {
+            output: 3,
+            ..Default::default()
+        },
+    );
+    let (mut p, mut d) = (Play::default(), Mock::default());
+    let mut held = frame((1 << 18) | (1 << 5) | (1 << 8));
+    held.axes = [20000, -3000, -7171, 8000, 0, 0];
+    p.select(&mut d, &lib, [0; 4], &[Some(held); 4], true)
+        .unwrap();
+    p.sample(&mut d, &lib, 0, held, 1000).unwrap();
+    assert_eq!(d.axes[0], held.axes);
+    assert_eq!(p.players[0].layer, 1);
+    held.buttons = (1 << 18) | 1;
+    assert!(p.sample(&mut d, &lib, 0, held, 1010).unwrap().is_none());
+    assert_eq!(d.buttons[0], 1 << 3);
+    held.buttons = 0;
+    p.sample(&mut d, &lib, 0, held, 1030).unwrap();
+    assert_eq!(p.players[0].layer, 0);
+    assert_eq!(d.buttons[0], 0);
+    // A new press still works for the latch and for a short-tap action.
+    p.sample(&mut d, &lib, 0, frame(1 << 5), 1050).unwrap();
+    assert_eq!(p.players[0].layer, 2);
+    p.sample(&mut d, &lib, 0, frame(1 << 8), 1070).unwrap();
+    assert!(matches!(
+        p.sample(&mut d, &lib, 0, frame(0), 1080).unwrap(),
+        Some(Event::Open)
+    ));
+    p.sample(&mut d, &lib, 1, frame(1 << 8), 1500).unwrap();
+    p.sample(&mut d, &lib, 1, frame(1 << 8), 1749).unwrap();
+    assert_eq!(p.players[1].layer, 0);
+    p.sample(&mut d, &lib, 1, frame(1 << 8), 1750).unwrap();
+    assert_eq!(p.players[1].layer, 3);
+    assert!(d.keys.is_empty());
+}
+
+#[test]
+fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_actions() {
+    use crate::axis::{Axis, Target};
+    use crate::layout::Shortcut;
+    let mut lib = Library::default();
+    let l = &mut lib.default.layout;
+    l.configure_set(
+        None,
+        "Navigation",
+        Shortcut {
+            source: 22,
+            second: Some(30),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    l.set_binding(
+        1,
+        43,
+        Binding {
+            output: index("key-32").unwrap(),
+            ..Default::default()
+        },
+    );
+    l.set_axis(
+        1,
+        5,
+        Axis {
+            target: Target::Mouse,
+            ..Axis::stock(5)
+        },
+    )
+    .unwrap();
+    l.set_digital(
+        0,
+        24,
+        Binding {
+            output: EDITOR,
+            ..Default::default()
+        },
+    );
+    let mut f = frame(1 << 30);
+    f.pads = [Some((0.7, 0.5)), Some((0.1, 0.1))];
+    f.axes = [30000, 0, 0, 0, 31000, 0];
+    let (mut p, mut d) = (Play::default(), Mock::default());
+    p.select(&mut d, &lib, [0; 4], &[Some(f); 4], true).unwrap();
+    p.sample(&mut d, &lib, 0, f, 30).unwrap();
+    assert_eq!(p.players[0].layer, 1);
+    assert_eq!(d.axes[0], [0; 6]);
+    f.pads[1] = Some((0.9, 0.8));
+    p.sample(&mut d, &lib, 0, f, 32).unwrap();
+    assert!(d.keys.is_empty());
+    f.axes[0] = 0;
+    p.sample(&mut d, &lib, 0, f, 35).unwrap();
+    f.axes[0] = 30000;
+    p.sample(&mut d, &lib, 0, f, 37).unwrap();
+    assert_eq!(d.keys[0].keys[0], 1 << 32);
+    f.axes[4] = 12000;
+    assert!(matches!(
+        p.sample(&mut d, &lib, 0, f, 46).unwrap(),
+        Some(Event::Set(0))
+    ));
+    assert_eq!(d.axes[0][4], 0);
+    assert_eq!(d.keys.last(), Some(&DesktopState::default()));
+    assert!(p.sample(&mut d, &lib, 0, frame(0), 58).unwrap().is_none());
+}
