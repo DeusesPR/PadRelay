@@ -1,0 +1,138 @@
+--- a/internal/server/usb/server.go
++++ b/internal/server/usb/server.go
+@@ -576,6 +576,7 @@
+ 	}
+ 
+ 	var owningBus *virtualbus.VirtualBus
++	s.busesMu.Lock()
+ 	for _, b := range s.busses {
+ 		devices := b.Devices()
+ 		if slices.Contains(devices, dev) {
+@@ -585,6 +586,7 @@
+ 			break
+ 		}
+ 	}
++	s.busesMu.Unlock()
+ 	if owningBus == nil {
+ 		return fmt.Errorf("device does not belong to any bus")
+ 	}
+@@ -592,6 +594,17 @@
+ 	ctx := owningBus.GetDeviceContext(dev)
+ 	if ctx == nil {
+ 		return fmt.Errorf("no device context available from bus")
++	}
++
++	// PadRelay owns one import per local Xbox endpoint. Losing the
++	// reader must also retire that exact device, even on a read error.
++	finalizer, local := dev.(interface{ FinalXboxReport() ([]byte, chan<- struct{}) })
++	if local {
++		defer func() {
++			if ctx.Err() == nil {
++				_ = owningBus.Remove(dev)
++			}
++		}()
+ 	}
+ 
+ 	stopUnblockRead := context.AfterFunc(ctx, func() {
+@@ -602,9 +615,18 @@
+ 	var writeMu sync.Mutex
+ 	var retOut bytes.Buffer
+ 	retOut.Grow(retSubmitHeaderSize)
+-	writeRet := func(seq, actualLen uint32, respData []byte, flush bool) error {
++	writeRet := func(seq, ep, actualLen uint32, respData []byte, flush bool) error {
+ 		writeMu.Lock()
+ 		defer writeMu.Unlock()
++		// Serialize shutdown with the final write, including cached repeats
++		// and completions that already popped an earlier button state.
++		var sent chan<- struct{}
++		if local && flush && ep == 1 {
++			if neutral, ack := finalizer.FinalXboxReport(); ack != nil {
++				respData, sent = neutral, ack
++				actualLen = uint32(len(neutral))
++			}
++		}
+ 		ret := usbip.RetSubmit{
+ 			Basic:           usbip.HeaderBasic{Command: usbip.RetSubmitCode, Seqnum: seq, Devid: 0, Dir: 0, Ep: 0},
+ 			Status:          0,
+@@ -628,6 +650,12 @@
+ 		if flush && bw != nil {
+ 			if err := bw.Flush(); err != nil {
+ 				return fmt.Errorf("flush response: %w", err)
++			}
++		}
++		if sent != nil {
++			select {
++			case sent <- struct{}{}:
++			default:
+ 			}
+ 		}
+ 		return nil
+@@ -785,7 +813,7 @@
+ 				delete(pending, seq)
+ 				pendingMu.Unlock()
+ 
+-				if err := writeRet(seq, uint32(len(respData)), respData, true); err != nil {
++				if err := writeRet(seq, ep, uint32(len(respData)), respData, true); err != nil {
+ 					if isClientDisconnect(err) {
+ 						s.logger.Debug("URB completion after disconnect", "seq", seq, "error", err)
+ 					} else {
+@@ -803,7 +831,7 @@
+ 			actualLen = uint32(len(outPayload))
+ 			respData = nil
+ 		}
+-		if err := writeRet(seq, actualLen, respData, ep == 0); err != nil {
++		if err := writeRet(seq, ep, actualLen, respData, ep == 0); err != nil {
+ 			return err
+ 		}
+ 	}
+--- a/internal/server/api/autoattach_windows.go
++++ b/internal/server/api/autoattach_windows.go
+@@ -124,6 +124,9 @@
+ func attachLocalhostClientImpl(ctx context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, useNativeIOCTL bool, logger *slog.Logger) error {
+ 	if useNativeIOCTL {
+ 		err := attachViaIOCTL(ctx, deviceExportMeta, usbipServerPort, logger)
++		if ctx.Err() != nil {
++			return ctx.Err()
++		}
+ 		if err != nil {
+ 			slog.Error("Native IOCTL auto-attach failed, falling back to command execution", "error", err)
+ 			slog.Info("Trying fallback via usbip executable")
+@@ -134,7 +137,7 @@
+ 	return attachViaCommand(ctx, deviceExportMeta, usbipServerPort, logger)
+ }
+ 
+-func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, logger *slog.Logger) error {
++func attachViaIOCTL(ctx context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, logger *slog.Logger) error {
+ 	logger.Info("Auto-attaching localhost client via native IOCTL",
+ 		"busID", deviceExportMeta.BusID,
+ 		"deviceID", deviceExportMeta.DevID)
+@@ -184,7 +187,18 @@
+ 	}
+ 	defer windows.CloseHandle(handle) // nolint
+ 
+-	logger.Debug("Opened device handle")
++	// The handle belongs only to this attachment. Join cancellation
++	// before closing it so a reused handle cannot be cancelled by mistake.
++	cancelled := make(chan struct{})
++	stop := context.AfterFunc(ctx, func() {
++		defer close(cancelled)
++		_ = windows.CancelIoEx(handle, nil)
++	})
++	defer func() {
++		if !stop() {
++			<-cancelled
++		}
++	}()
+ 
+ 	var portOutput int32
+ 	var bytesReturned uint32
+@@ -194,6 +208,9 @@
+ 		&attachIOCTL_978{},
+ 		&attachIOCTL_977{},
+ 	} {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
+ 		portOutput, bytesReturned, err = req.connectHardware(handle, loc)
+ 		if !errors.Is(err, windows.ERROR_INVALID_USER_BUFFER) {
+ 			break

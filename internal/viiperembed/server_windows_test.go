@@ -159,3 +159,31 @@ func TestReplacementAtStreamDeadline(t *testing.T) {
 		}
 	})
 }
+
+func TestCancelledAttachRetiresEndpointBeforeDriverReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bus := virtualbus.New(1)
+		defer bus.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		replacement, err := xbox360.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = simulateAdd(t, ctx, bus, func(context.Context, *usbip.ExportMeta, uint16, bool, *slog.Logger) error {
+			cancel()
+			synctest.Wait()
+			if len(bus.Devices()) != 0 {
+				t.Fatal("cancelled attach still advertised")
+			}
+			_, err := bus.Add(replacement)
+			return err
+		})
+		if err == nil {
+			t.Fatal("late attach succeeded")
+		}
+		if devices := bus.Devices(); len(devices) != 1 || devices[0] != replacement {
+			t.Fatal("late attach removed replacement")
+		}
+	})
+}

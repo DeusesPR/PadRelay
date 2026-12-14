@@ -19,7 +19,8 @@ This bridge is licensed under the **GNU General Public License, version 3 or lat
 - **Nested Go module**: `rust/bridge/go.mod` is a separate nested module with local `replace` directives to `../../internal/viiperembed` and `../..`, so running `go test ./...` at the repository root is unaffected.
 - **Reuses existing driver only**: Before starting VIIPER or attaching a device, the bridge performs a read-only Windows SetupAPI check for an active `usbip-win2` VHCI interface (`{B4030C06-DC5F-4FCC-87EB-E5515A0935C0}`). It **never** installs, modifies, or starts any driver or service.
 - **4 slots, on-demand**: Supports up to 4 concurrent virtual Xbox 360 controllers (`slot` `0..=3`). Loading the DLL starts nothing; the embedded VIIPER loopback server and virtual USB bus start lazily on the first `open`, are shared across active slots, and shut down automatically when the last slot closes (or on `padrelay_bridge_shutdown`).
-- **Safe cleanup**: Dropping an `Output` in Rust submits a neutral report and calls `padrelay_bridge_close`, which queues neutral input if still connected, removes the virtual USB device, and tears down the embedded host when idle. External USB/IP disconnects mark the handle disconnected so stale closes cannot affect a reopened slot.
+- **Reconnects**. Each slot attaches on a worker thread. If the USB/IP client disconnects, the relay reopens that slot and sends the current controller state. It discards taps made entirely during the outage. An unsuccessful attach retries after two seconds while other controllers remain available.
+- **Shutdown**. Closing a slot requests a neutral report and waits up to 75 ms for a successful USB/IP write. A blocked or absent client can time out. A completed write confirms transport delivery only. Driver attachment has a ten-second deadline and shutdown requests cancellation.
 - **Trusted DLL loading**: `rust/src/windows_output.rs` loads `PadRelayBridge.dll` strictly from the absolute directory containing the current executable, rejects symlinks/reparse points, and uses `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` to avoid `PATH`/CWD DLL search hijacking.
 
 ## Input and Feedback Encoding
@@ -43,7 +44,7 @@ This bridge is licensed under the **GNU General Public License, version 3 or lat
 
 ## Building and Testing
 
-From `rust/bridge` on Windows x64 (requires Go 1.27+ and LLVM-MinGW):
+Use the build script from `rust/bridge` on Windows x64 with Go 1.27+, Git and LLVM-MinGW. It applies [the lifecycle patch](viiper-lifecycle.patch) to a private copy of VIIPER v0.9.0 and enables the DLL exports and transport tests with the `padrelay_usb` build tag. The Go module cache stays unchanged. Use `-Race` for race detection.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
@@ -61,4 +62,4 @@ All Go tests in `bridge_test.go` run driver-free over in-process loopback USB/IP
 
 - **Windows x64 only**: Real Xbox output requires Windows x64 with `usbip-win2` already installed and running.
 - **Non-unloadable Go runtime**: Go `c-shared` DLLs cannot be safely unloaded with `FreeLibrary` inside a running process because Go runtime background threads remain active. `windows_output.rs` therefore keeps the loaded `Library` handle alive for the process lifetime while still opening/closing virtual controllers and the embedded VIIPER server on demand.
-- **No driver installation**: If `usbip-win2` is absent or stopped, `Output::new` returns an error instructing the user to install `usbip-win2` separately.
+- **No driver installation**: If no slot can attach, the relay returns to the editor.

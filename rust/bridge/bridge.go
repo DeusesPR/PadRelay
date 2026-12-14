@@ -143,7 +143,7 @@ type slotEntry struct {
 }
 
 func (e *slotEntry) isDead() bool {
-	return e.disconnected.Load() || e.dev == nil || e.dev.IsClosed()
+	return e.disconnected.Load() || e.dev == nil || e.dev.IsClosed() || e.dev.DeviceCtx.Err() != nil
 }
 
 type bridgeManager struct {
@@ -151,6 +151,8 @@ type bridgeManager struct {
 	probeDriver   func() error
 	logger        *slog.Logger
 	attachTimeout time.Duration
+	connect       func(context.Context, *viiperembed.Host, uint32, func(*viiperdevice.Device)) (*viiperdevice.Device, error)
+	pending       [maxXboxSlots]context.CancelFunc
 
 	// Lock ordering: lifecycleMu -> slotMu -> slotEntry.mu.
 	lifecycleMu sync.Mutex
@@ -171,9 +173,13 @@ func newBridgeManager(attach bool, probeDriver func() error) *bridgeManager {
 		probeDriver:   probeDriver,
 		logger:        slog.New(slog.DiscardHandler),
 		attachTimeout: defaultAttachTimeout,
+		connect:       viiperdevice.NewLocalXbox,
 		handles:       make(map[uint64]*slotEntry, maxXboxSlots),
 	}
 }
+
+// Set by the DLL build that includes the USB transport patch.
+var patchedUSB bool
 
 var defaultBridge = newBridgeManager(true, checkUSBIPDriverAvailable)
 
@@ -185,6 +191,9 @@ func (m *bridgeManager) Open(slot uint32) (uint64, int32, error) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
 
+	if m.pending[slot] != nil {
+		return 0, rcSlotInUse, fmt.Errorf("slot %d is attaching", slot)
+	}
 	var stale *slotEntry
 	m.slotMu.Lock()
 	if cur := m.slots[slot]; cur != nil {
@@ -221,9 +230,44 @@ func (m *bridgeManager) Open(slot uint32) (uint64, int32, error) {
 	}
 
 	entry := &slotEntry{slot: slot}
-	dev, err := viiperdevice.NewLocalXbox(ctx, m.host, m.busID, func(d *viiperdevice.Device) {
-		m.onDeviceClosed(entry, d)
-	})
+	// Reserve only this slot. A wedged driver must not hold the host lock,
+	// prevent other pads from closing, or publish a late result after shutdown.
+	m.pending[slot] = cancel
+	host, busID, connect := m.host, m.busID, m.connect
+	m.lifecycleMu.Unlock()
+	type result struct {
+		dev *viiperdevice.Device
+		err error
+	}
+	ready := make(chan result)
+	go func() {
+		dev, err := connect(ctx, host, busID, func(d *viiperdevice.Device) { m.onDeviceClosed(entry, d) })
+		select {
+		case ready <- result{dev, err}:
+		case <-ctx.Done():
+			if dev != nil {
+				_ = dev.Close()
+			}
+		}
+	}()
+	var res result
+	select {
+	case res = <-ready:
+	case <-ctx.Done():
+	}
+	m.lifecycleMu.Lock()
+	// Shutdown may have retired this host and started another one.
+	if host == m.host {
+		m.pending[slot] = nil
+	}
+	dev, err := res.dev, res.err
+	if ctx.Err() != nil || host != m.host {
+		if dev != nil {
+			_ = dev.Close()
+		}
+		m.stopHostIfIdleLocked()
+		return 0, rcDisconnected, fmt.Errorf("attach slot %d cancelled: %w", slot, ctx.Err())
+	}
 	if err != nil {
 		m.stopHostIfIdleLocked()
 		return 0, rcInternal, fmt.Errorf("attach virtual Xbox controller on slot %d: %w", slot, err)
@@ -322,6 +366,12 @@ func (m *bridgeManager) Shutdown() {
 	defer m.lifecycleMu.Unlock()
 
 	m.slotMu.Lock()
+	for slot, cancel := range m.pending {
+		if cancel != nil {
+			cancel()
+			m.pending[slot] = nil
+		}
+	}
 	entries := make([]*slotEntry, 0, len(m.handles))
 	for h, entry := range m.handles {
 		entries = append(entries, entry)
@@ -353,9 +403,10 @@ func (m *bridgeManager) closeEntry(entry *slotEntry) {
 	entry.mu.Lock()
 	alreadyClosed := entry.closed
 	entry.closed = true
-	if !alreadyClosed && entry.dev != nil && !entry.dev.IsClosed() && !entry.disconnected.Load() {
-		entry.state = xbox360.InputState{}
-		entry.dev.QueueStateSend()
+	if !alreadyClosed && !entry.isDead() {
+		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)
+		entry.dev.DrainXbox(ctx)
+		cancel()
 	}
 	dev := entry.dev
 	entry.mu.Unlock()
@@ -394,6 +445,11 @@ func (m *bridgeManager) ensureHostLocked(ctx context.Context) error {
 }
 
 func (m *bridgeManager) stopHostIfIdleLocked() {
+	for _, cancel := range m.pending {
+		if cancel != nil {
+			return
+		}
+	}
 	m.slotMu.RLock()
 	total := len(m.handles)
 	m.slotMu.RUnlock()

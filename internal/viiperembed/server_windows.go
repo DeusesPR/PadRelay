@@ -239,7 +239,12 @@ func (h *Host) register(ctx context.Context, bus *virtualbus.VirtualBus, kind st
 		return ctx.Err() == nil && lifetime.Err() == nil && h.server.GetBus(meta.BusID) == bus
 	}
 	if h.attach != nil && connected() {
-		if err := h.attach(ctx, meta, h.server.GetListenPort(), h.native, h.logger); err != nil {
+		// A native driver may still be returning when the owner gives up.
+		// Retire only this endpoint, even if its bus address is reused.
+		stopRemoval := context.AfterFunc(ctx, func() { _ = bus.Remove(dev) })
+		attachErr := h.attach(ctx, meta, h.server.GetListenPort(), h.native, h.logger)
+		stopRemoval()
+		if err := attachErr; err != nil {
 			return nil, viiperclient.ErrConflict(fmt.Sprintf("failed to attach device: %v", err))
 		}
 	}

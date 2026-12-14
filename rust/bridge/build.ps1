@@ -11,6 +11,7 @@ param(
     [string]$OutDir = (Join-Path $PSScriptRoot 'out'),
     [string]$GoExe = '',
     [string]$CcExe = '',
+    [switch]$Race,
     [switch]$Test
 )
 
@@ -67,6 +68,7 @@ if ($outItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
 $dllPath = Join-Path $outItem.FullName 'PadRelayBridge.dll'
 
 Push-Location -LiteralPath $PSScriptRoot
+$work = Join-Path ([IO.Path]::GetTempPath()) ("padrelay-bridge-" + [guid]::NewGuid())
 $prevPath = $env:PATH
 $prevCgo = $env:CGO_ENABLED
 $prevCc = $env:CC
@@ -80,12 +82,32 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
 
-    if ($Test) {
-        & $goPath test -count=1 -v ./...
+    # Compile pinned upstream sources with a private module copy. Never edit
+    # the module cache or change the backend used by the installed app.
+    $mod = & $goPath list -m -f '{{.Dir}}' github.com/Alia5/VIIPER
+    if (!$mod) {
+        & $goPath mod download github.com/Alia5/VIIPER
+        $mod = & $goPath list -m -f '{{.Dir}}' github.com/Alia5/VIIPER
+    }
+    if (!$mod) { throw 'Missing VIIPER sources.' }
+    $copy = Join-Path $work 'viiper'
+    New-Item -ItemType Directory -Path $work | Out-Null
+    Copy-Item -LiteralPath $mod -Destination $copy -Recurse
+    & git -C $copy -c core.autocrlf=false apply --no-index --whitespace=error "$PSScriptRoot/viiper-lifecycle.patch"
+    if ($LASTEXITCODE) { throw 'VIIPER lifecycle patch failed.' }
+    $modfile = Join-Path $work 'bridge.mod'
+    Copy-Item go.mod $modfile
+    Copy-Item go.sum (Join-Path $work 'bridge.sum')
+    & $goPath mod edit "-modfile=$modfile" "-replace=github.com/Alia5/VIIPER=$copy"
+    if ($LASTEXITCODE) { throw 'Could not stage VIIPER module.' }
+    if ($Test -or $Race) {
+        $flags = @()
+        if ($Race) { $flags += '-race' }
+        & $goPath test -tags=padrelay_usb "-modfile=$modfile" @flags -count=1 -v ./...
         if ($LASTEXITCODE -ne 0) { throw "go test failed with exit code $LASTEXITCODE." }
     }
 
-    & $goPath build -buildmode=c-shared -trimpath -ldflags '-s -w' -o $dllPath .
+    & $goPath build -tags=padrelay_usb "-modfile=$modfile" -buildmode=c-shared -trimpath -ldflags '-s -w' -o $dllPath .
     if ($LASTEXITCODE -ne 0) { throw "go build failed with exit code $LASTEXITCODE." }
 
     Write-Host "Built $dllPath"
@@ -96,4 +118,10 @@ try {
     $env:GOOS = $prevGoos
     $env:GOARCH = $prevGoarch
     Pop-Location
+    if ((Test-Path -LiteralPath $work) -and
+        (Resolve-Path -LiteralPath $work).Path -eq [IO.Path]::GetFullPath($work) -and
+        !((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Split-Path -Leaf $work) -match '^padrelay-bridge-[0-9a-f-]{36}$' -and
+        (Resolve-Path -LiteralPath (Split-Path -Parent $work)).Path -eq (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path) {
+        Remove-Item -LiteralPath $work -Recurse -Force
+    }
 }

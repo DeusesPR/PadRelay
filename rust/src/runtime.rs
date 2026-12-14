@@ -137,6 +137,8 @@ pub fn relay(layout: &Layout, tuning: &Tuning) -> Result<(), String> {
         end.store(true, Ordering::Release);
     });
     let mut input = Input::open(&sdl_path()?)?;
+    #[cfg(windows)]
+    let _session = crate::windows_output::RelaySession;
     let mut pads: [Option<(Mapper, Output)>; 4] = std::array::from_fn(|_| None);
     let start = Instant::now();
     let mut edges = Vec::with_capacity(64);
@@ -178,6 +180,17 @@ pub fn relay(layout: &Layout, tuning: &Tuning) -> Result<(), String> {
                 input.rumble(slot, motor.0, motor.1, 250);
                 motor.2 = now + 150;
             }
+        }
+        // Keep serving healthy pads while a failed slot backs off. Surface
+        // setup errors to the editor if no attached output can make progress.
+        #[cfg(windows)]
+        if let Some(error) = pads.iter().flatten().find_map(|(_, out)| out.failure())
+            && pads
+                .iter()
+                .flatten()
+                .all(|(_, out)| out.failure().is_some())
+        {
+            return Err(error.to_owned());
         }
         std::thread::sleep(if pads.iter().any(Option::is_some) {
             Duration::from_millis(1)

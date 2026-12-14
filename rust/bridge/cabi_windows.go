@@ -1,4 +1,4 @@
-//go:build windows && cgo
+//go:build windows && cgo && padrelay_usb
 
 // Optional GPL-3.0-or-later Windows Xbox 360 output bridge C ABI exports.
 // Based on SISR and VIIPER (copyright 2025-2026 Peter Repukat / Alia5)
@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 	"unsafe"
 )
+
+func init() { patchedUSB = true }
 
 func writeCErr(buf *C.char, cap C.size_t, err error) {
 	if buf == nil || cap == 0 || err == nil {

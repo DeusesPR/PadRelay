@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/Alia5/VIIPER/device/xbox360"
+	"github.com/Alia5/VIIPER/padrelayembed"
 	"github.com/Alia5/VIIPER/usbip"
+	"padrelay.local/padrelay/input/viiperdevice"
 )
 
 func TestEncodeXboxButtons(t *testing.T) {
@@ -241,6 +243,14 @@ func TestFourSlotLifecycleAndUnplug(t *testing.T) {
 }
 
 func TestLoopbackUSBIPTransfer(t *testing.T) {
+	if !patchedUSB {
+		t.Skip("Run build.ps1 -Test to exercise the patched USB transport")
+	}
+	t.Run("client disconnect", func(t *testing.T) { loopbackTransfer(t, true) })
+	t.Run("release before detach", func(t *testing.T) { loopbackTransfer(t, false) })
+}
+
+func loopbackTransfer(t *testing.T, disconnect bool) {
 	m := newBridgeManager(false, nil)
 	defer m.Shutdown()
 
@@ -342,5 +352,126 @@ func TestLoopbackUSBIPTransfer(t *testing.T) {
 	low, high, status := m.Feedback(handle)
 	if status != fbReady || low != 200*257 || high != 100*257 {
 		t.Fatalf("feedback over USB/IP: status=%d (%d,%d)", status, low, high)
+	}
+
+	peer, _, err := m.Open(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disconnect {
+		conn.Close()
+		select {
+		case <-entry.dev.DeviceCtx.Done():
+		case <-time.After(time.Second):
+			t.Fatal("lost USB client still owns slot")
+		}
+		if code, _ := m.Submit(handle, bitXboxA, axes); code != rcDisconnected {
+			t.Fatal("accepted input after disconnect")
+		}
+		fresh, code, err := m.Open(0)
+		if code != rcOK || fresh == handle {
+			t.Fatalf("reopen: %d %v", code, err)
+		}
+		m.Close(handle)
+		if code, err := m.Submit(fresh, bitXboxB, axes); code != rcOK {
+			t.Fatal(err)
+		}
+	} else {
+		finished := make(chan struct{})
+		go func() { m.Close(handle); close(finished) }()
+		for {
+			raw, err := urb(usbip.DirIn, nil, 20)
+			if err != nil {
+				t.Fatalf("closed without neutral report: %v", err)
+			}
+			if bytes.Equal(raw, neutral) {
+				break
+			}
+		}
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			t.Fatal("close stalled")
+		}
+	}
+	if code, err := m.Submit(peer, bitXboxB, axes); code != rcOK {
+		t.Fatal(err)
+	}
+}
+
+func TestBlockedAttach(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {
+			m := newBridgeManager(false, nil)
+			defer m.Shutdown()
+			peer, _, err := m.Open(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			started := make(chan *viiperdevice.Device, 1)
+			stuck := make(chan struct{})
+			defer close(stuck)
+			m.connect = func(ctx context.Context, host *viiperembed.Host, bus uint32, closed func(*viiperdevice.Device)) (*viiperdevice.Device, error) {
+				d, err := viiperdevice.NewLocalXbox(ctx, host, bus, closed)
+				started <- d
+				<-stuck // deliberately ignore cancellation to simulate a blocked driver
+				return d, err
+			}
+			if !shutdown {
+				m.attachTimeout = 500 * time.Millisecond
+			}
+			result := make(chan int32, 1)
+			go func() { _, code, _ := m.Open(0); result <- code }()
+			select {
+			case d := <-started:
+				if d == nil {
+					t.Fatal("no device")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("attach never started")
+			}
+			closed := make(chan struct{})
+			go func() { m.Close(peer); close(closed) }()
+			select {
+			case <-closed:
+			case <-time.After(400 * time.Millisecond):
+				t.Fatal("peer blocked behind attach")
+			}
+			if shutdown {
+				m.Shutdown()
+			}
+			select {
+			case code := <-result:
+				if code != rcDisconnected {
+					t.Fatal(code)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("open ignored cancellation")
+			}
+			if m.host != nil || len(m.handles) != 0 {
+				t.Fatal("abandoned host still owned")
+			}
+			m.connect = viiperdevice.NewLocalXbox
+			if _, code, err := m.Open(0); code != rcOK {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestFourConcurrentOpens(t *testing.T) {
+	m := newBridgeManager(false, nil)
+	defer m.Shutdown()
+	results := make(chan error, maxXboxSlots)
+	for slot := range uint32(maxXboxSlots) {
+		go func() { _, _, err := m.Open(slot); results <- err }()
+	}
+	for range maxXboxSlots {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(m.host.Bus(m.busID).Devices()) != maxXboxSlots {
+		t.Fatal("missing pad")
 	}
 }

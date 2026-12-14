@@ -70,7 +70,7 @@ struct Bridge {
     submit: SubmitFn,
     feedback: FeedbackFn,
     close: CloseFn,
-    _shutdown: ShutdownFn,
+    shutdown: ShutdownFn,
 }
 
 #[cfg(windows)]
@@ -133,7 +133,7 @@ impl Bridge {
             submit,
             feedback,
             close,
-            _shutdown: shutdown,
+            shutdown,
         })
     }
 }
@@ -204,44 +204,14 @@ fn decode_c_error(buf: &[u8], code: i32, fallback: &str) -> String {
     }
 }
 
-/// Handle to one on-demand Windows virtual Xbox 360 controller slot (`0..4`).
-pub struct Output {
-    #[cfg(windows)]
+struct Handle {
     bridge: Arc<Bridge>,
-    #[cfg(windows)]
     slot: usize,
-    #[cfg(windows)]
     handle: u64,
-    #[cfg(windows)]
     disconnected: bool,
 }
 
-impl Output {
-    /// Opens a virtual Xbox 360 controller on `slot` (`0..4`).
-    ///
-    /// Loads `PadRelayBridge.dll` on demand from the executable directory and
-    /// reuses an already-installed `usbip-win2` driver. Never installs or starts
-    /// system drivers.
-    pub fn new(slot: usize) -> Result<Self, String> {
-        if slot >= MAX_SLOTS {
-            return Err(format!(
-                "Xbox output slot {slot} out of range (expected 0..{MAX_SLOTS})"
-            ));
-        }
-
-        #[cfg(windows)]
-        {
-            let bridge = get_or_load_bridge()?;
-            Self::open_with_bridge(bridge, slot)
-        }
-
-        #[cfg(not(windows))]
-        {
-            let _ = slot;
-            Err("Windows Xbox output bridge is only supported on Windows".to_string())
-        }
-    }
-
+impl Handle {
     #[cfg(windows)]
     fn open_with_bridge(bridge: Arc<Bridge>, slot: usize) -> Result<Self, String> {
         let mut handle = 0u64;
@@ -337,29 +307,233 @@ impl Output {
     }
 }
 
-impl Drop for Output {
+impl Drop for Handle {
     fn drop(&mut self) {
-        #[cfg(windows)]
+        // The bridge serializes a final neutral write with any outstanding USB reads.
+        unsafe { (self.bridge.close)(self.handle) };
+    }
+}
+
+// Dropped after the relay slots. Also cancels pending native opens on editor exit.
+pub struct RelaySession;
+impl Drop for RelaySession {
+    fn drop(&mut self) {
+        if let Ok(shared) = SHARED_BRIDGE.lock()
+            && let Some(bridge) = shared.as_ref()
         {
-            let handle = self.handle;
-            if handle == 0 {
-                return;
-            }
-            self.handle = 0;
-            if !self.disconnected {
-                let neutral_axes = [0i16; 6];
-                let mut err_buf = [0u8; ERR_BUF_LEN];
-                let _ = unsafe {
-                    (self.bridge.submit)(
-                        handle,
-                        0,
-                        neutral_axes.as_ptr(),
-                        err_buf.as_mut_ptr() as *mut c_char,
-                        err_buf.len(),
-                    )
-                };
-            }
-            let _ = unsafe { (self.bridge.close)(handle) };
+            unsafe { (bridge.shutdown)() }
         }
+    }
+}
+
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+enum Connection {
+    Retiring,
+    Attaching(Receiver<Result<Handle, String>>),
+    Live(Handle),
+    Backoff(Instant, String),
+}
+
+pub struct Output {
+    bridge: Arc<Bridge>,
+    slot: usize,
+    state: Connection,
+    stop_motors: bool,
+}
+
+impl Output {
+    pub fn new(slot: usize) -> Result<Self, String> {
+        if slot >= MAX_SLOTS {
+            return Err(format!("Xbox slot {slot} out of range"));
+        }
+        Self::start(get_or_load_bridge()?, slot)
+    }
+
+    fn start(bridge: Arc<Bridge>, slot: usize) -> Result<Self, String> {
+        let state = Self::open(bridge.clone(), slot, None)?;
+        Ok(Self {
+            bridge,
+            slot,
+            state,
+            stop_motors: false,
+        })
+    }
+
+    fn open(bridge: Arc<Bridge>, slot: usize, stale: Option<Handle>) -> Result<Connection, String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name(format!("Xbox attach {slot}"))
+            .spawn(move || {
+                drop(stale);
+                // A removed controller drops the receiver. A late success then closes
+                // its handle here instead of handing it to a replacement controller.
+                let _ = tx.send(Handle::open_with_bridge(bridge, slot));
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Connection::Attaching(rx))
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        match &self.state {
+            Connection::Backoff(_, e) => Some(e),
+            _ => None,
+        }
+    }
+
+    pub fn submit(&mut self, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
+        match &self.state {
+            Connection::Attaching(rx) => match rx.try_recv() {
+                Ok(Ok(h)) => self.state = Connection::Live(h),
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Err("Xbox attach worker stopped".into()),
+                Ok(Err(e)) => {
+                    self.state = Connection::Backoff(Instant::now() + Duration::from_secs(2), e);
+                    return Ok(());
+                }
+            },
+            Connection::Backoff(at, _) => {
+                if Instant::now() >= *at {
+                    self.state = Self::open(self.bridge.clone(), self.slot, None)?;
+                }
+                return Ok(());
+            }
+            Connection::Retiring => return Err("Xbox worker stopped".into()),
+            Connection::Live(_) => {}
+        }
+        // The mapper supplies the absolute current state on every tick. Replay
+        // held controls immediately on recovery, never old taps from an outage.
+        let Connection::Live(handle) = &mut self.state else {
+            unreachable!()
+        };
+        if !handle.disconnected {
+            let result = handle.submit(buttons, axes);
+            if !handle.disconnected {
+                return result;
+            }
+        }
+        self.stop_motors = true;
+        // Open retires a dead slot by identity. The old handle is harmless
+        // after replacement, but close it first to release its host promptly.
+        let Connection::Live(stale) = std::mem::replace(&mut self.state, Connection::Retiring)
+        else {
+            unreachable!()
+        };
+        self.state = Self::open(self.bridge.clone(), self.slot, Some(stale))?;
+        Ok(())
+    }
+
+    pub fn feedback(&mut self) -> Option<(u16, u16)> {
+        if std::mem::take(&mut self.stop_motors) {
+            return Some((0, 0));
+        }
+        if let Connection::Live(h) = &mut self.state {
+            h.feedback()
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+
+    static OPENS: AtomicU64 = AtomicU64::new(0);
+    static CLOSED: AtomicU64 = AtomicU64::new(0);
+    static BUTTONS: AtomicU64 = AtomicU64::new(0);
+    static DROP_CLIENT: AtomicBool = AtomicBool::new(false);
+    static LOST_FEEDBACK: AtomicBool = AtomicBool::new(false);
+    static WAIT: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "C" fn open(_: u32, out: *mut u64, _: *mut c_char, _: usize) -> i32 {
+        let id = OPENS.fetch_add(1, SeqCst) + 1;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while WAIT.load(SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        unsafe {
+            *out = id;
+        }
+        RC_OK
+    }
+    unsafe extern "C" fn submit(
+        _: u64,
+        buttons: u64,
+        _: *const i16,
+        _: *mut c_char,
+        _: usize,
+    ) -> i32 {
+        if DROP_CLIENT.swap(false, SeqCst) {
+            return RC_DISCONNECTED;
+        }
+        BUTTONS.store(buttons, SeqCst);
+        RC_OK
+    }
+    unsafe extern "C" fn feedback(_: u64, _: *mut u16, _: *mut u16) -> i32 {
+        if LOST_FEEDBACK.swap(false, SeqCst) {
+            -1
+        } else {
+            0
+        }
+    }
+    unsafe extern "C" fn close(id: u64) -> i32 {
+        CLOSED.fetch_or(1 << id, SeqCst);
+        RC_OK
+    }
+    unsafe extern "C" fn shutdown() {}
+
+    fn until(mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !done() {
+            assert!(Instant::now() < deadline, "worker did not complete");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn lost_usb_client_replays_live_state_and_retires_late_handles() {
+        let bridge = Arc::new(Bridge {
+            _library: libloading::os::windows::Library::this().unwrap().into(),
+            open,
+            submit,
+            feedback,
+            close,
+            shutdown,
+        });
+        let mut out = Output::start(bridge.clone(), 0).unwrap();
+        until(|| {
+            out.submit(2, [0; 6]).unwrap();
+            BUTTONS.load(SeqCst) == 2
+        });
+        WAIT.store(true, SeqCst);
+        DROP_CLIENT.store(true, SeqCst);
+        out.submit(4, [0; 6]).unwrap();
+        assert_eq!(out.feedback(), Some((0, 0)));
+        until(|| OPENS.load(SeqCst) == 2);
+        assert_eq!(CLOSED.load(SeqCst), 1 << 1);
+        out.submit(8, [0; 6]).unwrap();
+        assert_eq!(BUTTONS.load(SeqCst), 2);
+        WAIT.store(false, SeqCst);
+        until(|| {
+            out.submit(8, [0; 6]).unwrap();
+            BUTTONS.load(SeqCst) == 8
+        });
+        LOST_FEEDBACK.store(true, SeqCst);
+        assert_eq!(out.feedback(), None);
+        until(|| {
+            out.submit(16, [0; 6]).unwrap();
+            BUTTONS.load(SeqCst) == 16
+        });
+        drop(out);
+        assert_eq!(CLOSED.load(SeqCst), 0b1110);
+        WAIT.store(true, SeqCst);
+        let pending = Output::start(bridge, 0).unwrap();
+        until(|| OPENS.load(SeqCst) == 4);
+        drop(pending);
+        WAIT.store(false, SeqCst);
+        until(|| CLOSED.load(SeqCst) == 0b11110);
     }
 }

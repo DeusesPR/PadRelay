@@ -75,3 +75,30 @@ func (x *localXbox) rumble(r xbox360.XRumbleState) {
 	}
 	x.feedback <- &r
 }
+
+// FinalXboxReport is queried under the USB writer lock by the Next bridge.
+// Once draining, even an old cached completion must release every control.
+func (x *localXbox) FinalXboxReport() ([]byte, chan<- struct{}) {
+	if ack := x.pad.xbox.final.Load(); ack != nil {
+		return xbox360.NewInputState().BuildReport(), *ack
+	}
+	return nil, nil
+}
+
+// DrainXbox waits for the transport to write a release, not just dequeue it.
+// A disconnected or suspended client must never hold up shutdown indefinitely.
+func (d *Device) DrainXbox(ctx context.Context) bool {
+	ack := make(chan struct{}, 1)
+	d.xbox.final.Store(&ack)
+	d.queueMu.Lock()
+	d.xbox.push(*xbox360.NewInputState())
+	d.queueMu.Unlock()
+	select {
+	case <-ack:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-d.done:
+		return false
+	}
+}

@@ -2,6 +2,7 @@ package viiperdevice
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/Alia5/VIIPER/device/xbox360"
 )
@@ -19,6 +20,7 @@ type xboxQueue struct {
 	reports     [xboxQueueSize]xbox360.InputState
 	head, count int
 	overflows   uint64
+	final       atomic.Pointer[chan struct{}]
 }
 
 func (q *xboxQueue) push(s xbox360.InputState) {
