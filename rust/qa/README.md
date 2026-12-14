@@ -1,0 +1,29 @@
+# Controller checks
+
+## Linux kernel test
+
+This test builds PadRelay in release mode, compiles a scripted SDL input library, and boots them in a temporary x86-64 Linux guest with QEMU. The relay runs as user 1000. Its game-side reader uses evdev. The guest uses a memory filesystem without a disk, a network adapter, a shared directory or any physical controller.
+
+From the repository root on Windows with Ubuntu as your default WSL distribution, run the **Test Linux relay in an isolated Ubuntu guest** task in the [development workspace](../../tools/PadRelay.code-workspace), or use PowerShell.
+
+```powershell
+wsl.exe --exec bash rust/qa/ubuntu-guest.sh
+```
+
+On Ubuntu, use `bash rust/qa/ubuntu-guest.sh`. You need the [editor build dependencies](../README.md#linux-x86-64), BusyBox static, cpio, gzip, file and Python 3. The script uses your configured Ubuntu package indexes. It downloads QEMU and a guest kernel into `$XDG_CACHE_HOME/PadRelay-Next` (by default `~/.cache/PadRelay-Next`). Both are extracted there. No new kernel, udev rule or driver is installed on the host. New builds use the same cache or an existing `CARGO_TARGET_DIR`. On Ubuntu 22.04, you can also test the newer kernel with `PADRELAY_GUEST_META=linux-image-virtual-hwe-22.04`.
+
+On other Linux distributions, supply a readable kernel with `CONFIG_INPUT_UINPUT=y`, `CONFIG_INPUT_EVDEV=y`, devtmpfs and initramfs support. Install `qemu-system-x86_64`, then run the following command.
+
+```sh
+PADRELAY_GUEST_KERNEL=/path/to/vmlinuz bash rust/qa/kernel-guest.sh
+```
+
+The test checks all of the following.
+
+- A saved revision mismatch and denied device permissions restore editing. Retrying after permission changes works in the same session.
+- Four Xbox devices appear, and one can use an independent profile. A tap between polls, stick travel and a half-squeezed trigger reach the game-side reader.
+- The reader uploads, plays, stops and erases a rumble effect. The simulated SDL library receives the motor commands for the intended player.
+- Two players can hold the same keyboard key and mouse button. Disconnecting one preserves the other player's hold.
+- Reconnecting, opening the editor with Steam, resuming and pausing release the right outputs. Exiting removes all virtual devices.
+
+Look for **PadRelay kernel relay checks passed** followed by a clean shutdown. The script fails if either is missing. It cannot measure physical latency, device pairing, wireless behavior, actual motor strength or a game's compatibility.
