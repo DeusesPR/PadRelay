@@ -807,7 +807,7 @@ impl Session {
 /// local to the editor, where it cannot reach any native output device.
 pub fn run() -> Result<(), String> {
     let commands = listen();
-    let mut input = Input::open(&sdl_path()?)?;
+    let mut input = Input::open_idle(&sdl_path()?)?;
     #[cfg(windows)]
     let _bridge = crate::windows_output::RelaySession;
     let mut session = Session::default();

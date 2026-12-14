@@ -304,6 +304,14 @@ impl Input {
         })
     }
 
+    /// Normal play enables only the gyros used by the chosen profiles.
+    /// Avoid briefly switching every controller into sensor mode at launch.
+    pub(crate) fn open_idle(path: &Path) -> Result<Input, String> {
+        Ok(Input {
+            core: InputCore::with_gyro(SdlBackend::open(path)?, 0),
+        })
+    }
+
     /// Pumps SDL events, updates hotplug slots, and samples all four stable controller slots.
     pub fn poll(&mut self) -> [Option<Frame>; 4] {
         self.core.poll()
@@ -363,6 +371,10 @@ impl Input {
         gyro_slots: u8,
         on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
+        // The selected Test/diagnostic pad needs fresh frames, but
+        // only gameplay consumes every sensor packet as a separate edge.
+        let selected = self.core.monitor.as_ref().map_or(0, |m| 1u8 << m.slot);
+        self.core.request_gyros(gyro_slots | selected);
         self.core.poll_timed_edges(gyro_slots, on_edge)
     }
 
@@ -988,6 +1000,7 @@ struct Slot<H: Copy> {
     info: DeviceInfo,
     id: u32,
     handle: H,
+    has_gyro: bool,
     gyro_enabled: bool,
     gyro_received_ns: u64,
     state: Frame,
@@ -1009,21 +1022,50 @@ impl<H: Copy> Slot<H> {
 }
 
 struct InputCore<B: Backend> {
+    gyro_mask: u8,
     monitor: Option<Box<Monitor>>,
     slots: [Option<Slot<B::Handle>>; MAX_SLOTS],
     backend: B,
 }
 
 impl<B: Backend> InputCore<B> {
-    fn new(mut backend: B) -> Self {
+    fn new(backend: B) -> Self {
+        Self::with_gyro(backend, (1 << MAX_SLOTS) - 1)
+    }
+
+    fn with_gyro(mut backend: B, gyro_mask: u8) -> Self {
         backend.update_gamepads();
         let mut core = Self {
+            gyro_mask,
             monitor: None,
             slots: [None, None, None, None],
             backend,
         };
         core.scan_existing(&[]);
         core
+    }
+
+    fn request_gyros(&mut self, mask: u8) {
+        let changed = self.gyro_mask ^ mask;
+        if changed == 0 {
+            return;
+        }
+        self.gyro_mask = mask;
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let Some(slot) = slot else { continue };
+            if changed & (1 << i) == 0 || !slot.has_gyro {
+                continue;
+            }
+            let enable = mask & (1 << i) != 0;
+            // Clear cached sensor values on BOTH transitions. An old turn
+            // must never become the first mouse motion on resume.
+            slot.state.gyro = [0.; 3];
+            slot.state.gyro_ns = Some(0);
+            slot.gyro_received_ns = 0;
+            let available = self.backend.set_gyro_enabled(slot.handle, enable);
+            slot.gyro_enabled = enable && available;
+            slot.info.gyro = !enable || available;
+        }
     }
 
     fn find_slot_by_id(&self, id: u32) -> Option<usize> {
@@ -1050,17 +1092,19 @@ impl<B: Backend> InputCore<B> {
         let Some(handle) = self.backend.open_gamepad(id) else {
             return;
         };
-        let gyro_enabled =
-            self.backend.has_gyro(handle) && self.backend.set_gyro_enabled(handle, true);
+        let has_gyro = self.backend.has_gyro(handle);
+        let requested = self.gyro_mask & (1 << slot_idx) != 0;
+        let gyro_enabled = requested && has_gyro && self.backend.set_gyro_enabled(handle, true);
         let (state, power) = self.sample_handle(handle, [0.0; 3], Some(0));
         self.slots[slot_idx] = Some(Slot {
             info: DeviceInfo {
                 product,
                 power,
-                gyro: gyro_enabled,
+                gyro: has_gyro && (!requested || gyro_enabled),
             },
             id,
             handle,
+            has_gyro,
             gyro_enabled,
             gyro_received_ns: 0,
             state,
@@ -1741,6 +1785,87 @@ mod tests {
         // Explicitly assert trigger-stage bits 22..=25 and directional bits 32..=47 are 0.
         let mapping_reserved_mask: u64 = (0b1111u64 << 22) | (0xFFFFu64 << 32);
         assert_eq!(frame.buttons & mapping_reserved_mask, 0);
+    }
+
+    #[test]
+    fn relay_enables_selected_gyros_only_and_discards_old_turns() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            for id in 1..=4 {
+                let mut dev = FakeDevice::triton(TRITON_PRODUCT_BLE);
+                dev.has_gyro = id != 3;
+                st.devices.insert(id, dev);
+                st.enumerated_ids.push(id);
+            }
+        }
+        let mut core = InputCore::with_gyro(backend, 0);
+        let calls = || {
+            state
+                .borrow()
+                .lifecycle_log
+                .iter()
+                .filter(|e| e.starts_with("gyro:"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert!(calls().is_empty());
+        assert!(core.slots[0].as_ref().unwrap().info.gyro);
+        core.request_gyros(0b1101);
+        for _ in 0..4 {
+            core.request_gyros(0b1101);
+        }
+        assert_eq!(calls(), ["gyro:1:true", "gyro:4:true"]);
+        let event = || BackendEvent::GyroUpdate {
+            id: 1,
+            data: [1., 2., 3.],
+            sensor_ns: 42,
+        };
+        state.borrow_mut().events.push_back(event());
+        assert_eq!(core.poll()[0].unwrap().gyro_ns, Some(42));
+        core.request_gyros(0b1010);
+        state.borrow_mut().events.push_back(event());
+        assert_eq!(core.poll()[0].unwrap().gyro, [0.; 3]);
+        core.request_gyros(0b1011);
+        assert_eq!(core.poll()[0].unwrap().gyro_ns, Some(0));
+        assert_eq!(
+            calls(),
+            [
+                "gyro:1:true",
+                "gyro:4:true",
+                "gyro:1:false",
+                "gyro:2:true",
+                "gyro:1:true"
+            ]
+        );
+        core.request_gyros(0);
+        assert!(state.borrow().devices.values().all(|d| !d.gyro_enabled));
+        assert!(core.slots[0].as_ref().unwrap().info.gyro);
+        assert!(!core.slots[2].as_ref().unwrap().info.gyro);
+    }
+
+    #[test]
+    fn reconnect_obeys_the_active_sensor_mask() {
+        let (backend, state) = MockBackend::new();
+        let mut core = InputCore::with_gyro(backend, 0b10);
+        for id in 1..=3 {
+            state
+                .borrow_mut()
+                .devices
+                .insert(id, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+            core.attach(id);
+        }
+        assert!(state.borrow().devices[&2].gyro_enabled);
+        assert!(!state.borrow().devices[&1].gyro_enabled);
+        core.detach(2);
+        state
+            .borrow_mut()
+            .devices
+            .insert(7, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+        core.attach(7);
+        assert!(state.borrow().devices[&7].gyro_enabled);
+        assert!(!state.borrow().devices[&2].gyro_enabled);
+        assert!(!state.borrow().devices[&3].gyro_enabled);
     }
 
     #[test]
