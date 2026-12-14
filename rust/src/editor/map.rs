@@ -4,7 +4,7 @@ use super::*;
 use padrelay::axis::{self, Axis, Target};
 use slint::Model;
 
-fn members(id: usize, separated: bool) -> u64 {
+pub(super) fn members(id: usize, separated: bool) -> u64 {
     let extra = match id {
         6 => (1 << 26) | (15 << 40),
         7 => (1 << 27) | (15 << 44),
@@ -216,6 +216,7 @@ impl Editor {
         layer: usize,
         items: &[(usize, i32, i32)],
         separated: bool,
+        lights: u64,
     ) -> (ModelRc<Point>, SharedString) {
         let layout = &self.book.profile().layout;
         let names = layout.names();
@@ -229,15 +230,7 @@ impl Editor {
         let mut changes = vec![];
         let mut switches = vec![];
         let data = model(items.iter().map(|&(id, x, y)| {
-            let mut p = point(
-                layout,
-                reference,
-                &names,
-                layer,
-                id,
-                separated,
-                self.preview.lights(),
-            );
+            let mut p = point(layout, reference, &names, layer, id, separated, lights);
             p.rank = column_row(items == FRONT, separated, id);
             p.cx = x as f32;
             p.cy = y as f32;
@@ -285,8 +278,14 @@ impl Editor {
         } else {
             self.layer
         };
-        let (front, a) = self.points(layer, &FRONT, false);
-        let (rear, b) = self.points(layer, &REAR, testing || w.get_creating());
+        let lights = if testing {
+            self.preview.lights()
+        } else {
+            self.live.lit
+        };
+        let (front, a) = self.points(layer, &FRONT, false, lights);
+        let (rear, b) = self.points(layer, &REAR, testing || w.get_creating(), lights);
+        self.point_live(w);
         w.set_front(front);
         w.set_rear(rear);
         w.set_front_summary(if testing {
@@ -302,20 +301,21 @@ impl Editor {
     }
     // Input edges change a handful of lights. Preserve keyboard focus and
     // hover by keeping the same model until a mapping actually changes.
-    pub(super) fn light(&self, w: &App, mask: u64) {
+    pub(super) fn light(&self, w: &App, mask: u64, lights: u64) {
+        let stages = w.get_testing() || w.get_creating();
         for (display, coords) in [
             (w.get_front(), FRONT.as_slice()),
             (w.get_rear(), REAR.as_slice()),
         ] {
             for (i, &(id, _, _)) in coords.iter().enumerate() {
-                let group = members(id, true);
+                let group = members(id, stages);
                 if group & mask == 0 {
                     continue;
                 }
                 let Some(mut p) = display.row_data(i) else {
                     continue;
                 };
-                let lit = self.preview.lights() & group != 0;
+                let lit = lights & group != 0;
                 if p.lit != lit {
                     p.lit = lit;
                     display.set_row_data(i, p);

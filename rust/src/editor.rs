@@ -4,6 +4,7 @@ mod diagnostics;
 mod focus;
 mod games;
 mod library;
+mod live;
 mod map;
 mod picker;
 mod preview;
@@ -150,6 +151,7 @@ pub struct Editor {
     client: Option<Client>,
     snapshot: Snapshot,
     physical: u64,
+    live: live::Live,
     preview: preview::Preview,
     players: Players,
     tools: diagnostics::Tools,
@@ -247,6 +249,7 @@ fn switch_text(s: Shortcut, name: &str) -> String {
 
 impl Editor {
     pub fn new(w: &App, book: Workspace, offline: bool) -> Self {
+        live::Live::initialize(w);
         w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
         w.set_activators(strings(std::iter::once("Always on").chain(NAMES)));
         w.set_outputs(strings(OUTPUT));
@@ -284,6 +287,7 @@ impl Editor {
             client,
             snapshot: Snapshot::default(),
             physical: 0,
+            live: live::Live::default(),
             preview,
             players: Players::default(),
             tools: Default::default(),
@@ -374,6 +378,7 @@ impl Editor {
         self.book.remember(self.layer, self.source, false, "");
     }
     fn restart(&mut self, w: &App) {
+        self.live.clear(w);
         self.preview = preview::Preview::new(self.book.profile());
         w.set_listening(false);
         self.preview.update_movement_ui(w);
@@ -801,13 +806,13 @@ impl Editor {
             _ if cmd == "sharing" || cmd.starts_with("share-") => {
                 return self.share_command(w, cmd);
             }
-            "tools" | "guide" | "players" => {
-                if cmd == "guide" {
-                    w.set_connection_guide(false);
+            "tools" | "guide" | "players" | "connect" => {
+                if matches!(cmd, "connect" | "guide") {
+                    w.set_connection_guide(cmd == "connect");
                 }
                 w.set_capturing(false);
                 w.set_listening(false);
-                w.set_page(cmd.into());
+                w.set_page(if cmd == "connect" { "guide" } else { cmd }.into());
             }
             "health" => self.setup(w)?,
             "startup" => self.shell.toggle_startup(w)?,
@@ -918,20 +923,17 @@ impl Editor {
             None => "Offline".into(),
         };
         let connected = self.snapshot.ids.iter().any(Option::is_some);
-        let text = if w.get_playing() {
-            "Playing".to_owned()
-        } else if let Some(dbm) = self.signal().dbm {
-            let battery = self.snapshot.frames[self.slot]
-                .filter(|f| f.battery >= 0)
-                .map_or_else(String::new, |f| format!("  ·  {}%", f.battery));
-            format!("Puck {dbm} dBm{battery}")
-        } else if connected {
-            describe(self.slot)
-        } else {
-            "Offline preview".to_owned()
+        let device = self.snapshot.devices[self.slot];
+        let frame = self.snapshot.frames[self.slot];
+        let link = crate::ui::LinkInfo {
+            connection: frame.map_or("", |_| device.connection()).into(),
+            dbm: self.signal().dbm.unwrap_or(0),
+            battery: frame.map_or(-1, |f| f.battery),
+            charging: device.power == 3,
+            full: device.power == 4,
         };
-        if text != w.get_status().as_str() {
-            w.set_status(text.into());
+        if w.get_link_info() != link {
+            w.set_link_info(link);
         }
         w.set_pad_status(strings((0..4).map(describe)));
         w.set_can_play(connected && cfg!(any(windows, target_os = "linux")));
@@ -1001,6 +1003,7 @@ impl Editor {
         }
         let changed_ids = previous.ids != self.snapshot.ids;
         if changed_ids
+            || previous.devices != self.snapshot.devices
             || has_event
             || inbox.stopped
             || (0..4).any(|n| {
@@ -1012,6 +1015,9 @@ impl Editor {
                 self.return_buttons = 0;
                 if w.get_testing() {
                     self.restart(w);
+                } else {
+                    self.live.clear(w);
+                    self.map(w);
                 }
             }
             self.status(w);
@@ -1055,7 +1061,14 @@ impl Editor {
             self.simulate(w);
             return;
         }
-        if down == 0 || !w.get_page().is_empty() || w.get_capturing() {
+        if !w.get_page().is_empty() || w.get_capturing() {
+            return;
+        }
+        if self.snapshot.ids[self.slot].is_some() {
+            let corrected = self.book.library.calibration[self.slot].apply(&frame);
+            self.show_pad(w, &corrected, down);
+        }
+        if down == 0 {
             return;
         }
         if w.get_listening() || w.get_creating() {

@@ -1,0 +1,83 @@
+import { Ink, Label, Muted, KeyButton } from "common.slint";
+
+export struct LinkInfo {
+    connection: string,
+    dbm: int,
+    battery: int,
+    charging: bool,
+    full: bool,
+}
+
+component MeterLabel inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    alignment: center;
+    spacing: 1px;
+    if root.name != "" : Muted { text: root.name; font-size: 12px; font-weight: 500; }
+    Label { text: root.value; font-size: 14px; font-weight: 600; }
+}
+
+export component Connection inherits HorizontalLayout {
+    in property <LinkInfo> device;
+    in property <bool> testing;
+    in property <bool> playing;
+    in property <bool> narrow;
+    in property <bool> needs-help;
+    callback help();
+    private property <int> bars: device.dbm >= 0 ? 0 : device.dbm >= -50 ? 4 : device.dbm >= -65 ? 3 : device.dbm >= -80 ? 2 : 1;
+    private property <bool> have-battery: device.battery >= 0 || device.charging || device.full;
+    private property <string> power: device.battery >= 0 ? device.battery + "%" : device.full ? "Full" : "Charging";
+    private property <string> state: playing ? "Playing" : testing ? "Testing only" : "Paused while editing";
+    spacing: narrow ? 8px : 16px;
+    alignment: end;
+    padding-right: narrow ? 2px : 8px;
+    if device.connection == "" : Muted {
+        text: root.playing ? "Waiting for controller" : root.testing ? "Offline test" : "Offline preview";
+        font-size: root.narrow ? 13px : 14px;
+    }
+    if device.connection == "" && needs-help && !narrow : HorizontalLayout {
+        padding-top: (parent.height - 34px) / 2;
+        padding-bottom: self.padding-top;
+        KeyButton { title: "How to connect"; hit => { root.help(); } }
+    }
+    if device.connection != "" : HorizontalLayout {
+        spacing: root.narrow ? 6px : 12px;
+        if !root.narrow : Label {
+            text: root.state;
+            color: Ink.mint; font-size: 14px; font-weight: 500;
+        }
+        if root.bars > 0 : Rectangle {
+            width: 22px;
+            for i in 4 : Rectangle {
+                x: i * 6px;
+                height: 6px + i * 5px; width: 4px;
+                y: parent.height / 2 + 10px - self.height;
+                border-radius: 2px;
+                background: i < root.bars ? (root.bars < 2 ? Ink.coral : Ink.mint) : #40444d;
+            }
+        }
+        MeterLabel {
+            name: root.bars > 0 ? root.device.connection : "";
+            value: root.bars > 0 ? root.device.dbm + " dBm" : root.device.connection;
+        }
+        if root.have-battery && (root.device.battery >= 0 || root.device.full) : Rectangle {
+            width: 29px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 26px; height: 15px; border-radius: 4px;
+                border-width: 1px; border-color: Ink.muted;
+                Rectangle {
+                    x: 3px; y: 3px;
+                    width: 20px * clamp(root.device.full ? 100 : root.device.battery,0,100) / 100;
+                    height: 9px; border-radius: 1px;
+                    background: root.device.battery <= 15 && !root.device.charging && !root.device.full ? Ink.coral : Ink.mint;
+                }
+            }
+            Rectangle { x: 27px; y: (parent.height - self.height) / 2; width: 2px; height: 6px; border-radius: 1px; background: Ink.muted; }
+        }
+        if root.have-battery : MeterLabel {
+            name: root.device.charging && root.device.battery >= 0 ? "Charging" : root.narrow && root.bars == 0 ? "" : "Battery";
+            value: root.power;
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import { Ink, Label, Muted, KeyButton } from "common.slint";
+import { Position } from "test.slint";
 export struct Point {
     id: int, name: string, cx: float, cy: float, lit: bool,
     changed: bool, switcher: bool, description: string, label:string, long-name:string, rank:int,
@@ -7,6 +8,8 @@ export component Deck inherits Rectangle {
     in property <image> photo;
     in property <string> title;
     in property <[Point]> points;
+    in property <[Position]> pose;
+    in property <int> live: -1;
     in property <int> chosen;
     in property <bool> front;
     in property <bool> single;
@@ -44,7 +47,7 @@ export component Deck inherits Rectangle {
             property <int> pixels: round(self.width / 1phx);
             changed pixels => {root.measured(self.pixels);}
             Image { source: root.photo; width: 100%; height: 100%; image-fit: contain; }
-            for p[i] in root.points : Rectangle {
+            for p[i] in root.points : pad := Rectangle {
                 visible:(p.id!=24 && p.id!=25) || root.stages;
                 x: parent.width * p.cx / 800 - self.width / 2;
                 y: parent.height * p.cy / 450 - self.height / 2;
@@ -54,6 +57,25 @@ export component Deck inherits Rectangle {
                 border-width: 2px;
                 border-color: p.lit ? Ink.mint : root.chosen == p.id || root.secondary == p.id || root.hover == i ? Ink.coral : transparent;
                 background: p.lit ? #6ce7bf22 : transparent;
+                private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
+                private property <Position> pos: root.pose[max(0, self.control)];
+                if pad.control >= 0 && pad.control < 4 && pad.pos.active : Rectangle {
+                    width: clamp(parent.width * 0.20,8px,13px); height: self.width;
+                    x: (parent.width - self.width) * (0.5 + parent.pos.dx / 215);
+                    y: (parent.height - self.height) * (0.5 + parent.pos.dy / 215);
+                    border-width: 1.5px; border-color: #121b23; border-radius: self.width / 2;
+                    background: Ink.mint;
+                    accessible-role: none;
+                }
+                if pad.control >= 4 && pad.pos.active : Rectangle {
+                    width: max(26px, parent.width * 1.45); height: 6px;
+                    x: (parent.width - self.width) / 2; y: parent.height + 3px;
+                    border-width: 1px; border-color: #101116; border-radius: 3px;
+                    background: Ink.field;
+                    Rectangle {x:1px; y:1px; width:(parent.width - 2px) * pad.pos.dx / 100;
+                        height:4px; border-radius:2px; background:Ink.mint;}
+                    accessible-role: none;
+                }
                 hotspot := TouchArea {
                     enabled:p.id!=24 && p.id!=25;
                     mouse-cursor: pointer; clicked => {root.pick(p.id);}
@@ -156,14 +178,18 @@ export component Deck inherits Rectangle {
                 property <float> tx:(parent.target-x - parent.x) / 1px;
                 property <float> ty:(parent.target-y - parent.y) / 1px;
                 property <float> elbow:root.detail ? self.sy : parent.upper ? self.sy + (root.row-height + 9px) / 1px : self.sy + (self.ty - self.sy) * 0.35;
-                viewbox-width:self.width / 1px;viewbox-height:self.height / 1px;
+                // Slint fits the viewbox inside the stroke. Compensate so
+                // narrow vertical and horizontal leaders keep both endpoints.
+                viewbox-width:max(0.1,(self.width - self.stroke-width) / 1px);
+                viewbox-height:max(0.1,(self.height - self.stroke-width) / 1px);
+                viewbox-x:self.stroke-width / 2px; viewbox-y:self.stroke-width / 2px;
                 stroke:parent.tint; stroke-width:1.5px;
                 MoveTo { x:parent.sx; y:parent.sy; }
                 LineTo { x:parent.lane-x; y:parent.sy + parent.turn; }
                 LineTo { x:root.detail ? parent.lane-x + (parent.tx - parent.lane-x) * 0.22 : parent.lane-x; y:parent.elbow; }
                 LineTo { x:parent.tx; y:parent.ty; }
             }
-            Rectangle {
+            if p.id != 6 && p.id != 7 && p.id != 20 && p.id != 21 : Rectangle {
                 x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
                 width:8px;height:8px;border-radius:4px;background:parent.tint;
                 border-width:1.5px;border-color:#18191b;
@@ -179,7 +205,8 @@ export component Deck inherits Rectangle {
     }
     Muted {
         x: root.detail ? root.rail : 12px; width: parent.width - 2 * self.x; y: parent.height - 37px; height: 31px;
-        text: root.hover >= 0 && root.hover < root.points.length ? root.points[root.hover].description : root.summary;
-        color: root.hover >= 0 ? Ink.main : Ink.muted; horizontal-alignment: center;
+        private property <int> highlighted: root.hover >= 0 ? root.hover : root.live;
+        text: self.highlighted >= 0 && self.highlighted < root.points.length ? root.points[self.highlighted].description : root.summary;
+        color: root.hover >= 0 ? Ink.main : root.live >= 0 ? Ink.mint : Ink.muted; horizontal-alignment: center;
     }
 }

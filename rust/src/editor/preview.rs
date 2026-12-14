@@ -287,6 +287,9 @@ impl Editor {
         let sample = p.mapper.update(&frame, digital, now);
         if edge_ms.is_none() {
             p.timing.mapped(self.snapshot.observation, self.slot, now);
+            if w.get_page().is_empty() {
+                self.live.draw(w, &frame);
+            }
         }
         let changed = p.view(sample, now);
         p.sense_motion(&frame);
@@ -322,7 +325,7 @@ impl Editor {
         if layer_before != self.preview.layer {
             self.map(w);
         } else if lights != self.preview.lights() {
-            self.light(w, lights ^ self.preview.lights());
+            self.light(w, lights ^ self.preview.lights(), self.preview.lights());
         }
     }
 }

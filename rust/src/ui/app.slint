@@ -8,9 +8,10 @@ import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
+import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-export { GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
@@ -43,6 +44,9 @@ export component App inherits Window {
     in property <image> rear-photo;
     in-out property <int> front-width;
     in-out property <int> rear-width;
+    in property <[Position]> pose;
+    in property <int> front-live: -1;
+    in property <int> rear-live: -1;
     in property <[Point]> front;
     in property <[Point]> rear;
     in property <string> front-summary;
@@ -77,7 +81,7 @@ export component App inherits Window {
     in property <int> mode;
     in property <int> rate;
     in property <int> delay;
-    in property <string> status;
+    in property <LinkInfo> link-info;
     in property <string> hint;
     in property <[ReportLine]> setup-lines;
     in property <string> setup-summary;
@@ -197,9 +201,11 @@ export component App inherits Window {
             Nav {icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
             Nav {icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
             Rectangle {horizontal-stretch:1;}
-            Label {
-                text:root.status; color:root.can-play? Ink.mint:Ink.muted;
-                horizontal-alignment:right; width:root.narrow ? 188px : 258px; font-size:root.narrow?13px:14px;
+            Connection {
+                device:root.link-info; narrow:root.width < 1210px;
+                playing:root.playing; testing:root.testing;
+                needs-help:root.page=="" && !root.playing;
+                help=>{root.command("connect");}
             }
             HorizontalLayout {
                 width:102px;
@@ -260,13 +266,13 @@ export component App inherits Window {
                 vertical-stretch:1;
                 if root.side!=2 : Deck {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
-                    summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;background:Ink.hairline;}
                 if root.side!=1 : Deck {
                     single:root.side!=0;title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
-                    summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
                 if root.side-open && !root.playing : Rectangle {
@@ -279,7 +285,7 @@ export component App inherits Window {
                         panel := VerticalLayout {
                             width:scroll.visible-width; height:self.preferred-height; padding:16px; spacing:12px;
                             if root.testing : TestPanel {
-                                connected:root.can-play;sets:root.sets;example:root.example;trying:root.simulating-switch;
+                                connected:root.link-info.connection!="";sets:root.sets;example:root.example;trying:root.simulating-switch;
                                 shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
                                 meters:root.meters;timing:root.delay-reading;diagnostic:root.diagnostic;
                                 points:root.positions;left-pull:root.left-pull;right-pull:root.right-pull;
@@ -468,7 +474,7 @@ export component App inherits Window {
                 }
                 if root.page=="guide" : Guide {
                     photo: root.front-photo;
-                    connected: root.pad-status[root.player] != "Offline";
+                    connected: root.link-info.connection != "";
                     pad: root.player;
                     connection: root.pad-status[root.player];
                     pairing <=> root.connection-guide;
