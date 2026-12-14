@@ -31,3 +31,4 @@ if [[ ${3:-} == --compare ]]; then
     args+=(--compare "dist/editor-qa/windows-$scale/frames.json")
 fi
 python3 -B rust/qa/editor_ui.py "$exe" --scale "$scale" --output "dist/editor-qa/linux-$scale" "${args[@]}"
+python3 -B rust/qa/photo.py "$exe" --scale "$scale"

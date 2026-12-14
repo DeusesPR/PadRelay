@@ -220,7 +220,7 @@ export component App inherits Window {
     callback change(string,int);
     callback create(string,bool,int);
     callback adjust(int,int);
-    pure callback locate(bool, float, float) -> int;
+    pure callback locate(bool, float, float, Position, Position) -> int;
     callback capture(string);
     callback search(string);
     private property <bool> side-open: details || testing || creating || tuning;
@@ -354,14 +354,14 @@ export component App inherits Window {
             MapStage {
                 if root.side!=2 : Deck {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
-                    locate(x,y)=>{return root.locate(true,x,y);}
+                    locate(x,y)=>{return root.locate(true,x,y,root.pose[0],root.pose[1]);}
                     pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.last-view=1;root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;}
                 if root.side!=1 : Deck {
                     single:root.side!=0;title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
-                    locate(x,y)=>{return root.locate(false,x,y);}
+                    locate(x,y)=>{return root.locate(false,x,y,root.pose[0],root.pose[1]);}
                     pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.last-view=2;root.pick(n);}
                 }

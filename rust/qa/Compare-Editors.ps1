@@ -20,6 +20,8 @@ try {
     foreach ($factor in $Scale) {
         python -B rust/qa/editor_ui.py $editor --scale $factor --output "dist/editor-qa/windows-$factor"
         if ($LASTEXITCODE) { throw "Windows editor check failed at scale $factor." }
+        python -B rust/qa/photo.py $editor --scale $factor
+        if ($LASTEXITCODE) { throw "Windows highlight check failed at scale $factor." }
         wsl.exe --exec bash rust/qa/check-editor.sh $factor $mode --compare
         if ($LASTEXITCODE) { throw "Linux editor check or comparison failed at scale $factor." }
     }

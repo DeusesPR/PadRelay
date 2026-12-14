@@ -11,7 +11,8 @@ export struct Trace {
 }
 export global Highlight {
     pure callback outline(bool, int, Pen) -> image;
-    pure callback connector(bool, int, Trace, Pen) -> image;
+    pure callback connector(bool, int, Trace, Pen, Position) -> image;
+    pure callback stick(int, Position, image, Pen) -> image;
 }
 export struct Point {
     cap:Cap,
@@ -88,7 +89,8 @@ export component Deck inherits Rectangle {
                 private property <bool> highlighted: p.lit || root.chosen == p.id || root.secondary == p.id || root.hover == i;
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
-                if pad.highlighted : Image {
+                private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
+                if pad.highlighted && !pad.moving-stick : Image {
                     property <length> weight: clamp(stage.width / 390,1.5px,3.5px);
                     x: -self.weight / 2; y: -self.weight / 2;
                     width: round((parent.width + self.weight) / 1phx) * 1phx;
@@ -99,18 +101,30 @@ export component Deck inherits Rectangle {
                     });
                     accessible-role:none;
                 }
-                if pad.control >= 0 && pad.control < 4 && pad.pos.active : Rectangle {
+                if pad.moving-stick : Image {
+                    // The projected grip can pass the stationary socket.
+                    // Leave room for the full diagonal throw and the rim.
+                    width: round((stage.width * 112 / 800) / 1phx) * 1phx;
+                    height: self.width;
+                    x: (p.cx - p.cap.left) * stage.width / 800 - self.width / 2;
+                    y: (p.cy - p.cap.top) * stage.width / 800 - self.height / 2;
+                    source: Highlight.stick(i, pad.pos, root.photo, {
+                        width: min(512, round(self.width / 1phx)), height: min(512, round(self.height / 1phx)),
+                        weight:clamp(stage.width / 390, 1.5px, 3.5px) / 1phx, tint:Ink.mint,
+                    });
+                    accessible-role:none;
+                }
+                if pad.control >= 2 && pad.control < 4 && pad.pos.active : Rectangle {
                     // The touch surfaces are rotated 9° in opposite directions.
                     private property <float> sine: p.id==21 ? 0.156 : p.id==20 ? -0.156 : 0;
-                    private property <float> cosine: pad.control>=2 ? 0.988 : 1;
+                    private property <float> cosine: 0.988;
                     private property <float> ax: self.cosine * pad.pos.dx - self.sine * pad.pos.dy;
                     private property <float> ay: self.sine * pad.pos.dx + self.cosine * pad.pos.dy;
-                    private property <length> radius: stage.width * (pad.control>=2 ? 0.058 : 0.031);
+                    private property <length> radius: stage.width * 0.058;
                     width: clamp(parent.width * 0.17,8px,13px); height: self.width;
                     x: (parent.width - self.width) / 2 + self.ax * self.radius / 100;
                     y: (parent.height - self.height) / 2 + self.ay * self.radius / 100;
-                    border-width: 1.5px; border-color: Ink.surface(#121b23); border-radius: self.width / 2;
-                    background: Ink.mint;
+                    border-width: 2px; border-color: Ink.mint; border-radius: self.width / 2;
                     accessible-role: none;
                 }
                 if pad.control >= 4 && pad.pos.active : Rectangle {
@@ -179,18 +193,22 @@ export component Deck inherits Rectangle {
         type-size: self.face ? (self.width<27px ? 14px : 16px) : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
         selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
         active: p.lit;
-        if root.detail : Rectangle {
+        legend := Rectangle {
+            visible:root.detail;
+            // Leave the same margin after the longer line on either side,
+            // even if the mapping is short or the text has been elided.
+            property <length> space: max(0px, self.width - max(caption.preferred-width, assignment.preferred-width) - 3px);
             x: chip.on-left ? (59px + chip.width) / 2 + 10px : -self.width - 10px - (59px - chip.width) / 2;
             y: (chip.height - self.height) / 2;
             height: min(54px, root.pitch - 2px);
             width: root.rail - chip.inset - 77px;
-            Label {
+            caption := Label {
                 y:(parent.height - 36px) / 2; height:18px;
                 width:100%; x:0px; horizontal-alignment:chip.on-left ? left : right;
                 text:p.long-name; font-size:root.rail<250px ? 14px : 15px; font-weight:600;
                 color: p.lit ? Ink.mint : chip.selected ? Ink.coral : Ink.main;
             }
-            Muted {
+            assignment := Muted {
                 y:parent.height / 2 + 1px; height:18px;
                 width:100%; x:0px; horizontal-alignment:chip.on-left ? left : right;
                 text:p.label; font-size:root.rail<250px?13px:14px;
@@ -222,7 +240,7 @@ export component Deck inherits Rectangle {
             // the outer pair through the gap between the inner buttons.
             property <bool> outer: chip.diamond && (chip.column==0 || chip.column==7);
             property <length> start-x:chip.diamond ? (chip.column<4 ? chip.width : 0px) :
-                root.detail ? path-x : clamp(path-x,6px,chip.width - 6px);
+                root.detail ? path-x + (chip.on-left ? -legend.space : legend.space) : clamp(path-x,6px,chip.width - 6px);
             property <length> detour:outer ? -(chip.height + 5px) / 2 : 0px;
             property <length> first-x:outer ? start-x + (chip.column<4 ? 1 : -1) * (chip.width / 2 + 5px) : path-x;
             property <length> start-y:root.detail || chip.diamond ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
@@ -261,7 +279,7 @@ export component Deck inherits Rectangle {
                 }, {
                     width:round(self.width / 1phx), height:round(self.height / 1phx),
                     weight:1.5px / 1phx, tint:parent.tint,
-                });
+                }, parent.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false});
                 accessible-role:none;
             }
         }

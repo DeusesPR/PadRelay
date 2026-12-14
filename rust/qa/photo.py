@@ -82,6 +82,12 @@ def connected(sample, bare, scale, control):
         return sample[i + 2] - sample[i + 1] > bare[i + 2] - bare[i + 1] + 14
 
     edge = round((y + (19 if y < cy else -19)) * scale)
+    follow(name, scale, marked, (cx, cy, radius), x, edge, 40)
+
+
+def follow(name, scale, marked, control, x, edge, tolerance):
+    w = round(scale * 1360)
+    cx, cy, radius = control
     tx, ty = round(cx * scale), round(cy * scale)
     seeds = []
     for offset in range(1, round(radius * scale) + 1):
@@ -102,7 +108,7 @@ def connected(sample, bare, scale, control):
         row, col = divmod(n, w)
         if (
             abs(row - edge) <= max(2, round(scale * 2))
-            and abs(col - x * scale) < 40 * scale
+            and abs(col - x * scale) < tolerance * scale
         ):
             return
         for delta in (-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1):
@@ -111,6 +117,51 @@ def connected(sample, bare, scale, control):
                 stack.append(other)
                 seen.add(other)
     raise AssertionError(f"{name} line stops short of its outline")
+
+
+def motion(app):
+    # Test > Front > Movement is available without a controller or driver.
+    # Read the native client surface after the simulated mapper has settled.
+    app.click(335, 34)
+    app.click(1251, 119)
+    app.click(1188, 228)
+    time.sleep(0.45)
+    neutral = app.frame()
+    art = (230, 253, 540, 391)
+    for dx, dy in [(-1, -1), (1, 1), (-1, 0), (0, 1)]:
+        app.click(1076 + dx * 51, 310 + dy * 51)
+        shot = app.frame()
+
+        def ink(n):
+            i = 3 * n
+            return 0 <= i < len(shot) and shot[i + 1] - shot[i] > 22
+
+        # Measure the left and right rim from a known point on the cap.
+        # The cap centre must follow the drag. The wire should track it
+        # and start just beyond the longer line of the side label.
+        name = f"LS {dx},{dy}"
+        cx = 433 + dx * (11 if dy else 15)
+        cy = 375 + dy * (10 if dx else 14)
+        line = app.px(cy) * app.dimensions[0] + app.px(cx)
+        offsets = [i for i in range(-app.px(35), app.px(35) + 1) if ink(line + i)]
+        for sign in [-1, 1]:
+            require(
+                any(app.px(21) <= sign * i <= app.px(31) for i in offsets),
+                f"{name} rim did not move",
+            )
+        require(
+            all(abs(i) > app.px(17) for i in offsets), f"{name} has a filled centre"
+        )
+        follow(name, app.scale, ink, (cx, cy, 35), 193, app.px(568), 5)
+        require(
+            app.region(shot, 541, 343, 64, 65) == app.region(neutral, 541, 343, 64, 65),
+            "Moving LS changed RS",
+        )
+    app.click(1244, 348)
+    require(
+        app.region(app.frame(), *art) == app.region(neutral, *art),
+        "Stick failed to return to the unmarked photo",
+    )
 
 
 def main():
@@ -142,8 +193,9 @@ def main():
                             else:
                                 time.sleep(0.06)
             require(not errors, " / ".join(errors))
+            motion(app)
             print(
-                f"All {len(CONTROLS)} control outlines and lines passed at {options.scale:g}x"
+                f"All {len(CONTROLS)} controls, live stick outlines, lines and release passed at {options.scale:g}x"
             )
         finally:
             win.finish()

@@ -1,7 +1,7 @@
 //! Keep each contour in a tightly bounded image. Slint can reuse the
-//! stationary outline and connector while a finger or stick is moving.
+//! stationary outlines while the live grip or touch position changes.
 //! Both use the same boundary as pointer picking in the original photo.
-use super::{Command, Point, Region, SHAPES};
+use super::{Command, FRONT, Point, Region, SHAPES, XY, stick};
 use crate::ui::{App, Highlight, Pen, Trace};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke, Transform};
@@ -16,11 +16,19 @@ pub(crate) fn bind_highlights(app: &App) {
                 .unwrap_or_default()
         })
     });
-    drawing.on_connector(|front, index, trace, pen| {
+    drawing.on_stick(stick::render);
+    drawing.on_connector(|front, index, trace, pen, pose| {
+        if front
+            && pose.active
+            && let Some(&(6 | 7, x, _)) = FRONT.get(index as usize)
+        {
+            let rim = stick::Stick::project(x as f32, &pose).outline();
+            return Region::connector(&rim, trace, &pen);
+        }
         SHAPES.with(|sides| {
             sides[front as usize]
                 .get(index as usize)
-                .map(|region| region.connector(trace, &pen))
+                .map(|region| Region::connector(&region.polygon, trace, &pen))
                 .unwrap_or_default()
         })
     });
@@ -38,7 +46,7 @@ impl Region {
         draw(mask, pen)
     }
 
-    fn connector(&self, t: Trace, pen: &Pen) -> Image {
+    fn connector(polygon: &[XY], t: Trace, pen: &Pen) -> Image {
         let mut route = [
             Point::new(t.start_x, t.start_y),
             Point::new(t.lane, t.start_y + t.turn),
@@ -47,7 +55,7 @@ impl Region {
             Point::new(t.end_x, t.end_y),
         ];
         let origin = Point::new(t.origin_x, t.origin_y);
-        let Some(len) = self.trim(&mut route, origin, t.scale) else {
+        let Some(len) = Self::trim(polygon, &mut route, origin, t.scale) else {
             return Image::default();
         };
         let mut path = route.map(Command::LineTo);
@@ -58,7 +66,7 @@ impl Region {
     // A wire can arrive from any side, and even meet a thin shoulder before
     // the last bend. Stop at the first crossing, in photo coordinates. A
     // radius or bounding box would leave a gap on diagonal approaches.
-    fn trim(&self, route: &mut [Point], origin: Point, scale: f32) -> Option<usize> {
+    fn trim(polygon: &[XY], route: &mut [Point], origin: Point, scale: f32) -> Option<usize> {
         if !scale.is_finite() || scale <= 0. {
             return None;
         }
@@ -70,9 +78,9 @@ impl Region {
                 continue;
             }
             let mut first = f32::INFINITY;
-            let &(x, y) = self.polygon.last()?;
+            let &(x, y) = polygon.last()?;
             let mut a = Point::new(x, y);
-            for &(x, y) in &self.polygon {
+            for &(x, y) in polygon {
                 let b = Point::new(x, y);
                 let edge = b - a;
                 let gap = a - start;
@@ -156,7 +164,7 @@ mod tests {
     #[test]
     fn outlines_leave_the_original_button_visible() {
         for (front, controls) in [
-            (true, super::super::FRONT.as_slice()),
+            (true, FRONT.as_slice()),
             (false, super::super::REAR.as_slice()),
         ] {
             for &(id, x, y) in controls {
@@ -180,7 +188,7 @@ mod tests {
     #[test]
     fn callouts_meet_the_outline_from_every_side() {
         for (front, controls) in [
-            (true, super::super::FRONT.as_slice()),
+            (true, FRONT.as_slice()),
             (false, super::super::REAR.as_slice()),
         ] {
             for &(id, x, y) in controls {
@@ -196,9 +204,10 @@ mod tests {
                         let start = center + direction * (150. * scale);
                         // Include repeated points and an elbow inside the button.
                         let mut route = [start, start, center, center];
-                        let len = region.trim(&mut route, origin, scale).unwrap_or_else(|| {
-                            panic!("missed {id} at {angle} degrees, scale {scale}")
-                        });
+                        let len = Region::trim(&region.polygon, &mut route, origin, scale)
+                            .unwrap_or_else(|| {
+                                panic!("missed {id} at {angle} degrees, scale {scale}")
+                            });
                         assert_eq!(len, 3);
                         let hit = (route[len - 1] - origin) * scale.recip();
                         let before = hit + direction * 0.02;
@@ -212,6 +221,32 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_stick_lines_touch_the_projected_edge_at_every_angle() {
+        for &(id, x, y) in &FRONT {
+            if !matches!(id, 6 | 7) {
+                continue;
+            }
+            let start = Point::new(if id == 6 { 212. } else { 588. }, 195.);
+            for angle in (0..360).step_by(3) {
+                let (dy, dx) = (angle as f32).to_radians().sin_cos();
+                let pos = crate::ui::Position {
+                    dx: (100. * dx).round() as i32,
+                    dy: (100. * dy).round() as i32,
+                    active: true,
+                };
+                let stick = stick::Stick::project(x as f32, &pos);
+                let mut points = [start, Point::new(x as f32, y as f32)];
+                assert_eq!(
+                    Region::trim(&stick.outline(), &mut points, Point::ZERO, 1.),
+                    Some(2)
+                );
+                // The 64-sided polygon deviates by at most 0.04 design units.
+                assert!(stick.rim(points[1]).abs() < 0.04);
             }
         }
     }

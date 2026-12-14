@@ -31,7 +31,7 @@ fn sample_pose(f: &Frame, previous: u64) -> (Pose, u64) {
         if x.abs().max(y.abs()) >= threshold(stick) {
             motion |= stick;
             // Quantize before handing over to the UI. Movement smaller than
-            // the on-screen dot shouldn't repeatedly invalidate a photograph.
+            // a visible step of the grip shouldn't repeatedly invalidate a photograph.
             pose[i] = Some((x * 50 / 32767 * 2, y * 50 / 32767 * 2));
         }
         if let Some((x, y)) = f.pads[i]

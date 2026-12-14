@@ -2,10 +2,11 @@
 //! outline and picking polygon share a single set of vertices. Cache the
 //! shapes per UI thread, independent of the window size and display scale.
 use super::{FRONT, REAR};
-use crate::ui::Cap;
+use crate::ui::{Cap, Position};
 use zeno::{Command, Point};
 
 mod highlight;
+mod stick;
 pub(crate) use highlight::bind_highlights;
 
 type XY = (f32, f32);
@@ -146,7 +147,9 @@ fn polygon((id, x, y): Control, front: bool) -> Vec<XY> {
     let rot = if mirror { -1. } else { 1. };
     match id {
         4 | 5 => contour(if front { SHOULDER } else { BUMPER }, mirror),
-        6 | 7 => rounded(x, y, 32., 32., 32., 0.),
+        6 | 7 => stick::Stick::project(x, &Position::default())
+            .outline()
+            .to_vec(),
         8 | 9 => rounded(x, y, 18., 8., 8., 0.),
         10 => rounded(x, y, 18., 18., 18., 0.),
         11 => rounded(233.9, 91.5, 15.7, 18., 6., 0.),
@@ -235,7 +238,25 @@ pub(super) fn cap(front: bool, index: usize) -> Cap {
     SHAPES.with(|shapes| shapes[front as usize][index].cap.clone())
 }
 
-pub(crate) fn locate(front: bool, x: f32, y: f32) -> i32 {
+pub(crate) fn locate_live(front: bool, x: f32, y: f32, left: Position, right: Position) -> i32 {
+    // Keep the socket clickable even if the tilted grip no longer covers
+    // it. Give the grip itself priority when it moves over another control.
+    if front && (left.active || right.active) {
+        for (i, &(id, cx, _)) in FRONT.iter().enumerate() {
+            let pos = match id {
+                6 => &left,
+                7 => &right,
+                _ => continue,
+            };
+            if pos.active && stick::Stick::project(cx as f32, pos).rim(Point::new(x, y)) >= 0. {
+                return i as i32;
+            }
+        }
+    }
+    locate(front, x, y)
+}
+
+fn locate(front: bool, x: f32, y: f32) -> i32 {
     SHAPES.with(|shapes| {
         let (mut best, mut row) = (16., -1);
         for (i, region) in shapes[front as usize].iter().enumerate() {
