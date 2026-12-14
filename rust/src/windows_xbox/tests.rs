@@ -102,7 +102,10 @@ impl MockUsbIpClient {
                 .map_err(|e| format!("write OUT payload: {e}"))?;
         }
         self.stream.flush().map_err(|e| format!("flush URB: {e}"))?;
+        self.read_submit(seq, dir)
+    }
 
+    fn read_submit(&mut self, seq: u32, dir: u32) -> Result<Vec<u8>, String> {
         let mut ret = [0u8; URB_HEADER_LEN];
         self.stream
             .read_exact(&mut ret)
@@ -876,6 +879,46 @@ fn short_read_never_loses_a_queued_button_edge() {
     );
     assert_eq!(client.poll_ep1_in().unwrap(), pressed);
     assert_eq!(client.poll_ep1_in().unwrap(), neutral);
+}
+
+#[test]
+fn pipelined_reads_preserve_button_order_retries_and_the_idle_report() {
+    let mut ep = LocalEndpoint::start(0, Duration::from_secs(2), CancelToken::new()).unwrap();
+    let mut client = MockUsbIpClient::connect_and_import(ep.port(), ep.bus_id_str()).unwrap();
+    ep.wait_imported(Duration::from_secs(1)).unwrap();
+    assert_eq!(
+        client.poll_ep1_in().unwrap(),
+        InputState::NEUTRAL.build_report()
+    );
+
+    // Handfuls of already queued reports followed by a read that must wait.
+    // A short read cannot consume the transition needed for a full report.
+    for i in 1..=12 {
+        let axes = [i * 1100, 40, 0, 0, 810, 0];
+        let make = |buttons| InputState::from_padrelay(buttons, axes).build_report();
+        let [a, both, b, released] = [BIT_XBOX_A, BIT_XBOX_A | BIT_XBOX_B, BIT_XBOX_B, 0];
+        for buttons in [a, both, b, released] {
+            ep.submit(buttons, axes).unwrap();
+        }
+
+        let reads = [
+            (a, 20),
+            (both, 3),
+            (both, 20),
+            (b, 20),
+            (released, 20),
+            (released, 20),
+        ];
+        let seq = reads.map(|(_, len)| client.send_raw_submit_async(1, DIR_IN, len).unwrap());
+        for (seq, (buttons, len)) in seq.into_iter().zip(reads) {
+            assert_eq!(
+                client.read_submit(seq, DIR_IN).unwrap(),
+                make(buttons)[..len as usize]
+            );
+        }
+    }
+    assert_eq!(ep.queue_overflows(), 0);
+    client.shutdown();
 }
 
 #[test]
