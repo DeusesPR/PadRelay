@@ -1,5 +1,5 @@
-import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
-import { Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct GameInfo {
@@ -31,10 +31,10 @@ export component GamePicker inherits VerticalLayout {
             accessible-label:"Search installed games";
             edited(s)=>{root.search(s);}
         }
-        ComboBox {
-            width:165px;model:root.stores;current-index:root.store;
+        Choice {
+            width:165px;model:root.stores;selection:root.store;
             accessible-label:"Game store";enabled:root.stores.length>1;
-            selected(s)=>{root.change("game-store",self.current-index);}
+            chosen(index)=>{root.change("game-store",index);}
         }
         KeyButton {title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
         KeyButton {title:"Add manually…";icon:@image-url("icons/add.svg");hit=>{root.command("manual");}}
@@ -73,9 +73,9 @@ export component GamePicker inherits VerticalLayout {
                 padding:root.small?14px:20px;spacing:root.small?9px:15px;
                 Heading {text:root.info.title;height:25px;}
                 Label {text:root.info.explain;wrap:word-wrap;}
-                if root.info.options.length>1 : ComboBox {
-                    model:root.info.options; current-index:root.info.file; accessible-label:"Game files to use";
-                    selected(s)=>{root.change("game-file",self.current-index);}
+                if root.info.options.length>1 : Choice {
+                    model:root.info.options; selection:root.info.file; accessible-label:"Game files to use";
+                    chosen(index)=>{root.change("game-file",index);}
                 }
                 ListView {
                     vertical-stretch:1;horizontal-scrollbar-policy:always-off;
@@ -96,7 +96,7 @@ export component GamePicker inherits VerticalLayout {
                     }
                     Field {
                         title:"Start with";
-                        ComboBox {min-width:155px;model:root.choices;current-index <=> root.source;}
+                        Choice {min-width:155px;model:root.choices;selection:root.source;chosen(index)=>{root.source=index;}}
                     }
                 }
                 Divider {}

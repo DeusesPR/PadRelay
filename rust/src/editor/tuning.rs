@@ -92,7 +92,12 @@ impl Editor {
         }
     }
     fn set_option(&mut self, w: &App, key: usize, value: i32) -> Result<(), String> {
-        if w.get_playing() || w.get_testing() || !w.get_details() || self.opening {
+        if w.get_playing()
+            || w.get_testing()
+            || !w.get_details()
+            || self.opening
+            || w.get_ask_resume()
+        {
             return Ok(());
         }
         let index = w.get_axis_index() as usize;

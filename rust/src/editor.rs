@@ -448,7 +448,10 @@ impl Editor {
         Ok(())
     }
     pub fn pick(&mut self, w: &App, id: usize) {
-        if id >= NAMES.len() || w.get_playing() || self.opening {
+        if w.get_ask_resume() || self.opening {
+            return;
+        }
+        if id >= NAMES.len() || w.get_playing() {
             return;
         }
         if w.get_testing() {
@@ -504,6 +507,9 @@ impl Editor {
         Ok(())
     }
     pub fn change(&mut self, w: &App, key: &str, n: usize) {
+        if w.get_ask_resume() || self.opening {
+            return;
+        }
         if let Err(e) = self.change_value(w, key, n) {
             self.refresh(w);
             w.set_hint(e.into());
@@ -642,6 +648,9 @@ impl Editor {
         Ok(())
     }
     pub fn capture(&mut self, w: &App, text: &str) {
+        if w.get_ask_resume() || self.opening {
+            return;
+        }
         w.set_capturing(false);
         let code = match text.chars().next().map(|c| c.to_ascii_uppercase() as u32) {
             Some(v @ (48..=57 | 65..=90 | 8 | 9 | 13 | 20 | 32)) => v as u8,
@@ -689,6 +698,9 @@ impl Editor {
     pub fn command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if self.opening {
             return Ok(());
+        }
+        if w.get_ask_resume() {
+            return self.resume_choice(w, cmd);
         }
         if w.get_playing()
             && !cmd.starts_with("update-")
@@ -862,14 +874,19 @@ impl Editor {
                 if self.book.library.profile(id).is_some() {
                     self.book.current = id;
                 }
-                self.layer = 0;
                 self.slot = slot;
-                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
+                // Use the binding that actually opened the editor even if
+                // its draft maps that button to something else.
                 self.return_buttons = if state.ids[slot] == self.snapshot.ids[slot] {
                     self.book.profile().layout.return_buttons(layers[slot])
                 } else {
                     0
                 };
+                self.layer = self
+                    .book
+                    .unpark(&mut self.players, player.map(|_| id))
+                    .unwrap_or(0);
+                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
                 self.game_window = Default::default();
                 if player.is_some() {
                     self.game_window.remember();
@@ -881,9 +898,11 @@ impl Editor {
                 focus::show(w);
                 w.set_hint(
                     if player.is_some() && self.return_buttons != 0 {
-                        "Press the same button again to return to play after saving."
+                        "Press the same button again to return to play."
+                    } else if state.ids.iter().any(Option::is_some) {
+                        "Game input is paused while you edit."
                     } else {
-                        "Input paused. Your virtual controller stays connected."
+                        "No controller connected. You can still edit and test your layout."
                     }
                     .into(),
                 );
@@ -899,6 +918,7 @@ impl Editor {
                 self.opening = false;
                 self.players.matcher = None;
                 self.return_buttons = 0;
+                self.recover_draft(w);
                 w.set_playing(false);
                 w.window().set_minimized(false);
                 w.set_hint(error.into());
@@ -992,6 +1012,8 @@ impl Editor {
             self.handle(w, event);
         }
         if inbox.stopped {
+            w.set_ask_resume(false);
+            self.recover_draft(w);
             self.client = None;
             self.snapshot = Snapshot::default();
             self.opening = false;
@@ -1070,7 +1092,7 @@ impl Editor {
             let corrected = self.book.library.calibration[self.slot].apply(&frame);
             self.show_pad(w, &corrected, down);
         }
-        if down == 0 {
+        if down == 0 || w.get_ask_resume() {
             return;
         }
         if w.get_listening() || w.get_creating() {

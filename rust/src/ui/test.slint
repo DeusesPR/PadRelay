@@ -1,5 +1,4 @@
-import { ComboBox } from "std-widgets.slint";
-import { Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
 
 export struct Position { dx:int, dy:int, active:bool }
 
@@ -79,10 +78,10 @@ component MovementPanel inherits VerticalLayout {
         }
         VerticalLayout {
             spacing:7px;
-            ComboBox {
+            Choice {
                 model:["Left stick", "Right stick", "Left trackpad","Right trackpad","Gyro"];
-                current-index:root.current;
-                selected(s)=>{root.current=self.current-index;}
+                selection:root.current;
+                chosen(index)=>{root.current=index;}
                 accessible-label:"Simulate movement";
             }
             Muted {text:root.point.active ? "X  "+root.point.dx+"    Y  "+root.point.dy : "Drag or use arrows";horizontal-alignment:center;}
@@ -133,7 +132,7 @@ export component TestPanel inherits VerticalLayout {
         spacing:8px;
         Field {
             title:"Set to test";
-            ComboBox {model:root.sets; current-index:root.example; selected(s)=>{root.choose(self.current-index);}}
+            Choice {model:root.sets; selection:root.example; chosen(index)=>{root.choose(index);}}
         }
         if root.example>0 : KeyButton {
             title:root.trying ? "Release shortcut" : "Try shortcut"; selected:root.trying;

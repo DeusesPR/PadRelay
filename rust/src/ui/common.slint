@@ -1,3 +1,30 @@
+import { ComboBox, CheckBox } from "std-widgets.slint";
+
+// Slint writes current-index on selection AND when the model refreshes.
+// Keep the owner's selection separate so a set rename, undo, or player
+// change can never detach the displayed choice from the draft.
+export component Choice inherits ComboBox {
+    in property <int> selection;
+    callback chosen(int);
+    function sync() {
+        if root.selection >= 0 && root.selection < root.model.length {
+            root.current-index = root.selection;
+            root.current-value = root.model[root.selection];
+        }
+    }
+    init => {root.sync();}
+    changed selection => {root.sync();}
+    changed model => {root.sync();}
+    selected(_) => {root.chosen(root.current-index); root.sync();}
+}
+export component Check inherits CheckBox {
+    in property <bool> value;
+    callback changed-to(bool);
+    init => {root.checked=root.value;}
+    changed value => {root.checked=root.value;}
+    toggled => {root.changed-to(root.checked);root.checked=root.value;}
+}
+
 export global Ink {
     out property <color> main: #f6f7fb;
     out property <color> muted: #b2b9ca;
@@ -28,6 +55,7 @@ export component KeyButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> type-size: 14px;
     in property <bool> compact;
+    out property <bool> focused: keys.has-focus;
     out property <bool> hovered: touch.has-hover || keys.has-focus;
     callback hit();
     min-height: compact ? 30px : 36px;

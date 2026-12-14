@@ -1,5 +1,4 @@
-import { ComboBox } from "std-widgets.slint";
-import { Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
+import { Choice, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
 
 export struct AlertForm {
     names:[string], layer:int, game:int, battery:int,
@@ -15,13 +14,13 @@ component Option inherits Field {
     in property <bool> available:true;
     callback choose(int);
     horizontal-stretch:1;
-    ComboBox {
+    Choice {
         height:36px;
         enabled:root.available;
         accessible-label:root.title;
         model:root.choices;
-        current-index:root.value;
-        selected(text)=>{root.choose(self.current-index);}
+        selection:root.value;
+        chosen(index)=>{root.choose(index);}
     }
 }
 
@@ -69,7 +68,7 @@ export component Alerts inherits HorizontalLayout {
         Heading {text:"Action set changes";font-size:18px;height:28px;}
         Muted {text:"Add a set to get a pop-up, sound or vibration when you switch controls during a game.";wrap:word-wrap;}
         HorizontalLayout {
-            if !root.creating : KeyButton {icon:@image-url("icons/add.svg");title:"Hold or toggle set";hit=>{root.command("new");}}
+            if !root.creating : KeyButton {icon:@image-url("icons/add.svg");title:"New set";hit=>{root.command("new");}}
             Rectangle {horizontal-stretch:1;}
         }
         Rectangle {vertical-stretch:1;}

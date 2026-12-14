@@ -1,5 +1,6 @@
-import { ComboBox, LineEdit, CheckBox, Palette, ScrollView } from "std-widgets.slint";
-import { Ink, Slider, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
+import { ResumePrompt } from "resume.slint";
+import { LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
 import { Cap, Point, Deck } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
@@ -114,6 +115,9 @@ export component App inherits Window {
     in-out property <bool> listening;
     in property <bool> dirty;
     in property <bool> playing;
+    in property <bool> ask-resume;
+    in property <bool> resume-allowed;
+    changed ask-resume => { if !self.ask-resume {shortcuts.focus();} }
     in property <bool> testing;
     in property <bool> can-play;
     in property <bool> can-undo;
@@ -164,6 +168,7 @@ export component App inherits Window {
 
     forward-focus: shortcuts;
     shortcuts:=FocusScope {
+        enabled: !root.ask-resume;
         key-pressed(e)=>{
             if root.capturing {return reject;}
             if root.page=="guide" && e.text==Key.Return {
@@ -211,9 +216,9 @@ export component App inherits Window {
             HorizontalLayout {
                 width:102px;
                 padding-top:root.small?9px:14px; padding-bottom:root.small?9px:14px;
-                ComboBox {
-                    width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];current-index:root.player;
-                    selected(s)=>{root.change("player",self.current-index);}
+                Choice {
+                    width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];selection:root.player;
+                    chosen(index)=>{root.change("player",index);}
                 }
             }
         }
@@ -227,8 +232,8 @@ export component App inherits Window {
                     title:"Game profile";
                     HorizontalLayout {
                         spacing:6px;
-                        ComboBox {width: root.narrow ? 153px : 217px; model:root.profiles;current-index:root.profile;enabled:!root.playing && !root.creating;
-                            selected(s)=>{root.change("profile",self.current-index);}}
+                        Choice {width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
+                            chosen(index)=>{root.change("profile",index);}}
                         if root.editing : KeyButton {icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
                 }
@@ -236,9 +241,9 @@ export component App inherits Window {
                     title:"Editing set";
                     HorizontalLayout {
                         spacing:6px;
-                        ComboBox {width: root.narrow ? 144px : 180px;model:root.sets;current-index:root.layer;enabled:!root.creating;
-                            selected(s)=>{root.change("set",self.current-index);}}
-                        KeyButton {icon:@image-url("icons/add.svg");title:root.width < 1260px ? "New set" : "Hold or toggle set"; enabled:!root.creating;hit=>{root.command("new");}}
+                        Choice {width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
+                            chosen(index)=>{root.change("set",index);}}
+                        KeyButton {icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
                         if root.layer>0 : KeyButton {title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
                     }
                 }
@@ -308,10 +313,10 @@ export component App inherits Window {
                                 }
                                 HorizontalLayout {
                                     spacing:6px;
-                                    ComboBox {min-width:90px;model:root.switch-buttons;current-index:root.first+1;
-                                        selected(s)=>{root.change("first",self.current-index);}}
-                                    ComboBox {min-width:90px;model:root.switch-buttons;current-index:root.second+1;
-                                        selected(s)=>{root.change("second",self.current-index);}}
+                                    Choice {min-width:90px;model:root.switch-buttons;selection:root.first+1;
+                                        chosen(index)=>{root.change("first",index);}}
+                                    Choice {min-width:90px;model:root.switch-buttons;selection:root.second+1;
+                                        chosen(index)=>{root.change("second",index);}}
                                 }
                                 Field {
                                     title:"How to switch";
@@ -342,7 +347,7 @@ export component App inherits Window {
                                 HorizontalLayout {
                                     spacing:8px;
                                     if root.axis-index>=0 : Heading {text:root.axis-label; horizontal-stretch:1;}
-                                    if root.axis-index<0 : ComboBox {model:root.sources;current-index:root.chosen;selected(s)=>{root.change("digital",self.current-index);}}
+                                    if root.axis-index<0 : Choice {model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
                                     KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{root.command("map");}}
                                 }
                                 if root.axis-index>=0 && root.axis-index<6 : AxisTabs {
@@ -490,7 +495,7 @@ export component App inherits Window {
                     for choice[i] in root.pins : HorizontalLayout {
                         height:42px;spacing:18px;
                         Label {text:"Pad "+(i+1)+"   ·   "+root.pad-status[i];width:270px;}
-                        ComboBox {model:root.pin-choices;current-index:choice;selected(s)=>{root.change("pin",i*1000+self.current-index);}}
+                        Choice {model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
                     }
                     KeyButton {title:"All automatic";hit=>{root.command("automatic");}}
                     Rectangle {vertical-stretch:1;}
@@ -553,5 +558,9 @@ export component App inherits Window {
             if root.page!="sharing" && root.page!="guide" : KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
+    }
+    if root.ask-resume : ResumePrompt {
+        allow-saved: root.resume-allowed;
+        command(k) => { root.command(k); }
     }
 }

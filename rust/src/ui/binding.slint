@@ -1,5 +1,4 @@
-import {ComboBox} from "std-widgets.slint";
-import {Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
+import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
 
 component TileGrid inherits Rectangle {
     in property <[string]> names;
@@ -65,10 +64,10 @@ export component BindingPanel inherits VerticalLayout {
         }
         if root.family==1 : VerticalLayout {
             spacing:6px;
-            ComboBox {
+            Choice {
                 model:root.key-list;
-                current-index:root.output>=26 ? root.output - 25 : 0;
-                selected(s)=>{if self.current-index>0 {root.change("output",self.current-index+25);}}
+                selection:root.output>=26 ? root.output - 25 : 0;
+                chosen(index)=>{if index>0 {root.change("output",index+25);}}
             }
             KeyButton {
                 title: root.capturing ? "Press a key  ·  Esc cancels" : "Press a key…";
@@ -110,7 +109,7 @@ export component BindingPanel inherits VerticalLayout {
             }
             if root.advanced || root.mode>2 : Field {
                 title:"Press style";
-                ComboBox {model:root.modes;current-index:root.mode;selected(s)=>{root.change("mode",self.current-index);}}
+                Choice {model:root.modes;selection:root.mode;chosen(index)=>{root.change("mode",index);}}
             }
             if root.mode==2 || root.mode==3 : Field {
                 title:"Rapid  ·  "+root.rate+" presses per second";
@@ -122,9 +121,9 @@ export component BindingPanel inherits VerticalLayout {
             }
             if root.advanced || root.also!=0 : Field {
                 title:"Also press";
-                ComboBox {
-                    model:root.other-outputs;current-index:root.also>18 ? root.also - 1 : root.also;
-                    selected(s)=>{root.change("also",self.current-index>=18?self.current-index+1:self.current-index);}
+                Choice {
+                    model:root.other-outputs;selection:root.also>18 ? root.also - 1 : root.also;
+                    chosen(index)=>{root.change("also",index>=18?index+1:index);}
                 }
             }
         }

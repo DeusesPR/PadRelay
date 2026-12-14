@@ -104,6 +104,10 @@ impl Editor {
         if w.get_creating() || self.book.dirty() {
             return Err("Finish your edits and choose Save & play first.".into());
         }
+        self.play_saved_revision(w)
+    }
+
+    fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
         self.players.automatic = 0;
         self.send(Request::Play(
             self.players.resolve(),
@@ -131,25 +135,57 @@ impl Editor {
             super::focus::show(w);
             return Err("Finish or cancel the current step before returning to play.".into());
         }
-        if self.book.dirty() {
-            super::focus::show(w);
-            if !confirm(
-                "Save & play?",
-                "Save the changes to your profiles and start game input? Choose No to keep editing.",
-            ) {
-                return Ok(());
-            }
-            let warning = self.book.save()?;
-            self.refresh(w);
-            if let Some(e) = warning {
-                return Err(format!("Saved. Backup failed. {e}"));
-            }
+        if !self.book.dirty() {
+            return self.start_play(w);
         }
-        self.start_play(w)
+        super::focus::show(w);
+        w.set_capturing(false);
+        w.set_resume_allowed(!self.book.recovery);
+        w.set_ask_resume(true);
+        Ok(())
+    }
+
+    pub(super) fn resume_choice(&mut self, w: &App, cmd: &str) -> Result<(), String> {
+        if !matches!(cmd, "resume-cancel" | "resume-save" | "resume-saved") {
+            return Ok(());
+        }
+        w.set_ask_resume(false);
+        match cmd {
+            "resume-save" => {
+                let warning = self.book.save()?;
+                self.refresh(w);
+                if let Some(e) = warning {
+                    return Err(format!("Saved. Backup failed. {e}"));
+                }
+                self.start_play(w)
+            }
+            "resume-saved" => {
+                self.book.park(&mut self.players, self.layer)?;
+                self.layer = 0;
+                if let Err(err) = self.play_saved_revision(w) {
+                    self.recover_draft(w);
+                    return Err(err);
+                }
+                self.refresh(w);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn recover_draft(&mut self, w: &App) {
+        if let Some(layer) = self.book.unpark(&mut self.players, None) {
+            self.layer = layer;
+            self.restart(w);
+        }
     }
 
     /// Never leave a hidden editor behind without a way to reach it.
     pub fn close_requested(&mut self, w: &App) -> bool {
+        if w.get_ask_resume() {
+            w.set_ask_resume(false);
+            return false;
+        }
         if w.get_has_tray() && self.client.is_some() {
             if w.get_playing() {
                 w.window().set_minimized(true);
@@ -170,6 +206,13 @@ impl Editor {
     }
 
     fn tray_command(&mut self, w: &App, cmd: Command) -> Result<(), String> {
+        if w.get_ask_resume() {
+            if cmd != Command::Quit {
+                super::focus::show(w);
+                return Ok(());
+            }
+            w.set_ask_resume(false);
+        }
         match cmd {
             Command::Play if !w.get_playing() => self.request_resume(w),
             Command::Play | Command::Editor | Command::Test => {

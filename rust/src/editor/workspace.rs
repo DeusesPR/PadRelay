@@ -1,3 +1,4 @@
+use super::games::Players;
 use padrelay::profiles::{Backup, Library, Profile, Store, root};
 use std::{
     collections::VecDeque,
@@ -19,7 +20,20 @@ struct History {
     change: Change,
 }
 
+// When someone minimizes without saving, all lookups during play (including
+// player pins, automatic switching, alerts and controller return buttons)
+// must refer to the exact revision the relay is reading. The draft and its
+// history remain in memory until the player returns to the editor.
+struct Parked {
+    draft: Library,
+    game: usize,
+    layer: usize,
+    draft_pins: [Option<usize>; 4],
+    play_pins: [Option<usize>; 4],
+}
+
 pub struct Workspace {
+    parked: Option<Parked>,
     pub store: Store,
     pub library: Library,
     pub saved: Library,
@@ -60,6 +74,7 @@ impl Workspace {
         Self {
             store,
             saved: library.clone(),
+            parked: None,
             library,
             current: 0,
             past: Default::default(),
@@ -77,8 +92,54 @@ impl Workspace {
             .expect("selected game")
     }
     pub fn dirty(&self) -> bool {
-        self.recovery || self.library != self.saved
+        self.parked.is_some() || self.recovery || self.library != self.saved
     }
+    pub fn park(&mut self, players: &mut Players, layer: usize) -> Result<(), String> {
+        if self.recovery || self.parked.is_some() {
+            return Err("Save the recovered profiles before playing.".into());
+        }
+        let draft_pins = players.pinned;
+        players.rebind(&self.library, &self.saved);
+        self.parked = Some(Parked {
+            draft: std::mem::replace(&mut self.library, self.saved.clone()),
+            game: std::mem::take(&mut self.current),
+            layer,
+            draft_pins,
+            play_pins: players.pinned,
+        });
+        self.last_edit = None;
+        Ok(())
+    }
+
+    /// A controller can request a different game. Match by executable, never
+    /// by list index since a draft can add, remove or reorder game profiles.
+    pub fn unpark(&mut self, players: &mut Players, requested: Option<usize>) -> Option<usize> {
+        let parked = self.parked.take()?;
+        let changed = players.pinned;
+        players.rebind(&self.library, &parked.draft);
+        for (i, pin) in players.pinned.iter_mut().enumerate() {
+            if changed[i] == parked.play_pins[i] {
+                *pin = parked.draft_pins[i];
+            }
+        }
+        self.current = match requested {
+            Some(0) => 0,
+            Some(n) => self
+                .library
+                .games
+                .get(n - 1)
+                .and_then(|g| g.executables.iter().find_map(|p| parked.draft.find(p)))
+                .unwrap_or(parked.game),
+            None => parked.game,
+        };
+        self.library = parked.draft;
+        Some(if self.current == parked.game {
+            parked.layer
+        } else {
+            0
+        })
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }
@@ -169,6 +230,9 @@ impl Workspace {
         Some(destination)
     }
     pub fn save(&mut self) -> Result<Option<String>, String> {
+        if self.parked.is_some() {
+            return Err("Pause to edit before saving changes.".into());
+        }
         let warning = self.store.save(&self.library)?;
         self.saved = self.library.clone();
         self.recovery = false;
@@ -230,6 +294,58 @@ pub fn confirm(title: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn play_saved_preserves_draft_history_and_tracks_games_by_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        let alpha = temp.path().join("Alpha.exe");
+        let beta = temp.path().join("Beta.exe");
+        lib.add("Alpha", alpha, None).unwrap();
+        lib.add("Beta", beta, None).unwrap();
+        let mut book = Workspace::new(Store::open(temp.path()).unwrap(), lib);
+        book.save().unwrap();
+        let revision = book.store.revision();
+        book.remember(0, 0, true, "");
+        book.library.games.remove(0);
+        book.current = book
+            .library
+            .add("New", temp.path().join("New.exe"), None)
+            .unwrap();
+        let layer = book
+            .profile_mut()
+            .layout
+            .add_layer("Flight", 15, false, 0)
+            .unwrap();
+        let draft = book.library.clone();
+        let mut players = Players {
+            pinned: [Some(1), Some(2), None, Some(0)],
+            ..Default::default()
+        };
+        book.park(&mut players, layer).unwrap();
+        assert!(book.dirty());
+        assert!(book.save().is_err());
+        assert_eq!(book.library, book.saved);
+        assert_eq!(players.pinned, [Some(2), None, None, Some(0)]);
+        players.pinned[2] = Some(2);
+        assert_eq!(book.unpark(&mut players, None), Some(layer));
+        assert_eq!(book.library, draft);
+        assert_eq!(book.current, 2);
+        assert_eq!(players.pinned, [Some(1), Some(2), Some(1), Some(0)]);
+        book.park(&mut players, layer).unwrap();
+        assert_eq!(book.unpark(&mut players, Some(2)), Some(0));
+        assert_eq!(book.current, 1);
+        assert_eq!(book.library.title(1), "Beta");
+        assert_eq!(book.store.revision(), revision);
+        assert_eq!(book.store.load().unwrap(), book.saved);
+        book.travel(false, 0, 0).unwrap();
+        assert!(!book.dirty());
+        book.travel(true, 0, 0).unwrap();
+        assert_eq!(book.library, draft);
+        book.recovery = true;
+        assert!(book.park(&mut players, layer).is_err());
+        assert_eq!(book.library, draft);
+    }
+
     #[test]
     fn grouped_game_edits_are_atomic_and_preserve_their_source() {
         let temp = tempfile::tempdir().unwrap();

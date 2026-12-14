@@ -1,5 +1,4 @@
-import { CheckBox, ComboBox } from "std-widgets.slint";
-import { Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+import { Choice, Check, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
 
 export component StepSlider inherits VerticalLayout {
     in property <string> title;
@@ -71,11 +70,11 @@ export component AxisPanel inherits VerticalLayout {
     spacing:root.tight?7px:12px;
     Field {
         title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
-        ComboBox {model:root.targets; current-index:root.target;selected(s)=>{root.adjust(8,self.current-index);}}
+        Choice {model:root.targets; selection:root.target;chosen(index)=>{root.adjust(8,index);}}
     }
     if root.axis-index==6 && root.active : Field {
         title:"Activate gyro";
-        ComboBox {model:root.activators;current-index:root.values[7];selected(s)=>{root.adjust(7,self.current-index);}}
+        Choice {model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
     }
     if root.trigger : VerticalLayout {
         spacing:9px;
@@ -88,18 +87,18 @@ export component AxisPanel inherits VerticalLayout {
         spacing:root.tight?7px:11px;
         StepSlider {title:"Deadzone"; max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}}
         StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
-        Field {title:"Response curve";ComboBox {model:["Linear","Precision","Aggressive"];current-index:root.values[4];selected(s)=>{root.adjust(4,self.current-index);}}}
-        if !root.trigger || root.values[4]!=0 : CheckBox {
+        Field {title:"Response curve";Choice {model:["Linear","Precision","Aggressive"];selection:root.values[4];chosen(index)=>{root.adjust(4,index);}}}
+        if !root.trigger || root.values[4]!=0 : Check {
             text:root.trigger?"Gentler curve":"Circular response";
-            checked:root.values[8]>0;toggled=>{root.adjust(9,self.checked?1:0);}
+            value:root.values[8]>0;changed-to(v)=>{root.adjust(9,v?1:0);}
         }
         if (root.axis-index==4 || root.axis-index==5) && root.values[8]>0 && root.values[9]>0 : StepSlider {
             title:"Direction threshold";number:root.values[3];adjust(n)=>{root.adjust(10,n);}
         }
         if !root.trigger : HorizontalLayout {
             spacing:10px;
-            CheckBox {text:"Invert X";checked:root.values[5]>0;toggled=>{root.adjust(5,self.checked?1:0);}}
-            CheckBox {text:"Invert Y";checked:root.values[6]>0;toggled=>{root.adjust(6,self.checked?1:0);}}
+            Check {text:"Invert X";value:root.values[5]>0;changed-to(v)=>{root.adjust(5,v?1:0);}}
+            Check {text:"Invert Y";value:root.values[6]>0;changed-to(v)=>{root.adjust(6,v?1:0);}}
         }
     }
     if !root.active : Muted {
