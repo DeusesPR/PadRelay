@@ -4,7 +4,7 @@ use super::{Command, Control, FRONT, Point, REAR, Region, SHAPES, XY, highlight,
 use crate::ui::{Overlay, Pen, Position, Trace};
 use zeno::Mask;
 
-pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Overlay {
+pub(super) fn render(front: bool, index: i32, t: Trace, tip: Option<Position>) -> Overlay {
     let controls = if front {
         FRONT.as_slice()
     } else {
@@ -18,9 +18,12 @@ pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Overl
     }
     SHAPES.with(|sides| {
         let regions = &sides[front as usize];
+        let mut wire = Route::new(&t);
+        wire.finish(front, t.lateral, control, regions, controls);
+        let clip = Tile::at(&t, control, &regions[index as usize], tip.is_some());
         let tilted;
         let moved;
-        let shape = if front && matches!(control.0, 6 | 7) && pose.active {
+        let shape = if let Some(pose) = tip.filter(|p| front && p.active) {
             tilted = stick::Stick::project(control.1 as f32, &pose).outline();
             &tilted[..]
         } else if !front && let Some(lever) = super::lever::Lever::new(control.0, t.depth) {
@@ -29,9 +32,7 @@ pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Overl
         } else {
             regions[index as usize].polygon.as_slice()
         };
-        let mut wire = Route::new(&t);
-        wire.finish(front, t.lateral, control, regions, controls);
-        wire.render(&t, shape)
+        wire.render(&t, shape, clip)
     })
 }
 
@@ -39,6 +40,53 @@ pub(super) fn render(front: bool, index: i32, t: Trace, pose: Position) -> Overl
 struct Route {
     knots: [Point; 8],
     count: usize,
+}
+
+// Separate the moving end of a wire from the long stationary section.
+// The two images own disjoint sets of whole pixels, even on fractional
+// displays. A corner can be inside the tile or outside it.
+struct Tile {
+    start: Point,
+    end: Point,
+    live: bool,
+}
+
+impl Tile {
+    fn at(t: &Trace, (id, x, y): Control, region: &Region, live: bool) -> Option<Self> {
+        let (x, y) = (x as f32, y as f32);
+        let r = &region.cap;
+        let (x0, y0, x1, y1) = match id {
+            // Inside the 112-unit patch around the stick's pivot.
+            6 | 7 => (x - 52., y - 52., x + 52., y + 52.),
+            // The trigger pivots down into the skirt and never moves sideways.
+            22..=25 => (r.left, r.top, r.left + r.wide, super::lever::SKIRT_BASE),
+            _ => return None,
+        };
+        let halo = t.weight * 0.5 + 1.;
+        Some(Self {
+            start: Point::new(
+                (t.origin_x + x0 * t.scale - halo).floor(),
+                (t.origin_y + y0 * t.scale - halo).floor(),
+            ),
+            end: Point::new(
+                (t.origin_x + x1 * t.scale + halo).ceil(),
+                (t.origin_y + y1 * t.scale + halo).ceil(),
+            ),
+            live,
+        })
+    }
+
+    fn clear(&self, alpha: &mut [u8], pen: &Pen, at: Point) {
+        let lo = |f: f32| f.max(0.) as usize;
+        let left = lo(self.start.x - at.x);
+        let right = lo(self.end.x - at.x).min(pen.width as usize);
+        if left < right {
+            let stride = pen.width as usize;
+            for y in lo(self.start.y - at.y)..lo(self.end.y - at.y).min(pen.height as usize) {
+                alpha[y * stride + left..y * stride + right].fill(0);
+            }
+        }
+    }
 }
 
 impl Route {
@@ -132,7 +180,7 @@ impl Route {
         self.push(goal);
     }
 
-    fn render(mut self, t: &Trace, shape: &[XY]) -> Overlay {
+    fn render(mut self, t: &Trace, shape: &[XY], clip: Option<Tile>) -> Overlay {
         let Some(n) = Region::trim(shape, &mut self.knots[..self.count], Point::ZERO, 1.) else {
             return Overlay::default();
         };
@@ -153,17 +201,32 @@ impl Route {
         // Trim first so even a full-screen diagonal gets the smallest
         // texture that fits the visible segments and antialiased stroke.
         let halo = 0.5 * t.weight + 1.;
-        let offset = Point::new((low.x - halo).floor(), (low.y - halo).floor());
+        let mut offset = Point::new((low.x - halo).floor(), (low.y - halo).floor());
+        let mut end = Point::new((high.x + halo).ceil(), (high.y + halo).ceil());
+        if let Some(tile) = &clip
+            && tile.live
+        {
+            offset.x = offset.x.max(tile.start.x);
+            offset.y = offset.y.max(tile.start.y);
+            end.x = end.x.min(tile.end.x);
+            end.y = end.y.min(tile.end.y);
+        }
         let pen = Pen {
-            width: (high.x + halo - offset.x).ceil() as i32,
-            height: (high.y + halo - offset.y).ceil() as i32,
+            width: (end.x - offset.x) as i32,
+            height: (end.y - offset.y) as i32,
             weight: t.weight,
             tint: t.tint,
         };
         let mut path = self.knots.map(|p| Command::LineTo(p - offset));
         path[0] = Command::MoveTo(self.knots[0] - offset);
         Overlay {
-            graphic: highlight::draw(Mask::new(&path[..n]), &pen, None),
+            graphic: highlight::draw(Mask::new(&path[..n]), &pen, |alpha| {
+                if let Some(tile) = clip
+                    && !tile.live
+                {
+                    tile.clear(alpha, &pen, offset);
+                }
+            }),
             left: offset.x,
             top: offset.y,
         }
@@ -187,120 +250,4 @@ impl Region {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn check(front: bool, index: usize, lateral: bool, entry: Point) {
-        SHAPES.with(|sides| {
-            let regions = &sides[front as usize];
-            let controls = if front {
-                FRONT.as_slice()
-            } else {
-                REAR.as_slice()
-            };
-            let target = controls[index];
-            let mut wire = Route::new(&Trace {
-                start_x: entry.x,
-                start_y: entry.y,
-                lane: entry.x,
-                corner: entry.x,
-                elbow: entry.y,
-                scale: 1.,
-                lateral,
-                ..Default::default()
-            });
-            wire.finish(front, lateral, target, regions, controls);
-            let hit = Region::trim(
-                &regions[index].polygon,
-                &mut wire.knots[..wire.count],
-                Point::ZERO,
-                1.,
-            )
-            .unwrap_or_else(|| panic!("wire missed {target:?} from {entry:?}"));
-            for (i, r) in regions.iter().enumerate() {
-                let other = controls[i].0;
-                if !r.pickable || index == i || matches!(target.0, 24 | 25) && other + 2 == target.0
-                {
-                    continue;
-                }
-                let mut knots = wire.knots;
-                assert!(
-                    Region::trim(&r.polygon, &mut knots[..hit], Point::ZERO, 1.).is_none(),
-                    "wire for {target:?} crossed {other} from {entry:?} on {}: {:?}",
-                    if front { "front" } else { "back" },
-                    &wire.knots[..hit]
-                );
-            }
-        });
-    }
-
-    #[test]
-    fn callouts_clear_neighboring_controls_from_their_label_rails() {
-        // This line enters the Steam button exactly at a shared vertex.
-        check(true, 2, true, Point::new(800., -202.));
-        for (front, controls) in [(true, FRONT.as_slice()), (false, REAR.as_slice())] {
-            for (index, &(id, x, _)) in controls.iter().enumerate() {
-                let lower = if front {
-                    matches!(id, 6 | 7 | 19..=21)
-                } else {
-                    matches!(id, 15..=18 | 28 | 29)
-                };
-                let right = x > 400 || id == 10;
-                for fraction in (0..=480).step_by(20) {
-                    let x = if x == 400 {
-                        400.
-                    } else if right {
-                        880. - fraction as f32
-                    } else {
-                        fraction as f32 - 80.
-                    };
-                    for y in if lower {
-                        [391., 450., 560.]
-                    } else {
-                        [-80., 10., 22.]
-                    } {
-                        check(front, index, false, Point::new(x, y));
-                    }
-                }
-                // The side columns appear in the full-width layout and the
-                // compact face-button diamonds. Their heights vary independently.
-                let ys = if front {
-                    match id {
-                        4 | 5 | 8..=10 => -240..=200,
-                        6 | 7 | 19..=21 => 225..=702,
-                        _ => 65..=380,
-                    }
-                } else {
-                    match id {
-                        4 | 5 | 22..=25 => -190..=230,
-                        15 | 16 => 168..=295,
-                        _ => 225..=702,
-                    }
-                };
-                for x in [-360., 0., 83.] {
-                    let x = if right { 800. - x } else { x };
-                    for y in ys.clone().step_by(10) {
-                        check(front, index, true, Point::new(x, y as f32));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn invalid_callouts_are_empty() {
-        for (index, scale) in [(-1, 1.), (0, 0.), (0, f32::NAN), (i32::MAX, 1.)] {
-            let image = render(
-                true,
-                index,
-                Trace {
-                    weight: 1.5,
-                    scale,
-                    ..Default::default()
-                },
-                Position::default(),
-            );
-            assert_eq!(image.graphic.size().width, 0);
-        }
-    }
-}
+mod tests;

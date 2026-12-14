@@ -19,7 +19,11 @@ pub(crate) fn bind_highlights(app: &App) {
     });
     drawing.on_stick(stick::render);
     drawing.on_lever(lever::render);
-    drawing.on_connector(wire::render);
+    drawing.on_connector(|front, i, path| wire::render(front, i, path, None));
+    drawing.on_live_tip(|front, i, mut path, pos, depth| {
+        path.depth = depth;
+        wire::render(front, i, path, Some(pos))
+    });
 }
 
 // The software renderer otherwise recomputes the gradient underneath every
@@ -57,7 +61,11 @@ impl Region {
         let half = pen.weight / 2.;
         let mut mask = Mask::new(self.path.as_slice());
         mask.transform(Some(scale)).render_offset((half, half));
-        draw(mask, pen, self.rocker.then_some(&self.cap))
+        draw(mask, pen, |coverage| {
+            if self.rocker {
+                fade_hub(coverage, &self.cap, pen);
+            }
+        })
     }
 
     // A wire can arrive from any side, and even meet a thin shoulder before
@@ -107,7 +115,11 @@ impl Region {
     }
 }
 
-pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen, rocker: Option<&Cap>) -> Image {
+pub(super) fn draw(
+    mut mask: Mask<'_, '_, &[Command]>,
+    pen: &Pen,
+    finish: impl FnOnce(&mut [u8]),
+) -> Image {
     let (w, h) = (pen.width as u32, pen.height as u32);
     if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 4 * 1024 * 1024 {
         return Image::default();
@@ -119,9 +131,7 @@ pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen, rocker: Option
     stroke.scale(false).join(Join::Round);
     mask.style(stroke)
         .render_into(&mut pixels[..(w * h) as usize], None);
-    if let Some(cap) = rocker {
-        fade_hub(&mut pixels[..(w * h) as usize], cap, pen);
-    }
+    finish(&mut pixels[..(w * h) as usize]);
     tint_in_place(pixels, pen.tint);
     Image::from_rgba8_premultiplied(image)
 }
@@ -379,7 +389,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            draw(Mask::new([Command::Close].as_slice()), &pen, None)
+            draw(Mask::new([Command::Close].as_slice()), &pen, |_| {})
                 .size()
                 .width,
             0
@@ -390,7 +400,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            draw(Mask::new([Command::Close].as_slice()), &pen, None)
+            draw(Mask::new([Command::Close].as_slice()), &pen, |_| {})
                 .size()
                 .height,
             0

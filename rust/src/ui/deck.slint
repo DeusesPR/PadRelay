@@ -13,10 +13,20 @@ export struct Overlay { graphic:image, left:float, top:float }
 export global Highlight {
     in property <image> spotlight;
     pure callback outline(bool, int, Pen) -> image;
-    pure callback connector(bool, int, Trace, Position) -> Overlay;
+    pure callback connector(bool, int, Trace) -> Overlay;
+    pure callback live-tip(bool, int, Trace, Position, float) -> Overlay;
     pure callback stick(int, Position, image, Pen) -> image;
     pure callback lever(int, float, image, Pen) -> Overlay;
 }
+component LineImage inherits Image {
+    in property <Overlay> wire;
+    x:wire.left * 1phx; y:wire.top * 1phx;
+    width:wire.graphic.width * 1phx;
+    height:wire.graphic.height * 1phx;
+    source:wire.graphic;
+    accessible-role:none;
+}
+
 export struct Point {
     cap:Cap,
     id: int, name: string, cx: float, cy: float, lit: bool,
@@ -265,7 +275,7 @@ export component Deck inherits Rectangle {
             if self.hovered { root.cap-hover = i; }
             else if root.cap-hover == i {root.cap-hover = -1;}
         }
-        if (chip.selected || p.lit) && p.cx > 0 : Image {
+        if (chip.selected || p.lit) && p.cx > 0 : link := Rectangle {
             // Thread the upper wires through gaps between the face buttons.
             property <bool> upper: !root.landscape && !root.detail && root.front && chip.chip-row==0 && chip.column!=2;
             property <length> face-gap:min(root.gap,10px);
@@ -300,19 +310,20 @@ export component Deck inherits Rectangle {
                 self.upper ? self.start-y + root.row-height + 9px :
                 self.start-y + (self.target-y - self.start-y) * 0.35;
             property <bool> angled:root.landscape && self.stick;
-            property <Overlay> wire:Highlight.connector(root.front, i, {
+            property <bool> moving: self.stick || (p.id >= 22 && p.id <= 25);
+            property <Trace> route: {
                 origin-x: self.origin-x / 1phx, origin-y: self.origin-y / 1phx,
-                scale: self.scale / 1phx, lateral: self.lateral, depth: root.depth(p.id,p.lit),
+                scale: self.scale / 1phx, lateral: self.lateral, depth: self.moving ? 0 : root.depth(p.id,p.lit),
                 start-x: self.start-x / 1phx, start-y: self.start-y / 1phx,
                 turn: (self.upper ? 4px : self.detour) / 1phx, lane: self.first-x / 1phx,
                 corner: self.corner / 1phx, elbow: self.elbow / 1phx,
                 weight: 1.5px / 1phx, tint: p.lit ? Ink.mint : Ink.coral,
-            }, self.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false});
-            x:self.wire.left * 1phx; y:self.wire.top * 1phx;
-            width:self.wire.graphic.width * 1phx;
-            height:self.wire.graphic.height * 1phx;
-            source:self.wire.graphic;
-            accessible-role:none;
+            };
+            LineImage { wire:Highlight.connector(root.front, i, link.route); }
+            if link.moving : LineImage {
+                wire:Highlight.live-tip(root.front, i, link.route,
+                    link.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false}, root.depth(p.id,p.lit));
+            }
         }
         if p.changed : Rectangle {
             x:parent.width - 7px; y:-2px; width:9px; height:9px; border-radius: 5px;

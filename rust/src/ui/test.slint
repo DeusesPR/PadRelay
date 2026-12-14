@@ -183,7 +183,9 @@ export component TestPanel inherits VerticalLayout {
     if !root.early : Field {title:"Input";Label {text:root.held;wrap:word-wrap;}}
     if !root.early : Field {title:"Mapped action";Heading {text:root.output;wrap:word-wrap;}}
     if !root.early && root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;font-weight:600;}
-    if !root.early && root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
+    // Paint the read-only meters before the interactive controls. This lets
+    // the software renderer keep a separate small update rectangle for them.
+    if !root.early && root.meters!="" : Muted {z:-1;text:root.meters;wrap:word-wrap;}
     KeyButton {icon:@image-url("icons/backup.svg");title:"Release all & reset";hit=>{root.command("test");}}
     if root.low && root.early && root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
 }

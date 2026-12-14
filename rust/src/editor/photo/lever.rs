@@ -10,6 +10,8 @@ use crate::ui::{Overlay, Pen, Position};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke};
 
+pub(super) const SKIRT_BASE: f32 = 103.;
+
 #[derive(Clone, Copy)]
 pub(super) struct Lever {
     top: f32,
@@ -140,7 +142,7 @@ impl Lever {
         let margin = scale * 6. + 0.5 * pen.weight + 1.;
         let offset = Point::new((corner.x - margin).floor(), (corner.y - margin).floor());
         let bottom = if self.trigger {
-            103.
+            SKIRT_BASE
         } else {
             cap.top + cap.tall
         };
@@ -196,9 +198,28 @@ impl Lever {
                 if !self.trigger && a == b && edge == 0 {
                     continue;
                 }
+                if edge == 255 {
+                    *dest = tint.pixel();
+                    continue;
+                }
                 let x = (offset.x + ix as f32 + 0.5) * step;
+                // Opaque parts of the projected face hide the original
+                // surface. Only the antialiased fringe needs both samples.
+                let coverage = if self.trigger { b } else { b.saturating_sub(a) };
+                if coverage == 255 {
+                    let (u, v) = self.source(x, y);
+                    *dest = photo.sample(u, v).mix(tint, edge as f32 / 255.).pixel();
+                    continue;
+                }
                 let skirt = self.skirt(x, y);
                 if a == 0 && b == 0 && edge == 0 && skirt.is_none() {
+                    continue;
+                }
+                if let Some((source, 1.)) = skirt
+                    && coverage == 0
+                    && edge == 0
+                {
+                    *dest = photo.sample(x, source).pixel();
                     continue;
                 }
                 let mut base = photo.sample(x, y);
@@ -207,7 +228,6 @@ impl Lever {
                 } else if a > b {
                     base = base.mix(Rgb(5., 5., 6.), (a - b) as f32 * (0.8 / 255.));
                 }
-                let coverage = if self.trigger { b } else { b.saturating_sub(a) };
                 if coverage != 0 {
                     let (u, v) = self.source(x, y);
                     base = base.mix(photo.sample(u, v), coverage as f32 / 255.);

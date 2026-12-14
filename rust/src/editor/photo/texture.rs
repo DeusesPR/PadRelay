@@ -51,14 +51,16 @@ impl<'a> Photo<'a> {
         })
     }
 
+    #[inline]
     pub(super) fn sample(&self, x: f32, y: f32) -> Rgb {
         // All samples are inside the controller. Clamp the last bilinear footprint
         // as well, so a malformed or tiny source cannot cross the final row.
         let x = (x * self.sx - 0.5).clamp(0., (self.w - 2) as f32);
         let y = (y * self.sy - 0.5).clamp(0., (self.h - 2) as f32);
-        let i = y as usize * self.w + x as usize;
-        let f = x - x.floor();
+        let (col, line) = (x as usize, y as usize);
+        let i = line * self.w + col;
+        let f = x - col as f32;
         let row = |i: usize| Rgb::from(self.pixels[i]).mix(Rgb::from(self.pixels[i + 1]), f);
-        row(i).mix(row(i + self.w), y - y.floor())
+        row(i).mix(row(i + self.w), y - line as f32)
     }
 }

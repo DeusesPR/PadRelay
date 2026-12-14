@@ -153,7 +153,7 @@ fn movement_tints_only_the_projected_rim_and_stays_inside_a_small_patch() {
 #[test]
 fn line_meets_the_first_moving_edge_at_partial_and_full_travel() {
     SHAPES.with(|sides| {
-        for (index, &(id, x, y)) in REAR.iter().enumerate() {
+        for (id, x, y) in REAR {
             if !matches!(id,15..=18|22..=25) {
                 continue;
             }
