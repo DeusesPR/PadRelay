@@ -73,8 +73,16 @@ Xvfb :1 -nolisten tcp -screen 0 1600x1000x24 +extension RANDR >server.log 2>&1 &
 server=$!
 trap 'kill "$server" "${wm:-}" 2>/dev/null || true' EXIT
 while ! test -S /tmp/.X11-unix/X1; do kill -0 "$server"; sleep .1; done
-openbox --config-file /etc/openbox.xml >wm.log 2>&1 &
+# The root EWMH properties appear while Openbox is still processing its
+# startup queue. A client mapped in that interval can lose its first MapRequest.
+openbox --config-file /etc/openbox.xml --startup '/bin/busybox touch /run/wm-ready' >wm.log 2>&1 &
 wm=$!
+for i in $(seq 1 150); do
+    test ! -f /run/wm-ready || break
+    kill -0 "$wm"
+    sleep .1
+done
+test -f /run/wm-ready || { echo "Openbox did not finish startup"; exit 1; }
 /bin/verify --ignored --test-threads=1 --nocapture x11_guest::
 DESKTOP
 cat > "$root/seat" <<'SEAT'
