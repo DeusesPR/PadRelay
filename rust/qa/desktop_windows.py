@@ -79,6 +79,10 @@ enum = func(u, "EnumDesktopWindows", BOOL, HANDLE, winproc, LPARAM)
 visible = func(u, "IsWindowVisible", BOOL, HWND)
 title = func(u, "GetWindowTextW", c.c_int, HWND, LPWSTR, c.c_int)
 bounds = func(u, "GetClientRect", BOOL, HWND, c.POINTER(RECT))
+outer_rect = func(u, "GetWindowRect", BOOL, HWND, c.POINTER(RECT))
+set_window_pos = func(
+    u, "SetWindowPos", BOOL, HWND, HWND, c.c_int, c.c_int, c.c_int, c.c_int, UINT
+)
 start_process = func(
     k,
     "CreateProcessW",
@@ -277,25 +281,11 @@ class Window:
             func(u, "ShowWindowAsync", BOOL, HWND, c.c_int)(self.h, 9)
             time.sleep(0.25)
         r = RECT()
-        require(
-            func(u, "GetWindowRect", BOOL, HWND, c.POINTER(RECT))(self.h, c.byref(r))
-        )
+        require(outer_rect(self.h, c.byref(r)))
         w, h = self.size()
         # Resize the client area without changing focus, location or Z order.
-        resize = func(
-            u,
-            "SetWindowPos",
-            BOOL,
-            HWND,
-            HWND,
-            c.c_int,
-            c.c_int,
-            c.c_int,
-            c.c_int,
-            UINT,
-        )
         require(
-            resize(
+            set_window_pos(
                 self.h,
                 None,
                 0,
@@ -305,6 +295,29 @@ class Window:
                 22,
             )
         )
+        time.sleep(0.4)
+
+    def desktop_reduces_motion(self):
+        # SPI_GETCLIENTAREAANIMATION only reads the preference. When the
+        # desktop disables effects, the matching check box is read only.
+        animate = BOOL()
+        get_animation = func(
+            u, "SystemParametersInfoW", BOOL, UINT, UINT, c.POINTER(BOOL), UINT
+        )
+        return bool(get_animation(0x1042, 0, c.byref(animate), 0) and not animate.value)
+
+    def center_map(self):
+        # At a forced 250–300% scale the reference window can be taller
+        # than the private desktop. Keep both label rails on the monitor
+        # to prevent PrintWindow from returning black off-screen strips.
+        self.check_target()
+        rect = RECT()
+        require(outer_rect(self.h, c.byref(rect)))
+        x = (u.GetSystemMetrics(0) - (rect.right - rect.left)) // 2
+        y = (u.GetSystemMetrics(1) - (rect.bottom - rect.top)) // 2
+        require(
+            set_window_pos(self.h, None, x, y, 0, 0, 21)
+        )  # preserve size, Z order and focus
         time.sleep(0.4)
 
     def check_target(self):

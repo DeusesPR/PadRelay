@@ -330,6 +330,17 @@ class Editor:
         require(path.is_file(), "Open maximized did not save a display preference")
         value = json.loads(path.read_bytes())
         require(value["open_maximized"] is True, "Open maximized did not turn on")
+        fixed = sys.platform == "win32" and self.app.desktop_reduces_motion()
+        self.click(607, 510)
+        self.frame()
+        motion = json.loads(path.read_bytes())
+        require(
+            motion == {**value, "reduce_motion": not fixed},
+            "Reduce motion did not respect desktop settings or changed another preference",
+        )
+        self.click(607, 510)
+        self.frame()
+        require(json.loads(path.read_bytes()) == value, "Reduce motion did not reset")
         if sys.platform == "win32":
             self.app.stop()
             self.app.start()

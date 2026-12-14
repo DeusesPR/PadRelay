@@ -152,6 +152,33 @@ def follow(name, scale, marked, control, x, edge, tolerance):
     raise AssertionError(f"{name} line stops short of its outline")
 
 
+def check_targets(app, bare, control):
+    name, x, y, cx, cy, _ = control
+    # A pressed label can change its own shade. It must never change
+    # the opacity of the line or highlight on the controller itself.
+    stride = app.dimensions[0] * 4
+    artwork = slice(stride * app.px(282), stride * app.px(644))
+    expected = None
+    for px, py in ((x, y), (cx, cy)):
+        with highlight(app.app, app.px(px), app.px(py), app.scale):
+            for retry in range(5):
+                try:
+                    frame = app.app.snapshot()
+                    connected(frame, bare, app.scale, control)
+                    if expected is None:
+                        expected = frame[artwork]
+                    else:
+                        require(
+                            memoryview(frame)[artwork] == expected,
+                            f"{name} label and photo highlights differ",
+                        )
+                    break
+                except AssertionError:
+                    if retry == 4:
+                        raise
+                    time.sleep(0.06)
+
+
 def front(app):
     app.click(1126, 119)
     app.app.hover(app.px(718), app.px(28))
@@ -366,7 +393,9 @@ def slider_drag(app):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 2), default=1)
+    parser.add_argument(
+        "--scale", type=float, choices=(1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3), default=1
+    )
     options = parser.parse_args()
     options.output = None
     with tempfile.TemporaryDirectory(prefix="padrelay-photo-") as home:
@@ -375,22 +404,17 @@ def main():
             app = Editor(win, options)
             win.start()
             app.size(1360, 810)
+            if sys.platform == "win32":
+                win.center_map()
             win.hover(app.px(715), app.px(25))
             time.sleep(1)
             bare = win.snapshot()
             errors = []
             for control in CONTROLS:
-                _, x, y, *_ = control
-                with highlight(win, app.px(x), app.px(y), options.scale):
-                    for retry in range(5):
-                        try:
-                            connected(win.snapshot(), bare, options.scale, control)
-                            break
-                        except AssertionError as e:
-                            if retry == 4:
-                                errors.append(str(e))
-                            else:
-                                time.sleep(0.06)
+                try:
+                    check_targets(app, bare, control)
+                except AssertionError as error:
+                    errors.append(str(error))
             require(not errors, " / ".join(errors))
             front(app)
             motion(app)
@@ -398,7 +422,7 @@ def main():
             buttons(app)
             slider_drag(app)
             print(
-                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, presses, lines, release and slider drags passed at {options.scale:g}x"
+                f"All {len(CONTROLS)} label and photo pairs, live sticks, triggers, paddles, presses, lines, release and slider drags passed at {options.scale:g}x"
             )
         finally:
             win.finish()

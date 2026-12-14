@@ -50,7 +50,7 @@ class Window:
                     str(rights),
                     "-screen",
                     "0",
-                    "3000x1900x24",
+                    f"{max(3000, round(1360 * scale) + 40)}x{max(1900, round(810 * scale) + 40)}x24",
                 ],
                 pass_fds=(write,),
             )
