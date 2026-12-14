@@ -97,6 +97,8 @@ component MovementPanel inherits VerticalLayout {
 }
 
 export component TestPanel inherits VerticalLayout {
+    in property <bool> short;
+    private property <bool> early: short && tab==0;
     in property <bool> connected;
     in property <[string]> sets;
     in property <int> example;
@@ -115,7 +117,7 @@ export component TestPanel inherits VerticalLayout {
     callback gesture(int,int,int,bool);
     callback choose(int);
     callback command(string);
-    spacing:10px;
+    spacing:short?7px:10px;
     HorizontalLayout {
         Heading {text:root.connected?"Test controls":"Offline test";horizontal-stretch:1;}
         KeyButton {title:"Back to editing";width:139px;compact:true;hit=>{root.command("edit");}}
@@ -127,7 +129,20 @@ export component TestPanel inherits VerticalLayout {
             hit=>{root.tab=i;}
         }
     }
-    if root.tab==0 : Muted {text:"Click a button to hold or release it. Nothing goes to the game.";wrap:word-wrap;}
+    if root.early : VerticalLayout {
+        spacing:5px;
+        HorizontalLayout {
+            Muted {text:"Input";width:110px;}
+            Label {text:root.held;wrap:word-wrap;}
+        }
+        HorizontalLayout {
+            Muted {text:"Mapped action";width:110px;}
+            Label {text:root.output;wrap:word-wrap;color:Ink.mint;font-size:16px;font-weight:650;}
+        }
+        if root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;font-weight:600;}
+        if root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
+    }
+    if root.tab==0 && !root.short : Muted {text:"Click a button to hold or release it. Nothing goes to the game.";wrap:word-wrap;}
     if root.tab==0 && root.sets.length>1 : VerticalLayout {
         spacing:8px;
         Field {
@@ -155,9 +170,9 @@ export component TestPanel inherits VerticalLayout {
         Muted {text:"Includes the editor’s wait for each input and mapping. Excludes wireless, game and display delay. Simulated inputs are skipped.";wrap:word-wrap;}
     }
     Divider {}
-    Field {title:"Input";Label {text:root.held;wrap:word-wrap;}}
-    Field {title:"Mapped action";Heading {text:root.output;wrap:word-wrap;}}
-    if root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;font-weight:600;}
-    if root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
+    if !root.early : Field {title:"Input";Label {text:root.held;wrap:word-wrap;}}
+    if !root.early : Field {title:"Mapped action";Heading {text:root.output;wrap:word-wrap;}}
+    if !root.early && root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;font-weight:600;}
+    if !root.early && root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
     KeyButton {icon:@image-url("icons/backup.svg");title:"Release all & reset";hit=>{root.command("test");}}
 }

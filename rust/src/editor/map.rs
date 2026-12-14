@@ -242,7 +242,7 @@ impl Editor {
                 if layer > 0 {
                     "Same as Base controls"
                 } else if items == FRONT {
-                    "Click a control to change what it does"
+                    "Select a control to edit"
                 } else {
                     "Select a paddle, grip or trigger"
                 }

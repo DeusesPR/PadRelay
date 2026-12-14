@@ -23,6 +23,8 @@
 mod linux;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::work_area;
 
 /// PadRelay Next dark palette (aligned with `src/ui/common.slint` `Ink`).
 pub(crate) const COLOR_PANEL: [u8; 3] = [0x19, 0x1b, 0x22]; // #191b22
@@ -86,7 +88,6 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) const fn width(self) -> i32 {
         self.right.saturating_sub(self.left)
     }

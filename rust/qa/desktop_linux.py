@@ -208,8 +208,11 @@ class Window:
         self.d.sync()
         time.sleep(0.05)
 
-    def click(self, x, y):
+    def hover(self, x, y):
         self._event(X.MotionNotify, x=x, y=y)
+
+    def click(self, x, y):
+        self.hover(x, y)
         self._event(X.ButtonPress, 1)
         self._event(X.ButtonRelease, 1)
         time.sleep(0.16)

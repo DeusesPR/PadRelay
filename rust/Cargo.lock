@@ -3055,6 +3055,7 @@ dependencies = [
  "tempfile",
  "x11rb",
  "zbus",
+ "zeno",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artwork;
+mod display;
 mod editor;
 use padrelay::instance;
 mod popup;
@@ -98,6 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let w = ui::App::new()?;
     w.on_locate(editor::locate);
+    editor::bind_highlights(&w);
     let mut art = artwork::Art::new(&w);
     let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline, source)));
     macro_rules! wire{
@@ -155,10 +157,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let control = Rc::downgrade(&timer);
     let requests = owner.clone();
     let weak = w.as_weak();
+    let mut placed = false;
     timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
         if let Some(app) = weak.upgrade()
             && let Ok(mut s) = state.try_borrow_mut()
         {
+            if !placed {
+                placed = display::first_show(app.window());
+            }
             s.tick(&app);
             s.activate(&app, &requests);
             art.tick(&app);

@@ -51,6 +51,7 @@ class Editor:
         self.dimensions = None
         self.file = app.home / "PadRelay-Next" / "preferences.json"
         self.hashes = {}
+        self.controller_art = None
         if self.output:
             self.output.mkdir(parents=True, exist_ok=True)
 
@@ -77,13 +78,29 @@ class Editor:
         require((w, h) == self.dimensions, f"Window changed size at {name}")
         # Wait for a stable paint. In debug builds the full resolution controller
         # photographs sometimes arrive a few frames after the initial thumbnails.
-        if name in ("controls", "compact", "binding"):
+        if name in (
+            "controls",
+            "compact",
+            "binding",
+            "laptop",
+            "laptop-test",
+            "laptop-guide",
+        ):
             time.sleep(1.4)
+        # The controller back is unchanged between these full-width views.
+        # After a restart or a switch from the inspector, don't mistake two
+        # frames of the same scaled preview for the finished artwork.
+        same_map = name in ("profile-selected", "reassigned", "layout-draft")
         last = None
-        for _ in range(20):
+        for _ in range(32):
             time.sleep(0.16)
             raw = self.app.snapshot()
             if raw == last:
+                if name == "controls" or same_map:
+                    art = self.region(raw, 916, 396, 216, 108, channels=4)
+                    if same_map and art != self.controller_art:
+                        continue
+                    self.controller_art = art
                 break
             last = raw
         else:
@@ -101,10 +118,10 @@ class Editor:
                 (self.output / f"{name}.png").write_bytes(png(w, h, rgb))
         return rgb
 
-    def region(self, image, x, y, width, height):
-        stride = self.dimensions[0] * 3
-        start = self.px(x) * 3
-        end = self.px(x + width) * 3
+    def region(self, image, x, y, width, height, channels=3):
+        stride = self.dimensions[0] * channels
+        start = self.px(x) * channels
+        end = self.px(x + width) * channels
         return b"".join(
             image[j * stride + start : j * stride + end]
             for j in range(self.px(y), self.px(y + height))
@@ -125,6 +142,15 @@ class Editor:
         ]:
             self.click(*point)
         rapid = self.frame("binding")
+        # Returning to an already selected paddle must not build up multiple
+        # layers of tint from overlapping partial repaints.
+        for x, y in [(793, 678), (889, 418), (1044, 700)]:
+            self.app.hover(self.px(x), self.px(y))
+            region = (850, 449, 44, 61)
+            require(
+                self.region(self.frame(), *region) == self.region(rapid, *region),
+                "The L4 highlight changed after repaint",
+            )
         require(
             self.region(start, 396, 108, 112, 23)
             != self.region(rapid, 396, 108, 112, 23),
@@ -201,6 +227,7 @@ class Editor:
         )
         self.move_shortcut(saved)
         self.handoff(saved, start)
+        self.laptop()
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
@@ -323,6 +350,68 @@ class Editor:
             and after["games"] == saved["games"]
             and path.read_bytes() == original,
             "Saving the reviewed controls changed the wrong profile or source file",
+        )
+
+    def laptop(self):
+        """Exercise every edge of the map at the smallest supported size."""
+        self.click(253, 29)
+        self.size(800, 400)
+        before = self.file.read_bytes()
+        controls = self.frame("laptop")
+        targets = [
+            (745, 87, 35, 14),
+            (37, 174, 50, 16),
+            (721, 304, 65, 18),
+            (18, 366, 28, 15),
+            (714, 366, 68, 15),
+        ]
+        for area in targets:
+            require(
+                max(self.region(controls, *area)) > 114,
+                f"Missing map or toolbar at {area}",
+            )
+        # A was remapped to Xbox X by the preceding import. A click in Test
+        # must reveal the input and the output without scrolling the sidebar.
+        self.click(154, 22)
+        idle = self.frame()
+        self.click(187, 185)
+        held = self.frame("laptop-test")
+        for area in [(588, 206, 120, 18), (588, 226, 120, 20)]:
+            require(
+                self.region(idle, *area) != self.region(held, *area),
+                f"Test readout did not change at {area}",
+            )
+        self.click(413, 23)
+        guide = self.frame("laptop-guide")
+        require(
+            max(self.region(guide, 95, 300, 135, 18)) > 190,
+            "Guide actions are below the fold",
+        )
+        self.click(92, 22)
+        self.click(36, 376)
+        tools = self.frame("laptop-tools")
+        require(
+            max(self.region(tools, 470, 267, 140, 17)) > 190,
+            "Last Tools row did not fit",
+        )
+        self.click(92, 22)
+        self.click(341, 185)
+        self.click(699, 336)
+        self.frame("laptop-edit")
+        require(
+            self.file.read_bytes() == before,
+            "Changing a button saved before confirmation",
+        )
+        self.click(644, 374)
+        self.frame()
+        updated = json.loads(self.file.read_bytes())
+        require(
+            updated["default"]["base"]["a"]["output"] == "y",
+            "Save was unreachable at the minimum size",
+        )
+        require(
+            updated["games"] == json.loads(before)["games"],
+            "Compact editing changed a different profile",
         )
 
     def keyboard(self):

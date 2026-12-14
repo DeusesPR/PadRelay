@@ -3,7 +3,10 @@
 //! shapes per UI thread, independent of the window size and display scale.
 use super::{FRONT, REAR};
 use crate::ui::Cap;
-use std::fmt::Write;
+use zeno::{Command, Point};
+
+mod highlight;
+pub(crate) use highlight::bind_highlights;
 
 type XY = (f32, f32);
 type Control = (usize, i32, i32);
@@ -11,6 +14,7 @@ type Control = (usize, i32, i32);
 struct Region {
     cap: Cap,
     polygon: Vec<XY>,
+    path: Vec<Command>,
     pickable: bool,
 }
 
@@ -162,20 +166,24 @@ impl Region {
             right = right.max(x);
             bottom = bottom.max(y);
         }
-        let mut path = String::with_capacity(points.len() * 16);
+        let mut path = Vec::with_capacity(points.len() + 1);
         for (i, &(x, y)) in points.iter().enumerate() {
-            let cmd = if i == 0 { 'M' } else { 'L' };
-            write!(path, "{cmd}{:.2} {:.2}", x - left, y - top).unwrap();
+            let point = Point::new(x - left, y - top);
+            path.push(if i == 0 {
+                Command::MoveTo(point)
+            } else {
+                Command::LineTo(point)
+            });
         }
-        path.push('Z');
+        path.push(Command::Close);
         Self {
             cap: Cap {
                 left,
                 top,
                 wide: right - left,
                 tall: bottom - top,
-                commands: path.into(),
             },
+            path,
             polygon: points,
             pickable: !matches!(control.0, 24 | 25),
         }
@@ -241,12 +249,7 @@ mod tests {
             for (i, &(id, x, y)) in points.iter().enumerate() {
                 let row = locate(front, x as f32, y as f32);
                 let c = cap(front, i);
-                assert!(
-                    c.wide > 0.
-                        && c.tall > 0.
-                        && c.commands.starts_with('M')
-                        && c.commands.ends_with('Z')
-                );
+                assert!(c.wide > 0. && c.tall > 0.);
                 assert_ne!(row, -1, "missing {id}");
                 // Each soft-pull key uses the picture's actual trigger.
                 let expect = if matches!(id, 24 | 25) { id - 2 } else { id };

@@ -259,6 +259,11 @@ class Window:
         return r.right, r.bottom
 
     def resize(self, width, height):
+        # The editor may start maximized on a small monitor. Restore only
+        # our isolated test window before requesting an exact client size.
+        if func(u, "IsZoomed", BOOL, HWND)(self.h):
+            func(u, "ShowWindowAsync", BOOL, HWND, c.c_int)(self.h, 9)
+            time.sleep(0.25)
         r = RECT()
         require(
             func(u, "GetWindowRect", BOOL, HWND, c.POINTER(RECT))(self.h, c.byref(r))
@@ -290,16 +295,22 @@ class Window:
         )
         time.sleep(0.4)
 
-    def click(self, x, y):
+    def pointer(self, x, y, events):
         # Only this test window receives the client messages.
         pid = DWORD()
         require(getpid(self.h, c.byref(pid)))
         if pid.value != self.pid or wait(self.proc, 0) != 0x102:
             raise RuntimeError("Editor test window closed")
         point = x + y * 65536
-        for msg, button in [(0x200, 0), (0x201, 1), (0x202, 0)]:
+        for msg, button in events:
             require(post(self.h, msg, button, point))
             time.sleep(0.07)
+
+    def hover(self, x, y):
+        self.pointer(x, y, [(0x200, 0)])
+
+    def click(self, x, y):
+        self.pointer(x, y, [(0x200, 0), (0x201, 1), (0x202, 0)])
         time.sleep(0.2)
 
     def snapshot(self):

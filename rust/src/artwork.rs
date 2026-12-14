@@ -132,8 +132,11 @@ impl Art {
     }
     pub fn tick(&mut self, app: &App) {
         let hidden = app.window().is_minimized() || !app.window().is_visible();
+        let guide = app.get_page() == "guide";
         let desired = if hidden {
             [0; 2]
+        } else if guide {
+            [app.get_guide_width().clamp(0, MASTER as i32) as u32, 0]
         } else {
             [app.get_front_width(), app.get_rear_width()].map(|w| (w.max(1) as u32).min(MASTER))
         };
@@ -166,7 +169,7 @@ impl Art {
         }
         let mut missing = [0; 2];
         for (i, &width) in desired.iter().enumerate() {
-            if app.get_side() == 2 - i as i32 {
+            if (guide && i == 1) || (!guide && app.get_side() == 2 - i as i32) {
                 continue;
             }
             if self.sides[i].current == 0 {

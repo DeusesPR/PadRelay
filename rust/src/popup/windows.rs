@@ -604,6 +604,12 @@ fn render_popup_dib(req: &PopupRequest, dpi: i32) -> Option<DibSurface> {
     Some(dib)
 }
 
+pub(crate) fn work_area(monitor: HMonitor) -> Option<Rect> {
+    let mut info: MonitorInfo = unsafe { zeroed() };
+    info.cb_size = size_of::<MonitorInfo>() as u32;
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then(|| info.rc_work.into_rect())
+}
+
 fn foreground_work_area_and_dpi(hwnd: Hwnd, dpi_procs: &DpiProcs) -> (Rect, i32) {
     let fg = unsafe { GetForegroundWindow() };
     let target_mon = unsafe {
@@ -626,11 +632,7 @@ fn foreground_work_area_and_dpi(hwnd: Hwnd, dpi_procs: &DpiProcs) -> (Rect, i32)
         bottom: 1040,
     };
     if target_mon != 0 {
-        let mut mi: MonitorInfo = unsafe { zeroed() };
-        mi.cb_size = size_of::<MonitorInfo>() as u32;
-        if unsafe { GetMonitorInfoW(target_mon, &mut mi) } != 0 {
-            work = mi.rc_work.into_rect();
-        }
+        work = work_area(target_mon).unwrap_or(work);
     } else {
         let mut rc = WinRect::default();
         if unsafe {

@@ -29,7 +29,8 @@ export component MenuItem inherits Rectangle {
     in property <bool> alert;
     callback open();
     in property <bool> compact: false;
-    height:compact ? 64px : 72px; horizontal-stretch:1;
+    in property <bool> short;
+    height:short ? 45px : compact ? 64px : 72px; horizontal-stretch:1;
     background:touch.has-hover || keys.has-focus ? #242834 : Ink.panel;
     border-width:1px;border-radius:11px;
     border-color:keys.has-focus ? Ink.main : touch.has-hover ? #5d6272 : Ink.hairline;
@@ -40,7 +41,7 @@ export component MenuItem inherits Rectangle {
         VerticalLayout {
             padding-top:root.compact?8px:11px; padding-bottom:self.padding-top;horizontal-stretch:1;
             Label {text:root.title;font-size:16px;font-weight:600;color:root.alert?Ink.coral:Ink.main;}
-            Muted {text:root.detail;}
+            if !root.short : Muted {text:root.detail;}
         }
         Image {source:@image-url("icons/arrow.svg");width:16px;image-fit:contain;colorize:Ink.muted;}
     }

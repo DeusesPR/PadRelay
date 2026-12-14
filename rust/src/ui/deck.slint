@@ -1,7 +1,16 @@
 import { Ink, Label, Muted, KeyButton } from "common.slint";
 import { Position } from "test.slint";
 export struct Cap {
-    left:float, top:float, wide:float, tall:float, commands:string,
+    left:float, top:float, wide:float, tall:float,
+}
+export struct Pen { width:int, height:int, weight:float, tint:color }
+export struct Trace {
+    start-x:float, start-y:float, turn:float, lane:float, corner:float, elbow:float,
+    bend-x:float, bend-y:float, end-x:float, end-y:float,
+}
+export global Highlight {
+    pure callback outline(bool, int, Pen, bool) -> image;
+    pure callback connector(Trace, Pen) -> image;
 }
 export struct Point {
     cap:Cap,
@@ -17,7 +26,8 @@ export component Deck inherits Rectangle {
     in property <int> chosen;
     in property <bool> front;
     in property <bool> single;
-    private property <bool> detail: single && self.width >= 920px;
+    private property <bool> compact: self.height < 390px;
+    private property <bool> detail: single && self.width >= 920px && !compact;
     private property <length> rail: clamp(self.width * 0.22,225px,300px);
     private property <int> rows: front ? 9 : stages ? 6 : 5;
     private property <length> pitch: min((self.height - 30px) / self.rows,front ? 76px : 96px);
@@ -30,20 +40,20 @@ export component Deck inherits Rectangle {
     private property <int> cap-hover: -1;
     private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
     background: @radial-gradient(circle, #21242c 0%, Ink.base 76%);
-    min-width: 292px;
-    min-height: 380px;
+    min-width: 228px;
+    min-height: 224px;
     horizontal-stretch: 1;
     clip: true;
-    private property <length> gap: clamp(self.width * 0.033 - 6px,5px,16px);
-    private property <length> chip-area: min(self.width - 16px, 655px);
+    private property <length> gap: self.width < 300px ? 3px : clamp(self.width * 0.033 - 6px,5px,16px);
+    private property <length> chip-area: min(self.width - (self.width < 300px ? 12px : 16px), 655px);
     private property <length> trigger-gap: min(chip-area * 0.26,154px);
-    private property <length> row-height: self.height > 545px ? 39px : 32px;
-    Label { text: root.title; y: 10px; height: 28px; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
+    private property <length> row-height: compact ? 27px : self.height > 545px ? 39px : 32px;
+    Label { text: root.title; y: root.compact ? 1px : 10px; height: root.compact ? 21px : 28px; font-size: root.compact ? 15px : 18px; font-weight: 700; horizontal-alignment: center; }
     artwork := Rectangle {
         x:root.detail ? root.rail : 0px;
-        y:root.detail ? 44px : 50px + root.row-height * 2;
+        y:root.detail ? 44px : (root.compact ? 28px : 50px) + root.row-height * 2;
         width:parent.width - self.x * 2;
-        height: parent.height - self.y - (root.detail ? 42px : root.row-height + 56px);
+        height: parent.height - self.y - (root.detail ? 42px : root.row-height + (root.compact ? 29px : 56px));
         clip: true;
         stage := Rectangle {
             width: min(parent.width * 1.26, parent.height * 800 / 408);
@@ -62,14 +72,16 @@ export component Deck inherits Rectangle {
                 private property <bool> highlighted: p.lit || root.chosen == p.id || root.secondary == p.id || root.hover == i;
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
-                if pad.highlighted : Path {
-                    x: -self.stroke-width / 2; y: -self.stroke-width / 2;
-                    width: parent.width + self.stroke-width; height: parent.height + self.stroke-width;
-                    viewbox-width: p.cap.wide; viewbox-height: p.cap.tall;
-                    commands: p.cap.commands;
-                    stroke: p.lit ? Ink.mint : Ink.coral;
-                    stroke-width: clamp(stage.width / 390,1.5px,3.5px);
-                    fill: p.lit ? #6ce7bf22 : #ff77671a;
+                if pad.highlighted : Image {
+                    property <length> weight: clamp(stage.width / 390,1.5px,3.5px);
+                    x: -self.weight / 2; y: -self.weight / 2;
+                    width: round((parent.width + self.weight) / 1phx) * 1phx;
+                    height: round((parent.height + self.weight) / 1phx) * 1phx;
+                    source:Highlight.outline(root.front, i, {
+                        width:round(self.width / 1phx), height:round(self.height / 1phx),
+                        weight:self.weight / 1phx, tint:p.lit ? Ink.mint : Ink.coral,
+                    }, p.lit);
+                    accessible-role:none;
                 }
                 if pad.control >= 0 && pad.control < 4 && pad.pos.active : Rectangle {
                     // The touch surfaces are rotated 9° in opposite directions.
@@ -132,7 +144,7 @@ export component Deck inherits Rectangle {
         height: root.detail ? min(40px,root.pitch - 8px) : self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
         x: root.detail ? (self.on-left ? self.inset + (59px - self.width) / 2 : root.width - self.width - self.inset - (59px - self.width) / 2) : self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
            (parent.width - self.width * self.shown - self.inner-gap * (self.shown - 1) - self.mid-gap) / 2 + self.column * self.stride + (self.column >= 2 ? self.mid-gap : 0px);
-        y: root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ? parent.height - self.height - 41px : 44px + self.chip-row * (root.row-height + 3px);
+        y: root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ? parent.height - self.height - (root.compact ? 25px : 41px) : (root.compact ? 25px : 44px) + self.chip-row * (root.row-height + 3px);
         title: self.arrow ? "" : p.name;
         accessible-label: p.description;
         icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
@@ -140,7 +152,7 @@ export component Deck inherits Rectangle {
         round-key:self.face;
         tint:p.id==0 ? #7de4bb : p.id==1 ? #ff9588 : p.id==2 ? #89beff : p.id==3 ? #ffd993 : Ink.main;
         compact: true;
-        type-size: self.face ? 16px : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
+        type-size: self.face ? (self.width<27px ? 14px : 16px) : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
         selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
         active: p.lit;
         if root.detail : Rectangle {
@@ -193,36 +205,29 @@ export component Deck inherits Rectangle {
             property <float> direction: p.cx < 400 ? -1 : 1;
             property <length> target-x: origin-x + scale * (p.cx + direction * (stick ? 30 : track && root.detail ? 57 : 0));
             property <length> target-y: origin-y + scale * (p.cy + (stick ? 9 : track && !root.detail ? 57 : 0));
-            property <length> bend-x: stick ? origin-x + scale * (400 + 188 * direction) : path-x;
-            property <length> bend-y: stick ? origin-y + scale * 195 : start-y;
+            property <length> bend-x: stick ? origin-x + scale * (400 + 188 * direction) : target-x;
+            property <length> bend-y: stick ? origin-y + scale * 195 : target-y;
             property <color> tint: p.lit ? Ink.mint : Ink.coral;
             // Only paint a tight rectangle around the connector.
             x:min(self.start-x,self.target-x,self.path-x,self.bend-x) - 2px; y:min(self.start-y,self.target-y,self.bend-y) - 2px;
             width:max(self.start-x,self.target-x,self.path-x,self.bend-x) - self.x + 2px;
             height:max(self.start-y,self.target-y,self.bend-y) - self.y + 2px;
-            Path {
-                width:parent.width; height:parent.height;
-                property <bool> parent-stick: parent.stick;
-                property <float> detour-x: (parent.bend-x - parent.x) / 1px;
-                property <float> detour-y: (parent.bend-y - parent.y) / 1px;
-                property <float> sx:(parent.start-x - parent.x) / 1px;
-                property <float> turn:parent.upper ? 4 : 0;
-                property <float> lane-x:(parent.path-x - parent.x) / 1px;
-                property <float> sy:(parent.start-y - parent.y) / 1px;
-                property <float> tx:(parent.target-x - parent.x) / 1px;
-                property <float> ty:(parent.target-y - parent.y) / 1px;
-                property <float> elbow:root.detail ? self.sy : parent.upper ? self.sy + (root.row-height + 9px) / 1px : self.sy + (self.ty - self.sy) * 0.35;
-                // Slint fits the viewbox inside the stroke. Compensate so
-                // narrow vertical and horizontal leaders keep both endpoints.
-                viewbox-width:max(0.1,(self.width - self.stroke-width) / 1px);
-                viewbox-height:max(0.1,(self.height - self.stroke-width) / 1px);
-                viewbox-x:self.stroke-width / 2px; viewbox-y:self.stroke-width / 2px;
-                stroke:parent.tint; stroke-width:1.5px;
-                MoveTo { x:parent.sx; y:parent.sy; }
-                LineTo { x:parent.lane-x; y:parent.sy + parent.turn; }
-                LineTo { x:root.detail ? parent.lane-x + (parent.tx - parent.lane-x) * 0.22 : parent.lane-x; y:parent.elbow; }
-                LineTo { x:parent.parent-stick ? parent.detour-x : parent.tx; y:parent.parent-stick ? parent.detour-y : parent.ty; }
-                LineTo { x:parent.tx; y:parent.ty; }
+            Image {
+                width:round(parent.width / 1phx) * 1phx;
+                height:round(parent.height / 1phx) * 1phx;
+                property <length> corner:root.detail ? parent.path-x + (parent.target-x - parent.path-x) * 0.22 : parent.path-x;
+                property <length> elbow:root.detail ? parent.start-y : parent.upper ? parent.start-y + root.row-height + 9px : parent.start-y + (parent.target-y - parent.start-y) * 0.35;
+                source:Highlight.connector({
+                    start-x:(parent.start-x - parent.x) / 1phx, start-y:(parent.start-y - parent.y) / 1phx,
+                    turn:parent.upper ? 4px / 1phx : 0, lane:(parent.path-x - parent.x) / 1phx,
+                    corner:(self.corner - parent.x) / 1phx, elbow:(self.elbow - parent.y) / 1phx,
+                    bend-x:(parent.bend-x - parent.x) / 1phx, bend-y:(parent.bend-y - parent.y) / 1phx,
+                    end-x:(parent.target-x - parent.x) / 1phx, end-y:(parent.target-y - parent.y) / 1phx,
+                }, {
+                    width:round(self.width / 1phx), height:round(self.height / 1phx),
+                    weight:1.5px / 1phx, tint:parent.tint,
+                });
+                accessible-role:none;
             }
             Rectangle {
                 x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
@@ -239,7 +244,8 @@ export component Deck inherits Rectangle {
         }
     }
     Muted {
-        x: root.detail ? root.rail : 12px; width: parent.width - 2 * self.x; y: parent.height - 37px; height: 31px;
+        x: root.detail ? root.rail : 12px; width: parent.width - 2 * self.x; y: parent.height - (root.compact ? 24px : 37px); height: root.compact ? 22px : 31px;
+        font-size: root.compact || root.width < 300px ? 12px : 14px;
         private property <int> highlighted: root.hover >= 0 ? root.hover : root.live;
         text: self.highlighted >= 0 && self.highlighted < root.points.length ? root.points[self.highlighted].description : root.summary;
         color: root.hover >= 0 ? Ink.main : root.live >= 0 ? Ink.mint : Ink.muted; horizontal-alignment: center;

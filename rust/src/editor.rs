@@ -7,7 +7,7 @@ mod library;
 mod live;
 mod map;
 mod photo;
-pub(crate) use photo::locate;
+pub(crate) use photo::{bind_highlights, locate};
 mod picker;
 mod preview;
 mod sharing;

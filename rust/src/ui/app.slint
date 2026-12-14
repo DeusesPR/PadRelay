@@ -5,7 +5,7 @@ import { ResumePrompt } from "resume.slint";
 import { ShortcutPanel } from "shortcut.slint";
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Choice, Ink, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
-import { Cap, Point, Deck } from "deck.slint";
+import { Cap, Point, Deck, Highlight, Pen, Trace } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
@@ -17,7 +17,7 @@ import { ControllerInput } from "input.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-export { ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { Highlight, Pen, Trace, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -25,6 +25,22 @@ component MapStage inherits Rectangle {
     background: Ink.hairline;
     vertical-stretch: 1;
     HorizontalLayout { padding-top: 1px; @children }
+}
+
+// The section title and navigation stay on screen when a form is taller
+// than the work area. Search results have their own scrolling viewport.
+component PageBody inherits ScrollView {
+    in property <string> section;
+    in property <length> form-height;
+    changed section => {self.content-y = 0px;}
+    vertical-stretch: 1;
+    horizontal-scrollbar-policy: always-off;
+    content-height: max(self.visible-height, self.form-height);
+    VerticalLayout {
+        width: root.visible-width;
+        height: root.content-height;
+        @children
+    }
 }
 
 export component App inherits Window {
@@ -35,8 +51,8 @@ export component App inherits Window {
     icon: @image-url("../../../assets/logo/padrelay-128.png");
     preferred-width: 1360px;
     preferred-height: 810px;
-    min-width: 1020px;
-    min-height: 640px;
+    min-width: 800px;
+    min-height: 400px;
     background: #15171d;
     in property <ShareData> share-data;
     in-out property <string> copy-name;
@@ -59,6 +75,7 @@ export component App inherits Window {
     in property <string> schedule;
     in property <image> front-photo;
     in property <image> rear-photo;
+    in-out property <int> guide-width;
     in-out property <int> front-width;
     in-out property <int> rear-width;
     in property <[Position]> pose;
@@ -193,6 +210,8 @@ export component App inherits Window {
     private property <int> mark: testing || playing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
     private property <bool> narrow: self.width < 1150px;
     private property <bool> small: self.height < 715px;
+    private property <bool> slim: self.width < 1000px;
+    private property <bool> short: self.height < 620px;
 
     forward-focus: shortcuts;
     shortcuts:=FocusScope {
@@ -226,15 +245,15 @@ export component App inherits Window {
     VerticalLayout {
         x: 0px; y: 0px; width: 100%; height: 100%;
         HorizontalLayout {
-            height: root.small ? 53px : 63px;
-            padding-left: 22px; padding-right: 20px; spacing: 8px;
+            height: root.short ? 45px : root.small ? 53px : 63px;
+            padding-left: root.slim ? 12px : 22px; padding-right: root.slim ? 12px : 20px; spacing: root.slim ? 4px : 8px;
             Image {width: 34px; source: @image-url("../../../assets/logo/padrelay-128.png");image-fit: contain;}
-            Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 126px;}
+            if !root.slim : Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 126px;}
             VerticalLayout {padding-top:13px;padding-bottom:13px; Rectangle {width:1px;background:Ink.hairline;}}
-            Nav {icon:@image-url("icons/edit.svg");title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
-            Nav {icon:@image-url("icons/test.svg");title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
-            Nav {icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
-            Nav {icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
+            Nav {dense:root.slim;icon:@image-url("icons/edit.svg");title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
+            Nav {dense:root.slim;icon:@image-url("icons/test.svg");title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
+            Nav {dense:root.slim;icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
+            Nav {dense:root.slim;icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
             Rectangle {horizontal-stretch:1;}
             Connection {
                 device:root.link-info; narrow:root.width < 1210px;
@@ -245,7 +264,7 @@ export component App inherits Window {
             }
             HorizontalLayout {
                 width:102px;
-                padding-top:root.small?9px:14px; padding-bottom:root.small?9px:14px;
+                padding-top:root.short?5px:root.small?9px:14px; padding-bottom:self.padding-top;
                 Choice {
                     width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];selection:root.player;
                     chosen(index)=>{root.change("player",index);}
@@ -256,15 +275,17 @@ export component App inherits Window {
         if root.page=="" : VerticalLayout {
             vertical-stretch:1;
             HorizontalLayout {
-                padding-left: 20px; padding-right: 20px; padding-top: root.small ? 6px : 12px; padding-bottom: root.small ? 8px : 14px;
-                spacing:root.narrow ? 12px : 24px;
+                padding-left: root.slim ? 12px : 20px; padding-right: self.padding-left;
+                padding-top: root.short ? 3px : root.small ? 6px : 12px;
+                padding-bottom: root.short ? 5px : root.small ? 8px : 14px;
+                spacing:root.slim ? 7px : root.narrow ? 12px : 24px;
                 Field {
                     title:"Game profile";
                     HorizontalLayout {
                         spacing:6px;
                         Choice {width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
                             chosen(index)=>{root.change("profile",index);}}
-                        if root.editing : KeyButton {icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
+                        if root.editing : KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
                 }
                 if root.editing : Field {
@@ -273,8 +294,8 @@ export component App inherits Window {
                         spacing:6px;
                         Choice {width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
                             chosen(index)=>{root.change("set",index);}}
-                        KeyButton {icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
-                        if root.layer>0 : KeyButton {title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
+                        KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
+                        if root.layer>0 : KeyButton {dense:root.slim;title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
                     }
                 }
                 if !root.editing : Field {
@@ -286,15 +307,15 @@ export component App inherits Window {
                     title:"Controller view";
                     HorizontalLayout {
                         spacing:4px;
-                        for item[i] in ["Both","Front","Back"] : KeyButton {
+                        for item[i] in ["Both","Front","Back"] : KeyButton {dense:root.slim;
                             title:item;selected:root.side==i;hit=>{root.side=i;}
                         }
                     }
                 }
                 if root.editing : VerticalLayout {
-                    width: 98px;
+                    width: root.slim ? 58px : 98px;
                     Rectangle {}
-                    KeyButton {icon:@image-url("icons/gyro.svg");title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
+                    KeyButton {dense:root.slim;icon:@image-url("icons/gyro.svg");title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
                 }
             }
             MapStage {
@@ -318,9 +339,13 @@ export component App inherits Window {
                     scroll := ScrollView {
                         horizontal-scrollbar-policy:always-off;
                         content-height:panel.preferred-height;
+                        property <int> selection:root.creating ? -1 : root.testing ? -2 :
+                            root.tuning ? root.axis-index + 64 : root.chosen;
+                        changed selection=>{self.content-y=0px;}
                         panel := VerticalLayout {
-                            width:scroll.visible-width; height:self.preferred-height; padding:16px; spacing:12px;
+                            width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
                             if root.testing : TestPanel {
+                                short:root.short;
                                 connected:root.link-info.connection!="";sets:root.sets;example:root.example;trying:root.simulating-switch;
                                 shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
                                 meters:root.meters;timing:root.delay-reading;diagnostic:root.diagnostic;
@@ -380,7 +405,7 @@ export component App inherits Window {
             vertical-stretch:1;
             VerticalLayout {
                 x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
-                padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
+                padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
                     Heading {text:root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
@@ -389,199 +414,210 @@ export component App inherits Window {
                         title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
                         hit=>{root.command("undo-all");}
                     }
-                    if root.page=="tools" && root.editing && !root.creating : KeyButton {
+                    if root.page=="tools" && root.editing && !root.creating : KeyButton {dense:root.slim;
                         title:"Find a control   Ctrl+F";icon:@image-url("icons/search.svg");
                         hit=>{root.command("find");}
                     }
-                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
-                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
+                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
+                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {dense:root.slim;
                         title:"Export for older versions…";hit=>{root.command("share-older");}
                     }
-                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
-                    KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
+                    KeyButton {dense:root.slim;icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
                 }
-                if root.page=="input" : ControllerInput {
-                    mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
-                    small:root.small; connected:root.can-play; creating:root.creating; path:root.input-path;
-                    command(k)=>{root.command(k);}
-                }
-                if root.page=="find" : FindControl {
-                    rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
-                    search(s)=>{root.search(s);}
-                    pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
-                }
-                if root.page=="alerts" : Alerts {
-                    data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
-                    change(k,n)=>{root.change(k,n);} command(k)=>{root.command(k);}
-                }
-                if root.page=="release" : ReleasePanel {
-                    info:root.release-info; installed:root.version; status:root.update-status;
-                    checking:root.checking-version; small:root.small; playing:root.playing;
-                    unsaved:root.dirty || root.creating;
-                    command(k)=>{root.command(k);}
-                    choose(n)=>{root.change("update-format",n);}
-                }
-                if root.page=="updates" : VerticalLayout {
-                    spacing:root.small?10px:18px;
-                    HorizontalLayout {
-                        spacing:12px;
-                        VerticalLayout {
-                            spacing:5px;horizontal-stretch:1;
-                            Heading {text:"PadRelay Next  ·  " + root.version;font-size:18px;}
-                            Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
+                PageBody {
+                    section: root.page;
+                    form-height: root.page=="find" || root.page=="health" || root.page=="guide" || root.page=="sharing" ? 0px :
+                        root.page=="games" && root.game-info.title=="" ? 0px :
+                        root.page=="players" ? 320px :
+                        root.page=="backups" ? 205px :
+                        root.page=="tools" && root.short ? (root.profile>0 ? 322px : 278px) :
+                        444px;
+                    if root.page=="input" : ControllerInput {
+                        mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
+                        small:root.small; slim:root.slim; connected:root.can-play; creating:root.creating; path:root.input-path;
+                        command(k)=>{root.command(k);}
+                    }
+                    if root.page=="find" : FindControl {
+                        rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
+                        search(s)=>{root.search(s);}
+                        pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
+                    }
+                    if root.page=="alerts" : Alerts {
+                        data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
+                        change(k,n)=>{root.change(k,n);} command(k)=>{root.command(k);}
+                    }
+                    if root.page=="release" : ReleasePanel {
+                        info:root.release-info; installed:root.version; status:root.update-status;
+                        checking:root.checking-version; small:root.small; playing:root.playing;
+                        unsaved:root.dirty || root.creating;
+                        command(k)=>{root.command(k);}
+                        choose(n)=>{root.change("update-format",n);}
+                    }
+                    if root.page=="updates" : VerticalLayout {
+                        spacing:root.small?10px:18px;
+                        HorizontalLayout {
+                            spacing:12px;
+                            VerticalLayout {
+                                spacing:5px;horizontal-stretch:1;
+                                Heading {text:"PadRelay Next  ·  " + root.version;font-size:18px;}
+                                Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
+                            }
+                            if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
+                            KeyButton {width:180px; height:38px;
+                                icon:@image-url("icons/update.svg");
+                                title:root.checking-version?"Checking…":"Check now"; enabled:root.can-check && !root.checking-version;
+                                hit=>{root.command("update-check");}
+                            }
                         }
-                        if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
-                        KeyButton {width:180px; height:38px;
-                            icon:@image-url("icons/update.svg");
-                            title:root.checking-version?"Checking…":"Check now"; enabled:root.can-check && !root.checking-version;
-                            hit=>{root.command("update-check");}
+                        Divider {}
+                        HorizontalLayout {
+                            spacing:16px;
+                            VerticalLayout {
+                                spacing:7px;horizontal-stretch:1;
+                                Label {text:"Automatic update checks";font-weight:700;}
+                                Muted {text:"Check GitHub daily while PadRelay is running. Review each release before downloading it.";wrap:word-wrap;}
+                            }
+                            KeyButton {width:180px; height:38px;
+                                title:root.auto-check?"Turn off checks":"Turn on checks";enabled:root.can-check;
+                                selected:root.auto-check;hit=>{root.command("update-auto");}
+                            }
+                        }
+                        Label {text:root.schedule;wrap:word-wrap;color:Ink.mint;}
+                        Divider {}
+                        HorizontalLayout {
+                            spacing:16px;
+                            VerticalLayout {
+                                spacing:7px;horizontal-stretch:1;
+                                Label {text:"Start at sign-in";font-weight:700;}
+                                Muted {text:root.startup?"PadRelay Next starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
+                            }
+                            KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
+                        }
+                        Divider {}
+                        HorizontalLayout {
+                            spacing:16px;
+                            VerticalLayout {
+                                spacing:7px;horizontal-stretch:1;
+                                Label {text:"Controller and puck firmware";font-weight:700;}
+                                Muted {text:"In Steam Settings, choose Controller to see available firmware updates.";wrap:word-wrap;}
+                            }
+                            KeyButton {width:180px; height:38px;title:"Open Steam Settings";enabled:root.can-check;hit=>{root.command("update-steam");}}
+                        }
+                        Rectangle {vertical-stretch:1;}
+                        Divider {}
+                        HorizontalLayout {
+                            spacing:12px;
+                            Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay Next.";wrap:word-wrap;}
+                            KeyButton {width:180px; height:38px;title:"Quit PadRelay Next";hit=>{root.command("quit");}}
                         }
                     }
-                    Divider {}
-                    HorizontalLayout {
-                        spacing:16px;
-                        VerticalLayout {
-                            spacing:7px;horizontal-stretch:1;
-                            Label {text:"Automatic update checks";font-weight:700;}
-                            Muted {text:"Check GitHub daily while PadRelay is running. Review each release before downloading it.";wrap:word-wrap;}
+                    if root.page=="health" : Setup {
+                        results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
+                        again=>{root.command("health");}
+                    }
+                    if root.page=="cal" : Calibrate {
+                        physical:root.input-mode!=1;tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
+                        running:root.cal-running;status:root.cal-status;progress:root.cal-progress;
+                        values:root.cal-values; readings:root.cal-readings; recommend:root.cal-recommend;
+                        intervals:root.cal-intervals;report:root.cal-report;
+                        command(k)=>{root.command(k);} select(n)=>{root.change("cal-tab",n);}
+                    }
+                    if root.page=="games" : GamePicker {
+                        small:root.small;slim:root.slim;scanning:root.scanning;info:root.game-info;
+                        stores:root.game-stores;store:root.game-store;choices:root.game-options;rows:root.game-rows;
+                        source <=> root.game-source;query <=> root.query;name <=> root.game-name;
+                        command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.search(s);}
+                    }
+                    if root.page=="sharing" : Sharing {
+                        tight:root.small;slim:root.slim;short:root.short;data:root.share-data;profile:root.profiles[root.profile];
+                        audio <=> root.use-audio;query <=> root.share-query;copy-name <=> root.copy-name;
+                        command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.layout-search(s);}
+                    }
+                    if root.page=="guide" : Guide {
+                        photo: root.front-photo; measured(w)=>{root.guide-width=w;}
+                        slim:root.slim;short:root.short;
+                        connected: root.link-info.connection != "";
+                        pad: root.player;
+                        connection: root.pad-status[root.player];
+                        pairing <=> root.connection-guide;
+                        playing: root.playing; creating: root.creating;
+                        command(s) => {root.command(s);}
+                    }
+                    if root.page=="players" : VerticalLayout {
+                        spacing:12px;
+                        Label {text:"Automatic follows the running game. Each pad can use a different saved profile for this session.";wrap:word-wrap;}
+                        for choice[i] in root.pins : HorizontalLayout {
+                            height:42px;spacing:18px;
+                            Label {text:"Pad "+(i+1)+"   ·   "+root.pad-status[i];width:270px;}
+                            Choice {model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
                         }
-                        KeyButton {width:180px; height:38px;
-                            title:root.auto-check?"Turn off checks":"Turn on checks";enabled:root.can-check;
-                            selected:root.auto-check;hit=>{root.command("update-auto");}
+                        KeyButton {title:"All automatic";hit=>{root.command("automatic");}}
+                        Rectangle {vertical-stretch:1;}
+                    }
+                    if root.page=="backups" : VerticalLayout {
+                        spacing:12px;
+                        Muted {text:"Restore into a draft first. Choose Undo to go back or Save changes to keep it.";wrap:word-wrap;}
+                        if root.backup-rows.length==0 : Label {text:"No backups yet. Saving a profile keeps up to three recent versions here.";}
+                        for row[i] in root.backup-rows : KeyButton { title:row;hit=>{root.change("restore",i);} }
+                        Rectangle {vertical-stretch:1;}
+                    }
+                    if root.page=="tools" : VerticalLayout {
+                        spacing:root.short?6px:root.small?9px:12px;
+                        HorizontalLayout {
+                            spacing:12px;
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
                         }
-                    }
-                    Label {text:root.schedule;wrap:word-wrap;color:Ink.mint;}
-                    Divider {}
-                    HorizontalLayout {
-                        spacing:16px;
-                        VerticalLayout {
-                            spacing:7px;horizontal-stretch:1;
-                            Label {text:"Start at sign-in";font-weight:700;}
-                            Muted {text:root.startup?"PadRelay Next starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
+                        HorizontalLayout {
+                            spacing:12px;
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
                         }
-                        KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
-                    }
-                    Divider {}
-                    HorizontalLayout {
-                        spacing:16px;
-                        VerticalLayout {
-                            spacing:7px;horizontal-stretch:1;
-                            Label {text:"Controller and puck firmware";font-weight:700;}
-                            Muted {text:"In Steam Settings, choose Controller to see available firmware updates.";wrap:word-wrap;}
+                        HorizontalLayout {
+                            spacing:12px;
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
                         }
-                        KeyButton {width:180px; height:38px;title:"Open Steam Settings";enabled:root.can-check;hit=>{root.command("update-steam");}}
+                        HorizontalLayout {
+                            spacing:12px;
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Controller input";detail:root.input-busy?"Switching input…":root.input-mode==1?"Steam Input selected for this session":root.input-mode==2?"Controllers released · Select a source to resume":"Direct input, Steam Input or release controllers";icon:@image-url("icons/input.svg");open=>{root.command("input");}}
+                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
+                        }
+                        Divider {}
+                        Heading {text:root.profiles[root.profile];}
+                        Muted {text:root.game-folder;wrap:word-wrap;max-height:root.small?36px:72px;}
+                        if root.profile>0 && !root.playing : HorizontalLayout {
+                            spacing:10px;
+                            KeyButton {title:"Link another file…"; hit=>{root.command("link");}}
+                            KeyButton {title:"Remove game profile"; hit=>{root.command("forget");}}
+                        }
+                        Rectangle {vertical-stretch:1;}
                     }
-                    Rectangle {vertical-stretch:1;}
-                    Divider {}
-                    HorizontalLayout {
-                        spacing:12px;
-                        Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay Next.";wrap:word-wrap;}
-                        KeyButton {width:180px; height:38px;title:"Quit PadRelay Next";hit=>{root.command("quit");}}
-                    }
-                }
-                if root.page=="health" : Setup {
-                    results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
-                    again=>{root.command("health");}
-                }
-                if root.page=="cal" : Calibrate {
-                    physical:root.input-mode!=1;tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
-                    running:root.cal-running;status:root.cal-status;progress:root.cal-progress;
-                    values:root.cal-values; readings:root.cal-readings; recommend:root.cal-recommend;
-                    intervals:root.cal-intervals;report:root.cal-report;
-                    command(k)=>{root.command(k);} select(n)=>{root.change("cal-tab",n);}
-                }
-                if root.page=="games" : GamePicker {
-                    small:root.small;scanning:root.scanning;info:root.game-info;
-                    stores:root.game-stores;store:root.game-store;choices:root.game-options;rows:root.game-rows;
-                    source <=> root.game-source;query <=> root.query;name <=> root.game-name;
-                    command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.search(s);}
-                }
-                if root.page=="sharing" : Sharing {
-                    tight:root.small;data:root.share-data;profile:root.profiles[root.profile];
-                    audio <=> root.use-audio;query <=> root.share-query;copy-name <=> root.copy-name;
-                    command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.layout-search(s);}
-                }
-                if root.page=="guide" : Guide {
-                    photo: root.front-photo;
-                    connected: root.link-info.connection != "";
-                    pad: root.player;
-                    connection: root.pad-status[root.player];
-                    pairing <=> root.connection-guide;
-                    playing: root.playing; creating: root.creating;
-                    command(s) => {root.command(s);}
-                }
-                if root.page=="players" : VerticalLayout {
-                    spacing:12px;
-                    Label {text:"Automatic follows the running game. Each pad can use a different saved profile for this session.";wrap:word-wrap;}
-                    for choice[i] in root.pins : HorizontalLayout {
-                        height:42px;spacing:18px;
-                        Label {text:"Pad "+(i+1)+"   ·   "+root.pad-status[i];width:270px;}
-                        Choice {model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
-                    }
-                    KeyButton {title:"All automatic";hit=>{root.command("automatic");}}
-                    Rectangle {vertical-stretch:1;}
-                }
-                if root.page=="backups" : VerticalLayout {
-                    spacing:12px;
-                    Muted {text:"Restore into a draft first. Choose Undo to go back or Save changes to keep it.";wrap:word-wrap;}
-                    if root.backup-rows.length==0 : Label {text:"No backups yet. Saving a profile keeps up to three recent versions here.";}
-                    for row[i] in root.backup-rows : KeyButton { title:row;hit=>{root.change("restore",i);} }
-                    Rectangle {vertical-stretch:1;}
-                }
-                if root.page=="tools" : VerticalLayout {
-                    spacing:root.small?9px:12px;
-                    HorizontalLayout {
-                        spacing:12px;
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
-                    }
-                    HorizontalLayout {
-                        spacing:12px;
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
-                    }
-                    HorizontalLayout {
-                        spacing:12px;
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
-                    }
-                    HorizontalLayout {
-                        spacing:12px;
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Controller input";detail:root.input-busy?"Switching input…":root.input-mode==1?"Steam Input selected for this session":root.input-mode==2?"Controllers released · Select a source to resume":"Direct input, Steam Input or release controllers";icon:@image-url("icons/input.svg");open=>{root.command("input");}}
-                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
-                    }
-                    Divider {}
-                    Heading {text:root.profiles[root.profile];}
-                    Muted {text:root.game-folder;wrap:word-wrap;max-height:root.small?36px:72px;}
-                    if root.profile>0 && !root.playing : HorizontalLayout {
-                        spacing:10px;
-                        KeyButton {title:"Link another file…"; hit=>{root.command("link");}}
-                        KeyButton {title:"Remove game profile"; hit=>{root.command("forget");}}
-                    }
-                    Rectangle {vertical-stretch:1;}
                 }
             }
         }
         Divider {}
         HorizontalLayout {
-            height:root.small?58px:72px;padding-left:16px;padding-right:16px;spacing:8px;
-            padding-top: root.small?10px:15px; padding-bottom:root.small?10px:15px;
-            KeyButton {icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
-            if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
-            if root.editing && root.page=="" && !root.creating : KeyButton {icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
+            height:root.short ? 50px : root.small ? 58px : 72px;
+            padding-left:root.slim ? 12px : 16px; padding-right:self.padding-left; spacing:root.slim ? 6px : 8px;
+            padding-top: root.short ? 6px : root.small ? 10px : 15px; padding-bottom:self.padding-top;
+            KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
+            if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
+            if root.editing && root.page=="" && !root.creating : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
             Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
-            if !root.playing && root.page=="" : KeyButton {icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
-            if !root.playing && root.page=="" && root.can-redo : KeyButton {icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
-            if root.page=="guide" && !root.creating && !root.testing : KeyButton {
+            if !root.playing && root.page=="" : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
+            if !root.playing && root.page=="" && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
+            if root.page=="guide" && !root.creating && !root.testing : KeyButton {dense:root.slim;
                 title:"Open Test";icon:@image-url("icons/test.svg");hit=>{root.command("test");}
             }
-            if root.page=="guide" : KeyButton {
+            if root.page=="guide" : KeyButton {dense:root.slim;
                 title:root.testing?"Back to Test":root.playing?"Pause to edit":root.creating || root.details?"Back to editing":"Customize controls";
                 primary:true;
                 hit=>{root.command(root.playing?"edit":"close");}
             }
-            if !root.playing && root.page!="sharing" && root.page!="guide" : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
-            if root.page!="sharing" && root.page!="guide" : KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if !root.playing && root.page!="sharing" && root.page!="guide" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
+            if root.page!="sharing" && root.page!="guide" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

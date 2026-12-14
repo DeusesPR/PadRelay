@@ -53,17 +53,19 @@ export component KeyButton inherits Rectangle {
     in property <bool> active;
     in property <bool> quiet;
     in property <bool> enabled: true;
-    in property <length> type-size: 14px;
+    // Keep full-size pointer targets when the toolbar has room for text only.
+    in property <bool> dense;
+    in property <length> type-size: dense ? 13px : 14px;
     in property <bool> compact;
     out property <bool> focused: keys.has-focus;
     out property <bool> hovered: touch.has-hover || keys.has-focus;
     callback hit();
     min-height: compact ? 30px : 36px;
-    private property <length> icon-space: icon.width > 0 ? icon-size + (title == "" ? 0px : 8px) : 0px;
+    private property <length> icon-space: icon.width > 0 && (!dense || title=="") ? icon-size + (title == "" ? 0px : 8px) : 0px;
     private property <length> group-width: min(self.width - 4px, root.icon-space + (root.title=="" ? 0px : caption.preferred-width));
     in property <color> tint: Ink.main;
     private property <color> ink: !enabled ? #9398a6 : primary ? #210e0b : active ? Ink.mint : selected ? #ff9a8c : quiet && !hovered ? Ink.muted : tint;
-    min-width: compact ? 20px : caption.preferred-width + icon-space + 24px;
+    min-width: compact ? 20px : caption.preferred-width + icon-space + (dense ? 14px : 24px);
     preferred-height: compact ? 32px : 38px;
     vertical-stretch: 0;
     horizontal-stretch: 0;
@@ -108,10 +110,11 @@ export component Nav inherits Rectangle {
     in property <string> title;
     in property <image> icon;
     in property <bool> current;
+    in property <bool> dense;
     in property <bool> enabled: true;
     callback hit();
     private property <color> ink: current || touch.has-hover || keys.has-focus ? Ink.main : Ink.muted;
-    min-width: text.preferred-width + 49px;
+    min-width: text.preferred-width + (dense ? 41px : 49px);
     horizontal-stretch:0;
     opacity: enabled ? 1 : 0.5;
     forward-focus: keys;
@@ -125,7 +128,7 @@ export component Nav inherits Rectangle {
     text := Label {
         x: 27px; width:parent.width - self.x;
         text: root.title; color:root.ink; accessible-role:none;
-        font-weight: 600; font-size: 15px; horizontal-alignment: center;
+        font-weight: 600; font-size: root.dense ? 14px : 15px; horizontal-alignment: center;
     }
     if root.current : Rectangle {height: 3px; y: parent.height - self.height; background: Ink.coral;}
     touch := TouchArea {enabled: root.enabled; mouse-cursor: pointer; clicked => {root.hit();}}

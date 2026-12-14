@@ -11,6 +11,7 @@ export component GamePicker inherits VerticalLayout {
     in property <GameInfo> info;
     in property <bool> scanning;
     in property <bool> small;
+    in property <bool> slim;
     in property <[ShareRow]> rows;
     in property <[string]> choices;
     in property <[string]> stores;
@@ -36,13 +37,13 @@ export component GamePicker inherits VerticalLayout {
             accessible-label:"Game store";enabled:root.stores.length>1;
             chosen(index)=>{root.change("game-store",index);}
         }
-        KeyButton {title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
-        KeyButton {title:"Add manually…";icon:@image-url("icons/add.svg");hit=>{root.command("manual");}}
+        KeyButton {dense:root.slim;title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
+        KeyButton {dense:root.slim;title:"Add manually…";icon:@image-url("icons/add.svg");hit=>{root.command("manual");}}
     }
     HorizontalLayout {
         spacing:20px;vertical-stretch:1;
         VerticalLayout {
-            width:365px;spacing:8px;
+            width:root.slim ? 278px : 365px;spacing:8px;
             Muted {
                 text:root.scanning ? "Checking local game libraries…" :
                     root.rows.length==1 ? "1 game" : root.rows.length+" games";
@@ -64,7 +65,7 @@ export component GamePicker inherits VerticalLayout {
         Rectangle {
             horizontal-stretch:1;background:Ink.panel;border-radius:12px;border-width:1px;border-color:Ink.hairline;
             if root.info.title=="" : VerticalLayout {
-                padding:26px;spacing:10px;alignment:center;
+                padding:root.small ? 12px : 26px;spacing:10px;alignment:center;
                 Heading {text:"Choose a game";}
                 Label {text:"Select a game to review the files it uses and choose the controls to start with.";wrap:word-wrap;}
                 Muted {text:"If the game isn’t listed, choose Add manually and pick the file that stays open while you play.";wrap:word-wrap;}

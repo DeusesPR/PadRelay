@@ -7,14 +7,15 @@ component InputOption inherits Rectangle {
     in property <bool> selected;
     in property <bool> enabled;
     in property <bool> small;
+    in property <bool> slim;
     callback choose();
-    height: small ? 92px : 104px;
+    height: slim ? 102px : small ? 92px : 104px;
     border-radius: 11px;
     background: selected ? #2b2024 : tap.has-hover && enabled ? #242834 : Ink.panel;
     border-width: 1px;
     border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : tap.has-hover && enabled ? #626878 : Ink.hairline;
     HorizontalLayout {
-        padding: 16px; spacing: 14px;
+        padding: root.slim ? 11px : 16px; spacing: root.slim ? 10px : 14px;
         Rectangle {
             width: 19px;
             Rectangle {
@@ -58,14 +59,15 @@ export component ControllerInput inherits HorizontalLayout {
     in property <bool> busy;
     in property <bool> running;
     in property <bool> small;
+    in property <bool> slim;
     in property <bool> connected;
     in property <bool> creating;
     in property <string> path;
     callback command(string);
-    spacing: root.small ? 24px : 30px;
+    spacing: root.slim ? 14px : root.small ? 24px : 30px;
     VerticalLayout {
-        width: (root.width - root.spacing) * 0.49;
-        spacing:root.small ? 10px : 14px;
+        width: (root.width - root.spacing) * (root.slim ? 0.475 : 0.49);
+        spacing:root.small || root.slim ? 10px : 14px;
         alignment:start;
         Heading { text: "For this session"; font-size:18px; }
         for mode[i] in [
@@ -76,7 +78,7 @@ export component ControllerInput inherits HorizontalLayout {
             title:mode.name; detail:mode.description;
             selected:root.mode==i && !root.offline && (root.running || root.busy || i==2);
             enabled:!root.offline && !root.busy;
-            small:root.small;
+            small:root.small; slim:root.slim;
             choose => {root.command(mode.action);}
         }
         Label {
@@ -93,13 +95,13 @@ export component ControllerInput inherits HorizontalLayout {
     Rectangle {width:1px; background:Ink.hairline;}
     VerticalLayout {
         horizontal-stretch:1;
-        alignment:start; spacing:root.small ? 13px : 18px;
+        alignment:start; spacing:root.small || root.slim ? 13px : 18px;
         Heading {text:"Use a Steam layout";font-size:18px;}
         Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Browse to PadRelay Next and add it."; }
         HorizontalLayout {
-            padding-left:28px; spacing:10px; height:36px; alignment:start;
-            CopyButton {width:148px; action:"Copy app path"; data:root.path;}
-            KeyButton {width:180px; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
+            padding-left:root.slim?14px:28px; spacing:10px; height:36px; alignment:start;
+            CopyButton {width:root.slim?130px:148px; dense:root.slim; action:"Copy app path"; data:root.path;}
+            KeyButton {width:root.slim?152px:180px; dense:root.slim; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
         }
         Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Quit PadRelay Next, then launch it from Steam."; }
         Step { number:3; text:"Select Steam Input here. Check your buttons in Test, then choose Play for your other game."; }
