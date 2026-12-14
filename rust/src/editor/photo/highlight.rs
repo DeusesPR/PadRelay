@@ -1,7 +1,7 @@
 //! Keep each contour in a tightly bounded image. Slint can reuse the
 //! stationary outlines while the live grip or touch position changes.
 //! Both use the same boundary as pointer picking in the original photo.
-use super::{Command, Point, Region, SHAPES, XY, lever, stick, wire};
+use super::{Command, Point, Region, SHAPES, XY, motion, stick, wire};
 use crate::ui::{App, Cap, Highlight, Pen};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke, Transform};
@@ -18,7 +18,7 @@ pub(crate) fn bind_highlights(app: &App) {
         })
     });
     drawing.on_stick(stick::render);
-    drawing.on_lever(lever::render);
+    drawing.on_press(motion::render);
     drawing.on_connector(|front, i, path| wire::render(front, i, path, None));
     drawing.on_live_tip(|front, i, mut path, pos, depth| {
         path.depth = depth;
@@ -136,6 +136,17 @@ pub(super) fn draw(
     Image::from_rgba8_premultiplied(image)
 }
 
+pub(super) fn arm_alpha(x: f32, y: f32, alpha: u8) -> u8 {
+    let distance = (x - 233.5).abs().max((y - 112.7).abs());
+    if distance < 15. {
+        0
+    } else if distance < 23. {
+        (alpha as f32 * ((distance - 14.) / 9.)).round() as u8
+    } else {
+        alpha
+    }
+}
+
 // Each direction is one arm of the same rocker. The full polygon still
 // owns its click area, but its rim fades before the shared centre.
 fn fade_hub(coverage: &mut [u8], cap: &Cap, pen: &Pen) {
@@ -143,19 +154,14 @@ fn fade_hub(coverage: &mut [u8], cap: &Cap, pen: &Pen) {
     let sy = cap.tall / (pen.height as f32 - pen.weight).max(1.);
     let inset = (1. - pen.weight) * 0.5;
     for (j, row) in coverage.chunks_exact_mut(pen.width as usize).enumerate() {
-        let y = (cap.top + (j as f32 + inset) * sy - 112.7).abs();
-        if y >= 23. {
+        let y = cap.top + (j as f32 + inset) * sy;
+        if (y - 112.7).abs() >= 23. {
             continue;
         }
         for (i, alpha) in row.iter_mut().enumerate() {
             if *alpha != 0 {
-                let x = (cap.left + (i as f32 + inset) * sx - 233.5).abs();
-                let distance = x.max(y);
-                if distance < 15. {
-                    *alpha = 0;
-                } else if distance < 23. {
-                    *alpha = (*alpha as f32 * ((distance - 14.) / 9.)).round() as u8;
-                }
+                let x = cap.left + (i as f32 + inset) * sx;
+                *alpha = arm_alpha(x, y, *alpha);
             }
         }
     }

@@ -7,6 +7,7 @@ use zeno::{Command, Point};
 
 mod highlight;
 mod lever;
+mod motion;
 mod stick;
 mod texture;
 mod wire;

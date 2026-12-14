@@ -83,7 +83,7 @@ fn moving_ends_keep_the_whole_stroke() {
                         let shape = if front {
                             stick::Stick::project(c.1 as f32, &p).outline().to_vec()
                         } else {
-                            super::super::lever::Lever::new(c.0, depth)
+                            super::super::motion::Motion::new(c, depth)
                                 .unwrap()
                                 .outline(&regions[i])
                         };

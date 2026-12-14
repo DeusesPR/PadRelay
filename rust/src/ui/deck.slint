@@ -16,7 +16,7 @@ export global Highlight {
     pure callback connector(bool, int, Trace) -> Overlay;
     pure callback live-tip(bool, int, Trace, Position, float) -> Overlay;
     pure callback stick(int, Position, image, Pen) -> image;
-    pure callback lever(int, float, image, Pen) -> Overlay;
+    pure callback press(bool, int, float, image, Pen) -> Overlay;
 }
 component LineImage inherits Image {
     in property <Overlay> wire;
@@ -60,8 +60,9 @@ export component Deck inherits Rectangle {
     // A soft and a full pull share one moving face and one hinge. The
     // two labels remain separate simulation targets in Test.
     pure function depth(id:int, lit:bool) -> float {
-        if root.front || stage.pixels > 8192 || root.photo.width == 0 { return 0; }
-        if id >= 15 && id <= 18 && lit { return 1; }
+        if stage.pixels > 8192 || root.photo.width == 0 { return 0; }
+        if lit && (id <= 5 || (id >= 8 && id <= 19)) { return 1; }
+        if lit && (id == 20 || id == 21) && root.pose[id == 21 ? 2 : 3].clicked { return 1; }
         if id >= 22 && id <= 25 {
             let pull = root.pose[4 + mod(id,2)];
             if pull.active && pull.dx >= 8 { return pull.dx * 0.01; }
@@ -130,7 +131,7 @@ export component Deck inherits Rectangle {
                 private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
                 private property <float> depth: root.depth(p.id,p.lit);
                 if pad.depth > 0 && p.id < 24 : Image {
-                    property <Overlay> shot: Highlight.lever(i,pad.depth,root.photo,{
+                    property <Overlay> shot: Highlight.press(root.front,i,pad.depth,root.photo,{
                         width:stage.pixels, height:round(stage.height / 1phx),
                         weight:clamp(stage.width / 390,1.5px,3.5px) / 1phx, tint:Ink.mint,
                     });

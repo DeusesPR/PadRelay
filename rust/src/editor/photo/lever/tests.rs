@@ -1,6 +1,12 @@
+use super::super::{
+    Point, Region,
+    motion::{Motion, render},
+};
 use super::*;
 use crate::editor::photo::{locate, locate_live};
+use crate::ui::Pen;
 use slint::Color;
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 #[test]
 fn projection_keeps_the_seam_fixed_and_round_trips_the_whole_rim() {
@@ -112,7 +118,7 @@ fn movement_tints_only_the_projected_rim_and_stays_inside_a_small_patch() {
                     weight: (2. * scale).max(1.5),
                     tint: Color::from_rgb_u8(255, 0, 0),
                 };
-                let overlay = render(index as i32, depth, original.clone(), pen.clone());
+                let overlay = render(false, index as i32, depth, original.clone(), pen.clone());
                 let patch = overlay.graphic.to_rgba8_premultiplied().unwrap();
                 let (w, h) = (patch.width() as usize, patch.height() as usize);
                 assert!(w * h < (width * width / 32) as usize);
@@ -164,7 +170,7 @@ fn line_meets_the_first_moving_edge_at_partial_and_full_travel() {
             let center = Point::new(x as f32, y as f32);
             for amount in [0.08, 0.25, 0.42, 0.7, 1.] {
                 let lever = Lever::new(id, amount).unwrap();
-                let shape = lever.outline(region);
+                let shape = Motion::Lever(lever).outline(region);
                 for angle in (0..360).step_by(10) {
                     let (dy, dx) = (angle as f32).to_radians().sin_cos();
                     let ray = Point::new(dx, dy);

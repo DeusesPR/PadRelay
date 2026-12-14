@@ -26,8 +26,8 @@ pub(super) fn render(front: bool, index: i32, t: Trace, tip: Option<Position>) -
         let shape = if let Some(pose) = tip.filter(|p| front && p.active) {
             tilted = stick::Stick::project(control.1 as f32, &pose).outline();
             &tilted[..]
-        } else if !front && let Some(lever) = super::lever::Lever::new(control.0, t.depth) {
-            moved = lever.outline(&regions[index as usize]);
+        } else if let Some(press) = super::motion::Motion::new(control, t.depth) {
+            moved = press.outline(&regions[index as usize]);
             moved.as_slice()
         } else {
             regions[index as usize].polygon.as_slice()

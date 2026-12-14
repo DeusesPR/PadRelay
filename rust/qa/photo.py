@@ -291,6 +291,48 @@ def levers(app):
         )
 
 
+def buttons(app):
+    # After the lever test the split map is back at rest. Sink a stick
+    # without tilting it, a trackpad without touching it and adjacent
+    # shoulder, D-pad and face buttons. The contact surfaces should move
+    # while the printed artwork retains its original colors.
+    neutral = app.frame()
+    for point in [(76, 216), (94, 259), (75, 678), (164, 678), (406, 259)]:
+        app.click(*point)
+    app.app.hover(app.px(716), app.px(26))
+    shot = app.frame()
+
+    def ink(n):
+        i = n * 3
+        return 0 <= i < len(shot) and shot[i + 1] > shot[i] + 18
+
+    for name, cx, cy, radius, inside, lx, edge in [
+        ("LS", 188, 396, 32, 12, 75, 660),
+        ("L pad", 168, 482, 54, 26, 164, 660),
+        ("Up", 119, 351, 16, 4, 94, 278),
+        ("A", 383, 396, 17, 5, 406, 278),
+    ]:
+        follow(name, app.scale, ink, (cx, cy, radius), lx, app.px(edge), 35)
+        box = (cx - inside, cy - inside, inside * 2, inside * 2)
+        cap = app.region(shot, *box)
+        require(cap != app.region(neutral, *box), f"{name} cap did not move")
+        require(
+            all(cap[i + 1] < cap[i] + 16 for i in range(0, len(cap), 3)),
+            f"{name} has ink inside the rim",
+        )
+    for box in [(114, 369, 10, 10), (280, 372, 60, 55)]:
+        require(
+            app.region(shot, *box) == app.region(neutral, *box),
+            f"A press changed the rocker hub or resting stick at {box}",
+        )
+    app.click(1173, 495)
+    crop = (22, 302, 452, 326)
+    require(
+        app.region(app.frame(), *crop) == app.region(neutral, *crop),
+        "Release left a depressed control on the front photo",
+    )
+
+
 def slider_drag(app):
     app.click(1186, 228)
     # A click alone misses rebuilt controls that release the pointer or
@@ -353,9 +395,10 @@ def main():
             front(app)
             motion(app)
             levers(app)
+            buttons(app)
             slider_drag(app)
             print(
-                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, lines, release and slider drags passed at {options.scale:g}x"
+                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, presses, lines, release and slider drags passed at {options.scale:g}x"
             )
         finally:
             win.finish()
