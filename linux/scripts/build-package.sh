@@ -98,3 +98,14 @@ echo "Built self-contained archive:"
 echo "  ${ARCHIVE_PATH}"
 echo "  ${ARCHIVE_PATH}.sha256"
 cat "${ARCHIVE_PATH}.sha256"
+
+# Test the distributed executable from an isolated extraction.
+SMOKE="$(mktemp -d)"
+trap 'rm -rf "$SMOKE"' EXIT
+tar -xzf "$ARCHIVE_PATH" -C "$SMOKE"
+export HOME="$SMOKE/home"
+mkdir -p "$HOME"
+EXTRACTED="$SMOKE/$ARCHIVE_NAME"
+"$EXTRACTED/bin/padrelay" version
+"$EXTRACTED/bin/padrelay" devices
+bash "$LINUX_DIR/tests/run_sim_tests.sh" "$EXTRACTED/bin/padrelay"
