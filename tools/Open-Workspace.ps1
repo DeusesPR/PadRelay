@@ -1,10 +1,27 @@
 # Launch an isolated VS Code workspace, leaving personal extensions and settings alone.
-param([switch]$Setup)
+param([switch]$Setup, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'PadRelay-Dev'
 $options = @('--user-data-dir', "$root\settings", '--extensions-dir', "$root\extensions")
+$workspace = (Resolve-Path -LiteralPath "$PSScriptRoot\PadRelay.code-workspace").Path
+$project = Get-Content -LiteralPath $workspace -Raw -Encoding UTF8 | ConvertFrom-Json
+$extensions = $project.extensions.recommendations
 if ($Setup) {
-    code @options --install-extension ms-vscode-remote.remote-wsl --install-extension ms-vscode.cmake-tools
-    if ($LASTEXITCODE) { throw 'Extension setup failed.' }
+    foreach ($extension in $extensions) {
+        code @options --install-extension $extension
+        if ($LASTEXITCODE) { throw "Extension setup failed for $extension." }
+    }
 }
-code @options (Resolve-Path "$PSScriptRoot\..").Path
+if ($Check) {
+    $installed = @(code @options --list-extensions)
+    if ($LASTEXITCODE) { throw 'Cannot read the PadRelay development extensions.' }
+    $missing = @($extensions | Where-Object { $_ -notin $installed })
+    if ($missing.Count) { throw "Run with -Setup to install $($missing -join ', ')." }
+    foreach ($tool in @('cargo', 'rustc', 'rustfmt', 'cargo-clippy')) {
+        Get-Command -Name $tool -CommandType Application -ErrorAction Stop | Out-Null
+    }
+    Write-Host 'The PadRelay development extensions and local Rust tools are ready.'
+    return
+}
+code @options $workspace
+if ($LASTEXITCODE) { throw 'Cannot open the PadRelay development workspace.' }

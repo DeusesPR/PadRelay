@@ -1,0 +1,88 @@
+{
+  "folders": [
+    {
+      "name": "PadRelay",
+      "path": ".."
+    }
+  ],
+  "settings": {
+    "rust-analyzer.linkedProjects": [
+      "rust/Cargo.toml"
+    ],
+    "cmake.configureOnOpen": false,
+    "files.watcherExclude": {
+      "**/rust/target/**": true,
+      "**/deps/SDL/build/**": true,
+      "**/dist/**": true
+    }
+  },
+  "extensions": {
+    "recommendations": [
+      "rust-lang.rust-analyzer",
+      "Slint.slint",
+      "ms-vscode-remote.remote-wsl",
+      "ms-vscode.cmake-tools"
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Build the editor",
+        "type": "process",
+        "command": "cargo",
+        "args": ["build", "--manifest-path", "rust/Cargo.toml", "--locked"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": {
+          "kind": "build",
+          "isDefault": true
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Test the portable mapper",
+        "type": "process",
+        "command": "cargo",
+        "args": ["test", "--no-default-features", "--manifest-path", "rust/Cargo.toml", "--locked"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": {
+          "kind": "test",
+          "isDefault": true
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Test the editor and relay",
+        "type": "process",
+        "command": "cargo",
+        "args": ["test", "--manifest-path", "rust/Cargo.toml", "--locked"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Check Rust code",
+        "type": "process",
+        "command": "cargo",
+        "args": ["clippy", "--all-targets", "--manifest-path", "rust/Cargo.toml", "--locked", "--", "-D", "warnings"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Open the offline editor",
+        "type": "process",
+        "command": "cargo",
+        "args": ["run", "--manifest-path", "rust/Cargo.toml", "--locked", "--", "--offline"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Measure controller mapping",
+        "type": "process",
+        "command": "cargo",
+        "args": ["run", "--release", "--no-default-features", "--example", "measure", "--manifest-path", "rust/Cargo.toml", "--locked"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "problemMatcher": []
+      }
+    ]
+  }
+}
