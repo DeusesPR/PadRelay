@@ -1,4 +1,4 @@
-"""Run an offline Slint window on a private desktop. No global input or desktop switch."""
+"""Run an isolated Slint window on a private desktop without switching desktops."""
 
 import ctypes as c
 import os
@@ -148,6 +148,9 @@ class Window:
         return self.h
 
     def _spawn(self, handoff=()):
+        return self._launch((*handoff, "--offline"), {})
+
+    def _launch(self, arguments, settings):
         p = ProcessInfo()
         s = StartupInfo()
         s.cb = c.sizeof(s)
@@ -160,6 +163,7 @@ class Window:
             SLINT_BACKEND="winit-software",
             SLINT_SCALE_FACTOR=str(self.scale),
         )
+        env.update(settings)
         block = c.create_unicode_buffer(
             "".join(
                 key + "=" + v + "\0"
@@ -167,7 +171,7 @@ class Window:
             )
         )
         cmd = c.create_unicode_buffer(
-            subprocess.list2cmdline([str(self.exe), *handoff, "--offline"])
+            subprocess.list2cmdline([str(self.exe), *arguments])
         )
         require(
             start_process(

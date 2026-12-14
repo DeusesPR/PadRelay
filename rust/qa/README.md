@@ -1,5 +1,17 @@
 # Controller checks
 
+## Windows controller shortcut and Xbox reports
+
+Run **Test four Windows players on a private desktop** in the [development workspace](../../tools/PadRelay.code-workspace) or use this command in PowerShell with Python 3.10 or later and Rust MSVC. Run `cargo fetch --locked --manifest-path rust/Cargo.toml` first if the dependencies are missing.
+
+```powershell
+python -B rust/qa/windows_session.py
+```
+
+The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop without a tray. It never switches the user's desktop.
+
+The editor and relay run together. The test checks Xbox button and stick reports, a tap inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
+
 ## Linux kernel test
 
 This test builds PadRelay in release mode, compiles a scripted SDL input library, and boots them in a temporary x86-64 Linux guest with QEMU. The relay runs as user 1000. Its game-side reader uses evdev. The guest uses a memory filesystem without a disk, a network adapter, a shared directory or any physical controller.

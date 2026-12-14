@@ -76,6 +76,15 @@
         "problemMatcher": []
       },
       {
+        "label": "Test four Windows players on a private desktop",
+        "type": "process",
+        "command": "python",
+        "args": ["-B", "rust/qa/windows_session.py"],
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Test Linux relay in an isolated Ubuntu guest",
         "type": "process",
         "command": "bash",

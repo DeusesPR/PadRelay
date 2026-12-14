@@ -1,0 +1,380 @@
+"""Private-desktop integration test with a scripted controller and USB/IP peer.
+
+Only the test build in a temporary directory gets the fixture adapters. The
+distribution build, user settings, input devices and driver are untouched.
+"""
+
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def build(directory):
+    # Separate source and target directories. Even an interrupted test must
+    # never produce an editor with a dummy driver in the package build.
+    stage = directory / "rust"
+    for sub in ("src", "assets"):
+        shutil.copytree(ROOT / sub, stage / sub)
+    for file in ("build.rs", "Cargo.toml", "Cargo.lock"):
+        shutil.copyfile(ROOT / file, stage / file)
+    for asset in (
+        "standalone/art/front.png",
+        "standalone/art/rear.png",
+        "assets/logo/padrelay.ico",
+        "assets/logo/padrelay-128.png",
+    ):
+        dest = directory / asset
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT.parent / asset, dest)
+
+    def replace(path, old, new):
+        p = stage / "src" / path
+        s = p.read_text(encoding="utf8")
+        if s.count(old) != 1:
+            raise RuntimeError(f"Check the test override in {path} before running.")
+        p.write_text(s.replace(old, new), encoding="utf8")
+
+    # Keep the lock local to the test process and the tray off the real shell.
+    replace(
+        "instance/windows.rs",
+        "claim(LIVE, activate)",
+        'claim(&format!("{LIVE}.QA.{}", std::process::id()), activate)',
+    )
+    replace(
+        "editor/shell.rs",
+        "(Tray::start().ok(), tray::startup_enabled())",
+        "(None, false)",
+    )
+    for src, dest in (
+        ("driver.rs", "windows_xbox/driver.rs"),
+        ("sender.rs", "desktop/windows/sender.rs"),
+    ):
+        shutil.copyfile(ROOT / "qa/mock_windows" / src, stage / "src" / dest)
+
+    cache = ROOT / "target" / "qa-windows"
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--offline",
+            "--bin",
+            "padrelay",
+            "--no-default-features",
+            "--features",
+            "editor",
+            "--target-dir",
+            cache,
+        ],
+        cwd=stage,
+        check=True,
+    )
+    exe = directory / "Session.exe"
+    shutil.copyfile(cache / "debug/padrelay.exe", exe)
+    subprocess.run(
+        [
+            "rustc",
+            "--edition",
+            "2024",
+            "--crate-name",
+            "sdl3",
+            "--crate-type",
+            "cdylib",
+            "-C",
+            "panic=abort",
+            "-o",
+            directory / "SDL3.dll",
+            ROOT / "tests/fixtures/fake_sdl.rs",
+        ],
+        check=True,
+        cwd=directory,
+    )
+    return exe
+
+
+def until(description, predicate, timeout=10):
+    deadline = time.monotonic() + timeout
+    while True:
+        if result := predicate():
+            return result
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Timed out waiting for {description}")
+        time.sleep(0.01)
+
+
+def rows(path):
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return []
+    return [line.split() for line in data.split(b"\n")[:-1]]
+
+
+class Xbox:
+    """Game-side client of the real 360 USB/IP endpoint on loopback."""
+
+    def __init__(self, stack, home, slot, attempt=0):
+        bus = f"1-{slot}".encode()
+
+        def attached():
+            ports = [p for p, name in rows(home / "attached") if name == bus]
+            return int(ports[attempt]) if len(ports) > attempt else None
+
+        self.port = until(f"pad {slot} to attach", attached)
+        self.conn = stack.enter_context(
+            socket.create_connection(("127.0.0.1", self.port), timeout=4)
+        )
+        self.seq = 0
+        self.conn.sendall(struct.pack(">HHI32s", 0x111, 0x8003, 0, bus))
+        reply = self.read(320)
+        assert struct.unpack_from(">HHI", reply) == (0x111, 3, 0)
+        assert struct.unpack_from(">HH", reply, 308) == (0x45E, 0x28E)
+        assert reply[264:296].rstrip(b"\0") == bus
+
+    def read(self, length):
+        result = b""
+        while len(result) < length:
+            part = self.conn.recv(length - len(result))
+            if not part:
+                raise EOFError("Xbox connection closed early")
+            result += part
+        return result
+
+    def transfer(self, data=b""):
+        self.seq += 1
+        direction = int(not data)
+        size = len(data) or 20
+        request = struct.pack(">7I20x", 1, self.seq, 0, direction, 1, 0, size)
+        self.conn.sendall(request + data)
+        cmd, seq, _, _, _, status, actual = struct.unpack_from(">7I", self.read(48))
+        if (cmd, seq, status) != (3, self.seq, 0) or actual > size:
+            raise AssertionError(
+                f"Unexpected USB/IP reply {cmd}, {seq}, {status}, {actual}"
+            )
+        if direction:
+            return self.read(actual)
+
+    def rumble(self, low, high):
+        self.transfer(bytes((0, 8, 0, low, high, 0, 0, 0)))
+
+    def expect(self, buttons=0, lx=0):
+        deadline = time.monotonic() + 4
+        while True:
+            report = self.transfer()
+            assert len(report) == 20 and report[:2] == b"\x00\x14"
+            fields = struct.unpack_from("<HBBhhhh", report, 2)
+            if fields == (buttons, 0, 0, lx, 0, 0, 0):
+                return
+            if time.monotonic() > deadline:
+                raise AssertionError(
+                    f"Expected buttons {buttons:#x}, LX {lx}. Last report {fields}"
+                )
+
+
+class Timeline:
+    def __init__(self, home):
+        self.home = home
+        self.cursor = home / "cursor"
+        self.stages = [
+            [f"add {n} 0x28de 0x1302" for n in range(11, 15)],
+            ["button 11 0 1", "button 11 0 0"],  # Within one SDL drain
+            ["button 12 0 1", "axis 14 0 16000", "button 14 2 1"],
+            ["button 11 0 1"],
+            ["button 11 0 0"],
+            ["button 13 5 1"],  # Steam on Player 3
+            ["button 13 5 0", "button 12 0 0", "axis 14 0 0", "button 14 2 0"],
+            ["button 11 5 1"],  # Another pad cannot send the editor away
+            ["button 11 5 0"],
+            ["button 13 5 1"],
+            ["button 13 5 0"],
+            ["button 11 0 1"],
+            ["remove 14"],
+            ["add 15 0x28de 0x1302"],
+            ["button 15 0 1"],
+            ["button 11 0 0"],
+        ]
+        script = ""
+        for i, events in enumerate(self.stages):
+            clock = 1_000_000_000 + i * 100_000_000
+            script += f"poll {clock}\n"
+            for j, event in enumerate(events):
+                stamp = (
+                    f" {clock - len(events) + j + 1}"
+                    if event.startswith(("button", "axis"))
+                    else ""
+                )
+                script += event + stamp + "\n"
+            script += "end\n"
+        (home / "script").write_text(script, encoding="ascii")
+        self.cursor.write_text("0", encoding="ascii")
+
+    def step(self, i):
+        temp = self.home / "next"
+        temp.write_text(str(i), encoding="ascii")
+
+        def move():
+            try:
+                temp.replace(self.cursor)
+                return True
+            except PermissionError:
+                return False
+
+        until("controller script step", move)
+        time.sleep(0.15)
+
+
+def startup(exe, home):
+    import desktop_windows as win
+
+    class Session(win.Window):
+        def _spawn(self, handoff=()):
+            return self._launch(
+                ("--play",),
+                {
+                    "PADRELAY_QA_DIR": str(home),
+                    "PADRELAY_SDL_SCRIPT": str(home / "script"),
+                    "PADRELAY_SDL_CURSOR": str(home / "cursor"),
+                    "PADRELAY_SDL_RUMBLE": str(home / "motors"),
+                    "SteamGameId": "0",
+                    "SteamAppId": "0",
+                    "SteamVirtualGamepadInfo": "",
+                },
+            )
+
+        def minimized(self):
+            return bool(win.func(win.u, "IsIconic", win.BOOL, win.HWND)(self.h))
+
+    env = dict(
+        os.environ, APPDATA=str(home), LOCALAPPDATA=str(home), USERPROFILE=str(home)
+    )
+    for cmd in (
+        ["map", "guide", "open-editor"],
+        ["map", "a", "b", "--also", "key-32"],
+        ["map", "x", "mouse-left", "--also", "wheel-up"],
+    ):
+        subprocess.run(
+            [exe, *cmd], cwd=home, env=env, capture_output=True, timeout=10, check=True
+        )
+    if not (home / "PadRelay-Next/preferences.json").exists():
+        raise RuntimeError("The test mapping was not saved in the temporary library.")
+    return Session(exe, home, 1)
+
+
+def run(exe, home):
+    import desktop_windows as win
+
+    controller = Timeline(home)
+    app = startup(exe, home)
+    step = controller.step
+    buttons_b = 0x2000
+
+    def keys():
+        events = [row for row in rows(home / "desktop") if row[0] == b"key"]
+        assert all(row[:2] == [b"key", b"32"] for row in events)
+        return [int(row[2]) for row in events]
+
+    def motors():
+        return [tuple(int(f) for f in row[:3]) for row in rows(home / "motors")]
+
+    try:
+        app.start()
+        with ExitStack() as stack:
+            p1, p2, p3, p4 = [Xbox(stack, home, i) for i in [1, 2, 3, 4]]
+            until("Play to minimize the editor", app.minimized)
+            for pad in (p1, p2, p3, p4):
+                pad.expect()
+            print("Connected four players with separate USB/IP endpoints.")
+            p4.rumble(37, 64)
+            until("Player 4 rumble", lambda: (14, 37 * 257, 64 * 257) in motors())
+            p4.rumble(0, 0)
+            until("Player 4 rumble stop", lambda: motors()[-1] == (14, 0, 0))
+            assert all(pad == 14 for pad, low, high in motors() if low or high)
+            step(1)
+            p1.expect(buttons_b)
+            p1.expect()
+            assert keys() == [0, 2]
+            print(
+                "A quick tap reached Xbox and desktop output. Rumble returned to Pad 4."
+            )
+            step(2)
+            p2.expect(buttons_b)
+            p4.expect(lx=16000)
+            step(3)
+            p1.expect(buttons_b)
+            step(4)
+            p1.expect()
+            p2.expect(buttons_b)
+            assert keys() == [0, 2, 0]
+            step(5)
+            until("Steam to open the editor", lambda: not app.minimized())
+            for pad in (p1, p2, p3, p4):
+                pad.expect()
+            assert keys() == [0, 2, 0, 2]
+            # Button held for multiple polls and released on editor entry.
+            # There must be exactly one wheel notch across that interval.
+            mouse = [
+                tuple(map(int, r[1:]))
+                for r in rows(home / "desktop")
+                if r[0] == b"mouse"
+            ]
+            assert mouse == [(0, 0, 2, 0), (0, 0, 0x800, 120), (0, 0, 4, 0)], mouse
+            print(
+                "Pad 3 opened the editor. All pads and the shared key returned to neutral."
+            )
+            step(6)
+            step(7)
+            step(8)
+            assert not app.minimized(), "Pad 1 interrupted Pad 3's editing session"
+            step(9)
+            until("Steam to minimize the editor", app.minimized)
+            step(10)
+            step(11)
+            p1.expect(buttons_b)
+            print("Only Pad 3 could return to play.")
+            step(12)
+            step(13)
+            replacement = Xbox(stack, home, 4, 1)
+            replacement.expect()
+            p1.expect(buttons_b)
+            step(14)
+            replacement.expect(buttons_b)
+            p1.conn.close()
+            recovered = Xbox(stack, home, 1, 1)
+            recovered.expect(buttons_b)
+            step(15)
+            recovered.expect()
+            replacement.expect(buttons_b)
+            assert keys() == [0, 2, 0, 2, 0]
+            print(
+                "Replug and USB/IP reconnect preserved the other player's held input."
+            )
+
+            # Request a normal close while Pad 4 is still held. A pending read
+            # must see the release before the socket goes away.
+            win.require(win.post(app.h, 0x10, 0, 0))
+            replacement.expect()
+            assert win.wait(app.proc, 5000) == 0, "Editor did not shut down"
+            until(
+                "shared key release on shutdown", lambda: keys() == [0, 2, 0, 2, 0, 2]
+            )
+            print("Windows relay and controller shortcut checks passed.")
+    finally:
+        app.finish()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Tests require Python assertions.")
+    if os.name != "nt":
+        raise SystemExit("This test needs Windows.")
+    with tempfile.TemporaryDirectory(prefix="padrelay-") as tmp:
+        directory = Path(tmp)
+        run(build(directory), directory)
