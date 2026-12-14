@@ -303,7 +303,7 @@ impl Reader {
         );
     }
 
-    fn rumble(&mut self, mut check: impl FnMut((u16, u16))) {
+    fn rumble(&mut self, delay_ms: u16, mut check: impl FnMut((u16, u16))) {
         // Linux x86_64 input.h: EVIOCSFF, EVIOCRMFF, EV_FF and FF_RUMBLE.
         // SAFETY: Linux takes an initialized ff_effect and writes back its id.
         let mut effect: libc::ff_effect = unsafe { std::mem::zeroed() };
@@ -311,6 +311,7 @@ impl Reader {
         effect.id = -1;
         effect.type_ = 0x50;
         effect.replay.length = 1500;
+        effect.replay.delay = delay_ms;
         effect.u[0] = 12000 | (34000 << 16);
         let fd = self.0.as_raw_fd();
         let result = unsafe { libc::ioctl(fd, 0x40304580, &mut effect) };
@@ -321,8 +322,15 @@ impl Reader {
         buf[18..20].copy_from_slice(&effect.id.to_ne_bytes());
         for (value, expected) in [(1_i32, (12000, 34000)), (0_i32, (0, 0))] {
             buf[20..24].copy_from_slice(&value.to_ne_bytes());
+            let sent = Instant::now();
             self.0.write_all(&buf).unwrap();
             check(expected);
+            if value != 0 {
+                assert!(
+                    sent.elapsed() >= Duration::from_millis(delay_ms.into()),
+                    "Game rumble started before replay.delay"
+                );
+            }
         }
         let result = unsafe { libc::ioctl(fd, 0x40044581, i32::from(effect.id)) };
         assert_eq!(result, 0, "EVIOCRMFF: {}", io::Error::last_os_error());
@@ -384,7 +392,7 @@ fn non_root_relay_in_kernel() {
     pads[2].event(1, 0x133, 1);
     pads[3].event(1, 0x134, 1);
     println!("Ordered tap, analog travel, independent profile and four simultaneous pads passed");
-    pads[1].rumble(|(low, high)| {
+    pads[1].rumble(0, |(low, high)| {
         let expected = format!("12 {low} {high} ");
         until(&expected, || {
             let log = fs::read_to_string("/run/game.rumble").ok()?;

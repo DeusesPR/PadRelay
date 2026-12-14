@@ -52,7 +52,7 @@ For a test with real SDL and a controller emulated below the HID driver, run **T
 bash rust/qa/ubuntu-guest.sh --hid
 ```
 
-This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to the HID device, the Steam shortcut and disconnect. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
+This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to both HID motors after a 125 ms delay, the Steam shortcut and disconnect. The guest rejects motor commands that arrive before the requested delay. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
 
 ## Controller shortcut on X11
 

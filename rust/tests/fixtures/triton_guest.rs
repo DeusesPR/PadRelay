@@ -231,12 +231,12 @@ pub(super) fn verify(revision: [u8; 32]) {
     pad.state(0, false);
     xbox.event(1, 0x131, 0);
     println!("Raw BLE A became Xbox B and returned to neutral");
-    xbox.rumble(|expected| {
+    xbox.rumble(125, |expected| {
         until("return vibration via HID", || {
             pad.motors.try_iter().any(|m| m == expected).then_some(())
         });
     });
-    println!("Game force feedback reached the controller's two HID motors and stopped");
+    println!("Delayed game force feedback reached the controller's two HID motors and stopped");
     pad.state(1 << 16, false);
     relay.wait(|n| {
         matches!(

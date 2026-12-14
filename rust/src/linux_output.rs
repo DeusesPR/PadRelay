@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io;
 use std::mem::{size_of, zeroed};
 use std::time::{Duration, Instant};
@@ -531,8 +530,40 @@ struct RumbleEffect {
     strong: u16,
     weak: u16,
     length_ms: u16,
-    expires_at: Option<Instant>,
-    active: bool,
+    delay_ms: u16,
+    starts_at: Instant,
+    remaining: u32,
+}
+
+impl RumbleEffect {
+    fn start(&mut self, now: Instant, repeats: u32) {
+        self.remaining = repeats;
+        self.starts_at = now + Duration::from_millis(self.delay_ms.into());
+    }
+
+    /// Linux applies replay.delay before each repetition. Advance past missed
+    /// intervals arithmetically so an unusually large play count or a paused
+    /// session cannot cause a loop of late pulses.
+    fn playing(&mut self, now: Instant) -> bool {
+        if self.remaining == 0 || now < self.starts_at {
+            return false;
+        }
+        let elapsed = now.duration_since(self.starts_at).as_millis();
+        let length = u128::from(self.length_ms);
+        if length == 0 || elapsed < length {
+            return true;
+        }
+        let period = length + u128::from(self.delay_ms);
+        let finished = 1 + (elapsed - length) / period;
+        if finished >= u128::from(self.remaining) {
+            self.remaining = 0;
+            return false;
+        }
+        self.remaining -= finished as u32;
+        // Fewer than u32::MAX repetitions of at most two u16 millisecond spans.
+        self.starts_at += Duration::from_millis((finished * period) as u64);
+        now >= self.starts_at
+    }
 }
 
 struct OutputCore<B: Backend> {
@@ -542,7 +573,7 @@ struct OutputCore<B: Backend> {
     has_submitted: bool,
     last_buttons: [bool; 11],
     last_axes: [i32; 8],
-    effects: BTreeMap<i16, RumbleEffect>,
+    effects: [Option<RumbleEffect>; FF_EFFECTS_MAX as usize],
     gain: u16,
     last_rumble: (u16, u16),
 }
@@ -566,7 +597,7 @@ impl<B: Backend> OutputCore<B> {
             has_submitted: false,
             last_buttons: [false; 11],
             last_axes: [0; 8],
-            effects: BTreeMap::new(),
+            effects: [None; FF_EFFECTS_MAX as usize],
             gain: u16::MAX,
             last_rumble: (0, 0),
         }
@@ -774,8 +805,7 @@ impl<B: Backend> OutputCore<B> {
             }
         }
 
-        self.expire_effects(now);
-        let current = self.compute_rumble();
+        let current = self.compute_rumble(now);
         if current != self.last_rumble {
             self.last_rumble = current;
             Some(current)
@@ -791,35 +821,31 @@ impl<B: Backend> OutputCore<B> {
                     let mut upload: UinputFfUpload = unsafe { zeroed() };
                     upload.request_id = ev.value as u32;
                     if self.backend.begin_ff_upload(&mut upload).is_ok() {
-                        if upload.effect.type_ == FF_RUMBLE {
+                        upload.retval = if upload.effect.type_ != FF_RUMBLE {
+                            -libc::ENOSYS
+                        } else if let Some(slot) = self.effects.get_mut(upload.effect.id as usize) {
+                            // SAFETY: The kernel has set the FF_RUMBLE union tag.
                             let rumble = unsafe { upload.effect.u.rumble };
-                            let id = upload.effect.id;
-                            let length_ms = upload.effect.replay.length;
-                            let prev = self.effects.get(&id).copied();
-                            let active = prev.is_some_and(|e| e.active);
-                            let expires_at = if active {
-                                if length_ms == 0 {
-                                    None
-                                } else {
-                                    Some(now + Duration::from_millis(u64::from(length_ms)))
-                                }
-                            } else {
-                                None
+                            // Replacing a running effect changes the timing of
+                            // its current cycle. A finished one stays stopped.
+                            let remaining = slot.as_mut().map_or(0, |old| {
+                                old.playing(now);
+                                old.remaining
+                            });
+                            let mut next = RumbleEffect {
+                                strong: rumble.strong_magnitude,
+                                weak: rumble.weak_magnitude,
+                                delay_ms: upload.effect.replay.delay,
+                                length_ms: upload.effect.replay.length,
+                                starts_at: now,
+                                remaining: 0,
                             };
-                            self.effects.insert(
-                                id,
-                                RumbleEffect {
-                                    strong: rumble.strong_magnitude,
-                                    weak: rumble.weak_magnitude,
-                                    length_ms,
-                                    expires_at,
-                                    active,
-                                },
-                            );
-                            upload.retval = 0;
+                            next.start(now, remaining);
+                            *slot = Some(next);
+                            0
                         } else {
-                            upload.retval = -libc::ENOSYS;
-                        }
+                            -libc::EINVAL
+                        };
                         let _ = self.backend.end_ff_upload(&upload);
                     }
                 }
@@ -830,9 +856,11 @@ impl<B: Backend> OutputCore<B> {
                         effect_id: 0,
                     };
                     if self.backend.begin_ff_erase(&mut erase).is_ok() {
-                        let id = erase.effect_id as i16;
-                        self.effects.remove(&id);
-                        erase.retval = 0;
+                        if let Some(slot) = self.effects.get_mut(erase.effect_id as usize) {
+                            *slot = None;
+                        } else {
+                            erase.retval = -libc::EINVAL;
+                        }
                         let _ = self.backend.end_ff_erase(&erase);
                     }
                 }
@@ -841,46 +869,19 @@ impl<B: Backend> OutputCore<B> {
             EV_FF => {
                 if ev.code == FF_GAIN {
                     self.gain = ev.value.clamp(0, i32::from(u16::MAX)) as u16;
-                } else {
-                    let id = ev.code as i16;
-                    if let Some(effect) = self.effects.get_mut(&id) {
-                        if ev.value > 0 {
-                            effect.active = true;
-                            if effect.length_ms == 0 {
-                                effect.expires_at = None;
-                            } else {
-                                let total_ms =
-                                    u64::from(effect.length_ms).saturating_mul(ev.value as u64);
-                                effect.expires_at = Some(now + Duration::from_millis(total_ms));
-                            }
-                        } else {
-                            effect.active = false;
-                            effect.expires_at = None;
-                        }
-                    }
+                } else if let Some(Some(effect)) = self.effects.get_mut(ev.code as usize) {
+                    effect.start(now, ev.value.max(0) as u32);
                 }
             }
             _ => {}
         }
     }
 
-    fn expire_effects(&mut self, now: Instant) {
-        for effect in self.effects.values_mut() {
-            if effect.active
-                && let Some(deadline) = effect.expires_at
-                && now >= deadline
-            {
-                effect.active = false;
-                effect.expires_at = None;
-            }
-        }
-    }
-
-    fn compute_rumble(&self) -> (u16, u16) {
+    fn compute_rumble(&mut self, now: Instant) -> (u16, u16) {
         let mut strong = 0u16;
         let mut weak = 0u16;
-        for effect in self.effects.values() {
-            if effect.active {
+        for effect in self.effects.iter_mut().flatten() {
+            if effect.playing(now) {
                 strong = strong.max(effect.strong);
                 weak = weak.max(effect.weak);
             }
@@ -1006,7 +1007,7 @@ impl Output {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
     use std::mem::{align_of, offset_of};
     use std::rc::Rc;
 
@@ -1292,6 +1293,124 @@ mod tests {
         assert_eq!(find(EV_ABS, ABS_HAT0Y), Some(0));
         assert_eq!(find(EV_ABS, ABS_Z), Some(0));
         assert_eq!(find(EV_ABS, ABS_RZ), None); // unchanged at 255
+    }
+
+    #[test]
+    fn delayed_rumble_repeats_separate_motors_and_survives_late_polls() {
+        let (backend, state) = MockBackend::new();
+        let mut core = OutputCore::init(0, backend).unwrap();
+        let start = Instant::now();
+        let mut at = |ms| core.feedback_at(start + Duration::from_millis(ms));
+        let upload = |request: u32, id, strong, weak, length, delay| {
+            let mut effect = make_rumble_effect(id, strong, weak, length);
+            effect.replay.delay = delay;
+            let mut st = state.borrow_mut();
+            st.pending_uploads.insert(request, effect);
+            st.incoming
+                .push_back(InputEvent::new(EV_UINPUT, UI_FF_UPLOAD, request as i32));
+        };
+        let play = |id, count| {
+            state
+                .borrow_mut()
+                .incoming
+                .push_back(InputEvent::new(EV_FF, id, count))
+        };
+        // Two motors share one report. The left should pulse only during
+        // [10,30), [40,60), [70,90). The right starts once and stays on.
+        upload(1, 0, 500, 0, 20, 10);
+        upload(2, 15, 0, 700, 0, 5);
+        play(0, 3);
+        play(15, 1);
+        assert_eq!(at(0), None);
+        assert_eq!(at(5), Some((0, 700)));
+        assert_eq!(at(9), None);
+        assert_eq!(at(10), Some((500, 700)));
+        assert_eq!(at(29), None);
+        assert_eq!(at(30), Some((0, 700)));
+        assert_eq!(at(39), None);
+        assert_eq!(at(40), Some((500, 700)));
+        assert_eq!(at(60), Some((0, 700)));
+        assert_eq!(at(70), Some((500, 700)));
+        assert_eq!(at(90), Some((0, 700)));
+        play(15, 0);
+        play(0, 1);
+        assert_eq!(at(100), Some((0, 0)));
+        play(0, 0);
+        assert_eq!(at(109), None);
+        assert_eq!(at(110), None);
+
+        // A stall skips whole cycles in constant time. Replacing an
+        // effect resets the delay for just the remaining repetitions.
+        play(0, 8);
+        assert_eq!(at(200), None);
+        assert_eq!(at(395), Some((500, 0)));
+        upload(3, 0, 800, 0, 15, 5);
+        assert_eq!(at(400), Some((0, 0)));
+        assert_eq!(at(405), Some((800, 0)));
+        assert_eq!(at(420), Some((0, 0)));
+        assert_eq!(at(425), Some((800, 0)));
+        assert_eq!(at(440), Some((0, 0)));
+        assert_eq!(at(445), None);
+        play(0, i32::MAX);
+        assert_eq!(at(500), None);
+        assert_eq!(at(505), Some((800, 0)));
+        assert_eq!(at(50_000_000_000), Some((0, 0)));
+        assert_eq!(state.borrow().ended_uploads, vec![(1, 0), (2, 0), (3, 0)]);
+    }
+
+    #[test]
+    fn late_upload_cannot_restart_expired_rumble() {
+        let (backend, state) = MockBackend::new();
+        let mut core = OutputCore::init(0, backend).unwrap();
+        let start = Instant::now();
+        for n in 1..=2 {
+            let mut st = state.borrow_mut();
+            st.pending_uploads
+                .insert(n, make_rumble_effect(3, 100, 10, 25));
+            st.incoming
+                .push_back(InputEvent::new(EV_UINPUT, UI_FF_UPLOAD, n as i32));
+            if n == 1 {
+                st.incoming.push_back(InputEvent::new(EV_FF, 3, 1));
+            }
+            drop(st);
+            if n == 1 {
+                assert_eq!(core.feedback_at(start), Some((100, 10)));
+            } else {
+                assert_eq!(
+                    core.feedback_at(start + Duration::from_millis(26)),
+                    Some((0, 0))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rumble_rejects_invalid_ids_without_aliasing_any_effect() {
+        let (backend, state) = MockBackend::new();
+        let mut core = OutputCore::init(0, backend).unwrap();
+        {
+            let mut st = state.borrow_mut();
+            for (k, id) in [-1, FF_EFFECTS_MAX as i16, i16::MAX]
+                .into_iter()
+                .enumerate()
+            {
+                st.pending_uploads
+                    .insert(k as u32, make_rumble_effect(id, 700, 500, 100));
+                st.incoming
+                    .push_back(InputEvent::new(EV_UINPUT, UI_FF_UPLOAD, k as i32));
+                st.incoming.push_back(InputEvent::new(EV_FF, id as u16, 1));
+            }
+            st.pending_erases.insert(4, 1 << 16);
+            st.incoming
+                .push_back(InputEvent::new(EV_UINPUT, UI_FF_ERASE, 4));
+        }
+        assert_eq!(core.feedback_at(Instant::now()), None);
+        let st = state.borrow();
+        assert_eq!(
+            st.ended_uploads,
+            vec![(0, -libc::EINVAL), (1, -libc::EINVAL), (2, -libc::EINVAL)]
+        );
+        assert_eq!(st.ended_erases, vec![(4, -libc::EINVAL)]);
     }
 
     #[test]
