@@ -57,6 +57,19 @@ func TestEncodeXboxButtons(t *testing.T) {
 	}
 }
 
+func TestAllStickYValues(t *testing.T) {
+	for i := math.MinInt16; i <= math.MaxInt16; i++ {
+		scale := 32768.0 / 32767.0
+		if i < 0 {
+			scale = 32767.0 / 32768.0
+		}
+		want := int16(math.Round(-float64(i) * scale))
+		if got := invertStickY(int16(i)); got != want {
+			t.Fatalf("Y %d gave %d, want %d", i, got, want)
+		}
+	}
+}
+
 func TestEncodeXboxAxesAndTriggers(t *testing.T) {
 	// SDL axis order: LX, LY, RX, RY, LT, RT (Y positive down -> Xbox Y positive up).
 	st := encodeXboxInput(0, [6]int16{7000, -4000, -11000, 6000, 16384, 32767})
@@ -78,7 +91,7 @@ func TestEncodeXboxAxesAndTriggers(t *testing.T) {
 		LX: math.MinInt16,
 		LY: math.MaxInt16,
 		RX: math.MaxInt16,
-		RY: -math.MaxInt16,
+		RY: math.MinInt16,
 		LT: 0,
 		RT: 0,
 	}

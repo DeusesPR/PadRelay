@@ -114,8 +114,10 @@ func encodeXboxInput(buttons uint64, axes [6]int16) xbox360.InputState {
 }
 
 func invertStickY(v int16) int16 {
-	if v == math.MinInt16 {
-		return math.MaxInt16
+	// Match the Rust transport. The two half ranges differ by one
+	// step, so beyond half travel the nearest reflected value is -v-1.
+	if v < -16384 || v >= 16384 {
+		return ^v
 	}
 	return -v
 }

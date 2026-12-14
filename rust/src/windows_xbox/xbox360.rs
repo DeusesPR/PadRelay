@@ -135,7 +135,10 @@ impl InputState {
 }
 
 pub fn invert_stick_y(v: i16) -> i16 {
-    if v == i16::MIN { i16::MAX } else { -v }
+    // The signed halves have 32768 and 32767 steps. Reflect the
+    // normalized value, rounding once. Beyond half travel the closest
+    // sample is -v - 1. Complementing also handles i16::MIN exactly.
+    if (-16384..16384).contains(&v) { -v } else { !v }
 }
 
 pub fn sdl_trigger_to_xbox(v: i16) -> u8 {

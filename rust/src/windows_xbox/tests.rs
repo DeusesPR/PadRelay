@@ -267,6 +267,19 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
 }
 
 #[test]
+fn every_stick_y_value_preserves_normalized_travel() {
+    for value in i16::MIN..=i16::MAX {
+        let normalized = f64::from(value) / if value < 0 { 32768.0 } else { 32767.0 };
+        let expected = -normalized * if value < 0 { 32767.0 } else { 32768.0 };
+        let state = InputState::from_padrelay(0, [value, value, value, value, 0, 0]);
+        assert_eq!(state.lx, value);
+        assert_eq!(state.rx, value);
+        assert_eq!(state.ly, expected.round() as i16, "left {value}");
+        assert_eq!(state.ry, state.ly, "right {value}");
+    }
+}
+
+#[test]
 fn encode_buttons_axes_triggers_and_rumble() {
     // Bit 0 and bits >= 18 are ignored.
     assert_eq!(
@@ -319,7 +332,7 @@ fn encode_buttons_axes_triggers_and_rumble() {
     assert_eq!(extreme.lx, i16::MIN);
     assert_eq!(extreme.ly, i16::MAX);
     assert_eq!(extreme.rx, i16::MAX);
-    assert_eq!(extreme.ry, -i16::MAX);
+    assert_eq!(extreme.ry, i16::MIN);
     assert_eq!(extreme.lt, 0);
     assert_eq!(extreme.rt, 0);
 

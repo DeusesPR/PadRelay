@@ -638,7 +638,9 @@ fn compile_layout(bindings: &[Binding; 64]) -> [ButtonState; 64] {
 
 #[inline]
 const fn double_pulse_width(delay_ms: u64) -> u64 {
-    let half = delay_ms / 2;
+    // A 51 ms double press has a 25.5 ms pulse. At integer timestamps
+    // it stays down at 25 ms and goes up on the first poll at or after 26.
+    let half = delay_ms.div_ceil(2);
     let clamped = if half > PULSE_WIDTH_MS {
         PULSE_WIDTH_MS
     } else {
@@ -788,6 +790,30 @@ mod tests {
         assert_eq!(e.update(bit(1), 699), 0);
         assert_eq!(e.update(bit(1), 700), bit(11));
         assert_eq!(e.update(0, 750), 0);
+    }
+
+    #[test]
+    fn odd_double_interval_never_releases_early_or_drifts() {
+        for delay in 50..=81 {
+            let mut base = empty_bindings();
+            base[0] = Binding {
+                output: 1,
+                mode: Mode::Double,
+                delay_ms: delay,
+                ..Binding::default()
+            };
+            let mut e = Engine::new(base, Vec::new());
+            let interval = u64::from(delay);
+            let width = interval.div_ceil(2).min(40);
+            assert_eq!(e.update(bit(0), 0), bit(1));
+            assert_eq!(e.update(0, width - 1), bit(1));
+            // Visiting the first release slightly late must not move the next pulse.
+            assert_eq!(e.update(0, width + 2), 0);
+            assert_eq!(e.update(0, interval - 1), 0);
+            assert_eq!(e.update(0, interval), bit(1));
+            assert_eq!(e.update(0, interval + width - 1), bit(1));
+            assert_eq!(e.update(0, interval + width), 0);
+        }
     }
 
     #[test]

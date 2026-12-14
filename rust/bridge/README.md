@@ -29,7 +29,7 @@ This bridge is licensed under the **GNU General Public License, version 3 or lat
   `1:a, 2:b, 3:x, 4:y, 5:lb, 6:rb, 7:ls, 8:rs, 9:back, 10:start, 11:guide, 12:up, 13:down, 14:left, 15:right, 16:lt, 17:rt`.
   Bits `16` and `17` force `LT`/`RT` to full press (`255`).
 - **Axes (`[i16; 6]`)**: SDL order `[LX, LY, RX, RY, LT, RT]` with Y positive down.
-  - `LY` and `RY` are inverted to Xbox 360 Y positive up (`-32768` saturates to `32767`).
+  - `LY` and `RY` are inverted to Xbox 360 Y positive up with normalized travel preserved at both endpoints.
   - `LT` and `RT` clamp negative values to `0` and scale `0..=32767` to `0..=255`.
 - **Feedback (`Option<(u16, u16)>`)**: Non-blocking latest-wins poll returning `(low, high)` rumble motors scaled from Xbox 360 `0..=255` via `* 257` (`0..=65535`).
 
