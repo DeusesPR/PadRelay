@@ -192,7 +192,19 @@ class Timeline:
 
         self.stages = [
             [line for n in range(11, 15) for line in add(n)],
-            ["button 11 0 1", "button 11 0 0"],  # Within one SDL drain
+            # All four gestures start and end inside one SDL drain.
+            [
+                "button 11 0 1",
+                "button 11 0 0",
+                "axis 13 2 32767",
+                "axis 13 2 0",
+                "touch 12 0 0 1 0.5 0.5",
+                "touch 12 0 0 1 0 0.5",
+                "touch 12 0 0 0 0 0.5",
+                "touch 14 1 0 1 0.5 0.5",
+                "touch 14 1 0 1 0.75 0.5",
+                "touch 14 1 0 0 0.75 0.5",
+            ],
             ["button 12 0 1", "axis 14 0 16000", "button 14 2 1"],
             ["button 11 0 1"],
             ["button 11 0 0"],
@@ -215,7 +227,7 @@ class Timeline:
             for j, event in enumerate(events):
                 stamp = (
                     f" {clock - len(events) + j + 1}"
-                    if event.startswith(("button", "axis"))
+                    if event.startswith(("button", "axis", "touch"))
                     else ""
                 )
                 script += event + stamp + "\n"
@@ -266,6 +278,11 @@ def startup(exe, home, arguments):
         ["map", "guide", "open-editor"],
         ["map", "a", "b", "--also", "key-32"],
         ["map", "x", "mouse-left", "--also", "wheel-up"],
+        ["axis", "right-stick", "--target", "d-pad"],
+        ["map", "rs-right", "y"],
+        ["axis", "left-pad", "--target", "d-pad"],
+        ["map", "lpad-left", "x"],
+        ["axis", "right-pad", "--target", "mouse", "--deadzone", "0"],
     ):
         subprocess.run(
             [exe, *cmd], cwd=home, env=env, capture_output=True, timeout=10, check=True
@@ -310,6 +327,10 @@ def run(exe, home, arguments):
             p1.expect(buttons_b)
             p1.expect()
             assert keys() == [0, 2]
+            p3.expect(0x8000)  # stick flick
+            p3.expect()
+            p2.expect(0x4000)  # trackpad direction
+            p2.expect()
             print(
                 "A quick tap reached Xbox and desktop output. Rumble returned to Pad 4."
             )
@@ -334,7 +355,12 @@ def run(exe, home, arguments):
                 for r in rows(home / "desktop")
                 if r[0] == b"mouse"
             ]
-            assert mouse == [(0, 0, 2, 0), (0, 0, 0x800, 120), (0, 0, 4, 0)], mouse
+            assert mouse == [
+                (200, 0, 1, 0),
+                (0, 0, 2, 0),
+                (0, 0, 0x800, 120),
+                (0, 0, 4, 0),
+            ], mouse
             print(
                 "Pad 3 opened the editor. All pads and the shared key returned to neutral."
             )

@@ -4,7 +4,7 @@ use crate::{
     analog::Tuning,
     axis::{self, Axis, Target},
     engine::{Binding, Derived, Engine, Mode},
-    input::Frame,
+    input::{Frame, Sampling},
     layout::Layout,
 };
 
@@ -129,6 +129,21 @@ impl Router {
             state: State::default(),
             modifiers,
         }
+    }
+
+    // Any set can become active in the middle of an SDL event drain.
+    // Compute the union once, without reading the layout during a frame.
+    pub(super) fn sampling(&self) -> Sampling {
+        let track = |axis: Axis| axis.target.directional() || axis.target == Target::Mouse;
+        let mut sampling = Sampling::default();
+        for route in &self.routes {
+            sampling.gyro |= route.axes[6].target != Target::Off;
+            for side in 0..2 {
+                sampling.sticks[side] |= track(route.axes[side]);
+                sampling.pads[side] |= track(route.axes[4 + side]);
+            }
+        }
+        sampling
     }
 
     /// Shortcut trigger thresholds always come from Base, even when the active

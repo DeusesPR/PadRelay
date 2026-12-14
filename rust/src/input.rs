@@ -220,6 +220,15 @@ const fn sdl_axis_to_index(axis: c_int) -> Option<usize> {
     }
 }
 
+/// Sources whose intermediate positions influence a gesture or a button.
+/// Ordinary stick passthrough only needs the final state for each poll.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sampling {
+    pub sticks: [bool; 2],
+    pub pads: [bool; 2],
+    pub gyro: bool,
+}
+
 /// Snapshot of a single Steam Controller slot for one poll cycle.
 #[derive(Default, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Frame {
@@ -378,14 +387,23 @@ impl Input {
     }
     pub(crate) fn poll_timed_edges(
         &mut self,
-        gyro_slots: u8,
+        mut sampling: [Sampling; MAX_SLOTS],
         on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
-        // The selected Test/diagnostic pad needs fresh frames, but
-        // only gameplay consumes every sensor packet as a separate edge.
-        let selected = self.core.monitor.as_ref().map_or(0, |m| 1u8 << m.slot);
-        self.core.request_gyros(gyro_slots | selected);
-        self.core.poll_timed_edges(gyro_slots, on_edge)
+        // The editor tests an unsaved layout. Its selected controller may
+        // map any direction, regardless of the layout used for gameplay.
+        let mut gyro_mask = 0;
+        for (slot, sample) in sampling.iter_mut().enumerate() {
+            if self.core.monitor.as_ref().is_some_and(|m| m.slot == slot) {
+                sample.sticks = [true; 2];
+                sample.pads = [true; 2];
+                gyro_mask |= 1 << slot;
+            } else if sample.gyro {
+                gyro_mask |= 1 << slot;
+            }
+        }
+        self.core.request_gyros(gyro_mask);
+        self.core.poll_timed_edges(sampling, on_edge)
     }
 
     pub fn monitoring(&self) -> bool {
@@ -1052,6 +1070,44 @@ impl<H: Copy> Slot<H> {
     }
 }
 
+/// SDL emits X and Y separately. Do not invent an intermediate direction
+/// between coordinates from one physical report. A repeated axis, a new
+/// timestamp or a different input ends the batch.
+struct StickSample {
+    slot: usize,
+    id: u32,
+    stamp: u64,
+    axes: u8,
+}
+
+impl StickSample {
+    fn continues(&self, next: BackendEvent, stamp: u64) -> bool {
+        match next {
+            // Raw joystick events can be interleaved with gamepad events.
+            BackendEvent::Other => true,
+            BackendEvent::Axis { id, axis, .. } => {
+                id == self.id
+                    && stamp == self.stamp
+                    && sdl_axis_to_index(axis).is_some_and(|i| i < 4 && self.axes & (1 << i) == 0)
+            }
+            _ => false,
+        }
+    }
+
+    fn publish<B: Backend>(
+        &self,
+        core: &mut InputCore<B>,
+        on_edge: &mut impl FnMut(usize, Frame, u64),
+    ) {
+        if let Some(slot) = core.slots[self.slot].as_ref()
+            && slot.id == self.id
+            && core.backend.gamepad_connected(slot.handle)
+        {
+            on_edge(self.slot, slot.snapshot(self.stamp), self.stamp);
+        }
+    }
+}
+
 struct InputCore<B: Backend> {
     limit: usize,
     source: Source,
@@ -1264,18 +1320,26 @@ impl<B: Backend> InputCore<B> {
         &mut self,
         mut on_edge: impl FnMut(usize, Frame),
     ) -> [Option<Frame>; MAX_SLOTS] {
-        self.poll_timed_edges(0, |slot, frame, _| on_edge(slot, frame))
+        self.poll_timed_edges(Default::default(), |slot, frame, _| on_edge(slot, frame))
     }
 
     fn poll_timed_edges(
         &mut self,
-        gyro_slots: u8,
+        sampling: [Sampling; MAX_SLOTS],
         mut on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
         let mut detached_ids = [0u32; 16];
         let mut detached_len = 0usize;
 
+        let mut movement: Option<StickSample> = None;
         while let Some(ev) = self.backend.poll_event() {
+            if let Some(sample) = movement.take() {
+                if sample.continues(ev, self.backend.last_event_ns()) {
+                    movement = Some(sample);
+                } else {
+                    sample.publish(self, &mut on_edge);
+                }
+            }
             if let Some(m) = self.monitor.as_mut()
                 && let BackendEvent::Button { id, .. }
                 | BackendEvent::Axis { id, .. }
@@ -1342,6 +1406,16 @@ impl<B: Backend> InputCore<B> {
                         && let Some(slot) = self.slots[slot_idx].as_mut()
                     {
                         let old = std::mem::replace(&mut slot.state.axes[axis_idx], value);
+                        if axis_idx < 4 && old != value && sampling[slot_idx].sticks[axis_idx / 2] {
+                            movement
+                                .get_or_insert_with(|| StickSample {
+                                    id,
+                                    slot: slot_idx,
+                                    stamp: self.backend.last_event_ns(),
+                                    axes: 0,
+                                })
+                                .axes |= 1 << axis_idx;
+                        }
                         // Stage thresholds are layout-dependent. Pass travel to the mapper
                         // in order, even if the whole squeeze fits between two polls.
                         if axis_idx >= 4
@@ -1369,6 +1443,9 @@ impl<B: Backend> InputCore<B> {
                         let tp = touchpad as usize;
                         let mask = 1u64 << TOUCHPAD_TOUCH_BITS[tp];
                         let was_down = slot.state.buttons & mask != 0;
+                        let moved = down
+                            && sampling[slot_idx].pads[tp]
+                            && slot.state.pads[tp] != Some((x, y));
                         if down {
                             slot.state.pads[tp] = Some((x, y));
                             slot.state.buttons |= mask;
@@ -1376,7 +1453,9 @@ impl<B: Backend> InputCore<B> {
                             slot.state.pads[tp] = None;
                             slot.state.buttons &= !mask;
                         }
-                        if was_down != down && self.backend.gamepad_connected(slot.handle) {
+                        if (was_down != down || moved)
+                            && self.backend.gamepad_connected(slot.handle)
+                        {
                             let event_ns = self.backend.last_event_ns();
                             on_edge(slot_idx, slot.snapshot(event_ns), event_ns);
                         }
@@ -1420,7 +1499,7 @@ impl<B: Backend> InputCore<B> {
                             slot.state.gyro = data;
                             slot.state.gyro_ns = Some(stamp);
                             slot.gyro_received_ns = event_ns;
-                            if gyro_slots & (1 << slot_idx) != 0 {
+                            if sampling[slot_idx].gyro {
                                 on_edge(slot_idx, slot.state, event_ns);
                             }
                         }
@@ -1428,6 +1507,10 @@ impl<B: Backend> InputCore<B> {
                 }
                 BackendEvent::Other => {}
             }
+        }
+
+        if let Some(sample) = movement {
+            sample.publish(self, &mut on_edge);
         }
 
         // Catch silent disconnects where a gamepad went offline without an event.
@@ -2053,7 +2136,13 @@ mod tests {
                 .extend([5_000_000, 10_000_000, 15_000_000, 16_000_000]);
         }
         let mut stamps = vec![];
-        let f = core.poll_timed_edges(1, |_, frame, _| stamps.push(frame.gyro_ns));
+        let f = core.poll_timed_edges(
+            [Sampling {
+                gyro: true,
+                ..Default::default()
+            }; MAX_SLOTS],
+            |_, frame, _| stamps.push(frame.gyro_ns),
+        );
         assert_eq!(stamps, [Some(55_000_000), Some(60_000_000)]);
         assert_eq!(f[0].unwrap().gyro, [-2.0, 0.25, 3.5]);
         state.borrow_mut().event_stamps.push_back(75_000_000);
@@ -2211,7 +2300,9 @@ mod tests {
             }
         }
         let mut edges = Vec::new();
-        core.poll_timed_edges(0, |slot, frame, ts| edges.push((slot, frame.buttons, ts)));
+        core.poll_timed_edges(Default::default(), |slot, frame, ts| {
+            edges.push((slot, frame.buttons, ts))
+        });
         assert_eq!(edges, [(0, 1 << BIT_A, 12_000_100), (0, 0, 322_000_400)]);
         assert_eq!(core.monitor.as_ref().unwrap().last.unwrap().0, 322_000_400);
     }
@@ -2426,6 +2517,82 @@ mod tests {
             [(32000, false), (32000, true), (0, true), (0, false)]
         );
         assert_eq!(final_state[0].unwrap().axes[4], 0);
+    }
+
+    #[test]
+    fn direction_gestures_retain_complete_vectors_and_release_within_the_same_poll() {
+        use crate::{axis::Target, layout::Layout, runtime::Mapper};
+        let mut layout = Layout::default();
+        assert_eq!(Mapper::from_layout(&layout).sampling, Sampling::default());
+        let set = layout.add_layer("Look", 8, false, 0).unwrap();
+        for (layer, index, target) in [
+            (set, 1, Target::DPad),
+            (set, 5, Target::Mouse),
+            (0, 4, Target::ClickDPad),
+        ] {
+            let mut axis = layout.axis(layer, index);
+            axis.target = target;
+            layout.set_axis(layer, index, axis).unwrap();
+        }
+        let mut sampling = [Sampling::default(); MAX_SLOTS];
+        sampling[0] = Mapper::from_layout(&layout).sampling;
+        assert_eq!(sampling[0].sticks, [false, true]);
+        assert_eq!(sampling[0].pads, [true, true]);
+
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            st.devices
+                .insert(1, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+            st.enumerated_ids = vec![1];
+        }
+        let mut core = InputCore::new(backend);
+        let axis = |axis, value| BackendEvent::Axis { id: 1, axis, value };
+        let pad = |x, down| BackendEvent::Touchpad {
+            id: 1,
+            touchpad: 1,
+            finger: 0,
+            down,
+            x,
+            y: 0.5,
+        };
+        {
+            let mut st = state.borrow_mut();
+            for (stamp, event) in [
+                (1, axis(SDL_GAMEPAD_AXIS_LEFTX, 43)), // ordinary analog input
+                (2, axis(SDL_GAMEPAD_AXIS_RIGHTX, 888)),
+                (2, BackendEvent::Other),
+                (2, axis(SDL_GAMEPAD_AXIS_RIGHTY, 29000)), // one diagonal
+                (3, axis(SDL_GAMEPAD_AXIS_RIGHTX, 0)),
+                (3, axis(SDL_GAMEPAD_AXIS_RIGHTY, 0)),
+                (4, axis(SDL_GAMEPAD_AXIS_RIGHTX, 32767)),
+                (4, axis(SDL_GAMEPAD_AXIS_RIGHTX, 0)), // duplicate stamp, distinct edge
+                (5, pad(0.5, true)),
+                (6, pad(0.8, true)),
+                (7, pad(0.8, true)), // identical position
+                (8, pad(0.8, false)),
+            ] {
+                st.events.push_back(event);
+                st.event_stamps.push_back(stamp);
+            }
+        }
+        let mut edges = Vec::new();
+        core.poll_timed_edges(sampling, |slot, f, ns| {
+            assert_eq!(slot, 0);
+            edges.push((ns, f.axes[2], f.axes[3], f.pads[1].map(|p| p.0)));
+        });
+        assert_eq!(
+            edges,
+            [
+                (2, 888, 29000, None),
+                (3, 0, 0, None),
+                (4, 32767, 0, None),
+                (4, 0, 0, None),
+                (5, 0, 0, Some(0.5)),
+                (6, 0, 0, Some(0.8)),
+                (8, 0, 0, None)
+            ]
+        );
     }
 
     #[test]

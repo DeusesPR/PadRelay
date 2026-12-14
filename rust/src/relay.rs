@@ -735,17 +735,17 @@ impl Session {
         edges.clear();
         let ids = self.current.ids;
         let mut latest = [self.current.time_ms; SLOTS];
-        // During play, map every gyro packet for the players who use it.
-        // The editor needs only the most recent reading per display sample.
-        let mut gyro_slots = 0;
+        let mut sampling = Default::default();
         if self.play.running {
-            for (slot, player) in self.play.players.iter().enumerate() {
-                if player.mapper.as_ref().is_some_and(|m| m.gyro_samples) {
-                    gyro_slots |= 1 << slot;
-                }
-            }
+            sampling = self.play.players.each_ref().map(|player| {
+                player
+                    .mapper
+                    .as_ref()
+                    .map(|mapper| mapper.sampling)
+                    .unwrap_or_default()
+            });
         }
-        let mut frames = input.poll_timed_edges(gyro_slots, |slot, frame, stamp_ns| {
+        let mut frames = input.poll_timed_edges(sampling, |slot, frame, stamp_ns| {
             if let Some(id) = ids[slot] {
                 latest[slot] = timing::edge_ms(stamp_ns, latest[slot], ms);
                 edges.push(Edge {

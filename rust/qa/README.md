@@ -10,7 +10,7 @@ python -B rust/qa/windows_session.py
 
 The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop without a tray. It never switches the user's desktop.
 
-The editor and relay run together in Direct mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
+The editor and relay run together in Direct mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap, a stick flick and two trackpad swipes completed inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
 
 ## Linux kernel test
 
@@ -58,7 +58,7 @@ Run **Test the controller return shortcut on X11** in the development workspace 
 bash rust/qa/ubuntu-guest.sh --x11
 ```
 
-This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. Pressing the simulated Steam button must open the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss.
+This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. Pressing the simulated Steam button must open the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses.
 
 The test uses the kernel prerequisites plus `xvfb`, `x11-xkb-utils`, `xkb-data`, `util-linux`, `fonts-dejavu-core`, `libxkbcommon-x11-0` and the editor runtime libraries. It extracts Openbox into the private build cache. Look for **PadRelay X11 controller and focus checks passed**.
 

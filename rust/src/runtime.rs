@@ -4,7 +4,7 @@ use crate::{
     actions::{self, Outputs},
     analog::Tuning,
     engine::Engine,
-    input::Frame,
+    input::{Frame, Sampling},
     layout::Layout,
 };
 pub(crate) use axes::apply_tuning;
@@ -43,7 +43,7 @@ pub fn capture_buttons(layout: &Layout, layer: usize, frame: &Frame, previous: u
 pub struct Mapper {
     mapping: Engine,
     router: axes::Router,
-    pub(crate) gyro_samples: bool,
+    pub(crate) sampling: Sampling,
 }
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
@@ -71,12 +71,11 @@ impl Mapper {
     pub fn from_layout(layout: &Layout) -> Self {
         let mapping = layout.engine();
         let router = axes::Router::new(layout, mapping.modifier_mask());
-        let gyro_samples = (0..layout.layer_count())
-            .any(|layer| layout.axis(layer, 6).target != crate::axis::Target::Off);
+        let sampling = router.sampling();
         Self {
             mapping,
             router,
-            gyro_samples,
+            sampling,
         }
     }
 

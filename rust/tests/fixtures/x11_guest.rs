@@ -237,9 +237,20 @@ fn controls() {
     let game = library
         .add("Practice", "/bin/verify".into(), Some(0))
         .unwrap();
-    for (source, output) in [("guide", "open-editor"), ("a", "b")] {
+    let layout = &mut library.profile_mut(game).unwrap().layout;
+    for index in [1, 4] {
+        let mut axis = layout.axis(0, index);
+        axis.target = padrelay::axis::Target::DPad;
+        layout.set_axis(0, index, axis).unwrap();
+    }
+    for (source, output) in [
+        ("guide", "open-editor"),
+        ("a", "b"),
+        ("rs-right", "y"),
+        ("lpad-left", "x"),
+    ] {
         let i = INPUTS.iter().position(|s| *s == source).unwrap();
-        library.profile_mut(game).unwrap().layout.set_digital(
+        layout.set_digital(
             0,
             i,
             Binding {
@@ -265,6 +276,16 @@ fn script() {
             ));
         }
     }
+    // A stick flick and a trackpad swipe both end before the getters run.
+    s.push_str(
+        "poll 2500000000
+axis 11 2 32767 2470000000
+axis 11 2 0 2480000000
+touch 11 0 0 1 0.5 0.5 2490000000
+touch 11 0 0 1 0 0.5 2495000000
+touch 11 0 0 0 0 0.5 2500000000
+end\n",
+    );
     fs::write("fake.script", s).unwrap();
     fs::write("fake.cursor", "0").unwrap();
 }
@@ -347,6 +368,12 @@ fn controller_round_trip() {
         game_action(&mut pad, n + 4);
         println!("The game is focused again and A still produces Xbox B.");
     }
+    step(15);
+    for code in [0x134, 0x133] {
+        pad.event(1, code, 1);
+        pad.event(1, code, 0);
+    }
+    println!("Short stick and trackpad gestures produced Xbox Y and X.");
     drop(editor);
     assert!(devices(PAD, 0).is_empty());
     println!("PadRelay X11 controller and focus checks passed.");
