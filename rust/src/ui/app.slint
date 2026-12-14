@@ -5,7 +5,9 @@ import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
 import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
-export { Point, ReportLine }
+import { Alerts, AlertForm } from "alerts.slint";
+import { Sharing, ShareData, ShareRow } from "sharing.slint";
+export { Point, ReportLine, AlertForm, ShareData, ShareRow }
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
@@ -16,6 +18,22 @@ export component App inherits Window {
     min-width: 1020px;
     min-height: 640px;
     background: #15171d;
+    in property <ShareData> share-data;
+    in-out property <string> copy-name;
+    in-out property <string> share-query;
+    in-out property <bool> use-audio;
+    callback layout-search(string);
+    in property <AlertForm> alert-form;
+    in property <bool> has-tray;
+    in property <bool> can-startup;
+    in property <bool> startup;
+    in property <bool> update-ready;
+    in property <bool> can-check;
+    in property <bool> auto-check;
+    in property <bool> checking-version;
+    in property <string> version;
+    in property <string> update-status;
+    in property <string> schedule;
     in property <image> front-photo;
     in property <image> rear-photo;
     in-out property <int> front-width;
@@ -158,12 +176,12 @@ export component App inherits Window {
             VerticalLayout {padding-top:13px;padding-bottom:13px; Rectangle {width:1px;background:Ink.hairline;}}
             Nav {icon:@image-url("icons/edit.svg");title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
             Nav {icon:@image-url("icons/test.svg");title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
-            Nav {icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing;current:root.page=="sharing";hit=>{root.command("sharing");}}
+            Nav {icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
             Nav {icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
             Rectangle {horizontal-stretch:1;}
             Label {
                 text:root.status; color:root.can-play? Ink.mint:Ink.muted;
-                horizontal-alignment:right; width:root.narrow ? 152px : 258px; font-size:14px;
+                horizontal-alignment:right; width:root.narrow ? 188px : 258px; font-size:root.narrow?13px:14px;
             }
             HorizontalLayout {
                 width:102px;
@@ -348,8 +366,73 @@ export component App inherits Window {
                 x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
-                    Heading {text:root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
+                    spacing:10px;
+                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
+                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                }
+                if root.page=="alerts" : Alerts {
+                    data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
+                    change(k,n)=>{root.change(k,n);} command(k)=>{root.command(k);}
+                }
+                if root.page=="updates" : VerticalLayout {
+                    spacing:root.small?10px:18px;
+                    HorizontalLayout {
+                        spacing:12px;
+                        VerticalLayout {
+                            spacing:5px;horizontal-stretch:1;
+                            Heading {text:"PadRelay Next  ·  " + root.version;font-size:18px;}
+                            Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
+                        }
+                        if root.update-ready : KeyButton {width:180px; height:38px;title:"View release";primary:true;enabled:!root.checking-version;hit=>{root.command("update-view");}}
+                        KeyButton {width:180px; height:38px;
+                            icon:@image-url("icons/update.svg");
+                            title:root.checking-version?"Checking…":"Check now"; enabled:root.can-check && !root.checking-version;
+                            hit=>{root.command("update-check");}
+                        }
+                    }
+                    Divider {}
+                    HorizontalLayout {
+                        spacing:16px;
+                        VerticalLayout {
+                            spacing:7px;horizontal-stretch:1;
+                            Label {text:"Automatic update checks";font-weight:700;}
+                            Muted {text:"Check GitHub daily while PadRelay is running. Review each release before downloading it.";wrap:word-wrap;}
+                        }
+                        KeyButton {width:180px; height:38px;
+                            title:root.auto-check?"Turn off checks":"Turn on checks";enabled:root.can-check;
+                            selected:root.auto-check;hit=>{root.command("update-auto");}
+                        }
+                    }
+                    Label {text:root.schedule;wrap:word-wrap;color:Ink.mint;}
+                    Divider {}
+                    HorizontalLayout {
+                        spacing:16px;
+                        VerticalLayout {
+                            spacing:7px;horizontal-stretch:1;
+                            Label {text:"Start at sign-in";font-weight:700;}
+                            Muted {text:root.startup?"PadRelay Next starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
+                        }
+                        KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
+                    }
+                    Divider {}
+                    HorizontalLayout {
+                        spacing:16px;
+                        VerticalLayout {
+                            spacing:7px;horizontal-stretch:1;
+                            Label {text:"Controller and puck firmware";font-weight:700;}
+                            Muted {text:"In Steam Settings, choose Controller to see available firmware updates.";wrap:word-wrap;}
+                        }
+                        KeyButton {width:180px; height:38px;title:"Open Steam Settings";enabled:root.can-check;hit=>{root.command("update-steam");}}
+                    }
+                    Rectangle {vertical-stretch:1;}
+                    Divider {}
+                    HorizontalLayout {
+                        spacing:12px;
+                        Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay Next.";wrap:word-wrap;}
+                        KeyButton {width:180px; height:38px;title:"Quit PadRelay Next";hit=>{root.command("quit");}}
+                    }
                 }
                 if root.page=="health" : Setup {
                     results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
@@ -380,15 +463,10 @@ export component App inherits Window {
                     }
                     KeyButton {title:"Check again";enabled:!root.scanning;hit=>{root.command("scan");}}
                 }
-                if root.page=="sharing" : VerticalLayout {
-                    spacing:14px;
-                    Heading {text:root.profiles[root.profile];}
-                    Label {text:"Open a PadRelay layout in the editor. Try it in Test before you save.";wrap:word-wrap;}
-                    KeyButton {icon:@image-url("icons/import.svg");title:"Open layout…";hit=>{root.command("open");}}
-                    Divider {}
-                    Label {text:"Export a portable layout for Windows and Linux. Game paths and personal settings stay here.";wrap:word-wrap;}
-                    KeyButton {icon:@image-url("icons/export.svg");title:"Export layout…";hit=>{root.command("export");}}
-                    Rectangle {vertical-stretch:1;}
+                if root.page=="sharing" : Sharing {
+                    tight:root.small;data:root.share-data;profile:root.profiles[root.profile];
+                    audio <=> root.use-audio;query <=> root.share-query;copy-name <=> root.copy-name;
+                    command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.layout-search(s);}
                 }
                 if root.page=="guide" : VerticalLayout {
                     spacing:14px;
@@ -435,6 +513,11 @@ export component App inherits Window {
                         MenuItem {title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
                         MenuItem {title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
                     }
+                    HorizontalLayout {
+                        spacing:12px;
+                        MenuItem {title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
+                        MenuItem {title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
+                    }
                     Divider {}
                     Heading {text:root.profiles[root.profile];}
                     Muted {text:root.game-folder;wrap:word-wrap;}
@@ -451,13 +534,14 @@ export component App inherits Window {
         HorizontalLayout {
             height:root.small?58px:72px;padding-left:16px;padding-right:16px;spacing:8px;
             padding-top: root.small?10px:15px; padding-bottom:root.small?10px:15px;
-            KeyButton {icon:@image-url("icons/tools.svg");title:"Tools";selected:root.page=="tools";hit=>{root.command("tools");}}
+            KeyButton {icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
+            if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
             if root.editing && root.page=="" && !root.creating : KeyButton {icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
             Label {text:root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
-            if !root.playing : KeyButton {icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
-            if !root.playing && root.can-redo : KeyButton {icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
-            if !root.playing : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
-            KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if !root.playing && root.page=="" : KeyButton {icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
+            if !root.playing && root.page=="" && root.can-redo : KeyButton {icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
+            if !root.playing && root.page!="sharing" : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
+            if root.page!="sharing" : KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

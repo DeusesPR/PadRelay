@@ -196,6 +196,7 @@ impl Editor {
             };
             w.set_live_set(title.into());
             self.shortcut_hint(w);
+            self.on_switch(w, self.slot, self.book.current, before.0, layer, true);
         }
         if before.0 != self.preview.layer {
             self.map(w);

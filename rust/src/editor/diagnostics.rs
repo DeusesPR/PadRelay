@@ -12,6 +12,8 @@ pub(super) struct Tools {
     cal: Capture,
     monitor: Option<usize>,
     stats: DiagSnapshot,
+    puck: Option<(usize, u32)>,
+    signal: padrelay::signal::Reading,
     drawn: Option<Instant>,
     last_reading: Option<(Option<u32>, Option<padrelay::input::Frame>)>,
     new_stats: bool,
@@ -129,6 +131,21 @@ impl Capture {
     }
 }
 
+fn puck_summary(reading: padrelay::signal::Reading) -> String {
+    let current = reading.dbm.map_or_else(
+        || "Signal unavailable".to_string(),
+        |v| format!("Signal {v} dBm"),
+    );
+    let range = match (reading.min, reading.max) {
+        (Some(min), Some(max)) if min != max => format!("   ·   Range {min} to {max} dBm"),
+        _ => String::new(),
+    };
+    format!(
+        "Puck   ·   {current}{range}   ·   {} reports   ·   {} timeouts",
+        reading.packets, reading.timeouts
+    )
+}
+
 fn small_ms(ns: u64) -> String {
     if ns == 0 {
         "—".into()
@@ -156,6 +173,25 @@ impl Editor {
         w.set_setup_lines(Default::default());
         w.set_hint("Checking local setup…".into());
         Ok(())
+    }
+    pub(super) fn signal(&self) -> padrelay::signal::Reading {
+        match self.tools.puck {
+            Some((i, id)) if i == self.slot && self.snapshot.ids[i] == Some(id) => {
+                self.tools.signal
+            }
+            _ => Default::default(),
+        }
+    }
+    pub(super) fn display_signal(
+        &mut self,
+        slot: usize,
+        id: u32,
+        reading: padrelay::signal::Reading,
+    ) {
+        if self.tools.puck == Some((slot, id)) && self.snapshot.ids[slot] == Some(id) {
+            self.tools.signal = reading;
+            self.tools.new_stats = true;
+        }
     }
     pub(super) fn diagnostic_tick(&mut self, w: &App) {
         if let Some(rx) = &self.tools.health {
@@ -186,6 +222,23 @@ impl Editor {
             }
         }
         let active = w.get_page() == "cal";
+        let watch = self.snapshot.ids[self.slot]
+            .filter(|_| {
+                self.client.is_some()
+                    && !w.get_playing()
+                    && !self.opening
+                    && self.snapshot.devices[self.slot].puck()
+            })
+            .map(|id| (self.slot, id));
+        if watch != self.tools.puck {
+            self.tools.signal = Default::default();
+            self.tools.puck = watch;
+            if self.client.is_some()
+                && let Err(e) = self.send(Request::Signal(watch, false))
+            {
+                w.set_hint(e.into());
+            }
+        }
         let monitor = (self.client.is_some()
             && !w.get_playing()
             && !self.opening
@@ -337,6 +390,9 @@ impl Editor {
                 self.tools.stats = DiagSnapshot::default();
                 if self.client.is_some() {
                     self.send(Request::Monitor(Some(self.slot)))?;
+                    if self.tools.puck.is_some() {
+                        self.send(Request::Signal(self.tools.puck, true))?;
+                    }
                 }
             }
             "cal-reset" => {
@@ -482,6 +538,11 @@ impl Editor {
                         small_ms(d.max_gap_ns)
                     )
                 };
+                let status = if info.puck() {
+                    format!("{status}\n{}", puck_summary(self.signal()))
+                } else {
+                    status
+                };
                 w.set_cal_status(status.clone().into());
                 w.set_cal_report(if connected{
                     format!("PadRelay Next {}\n{pad}\nEvent rate {}\nAverage interval {}\nLongest interval {}\nGaps {}\n{status}",env!("CARGO_PKG_VERSION"),labels[0],labels[1],labels[2],labels[3]).into()
@@ -523,6 +584,24 @@ impl Editor {
 mod tests {
     use super::*;
     use padrelay::input::Frame;
+    #[test]
+    fn stale_puck_data_never_claims_a_current_signal() {
+        let mut meter = padrelay::signal::Reading {
+            dbm: Some(-54),
+            min: Some(-68),
+            max: Some(-50),
+            packets: 11,
+            timeouts: 0,
+        };
+        let good = puck_summary(meter);
+        assert!(good.contains("-54 dBm") && good.contains("-68 to -50"));
+        meter.dbm = None;
+        meter.timeouts = 1;
+        let stale = puck_summary(meter);
+        assert!(
+            stale.contains("unavailable") && stale.contains("11 reports") && !stale.contains("-54")
+        );
+    }
     fn frame(id: u32, ms: u64, pos: i16) -> Snapshot {
         let mut s = Snapshot {
             time_ms: ms,

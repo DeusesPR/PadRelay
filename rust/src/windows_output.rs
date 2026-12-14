@@ -375,6 +375,9 @@ impl Output {
         Ok(Connection::Attaching(rx))
     }
 
+    pub fn ready(&self) -> bool {
+        matches!(self.state, Connection::Live(_))
+    }
     pub fn failure(&self) -> Option<&str> {
         match &self.state {
             Connection::Backoff(_, e) => Some(e),

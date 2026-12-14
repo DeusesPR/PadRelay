@@ -205,45 +205,6 @@ impl Editor {
                 self.players.pinned = [None; 4];
                 self.sync_choices(w)?;
             }
-            "open" => {
-                let Some(p) = layout_dialog().pick_file() else {
-                    return Ok(());
-                };
-                let l = Layout::load(&p)?;
-                if l.uses_desktop()
-                    && !confirm(
-                        "This layout includes keyboard or mouse actions",
-                        "When you play, these controls can send keys or mouse clicks to the active window. Open the layout in Test to review it before saving?",
-                    )
-                {
-                    return Ok(());
-                }
-                self.record();
-                self.book.profile_mut().layout = l;
-                self.layer = 0;
-                self.close_panel(w);
-                w.set_testing(true);
-                self.restart(w);
-                w.set_hint(
-                    "Reviewing a layout. Nothing is sent to your game. Save to keep it.".into(),
-                );
-            }
-            "export" => {
-                let Some(mut p) = layout_dialog()
-                    .set_file_name("PadRelay-layout.json")
-                    .save_file()
-                else {
-                    return Ok(());
-                };
-                if p.extension().is_none() {
-                    p.set_extension("json");
-                }
-                if p.exists() {
-                    return Err("Choose a new filename to keep the existing layout.".into());
-                }
-                self.book.profile().layout.save(&p)?;
-                w.set_hint("Layout exported without personal game paths.".into());
-            }
             _ => {}
         }
         Ok(())
@@ -271,8 +232,4 @@ impl Editor {
             );
         }
     }
-}
-
-fn layout_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("PadRelay layout", &["json"])
 }

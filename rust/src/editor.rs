@@ -1,10 +1,15 @@
+mod alerts;
 mod client;
 mod diagnostics;
+mod focus;
 mod games;
 mod library;
 mod map;
 mod preview;
+mod sharing;
+mod shell;
 mod tuning;
+mod version;
 pub mod workspace;
 use crate::ui::{App, Point};
 use client::Client;
@@ -146,9 +151,14 @@ pub struct Editor {
     preview: preview::Preview,
     players: Players,
     tools: diagnostics::Tools,
+    alerts: alerts::Alerts,
+    shell: shell::Shell,
+    version: version::Version,
     picker: Picker,
+    sharing: sharing::Sharing,
     backups: Vec<Backup>,
-    return_armed: bool,
+    return_buttons: u64,
+    game_window: focus::GameWindow,
     opening: bool,
     pending_test: bool,
     message: Option<String>,
@@ -174,7 +184,24 @@ fn binding_text(b: Binding) -> String {
     match b.mode {
         Mode::Held => {}
         Mode::Toggle => s.push_str(" · Toggle"),
-        Mode::Rapid | Mode::RapidToggle => s.push_str(&format!(" · Rapid {}/s", b.rate)),
+        Mode::Rapid | Mode::RapidToggle => {
+            let label = if b.mode == Mode::RapidToggle {
+                "Rapid toggle"
+            } else {
+                "Rapid"
+            };
+            s.push_str(&format!(
+                " · {label} {}/s",
+                if b.rate == 0 { 10 } else { b.rate }
+            ));
+        }
+        Mode::Tap | Mode::Long | Mode::Double => {
+            let delay = if b.delay_ms == 0 { 250 } else { b.delay_ms };
+            s.push_str(&format!(
+                " · {} {delay} ms",
+                MODE_NAMES[MODES.iter().position(|m| *m == b.mode).unwrap()]
+            ));
+        }
         _ => s.push_str(&format!(
             " · {}",
             MODE_NAMES[MODES.iter().position(|m| *m == b.mode).unwrap()]
@@ -247,6 +274,7 @@ impl Editor {
         };
         let preview = preview::Preview::new(book.profile());
         let state = Self {
+            version: version::Version::new(w, book.store.directory(), offline),
             book,
             layer: 0,
             source: 0,
@@ -257,9 +285,13 @@ impl Editor {
             preview,
             players: Players::default(),
             tools: Default::default(),
+            alerts: Default::default(),
+            shell: shell::Shell::new(offline),
             picker: Picker::default(),
+            sharing: sharing::Sharing::default(),
             backups: vec![],
-            return_armed: false,
+            return_buttons: 0,
+            game_window: Default::default(),
             opening: false,
             pending_test: false,
             message,
@@ -289,6 +321,7 @@ impl Editor {
         w.set_can_undo(self.book.can_undo());
         w.set_can_redo(self.book.can_redo());
         self.refresh_library(w);
+        self.refresh_alerts(w);
         let switch = l.switch_for(self.source);
         w.set_switch_name(
             switch.map_or_else(SharedString::default, |id| names[id].as_str().into()),
@@ -461,6 +494,11 @@ impl Editor {
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
         match key {
+            _ if key.starts_with("share-") => {
+                self.change_sharing(w, key, n);
+                return Ok(());
+            }
+            _ if key.starts_with("alert-") => return self.change_alerts(w, key, n),
             "cal-tab" => {
                 self.calibration_tab(w, n as i32);
                 return Ok(());
@@ -470,8 +508,8 @@ impl Editor {
                 if w.get_page() == "cal" {
                     self.calibration_tab(w, w.get_cal_tab());
                 }
-                self.physical = self.snapshot.frames[self.slot].map_or(0, |f| f.buttons);
-                self.return_armed = false;
+                self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
+                self.return_buttons = 0;
                 self.restart(w);
                 self.status(w);
                 return Ok(());
@@ -634,9 +672,20 @@ impl Editor {
             return Ok(());
         }
         if w.get_playing()
+            && !cmd.starts_with("update-")
             && !matches!(
                 cmd,
-                "edit" | "test" | "guide" | "tools" | "health" | "players" | "close" | "automatic"
+                "edit"
+                    | "test"
+                    | "guide"
+                    | "tools"
+                    | "health"
+                    | "players"
+                    | "quit"
+                    | "updates"
+                    | "startup"
+                    | "close"
+                    | "automatic"
             )
         {
             return Ok(());
@@ -668,20 +717,18 @@ impl Editor {
                 if cmd == "play" && !w.get_can_play() {
                     return Err("Connect a controller to play.".into());
                 }
-                let warning = self.book.save()?;
+                let warning = if self.book.dirty() {
+                    self.book.save()?
+                } else {
+                    None
+                };
                 if let Some(e) = warning {
                     w.set_hint(format!("Saved. Could not refresh backups. {e}").into());
                 } else {
                     w.set_hint("Changes saved.".into());
                 }
                 if cmd == "play" {
-                    self.close_panel(w);
-                    self.players.matcher = Matching::start(&self.book.library);
-                    self.players.automatic = 0;
-                    self.send(Request::Play(self.players.resolve()))?;
-                    self.opening = true;
-                    self.pending_test = false;
-                    w.set_hint("Starting game input…".into());
+                    self.start_play(w)?;
                 }
             }
             "map" | "cancel-set" => {
@@ -734,12 +781,19 @@ impl Editor {
             "close" => {
                 w.set_page("".into());
             }
-            "tools" | "guide" | "sharing" | "players" => {
+            _ if cmd == "sharing" || cmd.starts_with("share-") => {
+                return self.share_command(w, cmd);
+            }
+            "tools" | "guide" | "players" => {
                 w.set_capturing(false);
                 w.set_listening(false);
                 w.set_page(cmd.into());
             }
             "health" => self.setup(w)?,
+            "startup" => self.shell.toggle_startup(w)?,
+            "quit" => self.quit(w)?,
+            _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
+            _ if cmd == "alerts" || cmd.starts_with("alert-") => self.alert_command(w, cmd)?,
             _ if cmd == "cal" || cmd.starts_with("cal-") || cmd.starts_with("gyro-speed-") => {
                 self.cal_command(w, cmd)?
             }
@@ -752,7 +806,7 @@ impl Editor {
         match event {
             Notice::Started => {
                 self.opening = false;
-                self.return_armed = false;
+                self.return_buttons = 0;
                 self.layer = 0;
                 self.book.current = self.players.resolve()[self.slot];
                 w.set_playing(true);
@@ -762,8 +816,14 @@ impl Editor {
                     "Choose Edit to pause game input. Tools lets you switch profiles.".into(),
                 );
                 w.window().set_minimized(true);
+                self.game_window.resume();
             }
-            Notice::Editing { player, profile } => {
+            Notice::Editing {
+                player,
+                profile,
+                layers,
+                state,
+            } => {
                 self.opening = false;
                 self.players.matcher = None;
                 let slot = player.unwrap_or(self.slot).min(3);
@@ -777,15 +837,23 @@ impl Editor {
                 }
                 self.layer = 0;
                 self.slot = slot;
-                self.physical = self.snapshot.frames[slot].map_or(0, |f| f.buttons);
-                self.return_armed = true;
+                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
+                self.return_buttons = if state.ids[slot] == self.snapshot.ids[slot] {
+                    self.book.profile().layout.return_buttons(layers[slot])
+                } else {
+                    0
+                };
+                self.game_window = Default::default();
+                if player.is_some() {
+                    self.game_window.remember();
+                }
                 w.set_playing(false);
                 w.set_testing(std::mem::take(&mut self.pending_test));
                 self.close_panel(w);
                 self.restart(w);
-                w.window().set_minimized(false);
+                focus::show(w);
                 w.set_hint(
-                    if player.is_some() {
+                    if player.is_some() && self.return_buttons != 0 {
                         "Press the same button again to return to play after saving."
                     } else {
                         "Input paused. Your virtual controller stays connected."
@@ -793,11 +861,17 @@ impl Editor {
                     .into(),
                 );
             }
+            Notice::Warning(error) => {
+                if let Some(tray) = &mut self.shell.tray {
+                    tray.notify("Check controller output", &error);
+                }
+                w.set_hint(error.into());
+            }
             Notice::Error(error) => {
                 self.message = Some(error.clone());
                 self.opening = false;
                 self.players.matcher = None;
-                self.return_armed = false;
+                self.return_buttons = 0;
                 w.set_playing(false);
                 w.window().set_minimized(false);
                 w.set_hint(error.into());
@@ -805,15 +879,10 @@ impl Editor {
             Notice::Set {
                 player,
                 profile,
-                previous: _,
+                previous,
                 layer,
-            } => {
-                if let Some(p) = self.book.library.profile(profile)
-                    && let Some(name) = p.layout.names().get(layer)
-                {
-                    w.set_hint(format!("Pad {}  ·  {name}", player + 1).into());
-                }
-            }
+            } => self.on_switch(w, player, profile, previous, layer, false),
+            Notice::Signal { slot, id, reading } => self.display_signal(slot, id, reading),
             Notice::Timing { slot, id, stats } => self.display_stats(w, slot, id, *stats),
             Notice::Input(_, _) => {}
         }
@@ -831,6 +900,11 @@ impl Editor {
         let connected = self.snapshot.ids.iter().any(Option::is_some);
         let text = if w.get_playing() {
             "Playing".to_owned()
+        } else if let Some(dbm) = self.signal().dbm {
+            let battery = self.snapshot.frames[self.slot]
+                .filter(|f| f.battery >= 0)
+                .map_or_else(String::new, |f| format!("  ·  {}%", f.battery));
+            format!("Puck {dbm} dBm{battery}")
         } else if connected {
             describe(self.slot)
         } else {
@@ -858,7 +932,14 @@ impl Editor {
         }
     }
 
+    fn captured(&self, frame: &padrelay::input::Frame, previous: u64) -> u64 {
+        let cal = self.book.library.calibration[self.slot].apply(frame);
+        padrelay::runtime::capture_buttons(&self.book.profile().layout, self.layer, &cal, previous)
+    }
     pub fn tick(&mut self, w: &App) {
+        self.version.tick(w);
+        self.sharing.tick(w);
+        self.shell_tick(w);
         if self.picker.receive() {
             w.set_scanning(false);
             self.search(w, &w.get_query());
@@ -905,13 +986,17 @@ impl Editor {
             })
         {
             if previous.ids[self.slot] != self.snapshot.ids[self.slot] {
-                self.physical = self.snapshot.frames[self.slot].map_or(0, |f| f.buttons);
-                self.return_armed = false;
+                self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
+                self.return_buttons = 0;
                 if w.get_testing() {
                     self.restart(w);
                 }
             }
             self.status(w);
+            self.refresh_alerts(w);
+        }
+        if inbox.latest.is_some() || has_event || inbox.stopped {
+            self.check_batteries(w);
         }
         self.diagnostic_tick(w);
         if w.get_playing() || self.opening || w.get_page() == "cal" {
@@ -924,23 +1009,25 @@ impl Editor {
             if edge.slot != self.slot || Some(edge.id) != self.snapshot.ids[self.slot] {
                 continue;
             }
-            down |= edge.frame.buttons & !held;
-            held = edge.frame.buttons;
-            if held.count_ones() == 2 {
-                combo = held;
+            let now = self.captured(&edge.frame, held);
+            let pressed = now & !held;
+            down |= pressed;
+            held = now;
+            if pressed != 0
+                && let Some(pair) = capture_pair(held, pressed)
+            {
+                combo = pair;
             }
             if w.get_testing() {
                 self.preview_frame(w, &edge.frame);
             }
         }
         let frame = self.snapshot.frames[self.slot].unwrap_or_default();
-        let mut now = frame.buttons;
-        for (i, axis) in frame.axes[4..].iter().enumerate() {
-            if *axis > 22000 {
-                now |= 1 << (22 + i);
-            }
-        }
+        let now = self.captured(&frame, held);
         down |= now & !held;
+        if let Some(pair) = capture_pair(now, now & !held) {
+            combo = pair;
+        }
         self.physical = now;
         if w.get_testing() {
             self.simulate(w);
@@ -950,19 +1037,25 @@ impl Editor {
             return;
         }
         if w.get_listening() || w.get_creating() {
-            if w.get_creating() && (now.count_ones() == 2 || combo != 0) {
-                let bits = if now.count_ones() == 2 { now } else { combo };
+            if w.get_creating() && combo != 0 {
+                let bits = combo;
                 w.set_first(bits.trailing_zeros() as i32);
                 w.set_second(63 - bits.leading_zeros() as i32);
             } else {
                 self.pick(w, down.trailing_zeros() as usize);
             }
-        } else if self.return_armed && self.book.profile().layout.editor_buttons() & down != 0 {
-            if self.book.dirty() {
-                w.set_hint("Save or undo your edits before returning to play.".into());
-            } else if let Err(e) = self.command(w, "play") {
-                w.set_hint(e.into());
-            }
+        } else if self.return_buttons & down != 0
+            && focus::active(w)
+            && let Err(e) = self.request_resume(w)
+        {
+            w.set_hint(e.into());
         }
     }
+}
+
+/// A resting finger on a grip or stick should not turn a single click into a chord.
+/// Touch-only shortcuts are still available through the two explicit pickers.
+fn capture_pair(held: u64, pressed: u64) -> Option<u64> {
+    let clicks = held & ((1 << 26) - 1);
+    (clicks.count_ones() == 2 && clicks & pressed != 0).then_some(clicks)
 }

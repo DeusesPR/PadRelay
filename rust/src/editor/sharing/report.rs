@@ -1,0 +1,172 @@
+use super::*;
+use padrelay::axis::{self, Axis, Curve, Target};
+
+fn analog(a: Axis, index: usize) -> String {
+    let mut parts = vec![a.target.label().to_string()];
+    if matches!(index, 2 | 3) {
+        parts.push(format!(
+            "Soft {}%, full {}%",
+            a.soft_threshold(),
+            a.threshold
+        ));
+    }
+    if a.target != Target::Off {
+        if a.deadzone != 0 {
+            parts.push(format!("Deadzone {}%", a.deadzone));
+        }
+        if a.sensitivity != 100 {
+            parts.push(format!("Sensitivity {}%", a.sensitivity));
+        }
+        if a.curve != Curve::Linear {
+            parts.push(a.curve.label().to_string());
+        }
+        if a.invert_x {
+            parts.push("Invert X".into());
+        }
+        if a.invert_y {
+            parts.push("Invert Y".into());
+        }
+        if let Some(activation) = a.activation {
+            parts.push(format!("Hold {}", NAMES[activation as usize]));
+        }
+    }
+    parts.join("  ·  ")
+}
+
+fn visible(layout: &Layout, layer: usize, id: usize) -> bool {
+    !layout.is_instant_switch(id)
+        && (id < 32
+            || axis::source_axis(id).is_some_and(|a| layout.axis(layer, a).target.directional()))
+}
+
+/// Changes come first. Report only effective controls in each set, then show
+/// the base mapping once, including deliberate removals of default actions.
+pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
+    let l = &p.layout;
+    let mut rows = Vec::new();
+    if l.uses_desktop() {
+        rows.push(item(
+            "Desktop input",
+            "Sends keys or mouse input during Play.",
+            2,
+        ));
+    }
+    for note in &p.warnings {
+        rows.push(item("Review", note, 2));
+    }
+    if p.has_audio() {
+        let detail = if p.attachments() > 0 {
+            format!(
+                "{} attached. Leave custom sounds off to use the built-in chime.",
+                p.attachments()
+            )
+        } else {
+            "Use local sound files where available, or the built-in chime.".into()
+        };
+        rows.push(item("Custom sounds", &detail, 0));
+    }
+    if l.reduction() != 0 {
+        rows.push(item(
+            "Game vibration",
+            &format!("{}%", 100 - l.reduction()),
+            0,
+        ));
+    }
+    let names = l.names();
+    for layer in (1..l.layer_count()).chain([0]) {
+        if let Some(shortcut) = l.switch(layer) {
+            rows.push(item(&switch_text(shortcut, &names[layer]), "", 1));
+            if let Some(cue) = l.cue(layer) {
+                rows.push(item("Feedback", &cue.summary(), 0));
+            }
+        } else {
+            rows.push(item("Base controls", "", 1));
+        }
+        let start = rows.len();
+        for (i, axis) in l.axes(layer).into_iter().enumerate() {
+            if layer > 0 && axis == l.axis(0, i) {
+                continue;
+            }
+            if layer == 0 && i > 3 && axis.target == Target::Off {
+                continue;
+            }
+            rows.push(item(axis::LABELS[i], &analog(axis, i), 0));
+        }
+        for id in 0..NAMES.len() {
+            let b = l.digital(layer, id);
+            if !visible(l, layer, id) {
+                continue;
+            }
+            if layer > 0 && visible(l, 0, id) && l.digital(0, id) == b {
+                continue;
+            }
+            if b.output == 0 && id >= 15 && (layer == 0 || l.digital(0, id).output == 0) {
+                continue;
+            }
+            let label = match id {
+                6 => "Left stick click",
+                7 => "Right stick click",
+                20 => "Right pad click",
+                21 => "Left pad click",
+                22 => "L2 full pull",
+                23 => "R2 full pull",
+                _ => map::control_name(id),
+            };
+            let mut text = binding_text(b);
+            if l.switch_for(id).is_some() {
+                text.push_str("  ·  Short tap");
+            }
+            rows.push(item(label, &text, 0));
+        }
+        if start == rows.len() {
+            rows.push(item("Controls", "Same as Base", 0));
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_distinguishes_rapid_toggle_and_does_not_count_dormant_controls() {
+        let mut l = Layout::default();
+        let layer = l.add_layer("Driving", 8, false, 250).unwrap();
+        let rapid = Binding {
+            output: 3,
+            mode: Mode::RapidToggle,
+            rate: 19,
+            ..Default::default()
+        };
+        l.set_digital(layer, 24, rapid);
+        l.set_digital(0, 46, rapid);
+        l.set_digital(
+            0,
+            10,
+            Binding {
+                output: EDITOR,
+                ..Default::default()
+            },
+        );
+        let report = lines(&Proposal::copy("Shared", &l));
+        assert!(
+            report
+                .iter()
+                .any(|r| r.title.contains("Driving") && r.title.contains("250 ms"))
+        );
+        assert!(report.iter().any(|r| r.detail.contains("Short tap")));
+        assert_eq!(
+            report
+                .iter()
+                .filter(|r| r.detail.contains("Rapid toggle 19/s"))
+                .count(),
+            1
+        );
+        assert!(
+            report
+                .iter()
+                .any(|r| r.title == "Steam" && r.detail.contains("editor"))
+        );
+        assert!(report.iter().all(|r| r.title != "RS left"));
+    }
+}

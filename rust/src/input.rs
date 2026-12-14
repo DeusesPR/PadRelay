@@ -240,6 +240,12 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
+    pub fn puck(self) -> bool {
+        matches!(
+            self.product,
+            TRITON_PRODUCT_PROTEUS_DONGLE | TRITON_PRODUCT_NEREID_DONGLE
+        )
+    }
     pub fn connection(self) -> &'static str {
         match self.product {
             TRITON_PRODUCT_WIRED => "USB-C",
@@ -315,6 +321,23 @@ impl Input {
             .get(index)
             .and_then(Option::as_ref)
             .map_or_else(DeviceInfo::default, |s| s.info)
+    }
+
+    /// Open exactly the SDL-selected puck's read-only status stream. Keep
+    /// the native device path inside the controller service.
+    pub(crate) fn watch_signal(&self, index: usize, id: u32) -> Option<crate::signal::Monitor> {
+        let slot = self.core.slots.get(index)?.as_ref()?;
+        if id != slot.id || !slot.info.puck() {
+            return None;
+        }
+        // SAFETY: this slot owns a live SDL_Gamepad until the next mutable
+        // poll. SDL owns the returned NUL-terminated path.
+        let path = unsafe { (self.core.backend.fns.get_gamepad_path)(slot.handle) };
+        if path.is_null() {
+            return None;
+        }
+        let name = unsafe { CStr::from_ptr(path) }.to_str().ok()?;
+        crate::signal::Monitor::start(name, slot.info.product)
     }
 
     pub fn monitor(&mut self, slot: Option<usize>) {
@@ -511,6 +534,7 @@ struct SdlFns {
     gamepad_connected: unsafe extern "C" fn(*mut SdlGamepad) -> bool,
     get_gamepad_button: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
     get_gamepad_axis: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> i16,
+    get_gamepad_path: unsafe extern "C" fn(*mut SdlGamepad) -> *const c_char,
     get_gamepad_power_info: unsafe extern "C" fn(*mut SdlGamepad, *mut c_int) -> c_int,
     get_num_gamepad_touchpads: unsafe extern "C" fn(*mut SdlGamepad) -> c_int,
     get_gamepad_touchpad_finger: unsafe extern "C" fn(
@@ -569,6 +593,7 @@ impl SdlFns {
                 gamepad_connected: load_symbol(lib, b"SDL_GamepadConnected\0")?,
                 get_gamepad_button: load_symbol(lib, b"SDL_GetGamepadButton\0")?,
                 get_gamepad_axis: load_symbol(lib, b"SDL_GetGamepadAxis\0")?,
+                get_gamepad_path: load_symbol(lib, b"SDL_GetGamepadPath\0")?,
                 get_gamepad_power_info: load_symbol(lib, b"SDL_GetGamepadPowerInfo\0")?,
                 get_num_gamepad_touchpads: load_symbol(lib, b"SDL_GetNumGamepadTouchpads\0")?,
                 get_gamepad_touchpad_finger: load_symbol(lib, b"SDL_GetGamepadTouchpadFinger\0")?,

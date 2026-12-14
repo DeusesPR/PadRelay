@@ -1,0 +1,213 @@
+import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
+import { Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
+
+export struct ShareRow { title:string, detail:string, kind:int, }
+export struct ShareData {
+    tab:int, list:[ShareRow], selected:int, report:[ShareRow], title:string,
+    loading:bool, ready:bool, has-audio:bool, has-notes:bool, can-add:bool, message:string,
+}
+
+component LayoutChoice inherits Rectangle {
+    in property <ShareRow> record;
+    in property <bool> current;
+    callback select();
+    callback roll(length);
+    height:62px;
+    background: current ? #302328 : area.has-hover ? Ink.field : transparent;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color:Ink.main; border-radius:7px;
+    if root.current : Rectangle { x:1px; y:7px; width:3px; height:parent.height - 14px; background:Ink.coral; border-radius:1.5px; }
+    VerticalLayout {
+        padding-left:14px; padding-right:12px; padding-top:8px; padding-bottom:8px;
+        Label { text:root.record.title; font-weight:600; color:root.current ? #ff9b8d : Ink.main; }
+        Muted { text:root.record.detail; }
+    }
+    area:=TouchArea {
+        mouse-cursor:pointer;clicked=>{root.select();}
+        scroll-event(e)=>{if e.delta-y!=0px {root.roll(e.delta-y);return accept;}return reject;}
+    }
+    keys:=FocusScope {
+        width:0px;
+        key-pressed(event)=>{
+            if event.text==Key.Return || event.text==Key.Space {root.select(); return accept;}
+            return reject;
+        }
+    }
+    forward-focus:keys;
+    accessible-role:button;
+    accessible-label:record.title+"  "+record.detail;
+    accessible-action-default=>{root.select();}
+}
+
+component Detail inherits Rectangle {
+    in property <ShareRow> line;
+    callback roll(length);
+    private property <bool> section:line.kind==1;
+    private property <bool> warning:line.kind==2;
+    height:max(section ? 47px : 37px, value.preferred-height + 16px);
+    background:warning ? #302328 : transparent;
+    if !section : Muted {
+        x:8px;width:150px;y:8px;height:21px;
+        color:root.warning ? #ff9b8d : Ink.muted;
+        text:root.line.title;
+    }
+    value:=Label {
+        x:root.section ? 8px : 166px;
+        width:max(1px,parent.width - self.x - 12px);
+        text:root.section ? root.line.title : root.line.detail;
+        font-weight:root.section ? 700 : 400;
+        font-size:root.section ? 16px : 14px;
+        wrap:word-wrap;overflow:clip;
+    }
+    if !root.section : Divider {y:parent.height - 1px;}
+    TouchArea {
+        scroll-event(e)=>{if e.delta-y!=0px {root.roll(e.delta-y);return accept;}return reject;}
+    }
+}
+
+// One detent should not jump past a short row. Keep smaller trackpad deltas.
+component SourceList inherits ListView {
+    in property <ShareData> data;
+    in property <string> filter;
+    private property <int> tab:data.tab;
+    callback pick(int);
+    horizontal-scrollbar-policy:always-off;vertical-stretch:1;
+    changed tab=>{self.content-y=0px;}
+    changed filter=>{self.content-y=0px;}
+    for entry[i] in root.data.list : LayoutChoice {
+        record:entry;current:i==root.data.selected;
+        select=>{root.pick(i);}
+        roll(d)=>{root.content-y=clamp(root.content-y+clamp(d,-62px,62px),min(0px,root.visible-height - root.content-height),0px);}
+    }
+}
+component Report inherits ListView {
+    in property <ShareData> data;
+    private property <int> selected:data.selected;
+    private property <string> title:data.title;
+    changed selected=>{self.content-y=0px;}
+    changed title=>{self.content-y=0px;}
+    horizontal-scrollbar-policy:always-off;vertical-stretch:1;
+    for entry in root.data.report : Detail {
+        line:entry;
+        roll(d)=>{root.content-y=clamp(root.content-y+clamp(d,-37px,37px),min(0px,root.visible-height - root.content-height),0px);}
+    }
+}
+
+component CopyName inherits LineEdit {
+    height:38px;
+    accessible-label:"Layout name";
+    placeholder-text:"Name this copy";
+    init=>{self.focus();self.select-all();}
+}
+
+export component Sharing inherits VerticalLayout {
+    in property <ShareData> data;
+    in property <string> profile;
+    in-out property <string> copy-name;
+    in-out property <string> query;
+    in-out property <bool> audio;
+    callback command(string);
+    callback change(string,int);
+    callback search(string);
+    private property <bool> save:data.tab==0;
+    in property <bool> tight;
+    spacing:tight?12px:18px;
+    HorizontalLayout {
+        height:38px;spacing:6px;
+        for tabtitle[i] in ["Save a copy", "My layouts", "Other profiles", "Steam layouts", "From older versions"] : KeyButton {
+            title:tabtitle;
+            selected:root.data.tab==i;
+            quiet:!self.selected;
+            hit=>{root.change("share-tab",i);}
+        }
+        if root.data.tab==5 : KeyButton {title:"Imported";selected:true;}
+        Rectangle {horizontal-stretch:1;}
+        if root.data.tab>0 && root.data.tab<5 : KeyButton {
+            title:"Refresh"; icon:@image-url("icons/update.svg"); quiet:true;
+            enabled:!root.data.loading;
+            hit=>{root.change("share-tab",root.data.tab);}
+        }
+    }
+    HorizontalLayout {
+        spacing:22px;vertical-stretch:1;
+        VerticalLayout {
+            width:34%;
+            spacing:root.tight?12px:18px;
+            if root.save : VerticalLayout {
+                spacing:root.tight?10px:18px;
+                Field {
+                    title:"Layout name";
+                    CopyName {
+                        text <=> root.copy-name;
+                        accepted(s)=>{if s!="" {root.command("share-save");}}
+                    }
+                }
+                KeyButton {
+                    title:"Save to My layouts"; primary:true; icon:@image-url("icons/save.svg");
+                    height:40px;horizontal-stretch:1;
+                    enabled:root.copy-name!="" && root.data.ready;
+                    hit=>{root.command("share-save");}
+                }
+                Muted {text:"Keep a copy of this draft to reuse in another game. It won’t change your active profile.";wrap:word-wrap;}
+                Divider {}
+                Label {text:"Share with another player";font-weight:700;}
+                Muted {text:"Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
+                Rectangle {vertical-stretch:1;}
+            }
+            if !root.save : VerticalLayout {
+                spacing:10px;
+                if root.data.tab==4 || root.data.tab==5 : Muted {
+                    text:root.data.tab==4 ? "Copies controls from the earlier app. Original profiles stay untouched." : "Review the controls before loading a draft.";
+                    wrap:word-wrap;
+                }
+                LineEdit {
+                    text <=> root.query;
+                    height:38px;accessible-label:"Search layouts";
+                    placeholder-text:"Search layouts";
+                    edited(s)=>{root.search(s);}
+                }
+                SourceList {
+                    data:root.data;filter:root.query;
+                    pick(i)=>{root.change("share-pick",i);}
+                }
+                if root.data.tab==1 && root.data.selected>=0 : KeyButton {
+                    title:"Delete saved copy";quiet:true;
+                    hit=>{root.command("share-remove");}
+                }
+                if root.data.can-add : KeyButton {
+                    icon:@image-url("icons/add.svg");title:"Add new games from collection…";
+                    hit=>{root.command("share-games");}
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch:1; background:Ink.panel; border-radius:12px;
+            border-color:Ink.hairline; border-width:1px;
+            VerticalLayout {
+                padding:root.tight?14px:20px;spacing:root.tight?10px:14px;
+                if root.data.ready : HorizontalLayout {
+                    height:28px;spacing:12px;
+                    Heading {text:root.data.title;horizontal-stretch:1;font-size:19px;}
+                    if root.data.has-notes : Muted {text:"Review notes below";color:#ffab9f;}
+                }
+                if root.data.ready : Report {data:root.data;}
+                if !root.data.ready : Muted {
+                    vertical-stretch:1;horizontal-alignment:center;wrap:word-wrap;
+                    text:root.data.loading ? "Reading layouts…" : root.data.message;
+                }
+                if root.data.ready && root.data.has-audio : CheckBox {
+                    text:root.save ? "Include custom sounds in export" : "Use custom sounds for this layout and export";
+                    checked <=> root.audio;
+                }
+                if !root.save && root.data.ready : Divider {}
+                if !root.save && root.data.ready : HorizontalLayout {
+                    spacing:8px;height:39px;
+                    Muted {text:"For "+root.profile;horizontal-stretch:1;}
+                    KeyButton {title:"Try in Test";icon:@image-url("icons/test.svg");hit=>{root.command("share-test");}}
+                    KeyButton {title:"Use in editor";primary:true;icon:@image-url("icons/edit.svg");hit=>{root.command("share-use");}}
+                }
+            }
+        }
+    }
+}

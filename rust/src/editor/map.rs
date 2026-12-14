@@ -62,7 +62,7 @@ fn changed(l: &Layout, layer: usize, id: usize, reference: &Layout, mut mask: u6
     false
 }
 
-fn control_name(id: usize) -> &'static str {
+pub(super) fn control_name(id: usize) -> &'static str {
     match id {
         4 => "Left bumper",
         5 => "Right bumper",

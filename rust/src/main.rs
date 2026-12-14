@@ -2,6 +2,7 @@
 mod artwork;
 mod editor;
 mod instance;
+mod popup;
 mod raster;
 mod ui;
 use editor::{Editor, workspace::Workspace};
@@ -34,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let draft = Workspace::load().inspect_err(|e| {
-        if std::env::args_os().len() == 1 {
+        if !offline {
             rfd::MessageDialog::new()
                 .set_title("Could not open PadRelay Next")
                 .set_description(e)
@@ -53,6 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    wire!(on_layout_search, |s, app, text| s
+        .layout_search(&app, &text));
     wire!(on_search, |s, app, text| s.search(&app, &text));
     wire!(on_capture, |s, app, text| s.capture(&app, &text));
     wire!(on_pick, |s, app, i| s.pick(&app, i as usize));
@@ -74,20 +77,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     );
     let weak = w.as_weak();
+    let close_state = state.clone();
     w.window().on_close_requested(move || {
         if let Some(app) = weak.upgrade()
-            && app.get_dirty()
-            && rfd::MessageDialog::new()
-                .set_title("PadRelay Next")
-                .set_description("Discard unsaved changes?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                != rfd::MessageDialogResult::Yes
+            && let Ok(mut state) = close_state.try_borrow_mut()
+            && state.close_requested(&app)
         {
-            return CloseRequestResponse::KeepWindowShown;
+            return CloseRequestResponse::HideWindow;
         }
-        CloseRequestResponse::HideWindow
+        CloseRequestResponse::KeepWindowShown
     });
+    if arg.as_deref() == Some(std::ffi::OsStr::new("--play")) {
+        state.borrow_mut().login(&w);
+    }
     let timer = Rc::new(Timer::default());
     let control = Rc::downgrade(&timer);
     let weak = w.as_weak();

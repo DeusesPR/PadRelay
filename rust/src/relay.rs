@@ -1,6 +1,7 @@
 //! The relay owns SDL on its main thread. Editing pauses input while keeping
 //! existing Xbox endpoints connected to the game. The editor gets snapshots,
 //! never raw handles. Its closed control pipe stops all input.
+mod delivery;
 use crate::{
     actions::{EDITOR, Outputs},
     calibration::DiagSnapshot,
@@ -10,6 +11,7 @@ use crate::{
     profiles::{Library, Store, root},
     runtime::{Mapper, Sample, sdl_path},
 };
+use delivery::{Fault, PendingDesktop};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, Read, Write},
@@ -29,9 +31,10 @@ type Ids = [Option<u32>; SLOTS];
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
-    Play(Choices),
+    Play(Choices, [u8; 32]),
     Switch(Choices),
     Monitor(Option<usize>),
+    Signal(Option<(usize, u32)>, bool),
     Pause,
     Rumble {
         slot: usize,
@@ -61,6 +64,11 @@ pub struct Edge {
 pub enum Notice {
     Input(Box<Snapshot>, Vec<Edge>),
     Started,
+    Signal {
+        slot: usize,
+        id: u32,
+        reading: crate::signal::Reading,
+    },
     Timing {
         slot: usize,
         id: u32,
@@ -69,6 +77,8 @@ pub enum Notice {
     Editing {
         player: Option<usize>,
         profile: usize,
+        layers: [usize; SLOTS],
+        state: Box<Snapshot>,
     },
     Set {
         player: usize,
@@ -76,6 +86,7 @@ pub enum Notice {
         previous: usize,
         layer: usize,
     },
+    Warning(String),
     Error(String),
 }
 
@@ -261,6 +272,7 @@ impl Play {
             ..
         } = mapper.update(&p.gate.filter(f), 0, now);
         if actions.contains(EDITOR) {
+            p.layer = layer;
             return Ok(Some(Event::Open));
         }
         self.merge.send(devices, slot, actions, motion)?;
@@ -279,7 +291,10 @@ impl Play {
 
 #[derive(Default)]
 struct Native {
+    now: u64,
     desktop: Desktop,
+    pending: PendingDesktop,
+    faults: [Fault; SLOTS],
     #[cfg(any(windows, target_os = "linux"))]
     pads: [Option<Output>; SLOTS],
 }
@@ -287,10 +302,39 @@ impl Devices for Native {
     fn send(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
         #[cfg(any(windows, target_os = "linux"))]
         {
-            if self.pads[slot].is_none() {
-                self.pads[slot] = Some(Output::new(slot)?);
+            let fault = &mut self.faults[slot];
+            if fault.waiting(self.now) {
+                return Ok(());
             }
-            self.pads[slot].as_mut().unwrap().submit(buttons, axes)
+            if self.pads[slot].is_none() {
+                match Output::new(slot) {
+                    Ok(output) => self.pads[slot] = Some(output),
+                    Err(e) => {
+                        fault.fail(self.now, e, 2000);
+                        return Ok(());
+                    }
+                }
+            }
+            let pad = self.pads[slot].as_mut().unwrap();
+            if let Err(e) = pad.submit(buttons, axes) {
+                self.pads[slot] = None;
+                fault.fail(self.now, e, 2000);
+                return Ok(());
+            }
+            #[cfg(windows)]
+            {
+                if let Some(reason) = pad.failure() {
+                    fault.fail(self.now, reason.to_owned(), 2000);
+                    return Ok(());
+                }
+                if fault.blocked() && !pad.ready() {
+                    return Ok(());
+                }
+            }
+            if fault.blocked() {
+                fault.clear();
+            }
+            Ok(())
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
@@ -299,25 +343,59 @@ impl Devices for Native {
         }
     }
     fn keys(&mut self, held: DesktopState, motion: [i32; 2]) -> Result<(), String> {
-        self.desktop.submit(held, motion[0], motion[1])
+        self.pending.send(self.now, held, motion, |state, m| {
+            self.desktop.submit(state, m[0], m[1])
+        });
+        Ok(())
     }
     fn unplug(&mut self, _slot: usize) {
+        self.faults[_slot].clear();
         #[cfg(any(windows, target_os = "linux"))]
         {
             self.pads[_slot] = None;
         }
     }
     fn pause(&mut self) -> Result<(), String> {
-        let result = self.desktop.release();
+        self.pending = PendingDesktop::default();
+        self.pending
+            .send(self.now, DesktopState::default(), [0, 0], |_, _| {
+                self.desktop.release()
+            });
         #[cfg(any(windows, target_os = "linux"))]
-        let mut result = result;
-        #[cfg(any(windows, target_os = "linux"))]
-        for pad in self.pads.iter_mut().flatten() {
-            if let Err(e) = pad.submit(0, [0; 6]) {
-                result = Err(e);
+        for slot in 0..SLOTS {
+            if self.faults[slot].blocked()
+                || self.pads[slot]
+                    .as_mut()
+                    .is_some_and(|pad| pad.submit(0, [0; 6]).is_err())
+            {
+                self.unplug(slot);
             }
         }
-        result
+        Ok(())
+    }
+}
+
+impl Native {
+    fn check(&mut self, ids: &Ids, playing: bool) -> Result<(), String> {
+        if playing && let Some(reason) = delivery::all_unavailable(&self.faults, ids) {
+            return Err(reason);
+        }
+        for (i, fault) in self.faults.iter_mut().enumerate() {
+            if let Some(error) = fault.take_warning() {
+                notify(Notice::Warning(format!(
+                    "Pad {} Xbox output paused. Retrying. {error}",
+                    i + 1
+                )))?;
+            }
+        }
+        self.pending
+            .retry(self.now, |state, m| self.desktop.submit(state, m[0], m[1]));
+        if let Some(error) = self.pending.fault.take_warning() {
+            notify(Notice::Warning(format!(
+                "Keyboard or mouse input blocked. {error}"
+            )))?;
+        }
+        Ok(())
     }
 }
 
@@ -325,6 +403,7 @@ enum Control {
     Play(Box<Library>, Choices),
     Switch(Choices),
     Monitor(Option<usize>),
+    Signal(Option<(usize, u32)>, bool),
     Pause,
     Rumble(usize, u16, u16, u32),
     Invalid(String),
@@ -343,14 +422,17 @@ fn listen() -> Receiver<Control> {
                 break;
             }
             let cmd = match serde_json::from_slice::<Request>(&line) {
-                Ok(Request::Play(choices)) => {
-                    match root().and_then(|dir| Store::open(&dir)?.load()) {
+                Ok(Request::Play(choices, revision)) => {
+                    match root().and_then(|dir| Store::open(&dir)?.load_reviewed(revision)) {
                         Ok(lib) => Control::Play(Box::new(lib), choices),
                         Err(e) => Control::Invalid(e),
                     }
                 }
                 Ok(Request::Switch(choices)) => Control::Switch(choices),
                 Ok(Request::Pause) => Control::Pause,
+                Ok(Request::Signal(pad, reset)) if pad.is_none_or(|(i, _)| i < SLOTS) => {
+                    Control::Signal(pad, reset)
+                }
                 Ok(Request::Monitor(slot)) if slot.is_none_or(|i| i < SLOTS) => {
                     Control::Monitor(slot)
                 }
@@ -413,8 +495,39 @@ impl Haptic {
     }
 }
 
+struct Puck {
+    slot: usize,
+    id: u32,
+    monitor: crate::signal::Monitor,
+    last: Option<crate::signal::Reading>,
+}
+
+impl Puck {
+    fn open(input: &Input, (slot, id): (usize, u32)) -> Option<Self> {
+        let monitor = input.watch_signal(slot, id)?;
+        Some(Self {
+            slot,
+            id,
+            monitor,
+            last: None,
+        })
+    }
+    fn send_latest(&mut self) -> Result<(), String> {
+        let reading = self.monitor.snapshot();
+        if self.last != Some(reading) {
+            notify(Notice::Signal {
+                slot: self.slot,
+                id: self.id,
+                reading,
+            })?;
+            self.last = Some(reading);
+        }
+        Ok(())
+    }
+}
 #[derive(Default)]
 struct Session {
+    signal: Option<Puck>,
     play: Play,
     devices: Native,
     library: Library,
@@ -426,12 +539,18 @@ struct Session {
 impl Session {
     fn pause(&mut self, player: Option<usize>) -> Result<(), String> {
         let profile = player.map_or(0, |slot| self.play.players[slot].profile);
+        let layers = self.play.players.each_ref().map(|p| p.layer);
         let neutral = self.play.pause(&mut self.devices);
         for h in &mut self.haptics {
             h.game = (0, 0);
             h.until = 0;
         }
-        notify(Notice::Editing { player, profile })?;
+        notify(Notice::Editing {
+            player,
+            profile,
+            layers,
+            state: Box::new(self.current),
+        })?;
         neutral
     }
     fn rescale(&mut self, choices: Choices) {
@@ -445,9 +564,26 @@ impl Session {
                 self.play
                     .select(&mut self.devices, &lib, choices, &self.current.frames, true)?;
                 self.library = *lib;
+                for h in &mut self.haptics {
+                    h.until = 0;
+                    h.game = (0, 0);
+                }
                 self.rescale(choices);
                 input.monitor(None);
+                self.signal = None;
                 notify(Notice::Started)
+            }
+            Control::Signal(pad, reset) => {
+                let target = pad.filter(|_| !self.play.running);
+                if self.signal.as_ref().map(|s| (s.slot, s.id)) != target {
+                    self.signal = target.and_then(|p| Puck::open(input, p));
+                }
+                if reset && let Some(meter) = self.signal.as_mut() {
+                    meter.monitor.reset();
+                    meter.last = None;
+                }
+                self.next_stats = 0;
+                Ok(())
             }
             Control::Monitor(slot) => {
                 input.monitor(if self.play.running { None } else { slot });
@@ -514,6 +650,7 @@ impl Session {
         }
     }
     fn poll(&mut self, input: &mut Input, edges: &mut Vec<Edge>, ms: u64) -> Result<(), String> {
+        self.devices.now = ms;
         edges.clear();
         let ids = self.current.ids;
         let frames = input.poll_with_edges(|slot, frame| {
@@ -534,12 +671,25 @@ impl Session {
         };
         for (i, previous) in ids.into_iter().enumerate() {
             if previous != self.current.ids[i] {
+                if self.signal.as_ref().is_some_and(|s| s.slot == i) {
+                    self.signal = None;
+                }
                 self.play.disconnect(&mut self.devices, i)?;
-                self.haptics[i] = Haptic::default();
+                let reduction = self
+                    .library
+                    .profile(self.play.players[i].profile)
+                    .map_or(0, |p| p.layout.reduction());
+                self.haptics[i] = Haptic {
+                    reduction,
+                    ..Default::default()
+                };
             }
         }
         if !self.play.running && ms >= self.next_stats {
             self.next_stats = ms + 200;
+            if let Some(meter) = self.signal.as_mut() {
+                meter.send_latest()?;
+            }
             if let Some((slot, stats)) = input.reading()
                 && let Some(id) = self.current.ids[slot]
             {
@@ -562,32 +712,27 @@ impl Session {
             }
             edges.clear();
         }
-        #[cfg(windows)]
-        if self.play.running
-            && let Some(e) = self
-                .devices
-                .pads
-                .iter()
-                .flatten()
-                .find_map(|pad| pad.failure())
-            && self
-                .devices
-                .pads
-                .iter()
-                .flatten()
-                .all(|pad| pad.failure().is_some())
-        {
-            return Err(e.to_owned());
-        }
+        self.devices.check(&self.current.ids, self.play.running)?;
         for (slot, h) in self.haptics.iter_mut().enumerate() {
             #[cfg(any(windows, target_os = "linux"))]
             if let Some(pad) = &mut self.devices.pads[slot] {
                 // Keep the endpoint alive during editing. Service force feedback
                 // requests without leaking game rumble into the editor.
                 if !self.play.running {
-                    pad.submit(0, [0; 6])?;
+                    if let Err(error) = pad.submit(0, [0; 6]) {
+                        self.devices.unplug(slot);
+                        notify(Notice::Warning(error))?;
+                        continue;
+                    }
+                    #[cfg(windows)]
+                    if pad.failure().is_some() {
+                        self.devices.unplug(slot);
+                        continue;
+                    }
                 }
-                if let Some(motors) = pad.feedback()
+                if self.devices.faults[slot].blocked() {
+                    h.game = (0, 0);
+                } else if let Some(motors) = pad.feedback()
                     && self.play.running
                 {
                     h.game = motors;

@@ -305,7 +305,7 @@ sensitivity = 160
 curve = linear
 activation = always
 
-[set.aim]
+[set.Aim]
 trigger = lt
 second = lg-touch
 toggle = true
@@ -390,7 +390,7 @@ a = y
 
     let sets = wire.profile.sets.as_ref().unwrap();
     assert_eq!(sets.len(), 2);
-    assert_eq!(sets[0].name, "aim");
+    assert_eq!(sets[0].name, "Aim");
     assert_eq!(sets[0].hold, "lt");
     assert_eq!(sets[0].second.as_deref(), Some("lg-touch"));
     assert_eq!(sets[0].toggle, Some(true));

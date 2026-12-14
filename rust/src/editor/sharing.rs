@@ -1,0 +1,486 @@
+//! Browsing is read-only. Applying a selection changes the undoable draft,
+//! while saving a copy and exporting never change which profile is active.
+mod report;
+use super::*;
+use crate::ui::{ShareData, ShareRow};
+use padrelay::{
+    profiles::{Library, Profile, Store},
+    transfer::{self, CopyFile, Proposal},
+};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+const SAVE: usize = 0;
+const COPIES: usize = 1;
+const PROFILES: usize = 2;
+const STEAM: usize = 3;
+const EARLIER: usize = 4;
+const IMPORT: usize = 5;
+
+enum Load {
+    List(Vec<CopyFile>),
+    Profiles(Vec<Proposal>),
+    File(Box<Proposal>),
+}
+
+#[derive(Default)]
+pub(super) struct Sharing {
+    active: bool,
+    tab: usize,
+    pending: Option<Receiver<Result<Load, String>>>,
+    files: Vec<CopyFile>,
+    profiles: Vec<Proposal>,
+    selected_file: Option<Box<Proposal>>,
+    visible: Vec<usize>,
+    selected: Option<usize>,
+}
+
+fn item(title: &str, detail: &str, kind: i32) -> ShareRow {
+    ShareRow {
+        title: title.into(),
+        detail: detail.into(),
+        kind,
+    }
+}
+
+fn filter(title: &str, detail: &str, text: &str) -> bool {
+    text.is_empty() || title.to_lowercase().contains(text) || detail.to_lowercase().contains(text)
+}
+
+fn current(lib: &Library, index: usize) -> Proposal {
+    Proposal::copy(lib.title(index), &lib.profile(index).unwrap().layout)
+}
+
+impl Sharing {
+    fn selection(&self) -> Option<&Proposal> {
+        let index = self.selected?;
+        if self.reads_disk() {
+            self.selected_file.as_deref()
+        } else {
+            self.profiles.get(index)
+        }
+    }
+    fn reads_disk(&self) -> bool {
+        matches!(self.tab, COPIES | STEAM)
+    }
+    fn begin(&mut self, w: &App, tab: usize) {
+        *self = Self {
+            active: true,
+            tab,
+            ..Default::default()
+        };
+        w.set_share_data(ShareData {
+            tab: tab as i32,
+            selected: -1,
+            ..Default::default()
+        });
+        w.set_share_query("".into());
+        w.set_use_audio(false);
+    }
+    fn load(&mut self, w: &App, f: impl FnOnce() -> Result<Load, String> + Send + 'static) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pending = Some(rx);
+        let mut data = w.get_share_data();
+        data.loading = true;
+        data.message = "".into();
+        w.set_share_data(data);
+        if std::thread::Builder::new()
+            .name("padrelay-layouts".into())
+            .spawn(move || {
+                let _ = tx.send(f());
+            })
+            .is_err()
+        {
+            self.pending = None;
+            self.error(w, "Could not start the layout reader.".into());
+        }
+    }
+    fn error(&self, w: &App, error: String) {
+        let mut data = w.get_share_data();
+        data.loading = false;
+        data.message = error.into();
+        w.set_share_data(data);
+    }
+    pub(super) fn tick(&mut self, w: &App) {
+        if !self.active {
+            return;
+        }
+        if w.get_page() != "sharing" {
+            *self = Self::default();
+            w.set_share_data(ShareData::default());
+            return;
+        }
+        let Some(rx) = &self.pending else {
+            return;
+        };
+        let loaded = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("Could not finish reading the layout.".into()),
+        };
+        self.pending = None;
+        match loaded {
+            Ok(Load::List(files)) => {
+                self.files = files;
+                self.search(w, &w.get_share_query());
+            }
+            Ok(Load::Profiles(profiles)) => {
+                self.profiles = profiles;
+                self.search(w, &w.get_share_query());
+            }
+            Ok(Load::File(file)) => {
+                self.selected_file = Some(file);
+                self.preview(w);
+            }
+            Err(msg) => self.error(w, msg),
+        }
+    }
+    fn tab(&mut self, w: &App, book: &Workspace, tab: usize) {
+        self.begin(w, tab);
+        let hint = match tab {
+            COPIES => {
+                "Select a copy to preview it. Try in Test loads it into the draft without saving."
+            }
+            PROFILES => "Reuse controls from another profile without changing the original.",
+            STEAM => "Review Steam conversion notes before applying a layout.",
+            EARLIER => {
+                "Add new games to the draft or load just the selected controls. Existing game links stay in place."
+            }
+            _ => "Save a reusable copy here. Use Export to share a layout with another player.",
+        };
+        w.set_hint(hint.into());
+        match tab {
+            SAVE => {
+                self.profiles.push(current(&book.library, book.current));
+                w.set_copy_name(self.profiles[0].title.as_str().into());
+                self.selected = Some(0);
+                self.preview(w);
+            }
+            PROFILES => {
+                self.profiles = (0..=book.library.games.len())
+                    .filter(|&i| i != book.current)
+                    .map(|i| current(&book.library, i))
+                    .collect();
+                self.search(w, "");
+            }
+            COPIES => {
+                let dir = book.store.directory().to_owned();
+                self.load(w, move || transfer::list_copies(&dir).map(Load::List));
+            }
+            STEAM => self.load(w, move || Ok(Load::List(transfer::steam_files()))),
+            EARLIER => {
+                let parent = book
+                    .store
+                    .directory()
+                    .parent()
+                    .map(std::path::Path::to_owned);
+                self.load(w, move || {
+                    transfer::earlier_profiles(
+                        &parent.ok_or("Choose an earlier profile with Import.")?,
+                    )
+                    .map(Load::Profiles)
+                });
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn search(&mut self, w: &App, q: &str) {
+        if !self.active || self.tab == SAVE || (self.pending.is_some() && self.files.is_empty()) {
+            return;
+        }
+        let query = q.trim().to_lowercase();
+        let mut rows = Vec::new();
+        self.visible.clear();
+        let mut add = |i, title: &str, detail: &str| {
+            if filter(title, detail, &query) {
+                rows.push(item(title, detail, 0));
+                self.visible.push(i);
+            }
+        };
+        for (i, file) in self.files.iter().enumerate() {
+            add(i, &file.title, &file.detail);
+        }
+        for (i, p) in self.profiles.iter().enumerate() {
+            let sets = p.layout.layer_count() - 1;
+            let detail = match sets {
+                0 => "Base controls".into(),
+                1 => "Base + 1 action set".into(),
+                _ => format!("Base + {sets} action sets"),
+            };
+            add(i, &p.title, &detail);
+        }
+        let mut data = w.get_share_data();
+        data.list = model(rows.into_iter());
+        data.can_add = self.profiles.iter().any(Proposal::has_associations);
+        data.loading = false;
+        data.message = if self.visible.is_empty() {
+            if !query.is_empty() {
+                "No matches. Try a different search."
+            } else {
+                match self.tab {
+                    COPIES => "Nothing saved yet. Choose Save a copy to keep a layout here.",
+                    PROFILES => "Add a game profile to reuse its controls here.",
+                    STEAM => "No local Steam layouts found. You can still import a .vdf file.",
+                    _ => "No layouts found in this file.",
+                }
+            }
+        } else {
+            ""
+        }
+        .into();
+        w.set_share_data(data);
+        self.pick(w, 0);
+    }
+    fn pick(&mut self, w: &App, n: usize) {
+        let mut data = w.get_share_data();
+        self.selected = self.visible.get(n).copied();
+        data.selected = if self.selected.is_some() {
+            n as i32
+        } else {
+            -1
+        };
+        if self.selected.is_some() {
+            data.message = "".into();
+        }
+        data.ready = false;
+        data.has_audio = false;
+        data.loading = false;
+        data.title = "".into();
+        data.report = Default::default();
+        self.pending = None;
+        self.selected_file = None;
+        w.set_share_data(data);
+        let Some(index) = self.selected else {
+            return;
+        };
+        if self.reads_disk() {
+            let file = self.files[index].path.clone();
+            self.load(w, move || {
+                let mut options = transfer::from_file(&file)?;
+                if options.len() != 1 {
+                    return Err("Use Import to open a collection of profiles.".into());
+                }
+                Ok(Load::File(Box::new(options.remove(0))))
+            });
+        } else {
+            self.preview(w);
+        }
+    }
+    fn preview(&self, w: &App) {
+        let Some(p) = self.selection() else {
+            return;
+        };
+        let mut data = w.get_share_data();
+        data.report = model(report::lines(p).into_iter());
+        data.title = p.title.as_str().into();
+        data.has_audio = p.has_audio();
+        data.has_notes = !p.warnings.is_empty();
+        data.ready = true;
+        data.loading = false;
+        data.message = "".into();
+        w.set_use_audio(false);
+        w.set_share_data(data);
+    }
+}
+
+impl Editor {
+    pub fn layout_search(&mut self, w: &App, q: &str) {
+        self.sharing.search(w, q);
+    }
+    pub(super) fn change_sharing(&mut self, w: &App, key: &str, n: usize) {
+        if w.get_page() != "sharing" {
+            return;
+        }
+        match key {
+            "share-tab" if n <= EARLIER => self.sharing.tab(w, &self.book, n),
+            "share-pick" if n < self.sharing.visible.len() => self.sharing.pick(w, n),
+            _ => {}
+        }
+    }
+    pub(super) fn share_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
+        if cmd == "sharing" {
+            if w.get_creating() {
+                return Err("Finish or cancel the shortcut before opening layouts.".into());
+            }
+            w.set_capturing(false);
+            w.set_listening(false);
+            w.set_page("sharing".into());
+            self.sharing.tab(w, &self.book, SAVE);
+            w.set_hint(
+                "Save a reusable copy here. Use Export to share a layout with another player."
+                    .into(),
+            );
+            return Ok(());
+        }
+        if w.get_page() != "sharing" {
+            return Ok(());
+        }
+        let selected = || self.sharing.selection().ok_or("Choose a layout first.");
+        let store = &self.book.store;
+        match cmd {
+            "share-import" => {
+                let Some(path) = rfd::FileDialog::new()
+                    .set_title("Import controls")
+                    .add_filter("Controller layouts", &["json", "vdf", "conf"])
+                    .pick_file()
+                else {
+                    return Ok(());
+                };
+                self.sharing.begin(w, IMPORT);
+                self.sharing
+                    .load(w, move || transfer::from_file(&path).map(Load::Profiles));
+            }
+            "share-export" => export(store, selected()?, w.get_use_audio(), w)?,
+            "share-save" if self.sharing.tab == SAVE => {
+                transfer::save_copy(store, &w.get_copy_name(), selected()?)?;
+                self.sharing.tab(w, &self.book, COPIES);
+                w.set_hint("Saved in My layouts. Your active profile is unchanged.".into());
+            }
+            "share-remove" if self.sharing.tab == COPIES => {
+                let index = self
+                    .sharing
+                    .selected
+                    .ok_or("Choose a local layout first.")?;
+                let file = &self.sharing.files[index];
+                if confirm(
+                    "Delete this saved copy?",
+                    &format!(
+                        "Remove “{}” from My layouts? Your game profiles will stay as they are.",
+                        file.title
+                    ),
+                ) {
+                    file.remove(store)?;
+                    self.sharing.tab(w, &self.book, COPIES);
+                    w.set_hint("Removed the saved copy.".into());
+                }
+            }
+            "share-games" => self.add_earlier(w)?,
+            "share-use" | "share-test" => self.apply_selection(w, cmd == "share-test")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_selection(&mut self, w: &App, test: bool) -> Result<(), String> {
+        let item = self.sharing.selection().ok_or("Choose a layout first.")?;
+        let title = self.book.library.title(self.book.current);
+        let mut notes = Vec::new();
+        if item.layout.uses_desktop() {
+            notes.push(
+                "This layout can send keyboard or mouse input to the active window during Play.",
+            );
+        }
+        if !item.warnings.is_empty() {
+            notes.push("Some controls may work differently. Review the notes in the preview before you continue.");
+        }
+        if item.has_audio() && w.get_use_audio() && item.attachments() > 0 {
+            notes.push("This will also store the attached sounds on this computer.");
+        }
+        if !notes.is_empty()
+            && !confirm(
+                "Review these controls",
+                &format!(
+                    "{}\n\nLoad this draft for {title}? It stays in PadRelay until you save and play.",
+                    notes.join("\n\n")
+                ),
+            )
+        {
+            return Ok(());
+        }
+        let profile = Profile {
+            layout: item.install(&self.book.store, w.get_use_audio())?,
+            ..Profile::default()
+        };
+        if self.book.profile() != &profile {
+            self.record();
+            *self.book.profile_mut() = profile;
+        }
+        self.layer = 0;
+        self.close_panel(w);
+        w.set_testing(test);
+        self.restart(w);
+        w.set_hint(
+            if test {
+                "Testing the draft only. Save to keep it or Undo to restore your previous controls."
+            } else {
+                "Layout loaded into the draft. Test before saving, or choose Undo to go back."
+            }
+            .into(),
+        );
+        Ok(())
+    }
+
+    fn add_earlier(&mut self, w: &App) -> Result<(), String> {
+        let plan =
+            transfer::plan_games(&self.book.library, &self.sharing.profiles, &self.book.store)?;
+        if plan.added == 0 {
+            return Err(
+                "No new local games matched. Select a layout to reuse it in the current profile."
+                    .into(),
+            );
+        }
+        let mut text = format!(
+            "Add {} game profiles to the draft? {} already linked or missing. Your default profile and existing games stay as they are.",
+            plan.added, plan.skipped
+        );
+        if plan.desktop {
+            text.push_str("\n\nSome profiles can send keyboard or mouse input to the active window during Play.");
+        }
+        for note in plan.warnings.iter().take(4) {
+            text.push_str("\n\n");
+            text.push_str(note);
+        }
+        if plan.warnings.len() > 4 {
+            text.push_str("\n\nReview the individual previews for all conversion notes.");
+        }
+        if !confirm("Add new games from this collection?", &text) {
+            return Ok(());
+        }
+        self.book.remember(self.layer, self.source, true, "");
+        self.book.library = plan.draft;
+        self.layer = 0;
+        self.close_panel(w);
+        w.set_testing(false);
+        self.restart(w);
+        w.set_hint(
+            format!(
+                "Added {} game profiles to the draft. Choose Save changes to keep them.",
+                plan.added
+            )
+            .into(),
+        );
+        Ok(())
+    }
+}
+
+fn export(store: &Store, selection: &Proposal, include: bool, w: &App) -> Result<(), String> {
+    let sounds = selection.has_audio() && include;
+    if sounds
+        && !confirm(
+            "Include custom sounds?",
+            "The file will contain a copy of your custom audio. Only share recordings you want the recipient to have.",
+        )
+    {
+        return Ok(());
+    }
+    let Some(mut dest) = rfd::FileDialog::new()
+        .set_title("Export layout for Windows and Linux")
+        .add_filter("PadRelay layout", &["json"])
+        .set_file_name("PadRelay-layout.json")
+        .save_file()
+    else {
+        return Ok(());
+    };
+    if dest.extension().is_none() {
+        dest.set_extension("json");
+    }
+    selection.export(store, &dest, sounds)?;
+    w.set_hint(
+        if sounds {
+            "Exported a layout with custom sounds. Game paths and calibration stayed here."
+        } else {
+            "Exported a layout for Windows and Linux without private paths or recordings."
+        }
+        .into(),
+    );
+    Ok(())
+}

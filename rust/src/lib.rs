@@ -16,6 +16,7 @@ pub mod migrate;
 pub mod profiles;
 pub mod relay;
 pub mod runtime;
+pub mod signal;
 pub mod steam_layout;
 pub mod transfer;
 #[cfg(feature = "editor")]

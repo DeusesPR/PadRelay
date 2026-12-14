@@ -258,7 +258,10 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
                     let ax_idx = axis_index(ax_name).ok_or_else(|| {
                         format!("line {line_no}: unknown axis '{ax_name}' in [{hdr}]")
                     })?;
-                    let set_idx = find_or_create_set(&mut sets, set_name)
+                    // Section lookup in the old relay was ASCII case-insensitive.
+                    // Keep that behavior without lowercasing the label people see.
+                    let spelling = &hdr[4..4 + set_name.len()];
+                    let set_idx = find_or_create_set(&mut sets, spelling)
                         .map_err(|e| format!("line {line_no}: {e}"))?;
                     sets[set_idx]
                         .axes
@@ -269,8 +272,9 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
                     if rest.is_empty() {
                         return Err(format!("line {line_no}: empty action set name"));
                     }
-                    let set_idx = find_or_create_set(&mut sets, rest)
+                    let set_idx = find_or_create_set(&mut sets, &hdr[4..])
                         .map_err(|e| format!("line {line_no}: {e}"))?;
+                    sets[set_idx].name = hdr[4..].to_owned();
                     section = Section::Set(set_idx);
                 }
             } else {
@@ -580,7 +584,7 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
 }
 
 fn find_or_create_set(sets: &mut Vec<LinuxSet>, name: &str) -> Result<usize, String> {
-    if let Some(pos) = sets.iter().position(|s| s.name == name) {
+    if let Some(pos) = sets.iter().position(|s| s.name.eq_ignore_ascii_case(name)) {
         return Ok(pos);
     }
     if sets.len() >= MAX_LAYERS {

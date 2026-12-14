@@ -1,0 +1,76 @@
+//! Keep the previous foreground window only for controller-initiated editing.
+use crate::ui::App;
+use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
+
+pub(super) fn show(app: &App) {
+    app.window().set_minimized(false);
+    // The compositor decides whether a focus request can be honored.
+    app.window()
+        .with_winit_window(|window| window.focus_window());
+}
+
+pub(super) fn active(app: &App) -> bool {
+    !app.window().is_minimized()
+        && app
+            .window()
+            .with_winit_window(|window| window.has_focus())
+            .unwrap_or(false)
+}
+
+#[derive(Default)]
+pub(super) struct GameWindow {
+    #[cfg(windows)]
+    target: Option<(isize, u32)>,
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::GameWindow;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
+        fn IsIconic(window: isize) -> i32;
+        fn ShowWindowAsync(window: isize, command: i32) -> i32;
+        fn SetForegroundWindow(window: isize) -> i32;
+    }
+    fn owner(window: isize) -> Option<u32> {
+        let mut pid = 0;
+        if window != 0
+            && unsafe { GetWindowThreadProcessId(window, &mut pid) } != 0
+            && pid != 0
+            && pid != std::process::id()
+        {
+            Some(pid)
+        } else {
+            None
+        }
+    }
+    impl GameWindow {
+        pub fn remember(&mut self) {
+            let window = unsafe { GetForegroundWindow() };
+            self.target = owner(window).map(|pid| (window, pid));
+        }
+        pub fn resume(&mut self) {
+            let Some((window, pid)) = self.target.take() else {
+                return;
+            };
+            if owner(window) == Some(pid) {
+                // The game may have exited or its handle may have been recycled.
+                unsafe {
+                    if IsIconic(window) != 0 {
+                        ShowWindowAsync(window, 9);
+                    }
+                    SetForegroundWindow(window);
+                }
+            }
+        }
+    }
+}
+
+// X11 and Wayland choose the next foreground window on minimize.
+#[cfg(not(windows))]
+impl GameWindow {
+    pub fn remember(&mut self) {}
+    pub fn resume(&mut self) {}
+}

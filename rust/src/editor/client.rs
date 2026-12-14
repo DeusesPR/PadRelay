@@ -35,6 +35,16 @@ impl Inbox {
                 }
             }
             other => {
+                match &other {
+                    Notice::Started => self.edges.clear(),
+                    Notice::Editing { state, .. } => {
+                        // The opening press may still be held. Seed its exact
+                        // report before accepting any later editor edges.
+                        self.latest = Some(**state);
+                        self.edges.clear();
+                    }
+                    _ => {}
+                }
                 if self.events.len() >= 64 {
                     self.events.pop_front();
                 }
@@ -136,5 +146,51 @@ mod tests {
         s.ids[1] = Some(22);
         queue.push(Notice::Input(Box::new(s), vec![]));
         assert!(queue.edges.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod transitions {
+    use super::*;
+    use padrelay::input::Frame;
+    #[test]
+    fn an_opening_press_cannot_be_mistaken_for_a_return_press() {
+        let mut queue = Inbox::default();
+        let mut opening = Snapshot::default();
+        let edge = |buttons| Edge {
+            slot: 1,
+            id: 7,
+            frame: Frame {
+                buttons,
+                ..Default::default()
+            },
+            time_ms: 0,
+        };
+        opening.frames[1] = Some(edge(1 << 10).frame);
+        opening.ids[1] = Some(7);
+        queue.push(Notice::Input(Box::new(opening), vec![edge(1 << 10)]));
+        queue.push(Notice::Started);
+        queue.push(Notice::Editing {
+            player: Some(1),
+            profile: 0,
+            layers: [0; 4],
+            state: Box::new(opening),
+        });
+        assert_eq!(queue.latest, Some(opening));
+        assert!(queue.edges.is_empty());
+        let mut released = opening;
+        released.frames[1] = Some(Frame::default());
+        queue.push(Notice::Input(
+            Box::new(released),
+            vec![edge(0), edge(1 << 10), edge(0)],
+        ));
+        assert_eq!(
+            queue
+                .edges
+                .iter()
+                .map(|e| e.frame.buttons)
+                .collect::<Vec<_>>(),
+            vec![0, 1 << 10, 0]
+        );
     }
 }
