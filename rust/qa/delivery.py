@@ -66,7 +66,7 @@ def summary(paths):
                 groups.setdefault(key, []).append(row)
 
     print(
-        "| Reader | Pads | CPU, one core | Submit p99 | Reader p99 | Slowest read | Reads ≥1 ms | Reads ≥4 ms |"
+        "| Reader | Pads | CPU, one core | Submit p99 | Reader p99 | Slowest read | Reads of 1 ms or more | Reads of 4 ms or more |"
     )
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for (kind, pads), group in groups.items():
@@ -80,7 +80,7 @@ def summary(paths):
         peak = max(int(r["readmax_ns"]) for r in group)
         print(
             f"| {kind} | {pads} | {median('core_pct'):.2f}% | "
-            f"{median('p99_ns') / 1000:.1f} µs | {median('read99_ns') / 1000:.1f} µs | "
+            f"{median('p99_ns') / 1000:.1f} us | {median('read99_ns') / 1000:.1f} us | "
             f"{peak / 1e6:.3f} ms | {count('read_ge_1ms')} | {count('read_ge_4ms')} |"
         )
 

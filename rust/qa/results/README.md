@@ -12,7 +12,7 @@ The [Windows CSV](windows-delivery.csv) and [Linux CSV](linux-delivery.csv) cont
 
 A socket, a memory queue and the kernel driver have different costs. Use the same reader and machine when comparing changes. The Windows and Linux transports measure different work.
 
-| Reader | Pads | CPU, one core | Submit p99 | Reader p99 | Slowest read | Reads ≥1 ms | Reads ≥4 ms |
+| Reader | Pads | CPU, one core | Submit p99 | Reader p99 | Slowest read | Reads of 1 ms or more | Reads of 4 ms or more |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | xbox_queue | 1 | 0.70% | 13.7 µs | 28.0 µs | 0.391 ms | 0 | 0 |
 | usbip_loopback | 1 | 3.67% | 12.9 µs | 165.1 µs | 0.361 ms | 0 | 0 |
@@ -36,3 +36,25 @@ python3 -B rust/qa/delivery.py --summary run.csv
 ```
 
 The [workload](../README.md#timed-delivery) runs without dropping late scheduled bursts. The CSV keeps timing in nanoseconds, elapsed and CPU time in milliseconds. `catchups` counts bursts starting at least 4 ms late. `max_late_ns` records the largest scheduling delay before a burst. The reported **reader** times begin after that wait.
+
+## From simulated controller to game reader
+
+A second test includes the SDL driver for virtual controllers, the delay until the next poll, mapping and output. Each simulated controller changes A every 4 ms during active play. The [Windows recording](windows-polling.csv) and [Linux recording](linux-polling.csv) each contain three 10-second runs per scenario. The readers received all 52,500 changes on each platform. This checks software delivery on one machine. It excludes the radio, physical devices, real output drivers, game processing and display.
+
+Times are milliseconds. p50, p95 and p99 show the median of each run's percentile. The slowest time and counts span all runs. Idle means connected controllers at rest in Play. CPU includes test producers and readers as well as the relay, with 100% equal to one logical processor. Windows serves repeated USB/IP reads even when a pad is idle. Linux only sends changed events over the socket. Compare builds on the same operating system and reader.
+
+| Reader | Pads | Idle CPU | Active CPU | Changes | p50 | p95 | p99 | Slowest | 4 ms or more |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Windows USB/IP | 1 | 3.75% | 6.25% | 7,500 | 0.610 | 1.123 | 1.450 | 1.702 | 0 |
+| Windows USB/IP | 2 | 6.25% | 8.28% | 15,000 | 0.611 | 1.126 | 1.497 | 1.724 | 0 |
+| Windows USB/IP | 4 | 13.28% | 19.37% | 30,000 | 0.617 | 1.130 | 1.424 | 2.560 | 0 |
+| Linux socket | 1 | 2.03% | 3.50% | 7,500 | 0.603 | 1.092 | 1.141 | 1.850 | 0 |
+| Linux socket | 2 | 2.17% | 4.53% | 15,000 | 0.619 | 1.103 | 1.153 | 1.514 | 0 |
+| Linux socket | 4 | 2.61% | 6.99% | 30,000 | 0.645 | 1.143 | 1.215 | 2.901 | 0 |
+
+The [polling test](../README.md#polling-and-delivery-during-play) uses the release build settings with a test-only input driver and simulated output readers. The recordings used the relay and mapper from `3f68b1b` on the same machine as the delivery test above. The CSV also records how late the producer ran, the interval between polls and the work per poll. The last column uses Windows thread cycles or Linux thread CPU nanoseconds.
+
+```sh
+python3 -B rust/qa/polling.py --runs 3 --seconds 10 > polling.csv
+python3 -B rust/qa/polling.py --summary polling.csv
+```

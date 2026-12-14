@@ -92,6 +92,8 @@ For mapper-only time and allocation counts, run `cargo run --release --locked --
 
 ## Polling and delivery during play
 
+[See the recorded runs](results/README.md#from-simulated-controller-to-game-reader) or summarize your own CSV with `python3 -B rust/qa/polling.py --summary run.csv`.
+
 Run `python -B rust/qa/polling.py --runs 3 --seconds 10` (or `python3` on Linux) from the repository root. The requirements match **Reader and mapper cost**. Capture standard output as CSV. The script runs idle and active scenarios for one, two and four players.
 
 - A separate thread moves the left stick and alternates A on each pad every 4 ms. A virtual-only SDL build publishes the changes. The regular relay uses its play-mode wait, event pump, mapper and Xbox output. Windows connects to a private USB/IP reader. Linux sends evdev batches through a local socket. The test has no desktop mapping or access to real output devices.
