@@ -168,11 +168,16 @@ class Editor:
         )
         self.click(873, 479)  # Pick L4 itself through the transparent center.
         # An already selected paddle should remain identical after a hover.
+        rim = self.region(rapid, 850, 449, 44, 61)
+        require(
+            sum(rim[i] > rim[i + 1] + 80 for i in range(0, len(rim), 3)) > 50,
+            "L4 did not get the coral selection outline",
+        )
         for x, y in [(793, 678), (889, 418), (1044, 700)]:
             self.app.hover(self.px(x), self.px(y))
             region = (850, 449, 44, 61)
             require(
-                self.region(self.frame(), *region) == self.region(rapid, *region),
+                self.region(self.frame(), *region) == rim,
                 "The L4 highlight changed after repaint",
             )
         require(

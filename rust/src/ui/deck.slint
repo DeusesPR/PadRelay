@@ -123,7 +123,8 @@ export component Deck inherits Rectangle {
                 y: stage.height * p.cap.top / 450;
                 width: stage.width * p.cap.wide / 800;
                 height: stage.height * p.cap.tall / 450;
-                private property <bool> highlighted: p.lit || root.chosen == p.id || root.secondary == p.id || root.hover == i;
+                private property <bool> selected: root.chosen == p.id || root.secondary == p.id;
+                private property <bool> highlighted: p.lit || self.selected || root.hover == i;
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
                 private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
@@ -145,7 +146,10 @@ export component Deck inherits Rectangle {
                     height: round((parent.height + self.weight) / 1phx) * 1phx;
                     source:Highlight.outline(root.front, i, {
                         width:round(self.width / 1phx), height:round(self.height / 1phx),
-                        weight:self.weight / 1phx, tint:p.lit ? Ink.mint : Ink.coral,
+                        // The wire stays in the accent color. A white rim
+                        // distinguishes a hovered control from the open one.
+                        weight:self.weight / 1phx,
+                        tint:p.lit ? Ink.mint : pad.selected ? Ink.coral : Ink.high && !Ink.light ? Ink.main : #edf2f8,
                     });
                     accessible-role:none;
                 }

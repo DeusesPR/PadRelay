@@ -71,6 +71,22 @@ def connected(sample, bare, scale, control):
         sample[center : center + 3] == bare[center : center + 3], f"{name} is filled"
     )
 
+    # The white hover rim is distinct from a coral selection. Both have
+    # the same coral lead. Check the native BGRA surface before conversion.
+    tx, ty, r = round(cx * scale), round(cy * scale), round(radius * scale)
+
+    def white(i):
+        return min(sample[i : i + 3]) > 196 and sample[i] > bare[i] + 32
+
+    require(
+        any(
+            white(4 * (j * w + k))
+            for j in range(ty - r, ty + r)
+            for k in range(tx - r, tx + r)
+        ),
+        f"{name} hover rim is missing",
+    )
+
     # Flood from one visible pixel of the outline to the edge of the key.
     # Include antialiased pixels but exclude the photograph and label text.
     def marked(n):
@@ -79,7 +95,10 @@ def connected(sample, bare, scale, control):
             return False
         # The Steam line crosses a white LED. On saturated pixels only
         # the green and blue channels change under a coral stroke.
-        return sample[i + 2] - sample[i + 1] > bare[i + 2] - bare[i + 1] + 14
+        return (
+            sample[i + 2] - sample[i + 1] > bare[i + 2] - bare[i + 1] + 14
+            or sample[i] > bare[i] + 14
+        )
 
     # A line can meet the intended rim perfectly yet cover another key.
     # Keep the central patch of each other control clear too.
