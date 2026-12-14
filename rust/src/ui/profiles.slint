@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { TextField, Label, Muted, Heading, KeyButton, Ink, Divider } from "common.slint";
+import { Choice, TextField, Label, Muted, Heading, KeyButton, Ink, Divider } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct ManagedGames {
@@ -173,4 +173,64 @@ export component GameProfiles inherits Rectangle {
             }
         }
     }
+}
+
+// Session overrides stay accessible even with a short window. The header
+// holds the global reset, while the four drop-downs share one column.
+export component PlayerProfiles inherits VerticalLayout {
+    in property <bool> playing;
+    in property <string> automatic;
+    in property <[int]> pins;
+    in property <[string]> choices;
+    in property <[string]> status;
+    callback select-profile(int, int);
+    in property <bool> compact;
+    in property <length> name-width;
+
+    spacing: 0px;
+    Label {
+        height: root.compact ? 26px : 40px;
+        text: root.playing ? "Playing   ·   Automatic   →   " + root.automatic
+            : "Automatic follows the game. Choose a profile to keep the same controls across games.";
+        font-size: root.compact ? 14px : 16px;
+    }
+    if !root.compact : HorizontalLayout {
+        height: 40px; spacing: 16px;
+        Muted { text:"Controller"; width:root.name-width; }
+        Muted { text:"Connection"; width:root.name-width; }
+        Muted { text: "Profile"; horizontal-stretch:1; }
+    }
+    for choice[i] in root.pins : row := Rectangle {
+        min-height: root.compact ? 48px : 56px;
+        preferred-height: root.compact ? 60px : 80px;
+        max-height: root.compact ? 60px : 80px;
+        vertical-stretch: 1;
+        private property <bool> online: root.status[i] != "Offline" && root.status[i] != "";
+        Divider {y:0px;}
+        HorizontalLayout {
+            y:(row.height - self.height) / 2;
+            height:root.compact ? 36px : 40px;
+            spacing: 16px;
+            HorizontalLayout {
+                width:root.name-width; spacing:12px;
+                Image {
+                    width:24px; image-fit:contain; height:100%; source: @image-url("icons/edit.svg");
+                    colorize: row.online ? Ink.mint : Ink.muted;
+                }
+                Label { text:"Pad " + (i+1); font-weight:600; horizontal-stretch:1; }
+            }
+            Label {
+                width:root.name-width; text:root.status[i];
+                color:row.online ? Ink.main : Ink.muted;
+                font-size: root.compact ? 14px : 15px;
+            }
+            Choice {
+                field-label:"Pad "+(i+1)+" profile"; model:root.choices; selection:choice;
+                height:root.compact ? 36px : 40px;
+                chosen(index)=>{root.select-profile(i,index);}
+            }
+        }
+    }
+    Divider {}
+    Rectangle {vertical-stretch:1;}
 }

@@ -9,6 +9,7 @@ impl Editor {
         let lib = &self.book.library;
         w.set_profiles(strings(lib.names()));
         w.set_profile(self.book.current as i32);
+        w.set_automatic_profile(lib.title(self.players.automatic).into());
         w.set_pin_choices(strings(std::iter::once("Automatic").chain(lib.names())));
         w.set_game_options(strings(
             std::iter::once("Standard Xbox controls".to_string())

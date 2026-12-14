@@ -55,12 +55,15 @@ impl Shell {
         self.initializing = None;
         self.status = None;
     }
+    fn attached(&self) -> bool {
+        self.tray.as_ref().is_some_and(Tray::is_active)
+    }
     fn sync(&mut self, w: &App) {
         #[cfg(target_os = "linux")]
         if let Some(high) = self.tray.as_ref().and_then(Tray::take_contrast) {
             crate::display::desktop_contrast(w, high);
         }
-        let attached = self.tray.as_ref().is_some_and(Tray::is_active);
+        let attached = self.attached();
         if w.get_has_tray() != attached {
             w.set_has_tray(attached);
         }
@@ -199,7 +202,9 @@ impl Editor {
             w.set_ask_resume(false);
             return false;
         }
-        if w.get_has_tray() && self.client.is_some() {
+        // Explorer or a Linux panel can disappear between two UI ticks.
+        // Decide whether Close means Minimize using the live icon state.
+        if self.shell.attached() && self.client.is_some() {
             if w.get_playing() {
                 w.window().set_minimized(true);
             } else if let Err(e) = self.request_resume(w) {

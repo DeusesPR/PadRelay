@@ -762,12 +762,25 @@ impl Editor {
                 }
             }
             "close" => {
+                let quick_switch = w.get_playing() && w.get_page() == "players";
                 w.set_page("".into());
+                if quick_switch {
+                    // The tray switcher never paused the relay. Leave the new
+                    // session choices in effect and give the player the screen.
+                    w.window().set_minimized(true);
+                }
             }
             _ if cmd == "sharing" || cmd.starts_with("share-") => {
                 return self.share_command(w, cmd);
             }
             "tools" | "guide" | "players" | "connect" => {
+                if cmd == "players" {
+                    w.set_hint(if w.get_playing() {
+                        "Changes apply now and reset when you quit.".into()
+                    } else {
+                        "These choices last until you quit.".into()
+                    });
+                }
                 if matches!(cmd, "connect" | "guide") {
                     w.set_connection_guide(cmd == "connect");
                 }

@@ -17,7 +17,7 @@ import { ControllerInput } from "input.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-import { GameProfiles, ManagedGames } from "profiles.slint";
+import { GameProfiles, ManagedGames, PlayerProfiles } from "profiles.slint";
 export { Ink, ContrastStyle, Highlight, Pen, Trace, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
@@ -98,6 +98,7 @@ export component App inherits Window {
     in property <[string]> switch-buttons;
     in property <[string]> profiles;
     in property <[string]> pin-choices;
+    in property <string> automatic-profile;
     in property <[string]> game-options;
     in property <[ShareRow]> game-rows;
     in property <[string]> game-stores;
@@ -448,6 +449,11 @@ export component App inherits Window {
                         title:"Find a control   Ctrl+F";icon:@image-url("icons/search.svg");
                         hit=>{root.command("find");}
                     }
+                    if root.page=="players" : KeyButton {
+                        dense:root.slim; title:"All automatic";
+                        enabled:root.pins[0]!=0 || root.pins[1]!=0 || root.pins[2]!=0 || root.pins[3]!=0;
+                        hit=>{root.command("automatic");}
+                    }
                     if root.page=="manage" : KeyButton {
                         title:"Add game"; icon:@image-url("icons/add.svg"); dense:root.slim;
                         enabled:!root.renaming-game; hit=>{root.command("games");}
@@ -461,13 +467,18 @@ export component App inherits Window {
                         title:"Export for older versions…";hit=>{root.command("share-older");}
                     }
                     if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
-                    KeyButton {dense:root.slim;icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                    KeyButton {
+                        dense:root.slim;
+                        title:root.playing && root.page=="players" ? "Minimize" : "Close";
+                        icon:root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
+                        hit=>{root.command("close");}
+                    }
                 }
                 PageBody {
                     section: root.page;
                     form-height: root.page=="manage" || root.page=="find" || root.page=="health" || root.page=="guide" || root.page=="sharing" ? 0px :
                         root.page=="games" && root.game-info.title=="" ? 0px :
-                        root.page=="players" ? 320px :
+                        root.page=="players" ? 0px :
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
                         444px;
@@ -588,16 +599,11 @@ export component App inherits Window {
                         playing: root.playing; creating: root.creating;
                         command(s) => {root.command(s);}
                     }
-                    if root.page=="players" : VerticalLayout {
-                        spacing:12px;
-                        Label {text:"Automatic follows the running game. Each pad can use a different saved profile for this session.";wrap:word-wrap;}
-                        for choice[i] in root.pins : HorizontalLayout {
-                            height:42px;spacing:18px;
-                            Label {text:"Pad "+(i+1)+"   ·   "+root.pad-status[i];width:270px;}
-                            Choice {field-label:"Pad "+(i+1)+" profile";model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
-                        }
-                        KeyButton {title:"All automatic";hit=>{root.command("automatic");}}
-                        Rectangle {vertical-stretch:1;}
+                    if root.page=="players" : PlayerProfiles {
+                        playing:root.playing; automatic:root.automatic-profile;
+                        compact:root.height<555px; name-width:min(224px, root.width * 0.24);
+                        pins:root.pins; choices:root.pin-choices; status:root.pad-status;
+                        select-profile(i,n)=>{root.change("pin",i*1000+n);}
                     }
                     if root.page=="backups" : VerticalLayout {
                         spacing:12px;

@@ -541,6 +541,33 @@ class Editor:
             max(self.region(tools, 470, 267, 140, 17)) > 190,
             "Last Tools row did not fit",
         )
+        self.click(158, 125)
+        # Park between Guide and the connection status, clear of the Pad picker.
+        self.app.hover(self.px(492), self.px(22))
+        initial = self.frame("laptop-players")
+        fields = [(433, 145 + 52 * i, 174, 20) for i in range(4)]
+        for area in fields:
+            require(max(self.region(initial, *area)) > 175, "Missing player profile")
+        self.click(604, 155)
+        self.click(536, 196)  # Pin the first pad to Default
+        self.app.hover(self.px(492), self.px(22))
+        pinned = self.frame()
+        changes = [
+            self.region(initial, *area) != self.region(pinned, *area) for area in fields
+        ]
+        require(changes == [True, False, False, False], "Wrong pad changed")
+        self.click(683, 76)  # All automatic
+        self.app.hover(self.px(492), self.px(22))
+        auto = self.frame()
+        for area in fields:
+            require(
+                self.region(initial, *area) == self.region(auto, *area),
+                "Could not reset player profiles in the small window",
+            )
+        require(
+            before == self.file.read_bytes(), "A session override changed the library"
+        )
+        self.click(36, 376)
         self.click(730, 317)
         managed = self.frame()  # Contains the test desktop’s local game path.
         require(

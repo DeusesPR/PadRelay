@@ -4,6 +4,7 @@ Only the test build in a temporary directory gets the fixture adapters. The
 distribution build, user settings, input devices and driver are untouched.
 """
 
+import json
 import os
 import shutil
 import socket
@@ -92,6 +93,17 @@ unsafe fn Shell_NotifyIconW(action: u32, nid: *mut NotifyIconDataW) -> i32 {
     }
     1
 }""",
+    )
+    # Drive the actual Players command through the private tray callback.
+    # Never display a native context menu or use the desktop cursor.
+    replace(
+        "tray/windows.rs",
+        "ctx.show_menu(hwnd, w_param);",
+        """if w_param == 1 {
+                        let _ = ctx.shared.tx.send(Command::Players);
+                    } else {
+                        ctx.show_menu(hwnd, w_param);
+                    }""",
     )
     for src, dest in (
         ("driver.rs", "windows_xbox/driver.rs"),
@@ -259,6 +271,10 @@ class Timeline:
             add(15),
             ["button 15 0 1"],
             ["button 11 0 0"],
+            ["button 11 0 1"],  # Pad 1 has switched profile, Pad 4 stays held.
+            ["button 11 0 0"],
+            ["button 11 0 1"],  # All automatic.
+            ["button 11 0 0"],
         ]
         script = ""
         for i, events in enumerate(self.stages):
@@ -315,14 +331,24 @@ def startup(exe, home, arguments):
             self.proc, self.pid, self.h = child.proc, child.pid, None
             until("tray registration", lambda: (home / "tray").exists())
 
-        def remove_panel(self):
-            # Simulate Explorer announcing a new taskbar, with the
-            # replacement icon unavailable. Never broadcast to other apps.
-            (home / "panel").unlink()
+        def tray_handle(self):
             hwnd = int((home / "tray").read_text())
             pid = win.DWORD()
             win.require(win.getpid(hwnd, win.c.byref(pid)))
             assert pid.value == self.pid
+            return hwnd
+
+        def players(self):
+            win.require(win.post(self.tray_handle(), 0x8001, 1, 0x7B))
+            until(
+                "the live player switcher", lambda: self.find() and not self.minimized()
+            )
+
+        def remove_panel(self):
+            # Simulate Explorer announcing a new taskbar, with the
+            # replacement icon unavailable. Never broadcast to other apps.
+            (home / "panel").unlink()
+            hwnd = self.tray_handle()
             message = win.func(win.u, "RegisterWindowMessageW", win.UINT, win.LPCWSTR)(
                 "TaskbarCreated"
             )
@@ -351,8 +377,20 @@ def startup(exe, home, arguments):
         subprocess.run(
             [exe, *cmd], cwd=home, env=env, capture_output=True, timeout=10, check=True
         )
-    if not (home / "PadRelay-Next/preferences.json").exists():
+    file = home / "PadRelay-Next/preferences.json"
+    if not file.exists():
         raise RuntimeError("The test mapping was not saved in the temporary library.")
+    if arguments == ("--play",):
+        # A local association with a name that cannot match the test process.
+        prefs = json.loads(file.read_bytes())
+        alt = json.loads(file.read_bytes())["default"]
+        alt["base"]["a"] = {"output": "y", "mode": "held"}
+        game = home / "Circuit.exe"
+        game.write_bytes(b"test fixture")
+        prefs["games"] = [
+            {"name": "Circuit", "executables": [str(game)], "profile": alt}
+        ]
+        file.write_text(json.dumps(prefs), encoding="utf-8")
     return Session(exe, home, 1)
 
 
@@ -420,8 +458,6 @@ def run(exe, home, arguments, *, panel=None):
             until(
                 "Steam to open the editor", lambda: app.find() and not app.minimized()
             )
-            if panel == "controller":
-                app.remove_panel()
             for pad in (p1, p2, p3, p4):
                 pad.expect()
             assert keys() == [0, 2, 0, 2]
@@ -468,6 +504,38 @@ def run(exe, home, arguments, *, panel=None):
             print(
                 "Replug and USB/IP reconnect preserved the other player's held input."
             )
+
+            if arguments == ("--play",):
+                # Opening the ordinary editor intentionally pauses play.
+                # The tray's Player profiles command must leave it running.
+                file = home / "PadRelay-Next/preferences.json"
+                before = file.read_bytes()
+                app.players()
+                app.resize(800, 400)
+                app.click(565, 152)  # Pad 1
+                app.click(526, 235)  # Circuit
+                step(16)
+                recovered.expect(0x8000)
+                replacement.expect(buttons_b)
+                step(17)
+                recovered.expect()
+                app.click(684, 75)  # All automatic
+                step(18)
+                recovered.expect(buttons_b)
+                replacement.expect(buttons_b)
+                step(19)
+                recovered.expect()
+                assert keys() == [0, 2, 0, 2, 0]
+                assert file.read_bytes() == before
+                app.click(753, 76)  # Minimize without ending play
+                until("player switcher to minimize", app.minimized)
+                replacement.expect(buttons_b)
+                # Lose the tray immediately before Close. The normal editor
+                # tick need not have refreshed its cached tray state yet.
+                app.remove_panel()
+                print(
+                    "Live profile changes left Pad 4, shared keys and saved controls intact."
+                )
 
             # Request a normal close while Pad 4 is still held. A pending read
             # must see the release before the socket goes away.
