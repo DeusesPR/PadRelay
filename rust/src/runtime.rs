@@ -6,13 +6,10 @@ use crate::windows_output::Output;
 use crate::{
     analog::{Analog, Tuning},
     engine::{Engine, Mode},
-    input::{Frame, Input},
+    input::Frame,
     layout::Layout,
 };
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
 pub fn sdl_path() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -125,11 +122,13 @@ impl Mapper {
 
 #[cfg(any(windows, target_os = "linux"))]
 pub fn relay(layout: &Layout, tuning: &Tuning) -> Result<(), String> {
+    use crate::input::Input;
     use std::io::Read;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    use std::time::{Duration, Instant};
     let stop = Arc::new(AtomicBool::new(false));
     let end = stop.clone();
     std::thread::spawn(move || {

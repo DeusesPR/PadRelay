@@ -17,3 +17,7 @@ jobs:
       - run: cmake -S portable -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 3
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test the Rust mapper and portable layout format
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable test --manifest-path rust/Cargo.toml --no-default-features --locked

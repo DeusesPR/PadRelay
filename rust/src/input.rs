@@ -251,7 +251,7 @@ impl Input {
         self.core.poll()
     }
 
-    /// Pumps SDL events, delivers transient SDL button edges in order from per-slot state
+    /// Pumps SDL events, delivers button, trigger, capacitive and pad contact edges in order from per-slot state
     /// before sampling, updates hotplug slots, and returns the final snapshot for all four slots.
     pub fn poll_with_edges(&mut self, on_edge: impl FnMut(usize, Frame)) -> [Option<Frame>; 4] {
         self.core.poll_with_edges(on_edge)
@@ -1055,7 +1055,15 @@ impl<B: Backend> InputCore<B> {
                         && let Some(slot_idx) = self.find_slot_by_id(id)
                         && let Some(slot) = self.slots[slot_idx].as_mut()
                     {
-                        slot.state.axes[axis_idx] = value;
+                        let old = std::mem::replace(&mut slot.state.axes[axis_idx], value);
+                        // Stage thresholds are layout-dependent. Pass travel to the mapper
+                        // in order, even if the whole squeeze fits between two polls.
+                        if axis_idx >= 4
+                            && old != value
+                            && self.backend.gamepad_connected(slot.handle)
+                        {
+                            on_edge(slot_idx, slot.state);
+                        }
                     }
                 }
                 BackendEvent::Touchpad {
@@ -1073,12 +1081,16 @@ impl<B: Backend> InputCore<B> {
                     {
                         let tp = touchpad as usize;
                         let mask = 1u64 << TOUCHPAD_TOUCH_BITS[tp];
+                        let was_down = slot.state.buttons & mask != 0;
                         if down {
                             slot.state.pads[tp] = Some((x, y));
                             slot.state.buttons |= mask;
                         } else {
                             slot.state.pads[tp] = None;
                             slot.state.buttons &= !mask;
+                        }
+                        if was_down != down && self.backend.gamepad_connected(slot.handle) {
+                            on_edge(slot_idx, slot.state);
                         }
                     }
                 }
@@ -1088,10 +1100,14 @@ impl<B: Backend> InputCore<B> {
                         && let Some(slot) = self.slots[slot_idx].as_mut()
                     {
                         let mask = 1u64 << bit;
+                        let was_down = slot.state.buttons & mask != 0;
                         if down {
                             slot.state.buttons |= mask;
                         } else {
                             slot.state.buttons &= !mask;
+                        }
+                        if was_down != down && self.backend.gamepad_connected(slot.handle) {
+                            on_edge(slot_idx, slot.state);
                         }
                     }
                 }
@@ -1814,9 +1830,13 @@ mod tests {
 
         let mut edges = Vec::new();
         let _ = core.poll_with_edges(|slot, frame| edges.push((slot, frame)));
-        assert_eq!(edges.len(), 2);
+        assert_eq!(edges.len(), 6);
+        assert_eq!(edges[0].1.axes[4], 25000);
+        assert_ne!(edges[1].1.buttons & (1 << BIT_LS_TOUCH), 0);
+        assert_eq!(edges[2].1.pads[0], Some((0.25, 0.75)));
+        assert_eq!(edges[4].1.pads[0], None);
 
-        let down_frame = edges[0].1;
+        let down_frame = edges[3].1;
         assert_eq!(
             down_frame.buttons,
             (1u64 << BIT_LB) | (1u64 << BIT_A) | (1u64 << BIT_LS_TOUCH) | (1u64 << BIT_LPAD_TOUCH)
@@ -1826,12 +1846,46 @@ mod tests {
         assert_eq!(down_frame.gyro, [0.5, -1.0, 2.0]);
         assert_eq!(down_frame.battery, 77);
 
-        let up_frame = edges[1].1;
+        let up_frame = edges[5].1;
         assert_eq!(up_frame.buttons, (1u64 << BIT_LB) | (1u64 << BIT_LS_TOUCH));
         assert_eq!(up_frame.axes, [16000, -200, 300, -400, 25000, 600]);
         assert_eq!(up_frame.pads, [None, None]);
         assert_eq!(up_frame.gyro, [0.5, -1.0, 2.0]);
         assert_eq!(up_frame.battery, 77);
+    }
+
+    #[test]
+    fn quick_trigger_and_touch_release_before_sampling() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            st.devices
+                .insert(1, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+            st.enumerated_ids = vec![1];
+        }
+        let mut core = InputCore::new(backend);
+        core.poll();
+        for down in [true, false] {
+            let mut st = state.borrow_mut();
+            st.events.push_back(BackendEvent::Axis {
+                id: 1,
+                axis: SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                value: if down { 32000 } else { 0 },
+            });
+            st.events.push_back(BackendEvent::CapSense {
+                id: 1,
+                sensor: SDL_GAMEPAD_CAPSENSE_LEFT_STICK,
+                down,
+            });
+        }
+        let mut edges = Vec::new();
+        let final_state = core
+            .poll_with_edges(|_, f| edges.push((f.axes[4], f.buttons & (1 << BIT_LS_TOUCH) != 0)));
+        assert_eq!(
+            edges,
+            [(32000, false), (32000, true), (0, true), (0, false)]
+        );
+        assert_eq!(final_state[0].unwrap().axes[4], 0);
     }
 
     #[test]
