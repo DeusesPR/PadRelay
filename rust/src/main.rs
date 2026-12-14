@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod artwork;
 mod editor;
 mod instance;
+mod raster;
 mod ui;
 use editor::{Editor, workspace::Workspace};
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
@@ -40,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
     let w = ui::App::new()?;
+    let mut art = artwork::Art::new(&w);
     let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline)));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
@@ -93,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Ok(mut s) = state.try_borrow_mut()
         {
             s.tick(&app);
+            art.tick(&app);
             if let Some(timer) = control.upgrade() {
                 let cadence = Duration::from_millis(s.cadence(&app));
                 if timer.interval() != cadence {

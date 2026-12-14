@@ -186,7 +186,7 @@ impl Library {
             .map_err(|e| format!("Could not read profiles. {e}"))?
             .version;
         let value = match version {
-            1 => Self {
+            1 | 3 => Self {
                 default: serde_json::from_slice(bytes).map_err(|e| e.to_string())?,
                 ..Self::default()
             },

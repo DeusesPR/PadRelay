@@ -1,0 +1,102 @@
+import { CheckBox, ComboBox, Slider } from "std-widgets.slint";
+import { Ink, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+
+export component StepSlider inherits VerticalLayout {
+    in property <string> title;
+    in property <string> unit:"%";
+    in property <int> min-value;
+    in property <int> max-value:100;
+    in property <int> number;
+    in property <int> step:1;
+    callback adjust(int);
+    spacing:3px;
+    HorizontalLayout {
+        spacing:6px;
+        Label { text:root.title;horizontal-stretch:1;font-size:14px; }
+        Label { text:root.number+root.unit;color:Ink.main;font-size:14px;font-weight:600;horizontal-alignment:right;}
+    }
+    HorizontalLayout {
+        spacing:8px;
+        KeyButton {title:"−";compact:true;width:31px;enabled:root.number>root.min-value;hit=>{root.adjust(max(root.min-value,root.number - root.step));}}
+        Slider {
+            minimum:root.min-value;maximum:root.max-value;
+            value:root.number;
+            changed(v)=>{root.adjust(max(root.min-value,round(v/root.step)*root.step));}
+            accessible-label:root.title;
+        }
+        KeyButton {title:"+";compact:true;width:31px;enabled:root.number<root.max-value;hit=>{root.adjust(min(root.max-value,root.number+root.step));}}
+    }
+}
+
+export component AxisTabs inherits VerticalLayout {
+    in property <int> axis-index;
+    in property <int> main-input;
+    in property <int> touch-input;
+    in property <int> directions;
+    in property <int> chosen;
+    in property <bool> tuning;
+    private property <bool> trigger: axis-index==2 || axis-index==3;
+    callback page(int);
+    spacing:5px;
+    HorizontalLayout {
+        spacing:5px;
+        KeyButton { title:root.trigger ? "Analog" : "Move";selected:root.tuning; compact:true;hit=>{root.page(-1);}}
+        KeyButton { title:root.trigger ? "Soft pull" : "Click";selected:!root.tuning && root.chosen==(root.trigger ? root.touch-input:root.main-input);compact:true;hit=>{root.page(root.trigger ? root.touch-input : root.main-input);}}
+        KeyButton { title:root.trigger ? "Full pull" : "Touch";selected:!root.tuning && root.chosen==(root.trigger ? root.main-input : root.touch-input);compact:true;hit=>{root.page(root.trigger ? root.main-input : root.touch-input);}}
+    }
+    if root.directions>=0 : HorizontalLayout {
+        spacing:5px;
+        for arrow[i] in ["↑","↓","←","→"] : KeyButton {
+            title:arrow; compact:true; type-size:16px;
+            selected:!root.tuning && root.chosen==root.directions+i;
+            hit=>{root.page(root.directions+i);}
+        }
+    }
+}
+
+export component AxisPanel inherits VerticalLayout {
+    in property <int> axis-index;
+    in property <[string]> targets;
+    in property <[string]> activators;
+    in property <[int]> values;
+    in property <int> target;
+    in property <bool> active;
+    in property <bool> base;
+    in property <string> soft-action;
+    in property <string> full-action;
+    private property <bool> trigger:axis-index==2 || axis-index==3;
+    callback adjust(int,int);
+    callback reset();
+    spacing:12px;
+    Field {
+        title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
+        ComboBox {model:root.targets; current-index:root.target;selected(s)=>{root.adjust(8,self.current-index);}}
+    }
+    if root.axis-index==6 && root.active : Field {
+        title:"Activate gyro";
+        ComboBox {model:root.activators;current-index:root.values[7];selected(s)=>{root.adjust(7,self.current-index);}}
+    }
+    if root.trigger : VerticalLayout {
+        spacing:9px;
+        Muted {text:"Soft   ·   "+root.soft-action+"\nFull     ·   "+root.full-action; wrap:word-wrap;}
+        StepSlider {title:"Soft pull";min-value:1;max-value:99;number:root.values[2];adjust(n)=>{root.adjust(2,n);}}
+        StepSlider {title:"Full pull";min-value:1;number:root.values[3];adjust(n)=>{root.adjust(3,n);}}
+        Divider {}
+    }
+    if root.active : VerticalLayout {
+        spacing:11px;
+        StepSlider {title:"Deadzone"; max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}}
+        StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
+        Field {title:"Response curve";ComboBox {model:["Linear","Precision","Aggressive"];current-index:root.values[4];selected(s)=>{root.adjust(4,self.current-index);}}}
+        if !root.trigger : HorizontalLayout {
+            spacing:10px;
+            CheckBox {text:"Invert X";checked:root.values[5]>0;toggled=>{root.adjust(5,self.checked?1:0);}}
+            CheckBox {text:"Invert Y";checked:root.values[6]>0;toggled=>{root.adjust(6,self.checked?1:0);}}
+        }
+    }
+    if !root.active : Muted {
+        text:root.trigger ? "Choose Soft pull or Full pull above to assign an action." : root.axis-index==6 ? "Choose a stick or mouse movement to aim by tilting the controller." : "Movement is off. You can still assign separate click and touch actions.";
+        wrap:word-wrap;
+    }
+    KeyButton {title:root.base ? "Reset movement" : "Use Base movement"; quiet:true;hit=>{root.reset();}}
+}

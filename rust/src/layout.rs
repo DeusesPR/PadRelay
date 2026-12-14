@@ -1,9 +1,12 @@
 mod local;
-use std::collections::{BTreeMap, HashSet};
-use std::fmt;
+mod wire;
+use crate::axis::{self, Axis, Target};
+use crate::feedback::{self, Cue};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+pub use wire::Exchange;
 
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -13,7 +16,7 @@ use crate::engine::{Binding, Engine, Layer, Mode};
 
 pub const FORMAT: &str = "padrelay-layout-1";
 
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_FILE_BYTES: u64 = feedback::MAX_LAYOUT_BYTES as u64;
 const MAX_LAYERS: usize = 32;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_TITLE_CHARS: usize = 128;
@@ -28,7 +31,6 @@ const MAX_RATE: u8 = 25;
 const MIN_DELAY_MS: u16 = 50;
 const MAX_DELAY_MS: u16 = 3000;
 const MAX_HOLD_MS: u16 = 3000;
-const DEFAULT_TRIGGER_THRESHOLD: i32 = 70;
 
 const PROTECTED_LIVE_FILENAMES: [&str; 5] = [
     "preferences.json",
@@ -91,62 +93,7 @@ pub const INPUTS: [&str; 48] = [
 
 pub use crate::actions::IDS as OUTPUTS;
 
-const TRIGGER_GROUPS: [TriggerGroup; 2] = [
-    TriggerGroup {
-        axis_id: "left-trigger",
-        full_idx: 22,
-    },
-    TriggerGroup {
-        axis_id: "right-trigger",
-        full_idx: 23,
-    },
-];
-
-struct TriggerGroup {
-    axis_id: &'static str,
-    full_idx: usize,
-}
-
-struct DirGroup {
-    axis_id: &'static str,
-    default_target: &'static str,
-    default_deadzone: i32,
-    indices: [usize; 4],
-    windows_dpad_defaults: [u8; 4],
-}
-
-const DIR_GROUPS: [DirGroup; 4] = [
-    DirGroup {
-        axis_id: "left-pad",
-        default_target: "off",
-        default_deadzone: 18,
-        indices: [32, 33, 34, 35],
-        windows_dpad_defaults: [12, 13, 14, 15],
-    },
-    DirGroup {
-        axis_id: "right-pad",
-        default_target: "off",
-        default_deadzone: 18,
-        indices: [36, 37, 38, 39],
-        windows_dpad_defaults: [12, 13, 14, 15],
-    },
-    DirGroup {
-        axis_id: "left-stick",
-        default_target: "left-stick",
-        default_deadzone: 0,
-        indices: [40, 41, 42, 43],
-        windows_dpad_defaults: [0, 0, 0, 0],
-    },
-    DirGroup {
-        axis_id: "right-stick",
-        default_target: "right-stick",
-        default_deadzone: 0,
-        indices: [44, 45, 46, 47],
-        windows_dpad_defaults: [0, 0, 0, 0],
-    },
-];
-
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct LayerSpec {
     name: String,
     source: usize,
@@ -154,6 +101,8 @@ struct LayerSpec {
     toggle: bool,
     hold_ms: u16,
     overrides: [Option<Binding>; INPUTS.len()],
+    axes: [Option<Axis>; axis::N],
+    cue: Cue,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -196,37 +145,10 @@ impl LayerSpec {
     }
 }
 
-impl PartialEq for LayerSpec {
-    fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
-            && self.source == other.source
-            && self.second == other.second
-            && self.toggle == other.toggle
-            && self.hold_ms == other.hold_ms
-            && self
-                .overrides
-                .iter()
-                .zip(other.overrides.iter())
-                .all(|(a, b)| opt_binding_eq(*a, *b))
-    }
-}
-
-impl Eq for LayerSpec {}
-
-impl fmt::Debug for LayerSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LayerSpec")
-            .field("name", &self.name)
-            .field("source", &self.source)
-            .field("second", &self.second)
-            .field("toggle", &self.toggle)
-            .field("hold_ms", &self.hold_ms)
-            .finish()
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    reduction: u8,
+    axes: [Axis; axis::N],
     base: [Binding; INPUTS.len()],
     layers: Vec<LayerSpec>,
 }
@@ -235,37 +157,22 @@ impl Default for Layout {
     fn default() -> Self {
         let mut base = [Binding::default(); INPUTS.len()];
         for (idx, slot) in base.iter_mut().enumerate() {
-            *slot = default_binding(idx);
+            *slot = default_digital(idx);
         }
         Self {
             base,
+            reduction: 0,
+            axes: std::array::from_fn(Axis::stock),
             layers: Vec::new(),
         }
     }
 }
 
-impl PartialEq for Layout {
-    fn eq(&self, other: &Self) -> bool {
-        self.base
-            .iter()
-            .zip(other.base.iter())
-            .all(|(a, b)| binding_eq(*a, *b))
-            && self.layers == other.layers
-    }
-}
-
-impl Eq for Layout {}
-
-impl fmt::Debug for Layout {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Layout")
-            .field("layers", &self.layers)
-            .finish()
-    }
-}
-
 impl Layout {
     pub fn load(path: &Path) -> Result<Self, String> {
+        Ok(Self::open_exchange(path)?.without_audio())
+    }
+    pub fn open_exchange(path: &Path) -> Result<Exchange, String> {
         validate_portable_path(path)?;
         check_protected_path_for_read(path)?;
 
@@ -291,21 +198,38 @@ impl Layout {
             ));
         }
 
-        check_json_complexity(&buf)?;
-        let text = std::str::from_utf8(&buf)
-            .map_err(|e| format!("layout file is not valid UTF-8: {e}"))?;
+        Self::decode_exchange(&buf)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, String> {
+        Ok(Self::decode_exchange(buf)?.without_audio())
+    }
+    pub fn decode_exchange(buf: &[u8]) -> Result<Exchange, String> {
+        if buf.len() as u64 > MAX_FILE_BYTES {
+            return Err("Layout is too large.".into());
+        }
+        check_json_complexity(buf)?;
+        let text =
+            std::str::from_utf8(buf).map_err(|e| format!("layout file is not valid UTF-8: {e}"))?;
         let parsed: LayoutFile = serde_json::from_str(text)
             .map_err(|e| format!("unsupported or invalid layout JSON: {e}"))?;
 
-        Self::from_file(parsed)
+        Exchange::from_file(parsed)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.save_with_sounds(path, BTreeMap::new())
+    }
+    pub fn save_with_sounds(
+        &self,
+        path: &Path,
+        sounds: BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
         validate_portable_path(path)?;
         check_protected_path_for_write(path)?;
 
         let title = title_from_path(path);
-        let file_repr = self.to_file(title)?;
+        let file_repr = self.to_file(title, sounds)?;
         let mut json = serde_json::to_string_pretty(&file_repr)
             .map_err(|e| format!("failed to serialize layout: {e}"))?;
         json.push('\n');
@@ -391,20 +315,106 @@ impl Layout {
         out
     }
 
+    pub fn cue(&self, layer: usize) -> Option<&Cue> {
+        self.layers.get(layer.checked_sub(1)?).map(|l| &l.cue)
+    }
+    pub fn set_cue(&mut self, layer: usize, cue: Cue) -> Result<(), String> {
+        if !cue.valid() {
+            return Err("Invalid action set feedback.".into());
+        }
+        let spec = layer
+            .checked_sub(1)
+            .and_then(|i| self.layers.get_mut(i))
+            .ok_or("Select a set to edit.")?;
+        spec.cue = cue;
+        Ok(())
+    }
+    pub fn cues(&self) -> Vec<Cue> {
+        self.layers.iter().map(|l| l.cue.clone()).collect()
+    }
+    pub fn reduction(&self) -> u8 {
+        self.reduction
+    }
+    pub fn set_reduction(&mut self, value: u8) -> Result<(), String> {
+        if !feedback::valid_reduction(value) {
+            return Err("Game vibration changes in steps of 25%.".into());
+        }
+        self.reduction = value;
+        Ok(())
+    }
+    pub fn layer_count(&self) -> usize {
+        self.layers.len() + 1
+    }
+    pub fn axes(&self, layer: usize) -> [Axis; axis::N] {
+        if let Some(set) = layer.checked_sub(1).and_then(|n| self.layers.get(n)) {
+            std::array::from_fn(|i| set.axes[i].unwrap_or(self.axes[i]))
+        } else {
+            self.axes
+        }
+    }
+    pub fn axis(&self, layer: usize, index: usize) -> Axis {
+        layer
+            .checked_sub(1)
+            .and_then(|n| self.layers.get(n))
+            .and_then(|l| l.axes.get(index).copied().flatten())
+            .or_else(|| self.axes.get(index).copied())
+            .unwrap_or_else(|| Axis::stock(index))
+    }
+    pub fn set_axis(&mut self, layer: usize, index: usize, axis: Axis) -> Result<(), String> {
+        let axis = axis.checked(index)?;
+        if layer == 0 {
+            self.axes[index] = axis;
+        } else {
+            let spec = self
+                .layers
+                .get_mut(layer - 1)
+                .ok_or("Select a set to edit.")?;
+            spec.axes[index] = Some(axis);
+        }
+        Ok(())
+    }
+    pub fn reset_axis(&mut self, layer: usize, index: usize) {
+        if index >= axis::N {
+            return;
+        }
+        if layer == 0 {
+            self.axes[index] = Axis::stock(index);
+        } else if let Some(spec) = self.layers.get_mut(layer - 1) {
+            spec.axes[index] = None;
+        }
+    }
+
+    /// Present stock continuous travel as LT/RT to callers displaying a single
+    /// binding per control. The stage editor and the engine use digital() instead.
     pub fn binding(&self, layer: usize, source: usize) -> Binding {
+        let actual = self.digital(layer, source);
+        if is_trigger_full(source)
+            && actual.output == 0
+            && !self.is_instant_switch(source)
+            && layer < self.layer_count()
+            && self.axis(layer, source - 20).target == Axis::stock(source - 20).target
+        {
+            default_binding(source)
+        } else {
+            actual
+        }
+    }
+
+    pub fn digital(&self, layer: usize, source: usize) -> Binding {
         if source >= INPUTS.len() || self.is_instant_switch(source) {
             return Binding::default();
         }
         if layer == 0 {
             return self.base[source];
         }
-        match self.layers.get(layer - 1) {
-            Some(spec) => spec.overrides[source].unwrap_or(self.base[source]),
-            None => Binding::default(),
-        }
+        self.layers
+            .get(layer - 1)
+            .map_or_else(Binding::default, |l| {
+                l.overrides[source].unwrap_or(self.base[source])
+            })
     }
 
-    pub fn set_binding(&mut self, layer: usize, source: usize, binding: Binding) {
+    pub fn set_digital(&mut self, layer: usize, source: usize, binding: Binding) {
         if source >= INPUTS.len() || self.is_instant_switch(source) {
             return;
         }
@@ -416,22 +426,67 @@ impl Layout {
         }
     }
 
-    pub fn reset(&mut self, layer: usize, source: usize) {
+    /// Simple remaps replace the axis function. Advanced edits can opt in to
+    /// separate analog travel and stage actions with set_axis and set_digital.
+    pub fn set_binding(&mut self, layer: usize, source: usize, mut binding: Binding) {
+        if layer >= self.layer_count() || source >= INPUTS.len() || self.is_instant_switch(source) {
+            return;
+        }
+        if is_trigger_full(source) {
+            let index = source - 20;
+            let mut axis = self.axis(layer, index);
+            let stock = binding == default_binding(source);
+            axis.target = if stock {
+                Axis::stock(index).target
+            } else {
+                Target::Off
+            };
+            let _ = self.set_axis(layer, index, axis);
+            if stock {
+                binding = Binding::default();
+            }
+        } else if source >= 32
+            && binding.output != 0
+            && let Some(index) = axis::source_axis(source)
+        {
+            let mut axis = self.axis(layer, index);
+            if !axis.target.directional() {
+                axis.target = Target::DPad;
+                let _ = self.set_axis(layer, index, axis);
+                // Windows defaults missing pad directions to the four D-pad
+                // buttons. Keep unassigned directions silent in a new set.
+                if layer != 0
+                    && index >= 4
+                    && let Some(start) = axis::directions(index)
+                {
+                    for key in start..start + 4 {
+                        if self.digital(layer, key).output == 0 {
+                            self.set_digital(layer, key, Binding::default());
+                        }
+                    }
+                }
+            }
+        }
+        self.set_digital(layer, source, binding);
+    }
+    pub fn reset_digital(&mut self, layer: usize, source: usize) {
         if source >= INPUTS.len() {
             return;
         }
-        if self.is_instant_switch(source) {
-            if layer == 0 {
-                self.base[source] = Binding::default();
-            } else if let Some(spec) = self.layers.get_mut(layer - 1) {
-                spec.overrides[source] = None;
-            }
-            return;
-        }
         if layer == 0 {
-            self.base[source] = default_binding(source);
+            self.base[source] = if self.is_instant_switch(source) {
+                Binding::default()
+            } else {
+                default_digital(source)
+            };
         } else if let Some(spec) = self.layers.get_mut(layer - 1) {
             spec.overrides[source] = None;
+        }
+    }
+    pub fn reset(&mut self, layer: usize, source: usize) {
+        self.reset_digital(layer, source);
+        if is_trigger_full(source) {
+            self.reset_axis(layer, source - 20);
         }
     }
 
@@ -500,6 +555,8 @@ impl Layout {
             toggle: switch.toggle,
             hold_ms: switch.hold_ms,
             overrides: [None; INPUTS.len()],
+            axes: [None; axis::N],
+            cue: Cue::default(),
         });
         Ok(self.layers.len())
     }
@@ -524,10 +581,14 @@ impl Layout {
 
     pub fn uses_desktop(&self) -> bool {
         (0..=self.layers.len()).any(|n| {
-            (0..INPUTS.len()).any(|i| {
-                let b = self.binding(n, i);
-                b.output >= MOUSE || b.also >= MOUSE
-            })
+            self.axes(n).iter().any(|a| a.target == Target::Mouse)
+                || (0..INPUTS.len()).any(|i| {
+                    let b = n
+                        .checked_sub(1)
+                        .and_then(|layer| self.layers[layer].overrides[i])
+                        .unwrap_or(self.base[i]);
+                    b.output >= MOUSE || b.also >= MOUSE
+                })
         })
     }
 
@@ -560,581 +621,6 @@ impl Layout {
             .iter()
             .any(|l| l.source == source && l.instant())
     }
-
-    fn to_file(&self, title: String) -> Result<LayoutFile, String> {
-        let mut base_bindings: BTreeMap<String, BindingFile> = BTreeMap::new();
-        let mut base_axes: BTreeMap<String, AxisOptionsFile> = BTreeMap::new();
-
-        // Standard buttons (0..=21), soft triggers (24..=25), touch sensors (26..=31).
-        for idx in 0..INPUTS.len() {
-            if is_trigger_full(idx) || is_direction_input(idx) {
-                continue;
-            }
-            let binding = if self.is_instant_switch(idx) {
-                Binding::default()
-            } else {
-                sanitize_binding(self.base[idx])
-            };
-            if !binding_eq(binding, default_binding(idx)) {
-                base_bindings.insert(INPUTS[idx].to_string(), binding_to_file(binding)?);
-            }
-        }
-
-        // Full triggers (22..=23): 1:1 Held matches Windows analog pass-through;
-        // Off or any digital remap turns off the analog trigger axis.
-        let mut base_trigger_analog = [true; 2];
-        let mut base_trigger_has_digital = [false; 2];
-        for (side, tg) in TRIGGER_GROUPS.iter().enumerate() {
-            let full = if self.is_instant_switch(tg.full_idx) {
-                Binding::default()
-            } else {
-                sanitize_binding(self.base[tg.full_idx])
-            };
-            if binding_eq(full, default_binding(tg.full_idx)) {
-                base_trigger_analog[side] = true;
-            } else {
-                base_trigger_analog[side] = false;
-                base_axes.insert(tg.axis_id.to_string(), AxisOptionsFile::trigger("off"));
-                if full.output != 0 {
-                    base_bindings.insert(INPUTS[tg.full_idx].to_string(), binding_to_file(full)?);
-                    base_trigger_has_digital[side] = true;
-                }
-            }
-        }
-
-        // Directional groups (32..=47): only enable axis d-pad target when at least
-        // one direction in the group is bound; explicitly silence unbound pad directions
-        // so Windows/Linux never activate dormant D-pad defaults.
-        let mut base_dir_active = [false; 4];
-        for (g_idx, group) in DIR_GROUPS.iter().enumerate() {
-            let active = group.indices.iter().any(|&idx| {
-                !self.is_instant_switch(idx) && sanitize_binding(self.base[idx]).output != 0
-            });
-            base_dir_active[g_idx] = active;
-            if active {
-                base_axes.insert(
-                    group.axis_id.to_string(),
-                    AxisOptionsFile::directional("d-pad", group.default_deadzone),
-                );
-                for (slot, &idx) in group.indices.iter().enumerate() {
-                    let b = sanitize_binding(self.base[idx]);
-                    if b.output != 0 {
-                        base_bindings.insert(INPUTS[idx].to_string(), binding_to_file(b)?);
-                    } else if group.windows_dpad_defaults[slot] != 0 {
-                        base_bindings.insert(INPUTS[idx].to_string(), BindingFile::off());
-                    }
-                }
-            }
-        }
-
-        // Action sets (layers).
-        let mut sets = Vec::with_capacity(self.layers.len());
-        let mut seen_names = HashSet::with_capacity(self.layers.len());
-        let mut seen_sources = HashSet::with_capacity(self.layers.len());
-        for layer in &self.layers {
-            let clean_name = validate_layer_name(&layer.name)?;
-            if !seen_names.insert(clean_name.to_ascii_lowercase()) {
-                return Err(format!("duplicate layer name '{clean_name}'"));
-            }
-            if layer.source >= INPUTS.len() || !can_activate(layer.source) {
-                return Err(format!("invalid shortcut source index {}", layer.source));
-            }
-            if !seen_sources.insert(layer.shortcut().mask()) {
-                return Err(format!("duplicate shortcut '{}'", INPUTS[layer.source]));
-            }
-            if layer.hold_ms > MAX_HOLD_MS {
-                return Err(format!(
-                    "hold delay {} ms exceeds maximum of {MAX_HOLD_MS} ms",
-                    layer.hold_ms
-                ));
-            }
-
-            let mut set_bindings: BTreeMap<String, BindingFile> = BTreeMap::new();
-            let mut set_axes: BTreeMap<String, AxisOptionsFile> = BTreeMap::new();
-
-            // Non-trigger-full, non-direction overrides.
-            for idx in 0..INPUTS.len() {
-                if is_trigger_full(idx) || is_direction_input(idx) || self.is_instant_switch(idx) {
-                    continue;
-                }
-                if let Some(binding) = layer.overrides[idx] {
-                    set_bindings.insert(
-                        INPUTS[idx].to_string(),
-                        binding_to_file(sanitize_binding(binding))?,
-                    );
-                }
-            }
-
-            // Trigger overrides.
-            for (side, tg) in TRIGGER_GROUPS.iter().enumerate() {
-                if self.is_instant_switch(tg.full_idx) {
-                    continue;
-                }
-                let Some(raw) = layer.overrides[tg.full_idx] else {
-                    continue;
-                };
-                let b = sanitize_binding(raw);
-                let is_stock_analog = binding_eq(b, default_binding(tg.full_idx));
-                if base_trigger_analog[side] {
-                    if is_stock_analog {
-                        set_bindings.insert(INPUTS[tg.full_idx].to_string(), binding_to_file(b)?);
-                    } else {
-                        set_axes.insert(tg.axis_id.to_string(), AxisOptionsFile::trigger("off"));
-                        if b.output != 0 {
-                            set_bindings
-                                .insert(INPUTS[tg.full_idx].to_string(), binding_to_file(b)?);
-                        }
-                    }
-                } else if is_stock_analog {
-                    set_axes.insert(tg.axis_id.to_string(), AxisOptionsFile::trigger(tg.axis_id));
-                    if base_trigger_has_digital[side] {
-                        set_bindings.insert(INPUTS[tg.full_idx].to_string(), BindingFile::off());
-                    }
-                } else if b.output != 0 {
-                    set_bindings.insert(INPUTS[tg.full_idx].to_string(), binding_to_file(b)?);
-                } else {
-                    set_bindings.insert(INPUTS[tg.full_idx].to_string(), BindingFile::off());
-                }
-            }
-
-            // Directional overrides.
-            for (g_idx, group) in DIR_GROUPS.iter().enumerate() {
-                let layer_active = group.indices.iter().any(|&idx| {
-                    let eff = layer.overrides[idx].unwrap_or(self.base[idx]);
-                    sanitize_binding(eff).output != 0
-                });
-                if layer_active != base_dir_active[g_idx] {
-                    let target = if layer_active {
-                        "d-pad"
-                    } else {
-                        group.default_target
-                    };
-                    set_axes.insert(
-                        group.axis_id.to_string(),
-                        AxisOptionsFile::directional(target, group.default_deadzone),
-                    );
-                }
-                for (slot, &idx) in group.indices.iter().enumerate() {
-                    if let Some(raw) = layer.overrides[idx] {
-                        let b = sanitize_binding(raw);
-                        if layer_active || base_dir_active[g_idx] {
-                            set_bindings.insert(INPUTS[idx].to_string(), binding_to_file(b)?);
-                        }
-                    } else if layer_active
-                        && !base_dir_active[g_idx]
-                        && group.windows_dpad_defaults[slot] != 0
-                    {
-                        set_bindings.insert(INPUTS[idx].to_string(), BindingFile::off());
-                    }
-                }
-            }
-
-            sets.push(ActionSetFile {
-                on_sound: None,
-                off_sound: None,
-                vibration: None,
-                pulse_ms: None,
-                notice: None,
-                second: layer.second.map(|i| INPUTS[i].to_owned()),
-                toggle: if layer.toggle { Some(true) } else { None },
-                hold_ms: if layer.hold_ms > 0 {
-                    Some(i32::from(layer.hold_ms))
-                } else {
-                    None
-                },
-                name: clean_name.to_string(),
-                hold: INPUTS[layer.source].to_string(),
-                bindings: if set_bindings.is_empty() {
-                    None
-                } else {
-                    Some(set_bindings)
-                },
-                axes: if set_axes.is_empty() {
-                    None
-                } else {
-                    Some(set_axes)
-                },
-            });
-        }
-
-        let profile = ProfileFile {
-            title: None,
-            game_rumble_reduction: None,
-            sets: if sets.is_empty() { None } else { Some(sets) },
-            executable: None,
-            aliases: None,
-            bindings: if base_bindings.is_empty() {
-                None
-            } else {
-                Some(base_bindings)
-            },
-            axes: if base_axes.is_empty() {
-                None
-            } else {
-                Some(base_axes)
-            },
-        };
-
-        Ok(LayoutFile {
-            format: FORMAT.to_string(),
-            title: Some(title),
-            profile,
-            notes: None,
-            steam_vdf: None,
-            sounds: None,
-        })
-    }
-
-    fn from_file(file: LayoutFile) -> Result<Self, String> {
-        if file.format != FORMAT {
-            return Err(format!(
-                "unsupported layout format '{}' (expected '{FORMAT}')",
-                file.format
-            ));
-        }
-
-        if let Some(ref title) = file.title
-            && !is_safe_label(title, MAX_TITLE_CHARS)
-        {
-            return Err("invalid layout title".to_string());
-        }
-        if let Some(ref notes) = file.notes
-            && !notes.is_empty()
-        {
-            return Err("layout contains unsupported notes".to_string());
-        }
-        if let Some(ref vdf) = file.steam_vdf
-            && !vdf.is_empty()
-        {
-            return Err("layout contains unsupported embedded SteamVDF data".to_string());
-        }
-        if let Some(ref sounds) = file.sounds
-            && !sounds.is_empty()
-        {
-            return Err("layout contains unsupported custom sound attachments".to_string());
-        }
-
-        let prof = file.profile;
-        if prof.title.as_deref().is_some_and(|s| !s.is_empty()) {
-            return Err("non-portable profile title is not allowed in a shared layout".to_string());
-        }
-        if prof.executable.as_deref().is_some_and(|s| !s.is_empty()) {
-            return Err(
-                "non-portable executable path is not allowed in a shared layout".to_string(),
-            );
-        }
-        if prof.aliases.as_ref().is_some_and(|a| !a.is_empty()) {
-            return Err(
-                "non-portable executable aliases are not allowed in a shared layout".to_string(),
-            );
-        }
-        if let Some(rumble) = prof.game_rumble_reduction
-            && rumble != 0
-        {
-            return Err(format!(
-                "unsupported non-zero gameRumbleReduction ({rumble}) in layout"
-            ));
-        }
-
-        let raw_base_bindings = prof.bindings.unwrap_or_default();
-        if raw_base_bindings.len() > INPUTS.len() {
-            return Err(format!(
-                "base profile has too many bindings ({} > {})",
-                raw_base_bindings.len(),
-                INPUTS.len()
-            ));
-        }
-
-        let raw_base_axes = prof.axes.unwrap_or_default();
-        let raw_sets = prof.sets.unwrap_or_default();
-        if raw_sets.len() > MAX_LAYERS {
-            return Err(format!(
-                "layout has too many action sets ({} > {MAX_LAYERS})",
-                raw_sets.len()
-            ));
-        }
-
-        let mut total_rows = 0usize;
-        for set in &raw_sets {
-            total_rows = total_rows
-                .saturating_add(2)
-                .saturating_add(set.bindings.as_ref().map_or(0, BTreeMap::len))
-                .saturating_add(set.axes.as_ref().map_or(0, BTreeMap::len));
-            if total_rows > MAX_LAYOUT_ROWS {
-                return Err("layout exceeds maximum supported control count".to_string());
-            }
-        }
-
-        // Parse & validate base axes.
-        let base_axes = parse_axes_map(&raw_base_axes, "base profile")?;
-        let base_trigger_analog = [
-            base_axes.trigger_analog[0].unwrap_or(true),
-            base_axes.trigger_analog[1].unwrap_or(true),
-        ];
-        let base_dir_dpad = [
-            base_axes.dir_dpad[0].unwrap_or(false),
-            base_axes.dir_dpad[1].unwrap_or(false),
-            base_axes.dir_dpad[2].unwrap_or(false),
-            base_axes.dir_dpad[3].unwrap_or(false),
-        ];
-
-        // Parse & validate base bindings.
-        let mut parsed_base: [Option<Binding>; INPUTS.len()] = [None; INPUTS.len()];
-        for (input_name, binding_file) in raw_base_bindings {
-            let idx = input_index(&input_name)
-                .ok_or_else(|| format!("unsupported input '{input_name}' in base profile"))?;
-            parsed_base[idx] = Some(binding_from_file(&input_name, binding_file)?);
-        }
-
-        let mut layout = Self::default();
-
-        // Populate non-trigger-full, non-direction base bindings.
-        for idx in 0..INPUTS.len() {
-            if is_trigger_full(idx) || is_direction_input(idx) {
-                continue;
-            }
-            if let Some(b) = parsed_base[idx] {
-                layout.base[idx] = b;
-            }
-        }
-
-        // Populate base full triggers (reflecting legacy analog pass-through).
-        for (side, tg) in TRIGGER_GROUPS.iter().enumerate() {
-            match parsed_base[tg.full_idx] {
-                Some(b) if b.output != 0 => layout.base[tg.full_idx] = b,
-                _ => {
-                    layout.base[tg.full_idx] = if base_trigger_analog[side] {
-                        default_binding(tg.full_idx)
-                    } else {
-                        Binding::default()
-                    };
-                }
-            }
-        }
-
-        // Populate base directional inputs; track dormant non-empty bindings when inactive.
-        let mut dormant_base_dir: [Option<Binding>; INPUTS.len()] = [None; INPUTS.len()];
-        let mut dormant_dir_used = [false; INPUTS.len()];
-        for (g_idx, group) in DIR_GROUPS.iter().enumerate() {
-            for (slot, &idx) in group.indices.iter().enumerate() {
-                if base_dir_dpad[g_idx] {
-                    layout.base[idx] = match parsed_base[idx] {
-                        Some(b) => b,
-                        None => dpad_default_binding(group.windows_dpad_defaults[slot]),
-                    };
-                } else {
-                    layout.base[idx] = Binding::default();
-                    if let Some(b) = parsed_base[idx]
-                        && b.output != 0
-                    {
-                        dormant_base_dir[idx] = Some(b);
-                    }
-                }
-            }
-        }
-
-        // Parse & validate action sets.
-        let mut seen_names = HashSet::with_capacity(raw_sets.len());
-        let mut seen_sources = HashSet::with_capacity(raw_sets.len());
-        for set_file in raw_sets {
-            if !is_safe_label(&set_file.name, MAX_NAME_CHARS) {
-                return Err("invalid action set name".to_string());
-            }
-            let clean_name = validate_layer_name(&set_file.name)?;
-            if !seen_names.insert(clean_name.to_ascii_lowercase()) {
-                return Err(format!("duplicate action set name '{clean_name}'"));
-            }
-
-            let source = input_index(&set_file.hold).ok_or_else(|| {
-                format!(
-                    "unsupported shortcut input '{}' in action set '{clean_name}'",
-                    set_file.hold
-                )
-            })?;
-            if !can_activate(source) {
-                return Err(format!(
-                    "input '{}' cannot activate action set '{clean_name}'",
-                    set_file.hold
-                ));
-            }
-            let second = set_file
-                .second
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|s| input_index(s).ok_or("Unknown second button in the set shortcut."))
-                .transpose()?;
-            let shortcut = Shortcut {
-                source,
-                second,
-                ..Default::default()
-            }
-            .validate()?;
-            if !seen_sources.insert(shortcut.mask()) {
-                return Err(format!("Duplicate shortcut for {clean_name}."));
-            }
-
-            if set_file.on_sound.as_deref().is_some_and(|s| !s.is_empty())
-                || set_file.off_sound.as_deref().is_some_and(|s| !s.is_empty())
-            {
-                return Err(format!(
-                    "unsupported sound feedback in action set '{clean_name}'"
-                ));
-            }
-            if set_file.vibration.unwrap_or(0) != 0 || set_file.pulse_ms.unwrap_or(0) != 0 {
-                return Err(format!(
-                    "unsupported haptic vibration feedback in action set '{clean_name}'"
-                ));
-            }
-            if set_file.notice.unwrap_or(0) != 0 {
-                return Err(format!(
-                    "unsupported overlay notice in action set '{clean_name}'"
-                ));
-            }
-
-            let hold_ms_i32 = set_file.hold_ms.unwrap_or(0);
-            if !(0..=i32::from(MAX_HOLD_MS)).contains(&hold_ms_i32) {
-                return Err(format!(
-                    "holdMs {hold_ms_i32} out of range (0..={MAX_HOLD_MS}) in action set '{clean_name}'"
-                ));
-            }
-            let hold_ms = hold_ms_i32 as u16;
-            let toggle = set_file.toggle.unwrap_or(false);
-
-            let raw_set_bindings = set_file.bindings.unwrap_or_default();
-            if raw_set_bindings.len() > INPUTS.len() {
-                return Err(format!(
-                    "action set '{clean_name}' has too many bindings ({} > {})",
-                    raw_set_bindings.len(),
-                    INPUTS.len()
-                ));
-            }
-            let raw_set_axes = set_file.axes.unwrap_or_default();
-            let set_axes = parse_axes_map(&raw_set_axes, clean_name)?;
-
-            let mut parsed_set: [Option<Binding>; INPUTS.len()] = [None; INPUTS.len()];
-            for (input_name, binding_file) in raw_set_bindings {
-                let idx = input_index(&input_name).ok_or_else(|| {
-                    format!("unsupported input '{input_name}' in action set '{clean_name}'")
-                })?;
-                parsed_set[idx] = Some(binding_from_file(&input_name, binding_file)?);
-            }
-
-            let mut overrides = [None; INPUTS.len()];
-
-            // Non-trigger-full, non-direction overrides.
-            for idx in 0..INPUTS.len() {
-                if is_trigger_full(idx) || is_direction_input(idx) {
-                    continue;
-                }
-                overrides[idx] = parsed_set[idx];
-            }
-
-            // Trigger overrides.
-            for (side, tg) in TRIGGER_GROUPS.iter().enumerate() {
-                let axis_ov = set_axes.trigger_analog[side];
-                let eff_analog = axis_ov.unwrap_or(base_trigger_analog[side]);
-                overrides[tg.full_idx] = match (axis_ov, parsed_set[tg.full_idx]) {
-                    (_, Some(b)) if b.output != 0 => Some(b),
-                    (Some(true), None) | (Some(true), Some(_)) => {
-                        Some(default_binding(tg.full_idx))
-                    }
-                    (Some(false), None) | (Some(false), Some(_)) => Some(Binding::default()),
-                    (None, Some(_)) => {
-                        if eff_analog {
-                            Some(default_binding(tg.full_idx))
-                        } else {
-                            Some(Binding::default())
-                        }
-                    }
-                    (None, None) => None,
-                };
-            }
-
-            // Directional overrides.
-            for (g_idx, group) in DIR_GROUPS.iter().enumerate() {
-                let layer_dpad = set_axes.dir_dpad[g_idx].unwrap_or(base_dir_dpad[g_idx]);
-                for (slot, &idx) in group.indices.iter().enumerate() {
-                    if layer_dpad {
-                        match parsed_set[idx] {
-                            Some(b) => {
-                                if !base_dir_dpad[g_idx]
-                                    && b.output == 0
-                                    && layout.base[idx].output == 0
-                                {
-                                    overrides[idx] = None;
-                                } else {
-                                    overrides[idx] = Some(b);
-                                }
-                            }
-                            None => {
-                                if !base_dir_dpad[g_idx] {
-                                    if let Some(dormant) = dormant_base_dir[idx] {
-                                        dormant_dir_used[idx] = true;
-                                        overrides[idx] = Some(dormant);
-                                    } else if group.windows_dpad_defaults[slot] != 0 {
-                                        overrides[idx] = Some(dpad_default_binding(
-                                            group.windows_dpad_defaults[slot],
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        match parsed_set[idx] {
-                            Some(b) if b.output != 0 => {
-                                return Err(format!(
-                                    "inactive directional input '{}' has a binding while '{}' is not d-pad in action set '{clean_name}'",
-                                    INPUTS[idx], group.axis_id
-                                ));
-                            }
-                            Some(_) if base_dir_dpad[g_idx] => {
-                                overrides[idx] = Some(Binding::default());
-                            }
-                            None if base_dir_dpad[g_idx] && layout.base[idx].output != 0 => {
-                                overrides[idx] = Some(Binding::default());
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
-            layout.layers.push(LayerSpec {
-                name: clean_name.to_string(),
-                source,
-                second,
-                toggle,
-                hold_ms,
-                overrides,
-            });
-        }
-
-        // Reject dormant base directional bindings that were never activated by any set,
-        // rather than silently dropping them or accidentally firing them.
-        for group in &DIR_GROUPS {
-            for &idx in &group.indices {
-                if dormant_base_dir[idx].is_some() && !dormant_dir_used[idx] {
-                    return Err(format!(
-                        "inactive directional input '{}' has a binding while '{}' is not d-pad",
-                        INPUTS[idx], group.axis_id
-                    ));
-                }
-            }
-        }
-
-        // Instant switches carry no gameplay bindings on Base or any layer.
-        for i in 0..layout.layers.len() {
-            if layout.layers[i].instant() {
-                let switch_src = layout.layers[i].source;
-                layout.base[switch_src] = Binding::default();
-                for layer in &mut layout.layers {
-                    layer.overrides[switch_src] = None;
-                }
-            }
-        }
-
-        Ok(layout)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1149,8 +635,8 @@ struct LayoutFile {
     notes: Option<Vec<String>>,
     #[serde(rename = "SteamVDF", default, skip_serializing_if = "Option::is_none")]
     steam_vdf: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sounds: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sounds: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1173,7 +659,7 @@ struct ProfileFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bindings: Option<BTreeMap<String, BindingFile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    axes: Option<BTreeMap<String, AxisOptionsFile>>,
+    axes: Option<BTreeMap<String, Axis>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1200,7 +686,7 @@ struct ActionSetFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bindings: Option<BTreeMap<String, BindingFile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    axes: Option<BTreeMap<String, AxisOptionsFile>>,
+    axes: Option<BTreeMap<String, Axis>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1228,248 +714,6 @@ impl BindingFile {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AxisOptionsFile {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    soft: Option<i32>,
-    target: String,
-    deadzone: i32,
-    sensitivity: i32,
-    curve: String,
-    #[serde(rename = "invertX", default, skip_serializing_if = "Option::is_none")]
-    invert_x: Option<bool>,
-    #[serde(rename = "invertY", default, skip_serializing_if = "Option::is_none")]
-    invert_y: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    threshold: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    activation: Option<String>,
-}
-
-impl AxisOptionsFile {
-    fn trigger(target: &str) -> Self {
-        Self {
-            soft: None,
-            target: target.to_string(),
-            deadzone: 0,
-            sensitivity: 100,
-            curve: "linear".to_string(),
-            invert_x: None,
-            invert_y: None,
-            threshold: Some(DEFAULT_TRIGGER_THRESHOLD),
-            activation: None,
-        }
-    }
-
-    fn directional(target: &str, deadzone: i32) -> Self {
-        Self {
-            soft: None,
-            target: target.to_string(),
-            deadzone,
-            sensitivity: 100,
-            curve: "linear".to_string(),
-            invert_x: None,
-            invert_y: None,
-            threshold: None,
-            activation: None,
-        }
-    }
-}
-
-struct ParsedAxes {
-    trigger_analog: [Option<bool>; 2],
-    dir_dpad: [Option<bool>; 4],
-}
-
-fn parse_axes_map(
-    axes: &BTreeMap<String, AxisOptionsFile>,
-    context: &str,
-) -> Result<ParsedAxes, String> {
-    let mut parsed = ParsedAxes {
-        trigger_analog: [None; 2],
-        dir_dpad: [None; 4],
-    };
-
-    for (axis_id, ax) in axes {
-        if !(0..=95).contains(&ax.deadzone) {
-            return Err(format!(
-                "invalid deadzone {} for axis '{axis_id}' in {context}",
-                ax.deadzone
-            ));
-        }
-        if !(1..=300).contains(&ax.sensitivity) {
-            return Err(format!(
-                "invalid sensitivity {} for axis '{axis_id}' in {context}",
-                ax.sensitivity
-            ));
-        }
-        if !matches!(ax.curve.as_str(), "linear" | "precision" | "aggressive") {
-            return Err(format!(
-                "invalid response curve '{}' for axis '{axis_id}' in {context}",
-                ax.curve
-            ));
-        }
-
-        let invert_x = ax.invert_x.unwrap_or(false);
-        let invert_y = ax.invert_y.unwrap_or(false);
-        let soft = ax.soft.unwrap_or(0);
-        let activation = ax.activation.as_deref().unwrap_or("");
-
-        match axis_id.as_str() {
-            "left-trigger" | "right-trigger" => {
-                let side = usize::from(axis_id == "right-trigger");
-                let allowed_target =
-                    matches!(ax.target.as_str(), "left-trigger" | "right-trigger" | "off");
-                if !allowed_target {
-                    return Err(format!(
-                        "invalid target '{}' for axis '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-                let threshold = ax.threshold.unwrap_or(0);
-                if !(1..=100).contains(&threshold) || soft < 0 || soft >= threshold {
-                    return Err(format!(
-                        "invalid trigger thresholds (soft={soft}, threshold={threshold}) for '{axis_id}' in {context}"
-                    ));
-                }
-                let is_default_tuning = ax.deadzone == 0
-                    && ax.sensitivity == 100
-                    && ax.curve == "linear"
-                    && !invert_x
-                    && !invert_y
-                    && threshold == DEFAULT_TRIGGER_THRESHOLD
-                    && soft == 0
-                    && activation.is_empty();
-                if !is_default_tuning {
-                    return Err(format!(
-                        "unsupported non-default analog tuning for '{axis_id}' in {context}"
-                    ));
-                }
-                if ax.target == axis_id.as_str() {
-                    parsed.trigger_analog[side] = Some(true);
-                } else if ax.target == "off" {
-                    parsed.trigger_analog[side] = Some(false);
-                } else {
-                    return Err(format!(
-                        "unsupported cross-mapped trigger target '{}' for '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-            }
-            "left-pad" | "right-pad" => {
-                let g_idx = usize::from(axis_id == "right-pad");
-                let allowed_target = matches!(
-                    ax.target.as_str(),
-                    "off" | "mouse" | "left-stick" | "right-stick" | "d-pad" | "click-d-pad"
-                );
-                if !allowed_target {
-                    return Err(format!(
-                        "invalid target '{}' for axis '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-                let threshold = ax.threshold.unwrap_or(0);
-                let is_default_tuning = ax.deadzone == 18
-                    && ax.sensitivity == 100
-                    && ax.curve == "linear"
-                    && !invert_x
-                    && !invert_y
-                    && (threshold == 0 || threshold == DEFAULT_TRIGGER_THRESHOLD)
-                    && soft == 0
-                    && activation.is_empty();
-                if !is_default_tuning {
-                    return Err(format!(
-                        "unsupported non-default analog tuning for '{axis_id}' in {context}"
-                    ));
-                }
-                if ax.target == "d-pad" {
-                    parsed.dir_dpad[g_idx] = Some(true);
-                } else if ax.target == "off" {
-                    parsed.dir_dpad[g_idx] = Some(false);
-                } else {
-                    return Err(format!(
-                        "unsupported trackpad target '{}' for '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-            }
-            "left-stick" | "right-stick" => {
-                let g_idx = 2 + usize::from(axis_id == "right-stick");
-                let allowed_target = matches!(
-                    ax.target.as_str(),
-                    "left-stick" | "right-stick" | "off" | "d-pad" | "mouse"
-                );
-                if !allowed_target {
-                    return Err(format!(
-                        "invalid target '{}' for axis '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-                let threshold = ax.threshold.unwrap_or(0);
-                let is_default_tuning = ax.deadzone == 0
-                    && ax.sensitivity == 100
-                    && ax.curve == "linear"
-                    && !invert_x
-                    && !invert_y
-                    && (threshold == 0 || threshold == DEFAULT_TRIGGER_THRESHOLD)
-                    && soft == 0
-                    && activation.is_empty();
-                if !is_default_tuning {
-                    return Err(format!(
-                        "unsupported non-default analog tuning for '{axis_id}' in {context}"
-                    ));
-                }
-                if ax.target == "d-pad" {
-                    parsed.dir_dpad[g_idx] = Some(true);
-                } else if ax.target == axis_id.as_str() {
-                    parsed.dir_dpad[g_idx] = Some(false);
-                } else {
-                    return Err(format!(
-                        "unsupported stick target '{}' for '{axis_id}' in {context}",
-                        ax.target
-                    ));
-                }
-            }
-            "gyro" => {
-                let allowed_target = matches!(
-                    ax.target.as_str(),
-                    "off" | "mouse" | "left-stick" | "right-stick"
-                );
-                if !allowed_target {
-                    return Err(format!(
-                        "invalid target '{}' for axis 'gyro' in {context}",
-                        ax.target
-                    ));
-                }
-                if !activation.is_empty() && input_index(activation).is_none() {
-                    return Err(format!(
-                        "invalid gyro activation button '{activation}' in {context}"
-                    ));
-                }
-                let threshold = ax.threshold.unwrap_or(0);
-                let is_default_off = ax.target == "off"
-                    && ax.deadzone == 4
-                    && ax.sensitivity == 100
-                    && ax.curve == "linear"
-                    && !invert_x
-                    && !invert_y
-                    && (threshold == 0 || threshold == DEFAULT_TRIGGER_THRESHOLD)
-                    && soft == 0
-                    && activation.is_empty();
-                if !is_default_off {
-                    return Err(format!("unsupported gyro axis configuration in {context}"));
-                }
-            }
-            _ => {
-                return Err(format!("unsupported axis '{axis_id}' in {context}"));
-            }
-        }
-    }
-
-    Ok(parsed)
-}
-
 fn input_index(name: &str) -> Option<usize> {
     INPUTS.iter().position(|&item| item == name)
 }
@@ -1489,8 +733,12 @@ fn is_trigger_full(source: usize) -> bool {
     source == 22 || source == 23
 }
 
-fn is_direction_input(source: usize) -> bool {
-    source >= 32 && source < INPUTS.len()
+fn default_digital(source: usize) -> Binding {
+    if source <= 14 {
+        default_binding(source)
+    } else {
+        Binding::default()
+    }
 }
 
 fn default_binding(source: usize) -> Binding {
@@ -1501,16 +749,6 @@ fn default_binding(source: usize) -> Binding {
         .get(source)
         .and_then(|&name| output_index(name))
         .unwrap_or(0);
-    Binding {
-        output,
-        also: 0,
-        mode: Mode::Held,
-        rate: 0,
-        delay_ms: 0,
-    }
-}
-
-fn dpad_default_binding(output: u8) -> Binding {
     Binding {
         output,
         also: 0,
@@ -1590,22 +828,6 @@ fn str_to_mode(s: &str) -> Option<Mode> {
         "release" => Some(Mode::Release),
         "press-release" => Some(Mode::PressRelease),
         _ => None,
-    }
-}
-
-fn binding_eq(a: Binding, b: Binding) -> bool {
-    a.output == b.output
-        && a.also == b.also
-        && mode_to_str(a.mode) == mode_to_str(b.mode)
-        && a.rate == b.rate
-        && a.delay_ms == b.delay_ms
-}
-
-fn opt_binding_eq(a: Option<Binding>, b: Option<Binding>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => binding_eq(x, y),
-        (None, None) => true,
-        _ => false,
     }
 }
 
@@ -2334,7 +1556,7 @@ mod tests {
             delay_ms: 0,
         };
         layout.set_binding(0, 0, b_custom);
-        assert!(binding_eq(layout.binding(1, 0), b_custom));
+        assert_eq!(layout.binding(1, 0), b_custom);
 
         // Overriding in layer decouples from Base.
         let layer_override = Binding {
@@ -2345,12 +1567,12 @@ mod tests {
             delay_ms: 0,
         };
         layout.set_binding(1, 0, layer_override);
-        assert!(binding_eq(layout.binding(1, 0), layer_override));
-        assert!(binding_eq(layout.binding(0, 0), b_custom));
+        assert_eq!(layout.binding(1, 0), layer_override);
+        assert_eq!(layout.binding(0, 0), b_custom);
 
         // Resetting layer restores inheritance from Base.
         layout.reset(1, 0);
-        assert!(binding_eq(layout.binding(1, 0), b_custom));
+        assert_eq!(layout.binding(1, 0), b_custom);
 
         // Resetting Base restores fresh default.
         layout.reset(0, 0);
@@ -2891,10 +2113,6 @@ mod tests {
                 r#"{"format":"padrelay-layout-1","Profile":{"title":"Private"}}"#,
             ),
             (
-                "rumble.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"gameRumbleReduction":25}}"#,
-            ),
-            (
                 "rumble-bool.json",
                 r#"{"format":"padrelay-layout-1","Profile":{"gameRumbleReduction":true}}"#,
             ),
@@ -2931,52 +2149,15 @@ mod tests {
                 "bad-delay.json",
                 r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"a":{"output":"x","mode":"long","delayMs":10}}}}"#,
             ),
-            // Unsupported non-default axes
-            (
-                "stick-dz.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"axes":{"left-stick":{"target":"left-stick","deadzone":15,"sensitivity":100,"curve":"linear"}}}}"#,
-            ),
-            (
-                "pad-mouse.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"axes":{"right-pad":{"target":"mouse","deadzone":18,"sensitivity":100,"curve":"linear"}}}}"#,
-            ),
-            (
-                "pad-click-dpad.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"axes":{"left-pad":{"target":"click-d-pad","deadzone":18,"sensitivity":100,"curve":"linear"}}}}"#,
-            ),
-            (
-                "trig-soft.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"axes":{"left-trigger":{"target":"left-trigger","deadzone":0,"sensitivity":100,"curve":"linear","threshold":70,"soft":20}}}}"#,
-            ),
+            // Invalid trigger thresholds
             (
                 "trig-bad-soft.json",
                 r#"{"format":"padrelay-layout-1","Profile":{"axes":{"left-trigger":{"target":"left-trigger","deadzone":0,"sensitivity":100,"curve":"linear","threshold":50,"soft":50}}}}"#,
             ),
-            (
-                "gyro-on.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"axes":{"gyro":{"target":"mouse","deadzone":4,"sensitivity":100,"curve":"linear"}}}}"#,
-            ),
-            // Dormant binding on inactive directional key
-            (
-                "dormant-dir.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"lpad-up":{"output":"x","mode":"held"}}}}"#,
-            ),
-            // Unsupported set features (chord, feedback, reserved name, directional trigger)
+            // Invalid shortcut combinations and unsafe names
             (
                 "set-chord.json",
                 r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","second":"l5"}]}}"#,
-            ),
-            (
-                "set-sound.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","onSound":"chime"}]}}"#,
-            ),
-            (
-                "set-vib.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","vibration":2}]}}"#,
-            ),
-            (
-                "set-notice.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","notice":1}]}}"#,
             ),
             (
                 "set-base.json",

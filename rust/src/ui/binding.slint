@@ -31,6 +31,7 @@ export component BindingPanel inherits VerticalLayout {
     in property <int> layer;
     in property <string> reserved;
     in property <string> switch-name;
+    in property <bool> shortcut-eligible;
     in-out property <int> family;
     in-out property <bool> advanced;
     in-out property <bool> capturing;
@@ -42,7 +43,7 @@ export component BindingPanel inherits VerticalLayout {
     if root.reserved != "" : Label {text: root.reserved; wrap: word-wrap; color:Ink.mint;}
     if root.reserved == "" : VerticalLayout {
         spacing:10px;
-        if root.switch-name == "" : KeyButton {
+        if root.shortcut-eligible && root.switch-name == "" : KeyButton {
             title: "Switch sets  ·  Hold or toggle"; hit => {root.command("new-here");}
         }
         Divider {}

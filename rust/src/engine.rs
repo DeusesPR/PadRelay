@@ -69,6 +69,7 @@ struct ButtonState {
     delay_ms: u64,
     pulse: u8,
     down: bool,
+    inherited: bool,
     active: bool,
     pressed: bool,
     next: Option<u64>,
@@ -100,6 +101,7 @@ impl ButtonState {
             delay_ms,
             pulse: 0,
             down: false,
+            inherited: false,
             active: false,
             pressed: false,
             next: None,
@@ -136,6 +138,15 @@ pub struct Engine {
     emitted: Outputs,
     repeating: Outputs,
     rates: u32,
+}
+
+/// Analog positions are evaluated once against the destination set. The
+/// cancellation mask distinguishes crossing a deep pull from letting go.
+#[derive(Copy, Clone, Default)]
+pub(crate) struct Derived {
+    pub pressed: u64,
+    pub cancel: u64,
+    pub carried: u64,
 }
 
 impl Engine {
@@ -205,22 +216,32 @@ impl Engine {
     }
 
     pub fn update(&mut self, pressed: u64, now_ms: u64) -> u64 {
+        self.update_projected(pressed, now_ms, |_| Derived {
+            pressed,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn modifier_mask(&self) -> u64 {
+        self.modifier_mask
+    }
+    pub(crate) fn consumed(&self) -> u64 {
+        self.held & self.consumed
+    }
+    pub(crate) fn repeats_action(&self, source: usize, action: u8) -> bool {
+        let b = &self.buttons[source];
+        b.active && b.mode.is_rapid() && b.out_mask.contains(action)
+    }
+
+    pub(crate) fn update_projected(
+        &mut self,
+        pressed: u64,
+        now_ms: u64,
+        project: impl FnOnce(usize) -> Derived,
+    ) -> u64 {
         // Expire pending switches and short pulses first so a release arriving
         // at the exact hold deadline still consumes the modifier.
         self.expire_switches(now_ms);
-
-        // Process normal button releases before any layer switch so a button
-        // released on the same frame as a layer transition is not restored
-        // onto the destination layer.
-        let released_normal = (self.held & !pressed) & !self.modifier_mask;
-        let mut bits = released_normal;
-        while bits != 0 {
-            let i = bits.trailing_zeros() as usize;
-            let bit = 1u64 << i;
-            bits &= bits - 1;
-            self.held &= !bit;
-            self.drive(i, false, now_ms);
-        }
 
         // Batch all modifier edges for this frame before evaluating switches so
         // simultaneous chord buttons are evaluated together regardless of bit
@@ -262,7 +283,33 @@ impl Engine {
             self.expire_switches(now_ms);
         }
 
-        self.apply_active_layer(now_ms);
+        let layer = self.next_layer();
+        let projection = project(layer);
+        let pressed = projection.pressed & !self.modifier_mask;
+
+        if layer != self.active_layer {
+            // Drop simultaneous releases before restoring existing holds. A stick
+            // deflection may now be a D-pad input which was absent in the old set.
+            self.held =
+                (self.held & self.modifier_mask) | (pressed & (self.held | projection.carried));
+            self.switch_to(layer, now_ms);
+        } else {
+            let mut cancel = projection.cancel & !self.modifier_mask;
+            self.held &= !cancel;
+            self.report_buttons &= !cancel;
+            while cancel != 0 {
+                let i = cancel.trailing_zeros() as usize;
+                cancel &= cancel - 1;
+                self.buttons[i] = self.layouts[layer][i];
+            }
+            let mut releases = self.held & !pressed & !self.modifier_mask;
+            while releases != 0 {
+                let i = releases.trailing_zeros() as usize;
+                releases &= releases - 1;
+                self.held &= !(1 << i);
+                self.drive(i, false, now_ms);
+            }
+        }
 
         // A short press that did not activate a layer remains a normal tap.
         let mut rbits = released_mods & !self.consumed;
@@ -348,9 +395,9 @@ impl Engine {
         }
     }
 
-    fn apply_active_layer(&mut self, now_ms: u64) {
+    fn next_layer(&self) -> usize {
         if self.switches.is_empty() {
-            return;
+            return 0;
         }
         let mut held_layer: usize = 0;
         let mut latest_act: u64 = 0;
@@ -374,9 +421,7 @@ impl Engine {
         if held_layer == 0 {
             held_layer = self.latch;
         }
-        if held_layer != self.active_layer {
-            self.switch_to(held_layer, now_ms);
-        }
+        held_layer
     }
 
     fn switch_to(&mut self, index: usize, now_ms: u64) {
@@ -406,12 +451,17 @@ impl Engine {
         if b.out_mask.is_empty() {
             return;
         }
+        if !down && b.inherited {
+            b.inherited = false;
+            return;
+        }
         // A held input carried across a layer change is not a fresh press
         // for toggles, taps, or edge-triggered actions.
         if self.restoring
             && (!matches!(b.mode, Mode::Held | Mode::Rapid)
                 || b.out_mask.contains(crate::actions::EDITOR))
         {
+            b.inherited = true;
             return;
         }
 

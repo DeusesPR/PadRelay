@@ -2,6 +2,7 @@ mod client;
 mod games;
 mod library;
 mod preview;
+mod tuning;
 pub mod workspace;
 use crate::ui::{App, Point};
 use client::Client;
@@ -215,6 +216,7 @@ fn switch_text(s: Shortcut, name: &str) -> String {
 impl Editor {
     pub fn new(w: &App, book: Workspace, offline: bool) -> Self {
         w.set_sources(strings(NAMES));
+        w.set_activators(strings(std::iter::once("Always on").chain(NAMES)));
         w.set_outputs(strings(OUTPUT));
         w.set_other_outputs(strings(
             OUTPUT
@@ -391,7 +393,7 @@ impl Editor {
         w.set_reserved(if let Some(n)=switch && l.is_instant_switch(self.source) {
             format!("{} switches to {} immediately. Set a hold delay to keep a separate tap action.",NAMES[self.source],names[n]).into()
         }else{"".into()});
-        let b = l.binding(self.layer, self.source);
+        let b = l.digital(self.layer, self.source);
         w.set_output(b.output.into());
         w.set_also(b.also.into());
         w.set_mode(MODES.iter().position(|m| *m == b.mode).unwrap_or(0) as i32);
@@ -402,19 +404,7 @@ impl Editor {
             b.delay_ms.into()
         });
         self.shortcut_hint(w);
-        let t = &self.book.profile().tuning;
-        w.set_values(model(
-            [
-                t.deadzone as i32,
-                t.sensitivity as i32,
-                t.soft as i32,
-                t.full as i32,
-                t.gyro as i32,
-                t.invert_y as i32,
-                t.pads as i32,
-            ]
-            .into_iter(),
-        ));
+        self.refresh_axis(w);
         self.map(w);
     }
     fn shortcut_hint(&self, w: &App) {
@@ -525,17 +515,12 @@ impl Editor {
             }
             return;
         }
-        self.close_panel(w);
-        self.source = id;
-        w.set_details(true);
-        let b = self.book.profile().layout.binding(self.layer, id);
-        w.set_family(family(b.output));
-        w.set_advanced(b.mode as u8 > Mode::Rapid as u8 || b.also != 0);
-        self.refresh(w);
-        if w.get_reserved().is_empty() {
-            w.set_hint(format!("{}   →   {}", NAMES[id], binding_text(b)).into());
+        if matches!(id, 6 | 7 | 20..=23)
+            && let Some(index) = padrelay::axis::source_axis(id)
+        {
+            self.open_axis(w, index);
         } else {
-            w.set_hint("This control switches sets.".into());
+            self.digital_page(w, id);
         }
     }
     pub fn create(&mut self, w: &App, name: &str, toggle: bool, delay: u16) -> Result<(), String> {
@@ -617,7 +602,15 @@ impl Editor {
         if w.get_testing() || w.get_playing() || self.opening {
             return Ok(());
         }
-        let mut b = self.book.profile().layout.binding(self.layer, self.source);
+        if key == "digital" {
+            self.digital_page(w, n);
+            return Ok(());
+        }
+        if key == "axis" {
+            self.open_axis(w, n);
+            return Ok(());
+        }
+        let mut b = self.book.profile().layout.digital(self.layer, self.source);
         let before = b;
         match key {
             "output" if n < OUTPUT.len() => {
@@ -658,13 +651,19 @@ impl Editor {
                     ""
                 },
             );
-            self.book
-                .profile_mut()
-                .layout
-                .set_binding(self.layer, self.source, b);
+            if Self::assign_stage(
+                &mut self.book.profile_mut().layout,
+                self.layer,
+                self.source,
+                b,
+            ) {
+                self.refresh(w);
+                w.set_hint("Analog travel turned off to avoid double input. Use Analog to turn it back on.".into());
+                return Ok(());
+            }
         }
         self.refresh(w);
-        let b = self.book.profile().layout.binding(self.layer, self.source);
+        let b = self.book.profile().layout.digital(self.layer, self.source);
         w.set_hint(
             format!(
                 "{}   →   {}   ·   Try it in Test.",
@@ -706,29 +705,6 @@ impl Editor {
             w.set_hint("That key couldn’t be captured. Choose a key from the list.".into());
         }
     }
-    pub fn adjust(&mut self, w: &App, i: usize, n: i32) {
-        if w.get_playing() || w.get_testing() {
-            return;
-        }
-        let mut t = self.book.profile().tuning.clone();
-        match i {
-            0 => t.deadzone = n.clamp(0, 95) as u8,
-            1 => t.sensitivity = n.clamp(1, 300) as u16,
-            2 => t.soft = n.clamp(0, t.full as i32 - 1) as u8,
-            3 => t.full = n.clamp(t.soft as i32 + 1, 100) as u8,
-            4 => t.gyro = n.clamp(0, 300) as u16,
-            5 => t.invert_y = n != 0,
-            6 => t.pads = n != 0,
-            _ => return,
-        }
-        if t != self.book.profile().tuning {
-            self.book
-                .remember(self.layer, self.source, false, &format!("tune-{i}"));
-            self.book.profile_mut().tuning = t;
-        }
-        self.refresh(w);
-    }
-
     fn send(&mut self, request: Request) -> Result<(), String> {
         self.client
             .as_mut()
@@ -813,17 +789,20 @@ impl Editor {
             }
             "example" => self.example(w),
             "tuning" => {
-                let open = !w.get_tuning();
-                self.close_panel(w);
-                w.set_tuning(open);
+                if w.get_tuning() && w.get_axis_index() == 6 {
+                    self.close_panel(w);
+                } else {
+                    self.open_axis(w, 6);
+                }
             }
+            "reset-axis" => self.reset_axis(w),
             "reset" => {
                 self.record();
                 self.book
                     .profile_mut()
                     .layout
-                    .reset(self.layer, self.source);
-                self.pick(w, self.source);
+                    .reset_digital(self.layer, self.source);
+                self.digital_page(w, self.source);
             }
             "remove" => {
                 let n = w.get_editing_switch() as usize;

@@ -1,6 +1,7 @@
 import { ComboBox, LineEdit, Slider, CheckBox, Palette, ScrollView } from "std-widgets.slint";
 import { Ink, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
 import { Point, Deck } from "deck.slint";
+import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
 export { Point }
@@ -13,6 +14,10 @@ export component App inherits Window {
     min-width: 1020px;
     min-height: 640px;
     background: #15171d;
+    in property <image> front-photo;
+    in property <image> rear-photo;
+    in-out property <int> front-width;
+    in-out property <int> rear-width;
     in property <[Point]> front;
     in property <[Point]> rear;
     in property <string> front-summary;
@@ -76,6 +81,17 @@ export component App inherits Window {
     in-out property <bool> latch;
     in-out property <int> hold;
     in property <[int]> values;
+    in property <[string]> targets;
+    in property <[string]> activators;
+    in property <int> axis-index:-1;
+    in property <int> axis-target;
+    in property <string> axis-label;
+    in property <int> axis-main;
+    in property <int> axis-touch;
+    in property <int> directions;
+    in property <bool> axis-active;
+    in property <string> stage-soft;
+    in property <string> stage-full;
     in-out property <int> side;
     in-out property <int> example;
     in property <bool> simulating-switch;
@@ -158,20 +174,20 @@ export component App inherits Window {
                 }
                 if root.editing : VerticalLayout {
                     Rectangle {}
-                    KeyButton {title:root.narrow ? "Tuning" : "Sticks & gyro";selected:root.tuning;enabled:!root.creating;hit=>{root.command("tuning");}}
+                    KeyButton {title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
                 }
             }
             Divider {}
             HorizontalLayout {
                 vertical-stretch:1;
                 if root.side!=2 : Deck {
-                    title:"Front";photo:@image-url("../../../standalone/art/front.png");
+                    title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
                     summary:root.front-summary; front:true;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;background:Ink.hairline;}
                 if root.side!=1 : Deck {
-                    title:"Back";photo:@image-url("../../../standalone/art/rear.png");
+                    title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
                     summary:root.rear-summary;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
@@ -246,34 +262,32 @@ export component App inherits Window {
                                 }
                                 if root.editing-switch>0 : KeyButton {title:"Remove this set";quiet:true;hit=>{root.command("remove");}}
                             }
-                            if root.tuning && root.editing : VerticalLayout {
-                                spacing:12px;
-                                Heading {text:"Analog controls";}
-                                Muted {text:"Applies to the selected game profile.";wrap:word-wrap;}
-                                for item[i] in ["Stick deadzone","Stick sensitivity","Soft pull","Full pull","Gyro to right stick"] : Field {
-                                    title:item+"  ·  "+root.values[i]+"%";
-                                    Slider {maximum:i==1 || i==4 ? 300 : 100; value:root.values[i]; changed(v)=>{root.adjust(i,round(v));}}
-                                }
-                                CheckBox {text:"Invert right stick Y";checked:root.values[5]>0;toggled=>{root.adjust(5,self.checked?1:0);}}
-                                CheckBox {text:"Enable trackpad movement";checked:root.values[6]>0;toggled=>{root.adjust(6,self.checked?1:0);}}
-                                KeyButton {title:"Done";hit=>{root.command("map");}}
-                            }
-                            if root.details && root.editing && !root.tuning && !root.creating : VerticalLayout {
+                            if root.details && root.editing && !root.creating : VerticalLayout {
                                 spacing:10px;
                                 HorizontalLayout {
                                     spacing:8px;
-                                    ComboBox {model:root.sources;current-index:root.chosen;selected(s)=>{root.pick(self.current-index);}}
+                                    if root.axis-index>=0 : Heading {text:root.axis-label; horizontal-stretch:1;}
+                                    if root.axis-index<0 : ComboBox {model:root.sources;current-index:root.chosen;selected(s)=>{root.change("digital",self.current-index);}}
                                     KeyButton {title:"Done"; hit=>{root.command("map");}}
                                 }
-                                if root.chosen>=22 && root.chosen<=25 : HorizontalLayout {
-                                    spacing:5px;
-                                    KeyButton {title:"Soft pull";selected:root.chosen>=24;hit=>{root.pick(24+mod(root.chosen,2));}}
-                                    KeyButton {title:"Full pull";selected:root.chosen<24;hit=>{root.pick(22+mod(root.chosen,2));}}
-                                    KeyButton {title:"Tuning";hit=>{root.command("tuning");}}
+                                if root.axis-index>=0 && root.axis-index<6 : AxisTabs {
+                                    axis-index:root.axis-index; main-input:root.axis-main; touch-input:root.axis-touch;
+                                    chosen:root.chosen; directions:root.directions; tuning:root.tuning;
+                                    page(id)=>{if id<0 {root.change("axis",root.axis-index);} else {root.change("digital",id);}}
                                 }
-                                BindingPanel {
+                                if root.tuning : AxisPanel {
+                                    axis-index:root.axis-index;targets:root.targets;target:root.axis-target;
+                                    activators:root.activators; active:root.axis-active;base:root.layer==0;
+                                    values:root.values;soft-action:root.stage-soft;full-action:root.stage-full;
+                                    adjust(k,v)=>{root.adjust(k,v);}reset=>{root.command("reset-axis");}
+                                }
+                                if !root.tuning && root.chosen>=22 && root.chosen<=25 : Muted {
+                                    text:root.axis-active ? "Analog travel also sends "+root.targets[root.axis-target]+"." : "Analog travel is off.";
+                                    wrap:word-wrap;
+                                }
+                                if !root.tuning : BindingPanel {
                                     outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
-                                    modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
+                                    shortcut-eligible:root.chosen<32;modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
                                     layer:root.layer;reserved:root.reserved;switch-name:root.switch-name;
                                     family <=> root.family; advanced <=> root.advanced; capturing <=> root.capturing;
                                     command(s)=>{root.command(s);} change(s,n)=>{root.change(s,n);} capture(s)=>{root.capture(s);}

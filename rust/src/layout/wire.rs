@@ -1,0 +1,233 @@
+//! Translation to and from padrelay-layout-1. Keep private game locations,
+//! local calibration and audio filenames outside this representation.
+use super::*;
+
+pub struct Exchange {
+    pub title: String,
+    pub layout: Layout,
+    /// Sanitized PCM with content-derived IDs. No file I/O occurs while decoding.
+    pub sounds: BTreeMap<String, Vec<u8>>,
+}
+
+type Entries = BTreeMap<String, BindingFile>;
+type Axes = BTreeMap<String, Axis>;
+type Overrides = [Option<Binding>; INPUTS.len()];
+
+fn bindings(entries: Option<Entries>) -> Result<Overrides, String> {
+    let mut result = [None; INPUTS.len()];
+    for (name, entry) in entries.unwrap_or_default() {
+        let i = input_index(&name).ok_or_else(|| format!("Unknown input {name}."))?;
+        result[i] = Some(binding_from_file(&name, entry)?);
+    }
+    Ok(result)
+}
+
+pub(super) fn read_axes(entries: Axes) -> Result<[Option<Axis>; axis::N], String> {
+    let mut options = [None; axis::N];
+    for (name, entry) in entries {
+        let i = axis::NAMES
+            .iter()
+            .position(|&x| x == name)
+            .ok_or_else(|| format!("Unknown axis {name}."))?;
+        options[i] = Some(entry.checked(i)?);
+    }
+    Ok(options)
+}
+
+pub(super) fn write_axes(options: [Option<Axis>; axis::N]) -> Axes {
+    axis::NAMES
+        .iter()
+        .zip(options)
+        .filter_map(|(k, a)| a.map(|a| ((*k).to_owned(), a)))
+        .collect()
+}
+
+fn as_u8(v: Option<i32>) -> Result<u8, String> {
+    u8::try_from(v.unwrap_or(0)).map_err(|_| "Invalid feedback setting.".into())
+}
+
+impl Exchange {
+    pub fn without_audio(mut self) -> Layout {
+        for layer in &mut self.layout.layers {
+            feedback::use_builtin_sounds(std::slice::from_mut(&mut layer.cue));
+        }
+        self.layout
+    }
+
+    pub(super) fn from_file(file: LayoutFile) -> Result<Self, String> {
+        if file.format != FORMAT {
+            return Err("Expected a PadRelay layout.".into());
+        }
+        let title = file.title.unwrap_or_default();
+        if !title.is_empty() && !is_safe_label(&title, MAX_TITLE_CHARS) {
+            return Err("Invalid layout title.".into());
+        }
+        if file.notes.is_some_and(|n| !n.is_empty())
+            || file.steam_vdf.is_some_and(|b| !b.is_empty())
+        {
+            return Err("Choose a shared layout without embedded source files or notes.".into());
+        }
+        let p = file.profile;
+        if p.title.is_some_and(|s| !s.is_empty())
+            || p.executable.is_some_and(|s| !s.is_empty())
+            || p.aliases.is_some_and(|a| !a.is_empty())
+        {
+            return Err(
+                "This file includes private game details. Use Export in the original app.".into(),
+            );
+        }
+        let mut layout = Layout::default();
+        layout.set_reduction(as_u8(p.game_rumble_reduction)?)?;
+        let axes = read_axes(p.axes.unwrap_or_default())?;
+        let base = bindings(p.bindings)?;
+        for (i, a) in axes.into_iter().enumerate() {
+            if let Some(a) = a {
+                layout.axes[i] = a;
+            }
+        }
+        for (i, entry) in base.iter().enumerate() {
+            if let Some(binding) = entry {
+                layout.base[i] = *binding;
+            } else if default_pad_direction(&layout, 0, i) {
+                layout.base[i] = pad_direction(i);
+            }
+        }
+        let sets = p.sets.unwrap_or_default();
+        if sets.len() > MAX_LAYERS {
+            return Err(format!("A layout can have at most {MAX_LAYERS} sets."));
+        }
+        for set in sets {
+            let key = |name: &str| input_index(name).ok_or("Unknown set shortcut.");
+            let source = key(&set.hold)?;
+            let second = set
+                .second
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(key)
+                .transpose()?;
+            let hold_ms = u16::try_from(set.hold_ms.unwrap_or_default())
+                .map_err(|_| "Invalid hold delay.")?;
+            let n = layout.configure_set(
+                None,
+                &set.name,
+                Shortcut {
+                    source,
+                    second,
+                    hold_ms,
+                    toggle: set.toggle.unwrap_or_default(),
+                },
+            )?;
+            let cue = Cue {
+                on_sound: set.on_sound.unwrap_or_default(),
+                off_sound: set.off_sound.unwrap_or_default(),
+                notice: as_u8(set.notice)?,
+                pulse_ms: u16::try_from(set.pulse_ms.unwrap_or_default())
+                    .map_err(|_| "Invalid vibration length.")?,
+                vibration: as_u8(set.vibration)?,
+            };
+            layout.set_cue(n, cue)?;
+            layout.layers[n - 1].axes = read_axes(set.axes.unwrap_or_default())?;
+            let mut overrides = bindings(set.bindings)?;
+            // The original Windows reader assigns D-pad actions to *absent*
+            // pad directions, but never to a stored empty action or to sticks.
+            for i in 32..40 {
+                if overrides[i].is_none()
+                    && base[i].is_none()
+                    && default_pad_direction(&layout, n, i)
+                    && !default_pad_direction(&layout, 0, i)
+                {
+                    overrides[i] = Some(pad_direction(i));
+                }
+            }
+            layout.layers[n - 1].overrides = overrides;
+        }
+        let sounds = feedback::decode_sounds(file.sounds)?;
+        feedback::validate_sounds(&layout.cues(), &sounds)?;
+        Ok(Self {
+            title,
+            layout,
+            sounds,
+        })
+    }
+}
+
+fn default_pad_direction(layout: &Layout, layer: usize, source: usize) -> bool {
+    (32..40).contains(&source)
+        && layout
+            .axis(layer, 4 + (source - 32) / 4)
+            .target
+            .directional()
+}
+fn pad_direction(i: usize) -> Binding {
+    Binding {
+        output: 12 + (i % 4) as u8,
+        ..Binding::default()
+    }
+}
+
+impl Layout {
+    pub(super) fn to_file(
+        &self,
+        title: String,
+        sounds: BTreeMap<String, Vec<u8>>,
+    ) -> Result<LayoutFile, String> {
+        let mut cues = self.cues();
+        if sounds.is_empty() {
+            feedback::use_builtin_sounds(&mut cues);
+        }
+        feedback::validate_sounds(&cues, &sounds)?;
+        let mut base = Entries::new();
+        for (i, name) in INPUTS.iter().enumerate() {
+            // Preserve the usual action that returns if the shortcut is removed.
+            let b = self.base[i];
+            if b != default_digital(i) || default_pad_direction(self, 0, i) {
+                base.insert(name.to_string(), binding_to_file(b)?);
+            }
+        }
+        let axes = write_axes(std::array::from_fn(|i| {
+            (self.axes[i] != Axis::stock(i)).then_some(self.axes[i])
+        }));
+        let mut sets = Vec::new();
+        for (n, (layer, cue)) in self.layers.iter().zip(cues).enumerate() {
+            let mut entries = Entries::new();
+            for (i, name) in INPUTS.iter().enumerate() {
+                if let Some(b) = layer.overrides[i] {
+                    entries.insert(name.to_string(), binding_to_file(b)?);
+                } else if default_pad_direction(self, n + 1, i) && !base.contains_key(*name) {
+                    entries.insert(name.to_string(), BindingFile::off());
+                }
+            }
+            let axes = write_axes(layer.axes);
+            sets.push(ActionSetFile {
+                name: layer.name.clone(),
+                hold: INPUTS[layer.source].to_owned(),
+                second: layer.second.map(|i| INPUTS[i].to_owned()),
+                hold_ms: (layer.hold_ms != 0).then_some(i32::from(layer.hold_ms)),
+                toggle: layer.toggle.then_some(true),
+                bindings: (!entries.is_empty()).then_some(entries),
+                axes: (!axes.is_empty()).then_some(axes),
+                vibration: (cue.vibration != 0).then_some(i32::from(cue.vibration)),
+                notice: (cue.notice != 0).then_some(i32::from(cue.notice)),
+                pulse_ms: (cue.pulse_ms != 0).then_some(i32::from(cue.pulse_ms)),
+                on_sound: (!cue.on_sound.is_empty()).then_some(cue.on_sound),
+                off_sound: (!cue.off_sound.is_empty()).then_some(cue.off_sound),
+            });
+        }
+        Ok(LayoutFile {
+            format: FORMAT.to_owned(),
+            title: Some(title),
+            profile: ProfileFile {
+                title: None,
+                executable: None,
+                aliases: None,
+                bindings: (!base.is_empty()).then_some(base),
+                axes: (!axes.is_empty()).then_some(axes),
+                sets: (!sets.is_empty()).then_some(sets),
+                game_rumble_reduction: (self.reduction != 0).then_some(i32::from(self.reduction)),
+            },
+            notes: None,
+            steam_vdf: None,
+            sounds: feedback::encode_sounds(&sounds),
+        })
+    }
+}

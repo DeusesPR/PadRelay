@@ -1069,8 +1069,8 @@ mod win_reg {
 
     pub(super) type Hkey = *mut c_void;
 
-    pub(super) const HKEY_CURRENT_USER: Hkey = 0x8000_0001usize as Hkey;
-    pub(super) const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002usize as Hkey;
+    pub(super) const HKEY_CURRENT_USER: Hkey = (-2147483647isize) as Hkey;
+    pub(super) const HKEY_LOCAL_MACHINE: Hkey = (-2147483646isize) as Hkey;
 
     pub(super) const KEY_READ: u32 = 0x0002_0019;
     pub(super) const KEY_WOW64_32KEY: u32 = 0x0200;

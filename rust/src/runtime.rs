@@ -1,11 +1,13 @@
 //! One mapper per slot. The preview uses the same transformation without opening an output.
+mod axes;
 use crate::{
     actions::{self, Outputs},
-    analog::{Analog, Tuning},
-    engine::{Engine, Mode},
+    analog::Tuning,
+    engine::Engine,
     input::Frame,
     layout::Layout,
 };
+pub(crate) use axes::apply_tuning;
 use std::path::PathBuf;
 
 pub fn sdl_path() -> Result<PathBuf, String> {
@@ -22,10 +24,7 @@ pub fn sdl_path() -> Result<PathBuf, String> {
 
 pub struct Mapper {
     mapping: Engine,
-    filter: Analog,
-    analog: Vec<[bool; 2]>,
-    directional_sticks: Vec<[bool; 2]>,
-    pub tuning: Tuning,
+    router: axes::Router,
 }
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Sample {
@@ -42,85 +41,39 @@ pub struct Sample {
 }
 impl Mapper {
     pub fn new(layout: &Layout, tuning: Tuning) -> Self {
-        let names = layout.names();
-        let analog: Vec<[bool; 2]> = (0..names.len())
-            .map(|layer| {
-                std::array::from_fn(|side| {
-                    let full = layout.binding(layer, 22 + side);
-                    let soft = layout.binding(layer, 24 + side);
-                    let reserved = (1..names.len()).any(|n| {
-                        layout
-                            .switch(n)
-                            .is_some_and(|s| s.mask() & (5 << (22 + side)) != 0)
-                    });
-                    !reserved
-                        && soft.output == 0
-                        && full.output == 16 + side as u8
-                        && full.also == 0
-                        && full.mode == Mode::Held
-                })
-            })
-            .collect();
-        // Remove only stock full-pull bindings from the digital mapper. Otherwise
-        // 70% travel would force the trigger to 100%, including on layer switches.
-        let mut digital = layout.clone();
-        for (index, pass) in analog.iter().enumerate().rev() {
-            for (side, &stock) in pass.iter().enumerate() {
-                let key = 22 + side;
-                let b = if stock {
-                    crate::engine::Binding::default()
-                } else {
-                    layout.binding(index, key)
-                };
-                digital.set_binding(index, key, b);
-            }
+        if tuning != Tuning::default() {
+            let mut custom = layout.clone();
+            apply_tuning(&mut custom, &tuning);
+            return Self::from_layout(&custom);
         }
-        Self {
-            directional_sticks: (0..names.len())
-                .map(|layer| {
-                    std::array::from_fn(|side| {
-                        (0..4).any(|dir| layout.binding(layer, 40 + side * 4 + dir).output != 0)
-                    })
-                })
-                .collect(),
-            mapping: digital.engine(),
-            filter: Analog::default(),
-            analog,
-            tuning,
-        }
+        Self::from_layout(layout)
     }
+
+    pub fn from_layout(layout: &Layout) -> Self {
+        let mapping = layout.engine();
+        let router = axes::Router::new(layout, mapping.modifier_mask());
+        Self { mapping, router }
+    }
+
     pub fn update(&mut self, frame: &Frame, simulated: u64, ms: u64) -> Sample {
-        let (raw, mut axes) = self.filter.apply(&self.tuning, frame);
-        let pressed = raw | simulated;
-        // Preserve continuous travel for a stock trigger. A digital remap owns its axis.
-        let mut buttons = self.mapping.update(pressed, ms) & actions::XBOX_MASK;
-        let layer = self.mapping.active_layer();
-        for side in 0..2 {
-            // Match the D-pad target emitted by the portable layout writer.
-            if self.directional_sticks[layer][side] {
-                axes[side * 2..side * 2 + 2].fill(0);
-            }
-            if !self.analog[layer][side] {
-                axes[4 + side] = 0;
-            } else if simulated & (1 << (22 + side)) != 0 {
-                axes[4 + side] = 32767;
-            }
-            if buttons & (1 << (16 + side)) != 0 {
-                axes[4 + side] = 32767;
-            }
-        }
-        buttons &= !(3 << 16);
+        let input = self.router.physical(frame, simulated);
+        let mut sample = axes::Projected::default();
+        let buttons = self.mapping.update_projected(input, ms, |layer| {
+            sample = self.router.project(frame, input, ms, layer);
+            sample.digital
+        }) & actions::XBOX_MASK;
+        self.router.travel(&self.mapping, buttons, &mut sample.axes);
         Sample {
-            pressed,
-            buttons,
-            axes,
-            layer,
+            pressed: sample.digital.pressed,
+            buttons: buttons & !(3 << 16),
+            axes: sample.axes,
+            layer: self.mapping.active_layer(),
             pulses: self.mapping.rapid_count(),
             repeating: self.mapping.repeating_outputs() & actions::XBOX_MASK,
             actions: self.mapping.outputs(),
             repeats: self.mapping.repeating(),
             rates: self.mapping.rates(),
-            motion: [0; 2],
+            motion: sample.motion,
         }
     }
 }
