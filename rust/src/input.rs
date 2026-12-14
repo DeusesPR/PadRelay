@@ -11,7 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use libloading::Library;
 
+mod source;
+pub use source::Source;
+
 const MAX_SLOTS: usize = 4;
+const STEAM_VIRTUAL_PRODUCT: u16 = 0x11ff;
 
 // Valve 2026 Steam Controller (Triton) USB/BLE/dongle IDs from pinned SDL3 controller_list.h.
 const VALVE_VENDOR_ID: u16 = 0x28de;
@@ -37,6 +41,7 @@ const SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN: u32 = 0x656;
 const SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION: u32 = 0x657;
 const SDL_EVENT_GAMEPAD_TOUCHPAD_UP: u32 = 0x658;
 const SDL_EVENT_GAMEPAD_SENSOR_UPDATE: u32 = 0x659;
+const SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED: u32 = 0x65B;
 const SDL_EVENT_GAMEPAD_CAPSENSE_TOUCH: u32 = 0x65C;
 const SDL_EVENT_GAMEPAD_CAPSENSE_RELEASE: u32 = 0x65D;
 
@@ -252,6 +257,7 @@ impl DeviceInfo {
     }
     pub fn connection(self) -> &'static str {
         match self.product {
+            STEAM_VIRTUAL_PRODUCT => "Steam Input",
             TRITON_PRODUCT_WIRED => "USB-C",
             TRITON_PRODUCT_BLE => "Bluetooth",
             TRITON_PRODUCT_PROTEUS_DONGLE | TRITON_PRODUCT_NEREID_DONGLE => "Puck",
@@ -298,7 +304,7 @@ impl Input {
     /// Dynamically loads SDL3 from `path`, configures Steam Controller HIDAPI hints,
     /// initializes the SDL gamepad subsystem, and attaches any already-connected controllers.
     pub fn open(path: &Path) -> Result<Input, String> {
-        let backend = SdlBackend::open(path)?;
+        let backend = SdlBackend::open(path, Source::Direct)?;
         Ok(Input {
             core: InputCore::new(backend),
         })
@@ -306,10 +312,14 @@ impl Input {
 
     /// Normal play enables only the gyros used by the chosen profiles.
     /// Avoid briefly switching every controller into sensor mode at launch.
-    pub(crate) fn open_idle(path: &Path) -> Result<Input, String> {
+    pub(crate) fn open_idle(path: &Path, source: Source) -> Result<Input, String> {
         Ok(Input {
-            core: InputCore::with_gyro(SdlBackend::open(path)?, 0),
+            core: InputCore::from_source(SdlBackend::open(path, source)?, 0, source),
         })
+    }
+
+    pub(crate) fn source(&self) -> Source {
+        self.core.source
     }
 
     /// Pumps SDL events, updates hotplug slots, and samples all four stable controller slots.
@@ -562,6 +572,7 @@ struct SdlFns {
     get_gamepad_vendor_for_id: unsafe extern "C" fn(u32) -> u16,
     get_gamepad_product_for_id: unsafe extern "C" fn(u32) -> u16,
     open_gamepad: unsafe extern "C" fn(u32) -> *mut SdlGamepad,
+    steam_handle: unsafe extern "C" fn(*mut SdlGamepad) -> u64,
     close_gamepad: unsafe extern "C" fn(*mut SdlGamepad),
     gamepad_connected: unsafe extern "C" fn(*mut SdlGamepad) -> bool,
     get_gamepad_button: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
@@ -621,6 +632,7 @@ impl SdlFns {
                 get_gamepad_vendor_for_id: load_symbol(lib, b"SDL_GetGamepadVendorForID\0")?,
                 get_gamepad_product_for_id: load_symbol(lib, b"SDL_GetGamepadProductForID\0")?,
                 open_gamepad: load_symbol(lib, b"SDL_OpenGamepad\0")?,
+                steam_handle: load_symbol(lib, b"SDL_GetGamepadSteamHandle\0")?,
                 close_gamepad: load_symbol(lib, b"SDL_CloseGamepad\0")?,
                 gamepad_connected: load_symbol(lib, b"SDL_GamepadConnected\0")?,
                 get_gamepad_button: load_symbol(lib, b"SDL_GetGamepadButton\0")?,
@@ -662,6 +674,7 @@ impl SdlFns {
 enum BackendEvent {
     GamepadAdded(u32),
     GamepadRemoved(u32),
+    SteamHandleChanged(u32),
     Button {
         id: u32,
         button: c_int,
@@ -707,6 +720,7 @@ trait Backend {
     fn list_gamepad_ids(&mut self) -> Vec<u32>;
     fn vendor_product(&mut self, id: u32) -> (u16, u16);
     fn open_gamepad(&mut self, id: u32) -> Option<Self::Handle>;
+    fn steam_handle(&self, handle: Self::Handle) -> u64;
     fn close_gamepad(&mut self, handle: Self::Handle);
     fn gamepad_connected(&mut self, handle: Self::Handle) -> bool;
     fn button(&mut self, handle: Self::Handle, button: c_int) -> bool;
@@ -732,7 +746,7 @@ struct SdlBackend {
 }
 
 impl SdlBackend {
-    fn open(path: &Path) -> Result<Self, String> {
+    fn open(path: &Path, source: Source) -> Result<Self, String> {
         // SAFETY: Loading a dynamic library executes OS loader hooks in the target SDL3 binary.
         let lib = unsafe { Library::new(path) }
             .map_err(|err| format!("failed to load SDL3 library '{}': {err}", path.display()))?;
@@ -750,13 +764,17 @@ impl SdlBackend {
             _session: session,
         };
 
-        // Restrict SDL gamepad enumeration to 2026 Steam Controllers so virtual outputs and
-        // unrelated controllers are never captured.
+        // SDL filters the bus VID/PID first. Its ForID getters then translate Steam
+        // slots to the underlying controller, which we check separately at attach.
+        let (allowed, hid) = match source {
+            Source::Direct => (TRITON_IGNORE_DEVICES_EXCEPT, c"1"),
+            Source::Steam => (c"0x28de/0x11ff", c"0"),
+        };
         // SAFETY: Hint names and values are static NUL-terminated C strings.
         unsafe {
             (backend.fns.set_hint_with_priority)(
                 c"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT".as_ptr(),
-                TRITON_IGNORE_DEVICES_EXCEPT.as_ptr(),
+                allowed.as_ptr(),
                 SDL_HINT_OVERRIDE,
             );
             // Slint owns the event loop. SDL would otherwise swallow SIGTERM
@@ -764,7 +782,11 @@ impl SdlBackend {
             #[cfg(unix)]
             (backend.fns.set_hint)(c"SDL_NO_SIGNAL_HANDLERS".as_ptr(), c"1".as_ptr());
             (backend.fns.set_hint)(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"1".as_ptr());
-            (backend.fns.set_hint)(c"SDL_JOYSTICK_HIDAPI_STEAM".as_ptr(), c"1".as_ptr());
+            (backend.fns.set_hint_with_priority)(
+                c"SDL_JOYSTICK_HIDAPI_STEAM".as_ptr(),
+                hid.as_ptr(),
+                SDL_HINT_OVERRIDE,
+            );
             (backend.fns.set_hint)(
                 c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".as_ptr(),
                 c"1".as_ptr(),
@@ -816,6 +838,10 @@ impl Backend for SdlBackend {
             SDL_EVENT_GAMEPAD_REMOVED => {
                 // SAFETY: `SDL_EVENT_GAMEPAD_REMOVED` populates `gdevice`.
                 BackendEvent::GamepadRemoved(unsafe { ev.gdevice.which })
+            }
+            SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED => {
+                // SAFETY: This device event populates gdevice in the pinned ABI.
+                BackendEvent::SteamHandleChanged(unsafe { ev.gdevice.which })
             }
             SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP => {
                 // SAFETY: `SDL_EVENT_GAMEPAD_BUTTON_DOWN/UP` populates `gbutton`.
@@ -908,6 +934,11 @@ impl Backend for SdlBackend {
         // SAFETY: Opens a gamepad handle owned by this slot until `close_gamepad`.
         let handle = unsafe { (self.fns.open_gamepad)(id) };
         if handle.is_null() { None } else { Some(handle) }
+    }
+
+    fn steam_handle(&self, handle: Self::Handle) -> u64 {
+        // SAFETY: We own this open gamepad on the SDL thread.
+        unsafe { (self.fns.steam_handle)(handle) }
     }
 
     fn close_gamepad(&mut self, handle: Self::Handle) {
@@ -1022,6 +1053,8 @@ impl<H: Copy> Slot<H> {
 }
 
 struct InputCore<B: Backend> {
+    source: Source,
+    steam_scan_ns: u64,
     gyro_mask: u8,
     monitor: Option<Box<Monitor>>,
     slots: [Option<Slot<B::Handle>>; MAX_SLOTS],
@@ -1033,9 +1066,15 @@ impl<B: Backend> InputCore<B> {
         Self::with_gyro(backend, (1 << MAX_SLOTS) - 1)
     }
 
-    fn with_gyro(mut backend: B, gyro_mask: u8) -> Self {
+    fn with_gyro(backend: B, gyro_mask: u8) -> Self {
+        Self::from_source(backend, gyro_mask, Source::Direct)
+    }
+
+    fn from_source(mut backend: B, gyro_mask: u8, source: Source) -> Self {
         backend.update_gamepads();
         let mut core = Self {
+            source,
+            steam_scan_ns: backend.clock_ns().saturating_add(1_000_000_000),
             gyro_mask,
             monitor: None,
             slots: [None, None, None, None],
@@ -1091,6 +1130,18 @@ impl<B: Backend> InputCore<B> {
         };
         let Some(handle) = self.backend.open_gamepad(id) else {
             return;
+        };
+        // In Steam mode a bare Xbox pad (including our own virtual output),
+        // a raw Triton and an unmapped Steam slot must all stay out of the relay.
+        let steam = self.backend.steam_handle(handle) != 0;
+        if steam != (self.source == Source::Steam) {
+            self.backend.close_gamepad(handle);
+            return;
+        }
+        let product = if steam {
+            STEAM_VIRTUAL_PRODUCT
+        } else {
+            product
         };
         let has_gyro = self.backend.has_gyro(handle);
         let requested = self.gyro_mask & (1 << slot_idx) != 0;
@@ -1230,7 +1281,21 @@ impl<B: Backend> InputCore<B> {
                 m.push(self.backend.last_event_ns());
             }
             match ev {
-                BackendEvent::GamepadAdded(id) => self.attach(id),
+                BackendEvent::GamepadAdded(id) => {
+                    if !detached_ids[..detached_len].contains(&id) {
+                        self.attach(id);
+                    }
+                }
+                BackendEvent::SteamHandleChanged(id) => {
+                    // An unchanged SDL instance can now refer to a different player.
+                    // Publish the empty slot once so old toggles, keys and rumble
+                    // are released before rechecking the new physical identity.
+                    if self.detach(id) && detached_len < detached_ids.len() {
+                        detached_ids[detached_len] = id;
+                        detached_len += 1;
+                    }
+                    self.steam_scan_ns = 0;
+                }
                 BackendEvent::GamepadRemoved(id) => {
                     if self.detach(id) && detached_len < detached_ids.len() {
                         detached_ids[detached_len] = id;
@@ -1379,6 +1444,12 @@ impl<B: Backend> InputCore<B> {
         }
 
         let now = self.backend.clock_ns();
+        // Steam can publish the slot file after SDL added the virtual pad.
+        // SDL only emits handle-change events for already open gamepads.
+        if self.source == Source::Steam && detached_len == 0 && now >= self.steam_scan_ns {
+            self.steam_scan_ns = now.saturating_add(1_000_000_000);
+            self.scan_existing(&[]);
+        }
         let mut frames = [None; MAX_SLOTS];
         for (idx, frame_out) in frames.iter_mut().enumerate() {
             let Some((handle, gyro, gyro_ns)) = self.slots[idx]
@@ -1431,6 +1502,7 @@ mod tests {
 
     #[derive(Clone, Debug)]
     struct FakeDevice {
+        steam_handle: u64,
         vendor: u16,
         product: u16,
         connected: bool,
@@ -1452,6 +1524,7 @@ mod tests {
         fn triton(product: u16) -> Self {
             Self {
                 vendor: VALVE_VENDOR_ID,
+                steam_handle: 0,
                 product,
                 connected: true,
                 buttons: HashMap::new(),
@@ -1539,6 +1612,11 @@ mod tests {
             st.handles.insert(handle, id);
             st.lifecycle_log.push(format!("open:{id}"));
             Some(handle)
+        }
+
+        fn steam_handle(&self, handle: Self::Handle) -> u64 {
+            let st = self.state.borrow();
+            st.devices[&st.handles[&handle]].steam_handle
         }
 
         fn close_gamepad(&mut self, handle: Self::Handle) {
@@ -1685,6 +1763,58 @@ mod tests {
         assert_eq!(offset_of!(SdlGamepadCapSenseEvent, which), 16);
         assert_eq!(offset_of!(SdlGamepadCapSenseEvent, capsense), 20);
         assert_eq!(offset_of!(SdlGamepadCapSenseEvent, down), 21);
+    }
+
+    #[test]
+    fn steam_requires_a_real_triton_and_rechecks_on_reassignment() {
+        for source in [Source::Direct, Source::Steam] {
+            let (backend, state) = MockBackend::new();
+            {
+                let mut st = state.borrow_mut();
+                st.enumerated_ids = vec![1, 2, 3, 4, 5];
+                st.devices.insert(1, FakeDevice::triton(0x1304));
+                st.devices.insert(2, FakeDevice::triton(0x1302));
+                st.devices.get_mut(&2).unwrap().steam_handle = 41;
+                st.devices
+                    .insert(3, FakeDevice::triton(STEAM_VIRTUAL_PRODUCT));
+                let mut xbox = FakeDevice::triton(0x028e);
+                xbox.vendor = 0x045e;
+                st.devices.insert(4, xbox.clone());
+                xbox.steam_handle = 42;
+                st.devices.insert(5, xbox);
+            }
+            let mut reader = InputCore::from_source(backend, 0, source);
+            assert_eq!(reader.slots.iter().flatten().count(), 1);
+            let slot = reader.slots[0].as_ref().unwrap();
+            if source == Source::Direct {
+                assert_eq!(slot.id, 1);
+                assert_eq!(slot.info.connection(), "Puck");
+                continue;
+            }
+            assert_eq!(slot.id, 2);
+            assert!(!slot.info.puck());
+            assert_eq!(slot.info.connection(), "Steam Input");
+            {
+                let mut st = state.borrow_mut();
+                st.devices.get_mut(&2).unwrap().steam_handle = 43;
+                st.events.push_back(BackendEvent::SteamHandleChanged(2));
+            }
+            assert!(reader.poll().iter().all(Option::is_none));
+            assert!(reader.poll()[0].is_some());
+            {
+                let mut st = state.borrow_mut();
+                st.devices.get_mut(&2).unwrap().vendor = 0x045e;
+                st.events.push_back(BackendEvent::SteamHandleChanged(2));
+            }
+            assert!(reader.poll().iter().all(Option::is_none));
+            assert!(reader.poll().iter().all(Option::is_none));
+            {
+                let mut st = state.borrow_mut();
+                st.devices.get_mut(&2).unwrap().vendor = VALVE_VENDOR_ID;
+                st.event_stamps.push_back(1_000_000_000);
+            }
+            assert!(reader.poll()[0].is_some(), "late Steam slot metadata");
+        }
     }
 
     #[test]

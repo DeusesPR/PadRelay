@@ -1,0 +1,113 @@
+import { Ink, Label, Muted, Heading, KeyButton, Divider } from "common.slint";
+import { CopyButton } from "service.slint";
+
+component InputOption inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> selected;
+    in property <bool> enabled;
+    in property <bool> small;
+    callback choose();
+    height: small ? 92px : 104px;
+    border-radius: 11px;
+    background: selected ? #2b2024 : tap.has-hover && enabled ? #242834 : Ink.panel;
+    border-width: 1px;
+    border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : tap.has-hover && enabled ? #626878 : Ink.hairline;
+    HorizontalLayout {
+        padding: 16px; spacing: 14px;
+        Rectangle {
+            width: 19px;
+            Rectangle {
+                y: 2px; width: 19px; height: 19px; border-radius: 10px;
+                border-width: 1.5px; border-color: root.selected ? Ink.coral : Ink.muted;
+                if root.selected : Rectangle {x:4px; y:4px; width:11px; height:11px; border-radius:6px; background:Ink.coral;}
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1; spacing: 5px; alignment: start;
+            Label { text: root.title; color: root.selected ? Ink.coral : Ink.main; font-size: 16px; font-weight: 650; }
+            Muted { text: root.detail; wrap: word-wrap; }
+        }
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        enabled: root.enabled; width: 0px; height: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space { root.choose(); return accept; }
+            return reject;
+        }
+    }
+    tap := TouchArea { enabled:root.enabled; mouse-cursor:pointer; clicked=>{root.choose();} }
+    accessible-role: button;
+    accessible-label: title + (selected ? " selected. " : ". ") + detail;
+    accessible-enabled: enabled;
+    accessible-action-default=>{if enabled {choose();}}
+}
+
+component Step inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 9px;
+    Label { width: 19px; text: root.number + "."; font-weight: 650; color: Ink.coral; vertical-alignment:top; }
+    Label { text: root.text; wrap:word-wrap; horizontal-stretch:1; }
+}
+
+export component ControllerInput inherits HorizontalLayout {
+    in property <int> mode;
+    in property <bool> offline;
+    in property <bool> busy;
+    in property <bool> running;
+    in property <bool> small;
+    in property <bool> connected;
+    in property <bool> creating;
+    in property <string> path;
+    callback command(string);
+    spacing: root.small ? 24px : 30px;
+    VerticalLayout {
+        width: (root.width - root.spacing) * 0.49;
+        spacing:root.small ? 10px : 14px;
+        alignment:start;
+        Heading { text: "For this session"; font-size:18px; }
+        for mode[i] in [
+            {name: "Direct input", description: "Use all the physical buttons, touch sensors and gyro. Disable Steam Input for the same game.", action: "input-direct"},
+            {name: "Steam Input", description: "Use the gamepad controls from your Steam layout. Steam handles calibration and extra buttons.", action:"input-steam"},
+            {name: "Release controllers", description: "Let Steam or another app use the controller. Keep editing and testing layouts offline.", action:"input-release"},
+        ] : InputOption {
+            title:mode.name; detail:mode.description;
+            selected:root.mode==i && !root.offline && (root.running || root.busy || i==2);
+            enabled:!root.offline && !root.busy;
+            small:root.small;
+            choose => {root.command(mode.action);}
+        }
+        Label {
+            font-weight: 500; wrap: word-wrap;
+            color:root.offline || root.busy ? Ink.muted : root.connected || root.mode==2 ? Ink.mint : Ink.coral;
+            text:root.offline ? "Input is disabled in offline preview."
+                : root.busy ? "Switching input…"
+                : root.mode==2 ? "Controllers released"
+                : !root.running ? "Select an input source to reconnect."
+                : root.connected ? "Connected"
+                : root.mode==1 ? "Waiting for Steam Input" : "Waiting for a Steam Controller";
+        }
+    }
+    Rectangle {width:1px; background:Ink.hairline;}
+    VerticalLayout {
+        horizontal-stretch:1;
+        alignment:start; spacing:root.small ? 13px : 18px;
+        Heading {text:"Use a Steam layout";font-size:18px;}
+        Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Browse to PadRelay Next and add it."; }
+        HorizontalLayout {
+            padding-left:28px; spacing:10px; height:36px; alignment:start;
+            CopyButton {width:148px; action:"Copy app path"; data:root.path;}
+            KeyButton {width:180px; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
+        }
+        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Quit PadRelay Next, then launch it from Steam."; }
+        Step { number:3; text:"Select Steam Input here. Check your buttons in Test, then choose Play for your other game."; }
+        Divider {}
+        Muted {text:"Prefer direct input? Import a saved Steam layout and review the converted controls before saving.";wrap:word-wrap;}
+        HorizontalLayout {
+            alignment:start; height:36px;
+            KeyButton {title:"Browse Steam layouts";enabled:!root.creating;icon:@image-url("icons/import.svg");hit=>{root.command("share-steam");}}
+        }
+    }
+}

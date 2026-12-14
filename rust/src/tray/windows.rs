@@ -84,6 +84,7 @@ const ID_PLAY: u32 = 1004;
 const ID_UPDATES: u32 = 1005;
 const ID_STARTUP: u32 = 1006;
 const ID_QUIT: u32 = 1007;
+const ID_INPUT: u32 = 1008;
 
 static CLASS_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -328,6 +329,7 @@ const fn menu_id_to_command(id: u32) -> Option<Command> {
         ID_EDITOR => Some(Command::Editor),
         ID_TEST => Some(Command::Test),
         ID_PLAYERS => Some(Command::Players),
+        ID_INPUT => Some(Command::Input),
         ID_PLAY => Some(Command::Play),
         ID_UPDATES => Some(Command::Updates),
         ID_STARTUP => Some(Command::Startup),
@@ -435,7 +437,8 @@ impl WindowContext {
 
         append_item(MF_STRING, ID_EDITOR, "&Open Editor");
         append_item(MF_STRING, ID_TEST, "&Test Controller");
-        append_item(MF_STRING, ID_PLAYERS, "P&layers");
+        append_item(MF_STRING, ID_PLAYERS, "P&layer profiles");
+        append_item(MF_STRING, ID_INPUT, "Controller &input…");
         append_sep();
         let play_flags = MF_STRING | if state.playing { MF_CHECKED } else { 0 };
         append_item(play_flags, ID_PLAY, "&Play Mode");
@@ -807,6 +810,7 @@ mod tests {
         assert_eq!(menu_id_to_command(ID_EDITOR), Some(Command::Editor));
         assert_eq!(menu_id_to_command(ID_TEST), Some(Command::Test));
         assert_eq!(menu_id_to_command(ID_PLAYERS), Some(Command::Players));
+        assert_eq!(menu_id_to_command(ID_INPUT), Some(Command::Input));
         assert_eq!(menu_id_to_command(ID_PLAY), Some(Command::Play));
         assert_eq!(menu_id_to_command(ID_UPDATES), Some(Command::Updates));
         assert_eq!(menu_id_to_command(ID_STARTUP), Some(Command::Startup));

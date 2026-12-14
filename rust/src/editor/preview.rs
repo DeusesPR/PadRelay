@@ -259,6 +259,7 @@ impl Editor {
         );
     }
     pub(super) fn preview_frame(&mut self, w: &App, frame: &Frame, edge_ms: Option<u64>) {
+        let corrected = self.calibration().apply(frame);
         let p = &mut self.preview;
         let age = edge_ms.map_or(0, |ms| self.snapshot.time_ms.saturating_sub(ms));
         let now = p.edge_time(p.now(), age);
@@ -282,7 +283,6 @@ impl Editor {
         let readout = p.action_key();
         let repeats = (p.count, p.rate_mask, p.held_repeats);
         let axes = p.axes;
-        let corrected = self.book.library.calibration[self.slot].apply(frame);
         let (frame, digital) = p.merge(&self.book.profile().layout, corrected);
         let sample = p.mapper.update(&frame, digital, now);
         if edge_ms.is_none() {

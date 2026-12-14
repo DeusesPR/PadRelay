@@ -4,6 +4,7 @@ mod diagnostics;
 mod find;
 mod focus;
 mod games;
+mod input;
 mod library;
 mod live;
 mod map;
@@ -146,12 +147,21 @@ fn describe(mask: u64, labels: &[&str]) -> SharedString {
         values.join(" + ").into()
     }
 }
+#[derive(Default)]
+enum AfterPause {
+    #[default]
+    Edit,
+    Test,
+    Input,
+}
+
 pub struct Editor {
     book: Workspace,
     layer: usize,
     source: usize,
     slot: usize,
     client: Option<Client>,
+    route: input::Route,
     snapshot: Snapshot,
     physical: u64,
     live: live::Live,
@@ -167,7 +177,7 @@ pub struct Editor {
     return_buttons: u64,
     game_window: focus::GameWindow,
     opening: bool,
-    pending_test: bool,
+    after_pause: AfterPause,
     message: Option<String>,
 }
 
@@ -255,7 +265,7 @@ fn switch_text(s: Shortcut, name: &str) -> String {
 }
 
 impl Editor {
-    pub fn new(w: &App, book: Workspace, offline: bool) -> Self {
+    pub fn new(w: &App, book: Workspace, offline: bool, input: padrelay::input::Source) -> Self {
         live::Live::initialize(w);
         w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
         w.set_activators(strings(std::iter::once("Always on").chain(NAMES)));
@@ -282,7 +292,7 @@ impl Editor {
         let client = if offline {
             None
         } else {
-            Client::new().map_err(|e| message = Some(e)).ok()
+            Client::new(input).map_err(|e| message = Some(e)).ok()
         };
         let preview = preview::Preview::new(book.profile());
         let state = Self {
@@ -292,6 +302,7 @@ impl Editor {
             source: 0,
             slot: 0,
             client,
+            route: input::Route::new(input),
             snapshot: Snapshot::default(),
             physical: 0,
             live: live::Live::default(),
@@ -306,7 +317,7 @@ impl Editor {
             return_buttons: 0,
             game_window: Default::default(),
             opening: false,
-            pending_test: false,
+            after_pause: AfterPause::Edit,
             message,
         };
         state.refresh(w);
@@ -716,7 +727,7 @@ impl Editor {
     fn send(&mut self, request: Request) -> Result<(), String> {
         self.client
             .as_mut()
-            .ok_or("Connect a controller and restart PadRelay to play.")?
+            .ok_or("Choose a source in Tools → Controller input to play.")?
             .send(request)
     }
     fn sync_choices(&mut self, w: &App) -> Result<(), String> {
@@ -742,6 +753,7 @@ impl Editor {
                     | "test"
                     | "guide"
                     | "tools"
+                    | "input"
                     | "health"
                     | "players"
                     | "quit"
@@ -759,13 +771,17 @@ impl Editor {
             w.set_welcome(false);
         }
         match cmd {
+            "test" | "edit" | "input" if w.get_playing() => {
+                self.send(Request::Pause)?;
+                self.after_pause = match cmd {
+                    "test" => AfterPause::Test,
+                    "input" => AfterPause::Input,
+                    _ => AfterPause::Edit,
+                };
+                self.opening = true;
+                return Ok(());
+            }
             "test" | "edit" => {
-                if w.get_playing() {
-                    self.pending_test = cmd == "test";
-                    self.send(Request::Pause)?;
-                    self.opening = true;
-                    return Ok(());
-                }
                 self.close_panel(w);
                 w.set_testing(cmd == "test");
                 self.restart(w);
@@ -872,6 +888,12 @@ impl Editor {
                 w.set_listening(false);
                 w.set_page(if cmd == "connect" { "guide" } else { cmd }.into());
             }
+            "input" => self.show_input(w),
+            "input-direct" | "input-steam" | "input-release" => self.input_command(w, cmd)?,
+            "input-library" if !self.shell.offline => {
+                version::steam_library()?;
+                w.set_hint("In Steam, choose Games → Add a Non-Steam Game.".into());
+            }
             "health" => self.setup(w)?,
             "startup" => self.shell.toggle_startup(w)?,
             "quit" => self.quit(w)?,
@@ -936,10 +958,16 @@ impl Editor {
                     self.game_window.remember();
                 }
                 w.set_playing(false);
-                w.set_testing(std::mem::take(&mut self.pending_test));
+                let target = std::mem::take(&mut self.after_pause);
+                w.set_testing(matches!(target, AfterPause::Test));
                 self.close_panel(w);
                 self.restart(w);
                 focus::show(w);
+                if matches!(target, AfterPause::Input) {
+                    self.show_input(w);
+                    self.refresh(w);
+                    return;
+                }
                 w.set_hint(
                     if player.is_some() && self.return_buttons != 0 {
                         "Press the same button again to return to play."
@@ -979,6 +1007,7 @@ impl Editor {
         }
     }
     fn status(&self, w: &App) {
+        self.input_status(w);
         let describe = |i: usize| match self.snapshot.frames[i] {
             Some(f) if f.battery >= 0 => format!(
                 "{}  ·  {}%",
@@ -1021,12 +1050,13 @@ impl Editor {
     }
 
     fn captured(&self, frame: &padrelay::input::Frame, previous: u64) -> u64 {
-        let cal = self.book.library.calibration[self.slot].apply(frame);
+        let cal = self.calibration().apply(frame);
         padrelay::runtime::capture_buttons(&self.book.profile().layout, self.layer, &cal, previous)
     }
     pub fn tick(&mut self, w: &App) {
         self.version.tick(w, self.can_open_update(w));
         self.sharing.tick(w);
+        self.input_tick(w);
         self.shell_tick(w);
         if self.picker.receive() {
             w.set_scanning(false);
@@ -1070,6 +1100,16 @@ impl Editor {
             w.set_hint(message.into());
         }
         let changed_ids = previous.ids != self.snapshot.ids;
+        if changed_ids && self.route.steam() && !w.get_playing() && w.get_page() == "input" {
+            w.set_hint(
+                if self.snapshot.ids.iter().any(Option::is_some) {
+                    "Steam Input connected. Try Test before playing."
+                } else {
+                    "Waiting for a Steam Controller mapped by Steam Input."
+                }
+                .into(),
+            );
+        }
         if changed_ids
             || previous.devices != self.snapshot.devices
             || has_event
@@ -1133,7 +1173,7 @@ impl Editor {
             return;
         }
         if self.snapshot.ids[self.slot].is_some() {
-            let corrected = self.book.library.calibration[self.slot].apply(&frame);
+            let corrected = self.calibration().apply(&frame);
             self.show_pad(w, &corrected, down);
         }
         if down == 0 || w.get_ask_resume() {

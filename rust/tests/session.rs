@@ -182,6 +182,11 @@ poll {NOW_TWO}
 add {ID_A} 0x28de 0x1302
 add {ID_B} 0x28de 0x1303
 state {ID_A} path {SENTINEL}
+add 77 0x28de 0x1304
+state 77 steam 9090
+state 77 button 0 1
+add 78 0x045e 0x028e
+state 78 steam 9091
 end
 poll {NOW_THREE}
 add {ID_C} 0x28de 0x1302
@@ -219,19 +224,25 @@ end
             .map_err(|err| err.to_string())
     }
 
-    fn spawn_relay(temp: &Path) -> Result<Relay, String> {
+    fn spawn_relay(temp: &Path, steam: bool) -> Result<Relay, String> {
         let source = PathBuf::from(env!("CARGO_BIN_EXE_padrelay"));
         let exe_name = source.file_name().ok_or("relay binary has no file name")?;
         let exe = temp.join(exe_name);
-        fs::copy(&source, &exe).map_err(|err| format!("could not copy the relay binary: {err}"))?;
+        if !exe.exists() {
+            fs::copy(&source, &exe)
+                .map_err(|err| format!("could not copy the relay binary: {err}"))?;
+        }
         let script_path = temp.join("session.script");
         let cursor_path = temp.join("session.cursor");
         let rumble_path = temp.join("session.rumble");
         fs::write(&script_path, script()).map_err(|err| err.to_string())?;
         set_cursor(&cursor_path, 0)?;
         let mut cmd = Command::new(&exe);
-        cmd.arg("--relay")
-            .current_dir(temp)
+        cmd.arg("--relay");
+        if steam {
+            cmd.arg("--steam-input");
+        }
+        cmd.current_dir(temp)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -443,7 +454,7 @@ end
     fn run() -> Result<(), String> {
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         compile_fixture(temp.path())?;
-        let mut relay = spawn_relay(temp.path())?;
+        let mut relay = spawn_relay(temp.path(), false)?;
         let cursor = temp.path().join("session.cursor");
         let rumble = temp.path().join("session.rumble");
         let outcome = exercise(&mut relay, &cursor, &rumble);
@@ -471,6 +482,22 @@ end
         if let Ok(log) = fs::read_to_string(&rumble) {
             assert_no_private_paths(&log, temp.path())?;
         }
+        // Same script and binary. The Steam reader must see just the
+        // translated Triton, never the physical pads or our Xbox output.
+        let mut relay = spawn_relay(temp.path(), true)?;
+        let line = wait_line(&mut relay, "Steam Input only", |line| {
+            has_ids(line, "77,null,null,null")
+        })?;
+        if !line.contains(r#""product":4607"#)
+            || !line.contains(r#""buttons":1,"#)
+            || line.contains("9090")
+        {
+            return Err("invalid Steam metadata or a leaked Steam handle".into());
+        }
+        if !relay.close_and_wait(PHASE)?.success() {
+            return Err("Steam reader did not release controllers on EOF".into());
+        }
+        assert_no_private_paths(&relay.dump(), temp.path())?;
         if temp.path().join("PadRelay-Next").exists() {
             return Err("relay created a settings folder".into());
         }

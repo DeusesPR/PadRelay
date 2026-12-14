@@ -1,5 +1,5 @@
-//! End-to-end relay test for qa/kernel-guest.sh. Only the input library is a
-//! fixture. All output, evdev and force feedback run on a real Linux kernel
+//! End-to-end relay test for qa/kernel-guest.sh. Scripted SDL for four players
+//! and bundled SDL for Steam Input. All evdev and force feedback run on a real kernel
 //! with no host devices, filesystem mounts, display or network.
 #![cfg(all(target_os = "linux", target_arch = "x86_64", feature = "editor"))]
 
@@ -25,6 +25,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "fixtures/steam_guest.rs"]
+mod steam_guest;
 const PAD: &str = "Microsoft X-Box 360 pad";
 const DESKTOP: &str = "PadRelay Desktop";
 const LIMIT: Duration = Duration::from_secs(6);
@@ -138,13 +140,19 @@ impl Relay {
     fn start() -> Self {
         fs::write("/run/game.script", SCRIPT).unwrap();
         fs::write("/run/game.cursor", "0").unwrap();
-        let mut child = Command::new("/relay/padrelay")
-            .arg("--relay")
+        Self::spawn(
+            Command::new("/relay/padrelay")
+                .arg("--relay")
+                .env("PADRELAY_SDL_SCRIPT", "/run/game.script")
+                .env("PADRELAY_SDL_CURSOR", "/run/game.cursor")
+                .env("PADRELAY_SDL_RUMBLE", "/run/game.rumble"),
+        )
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .uid(1000)
             .gid(1000)
-            .env("PADRELAY_SDL_SCRIPT", "/run/game.script")
-            .env("PADRELAY_SDL_CURSOR", "/run/game.cursor")
-            .env("PADRELAY_SDL_RUMBLE", "/run/game.rumble")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -423,5 +431,6 @@ fn non_root_relay_in_kernel() {
     assert!(relay.child.wait().unwrap().success());
     assert!(devices(PAD, 0).is_empty());
     assert!(devices(DESKTOP, 0).is_empty());
+    steam_guest::verify(revision);
     println!("PadRelay kernel relay checks passed");
 }

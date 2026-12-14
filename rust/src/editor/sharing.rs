@@ -299,7 +299,7 @@ impl Editor {
         }
     }
     pub(super) fn share_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if matches!(cmd, "sharing" | "share-earlier") {
+        if matches!(cmd, "sharing" | "share-earlier" | "share-steam") {
             if w.get_creating() {
                 return Err("Finish or cancel the shortcut before opening layouts.".into());
             }
@@ -309,10 +309,10 @@ impl Editor {
             self.sharing.tab(
                 w,
                 &self.book,
-                if cmd == "share-earlier" {
-                    EARLIER
-                } else {
-                    SAVE
+                match cmd {
+                    "share-earlier" => EARLIER,
+                    "share-steam" => STEAM,
+                    _ => SAVE,
                 },
             );
             return Ok(());

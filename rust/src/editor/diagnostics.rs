@@ -319,6 +319,7 @@ impl Editor {
     }
     pub(super) fn calibration_tab(&mut self, w: &App, tab: i32) {
         self.end_capture(w);
+        let tab = if self.route.steam() { 3 } else { tab };
         self.tools.suggestion = None;
         w.set_cal_recommend(false);
         w.set_cal_tab(tab.clamp(0, 3));
@@ -362,13 +363,21 @@ impl Editor {
     }
     pub(super) fn cal_command(&mut self, w: &App, key: &str) -> Result<(), String> {
         let tab = w.get_cal_tab();
+        if self.route.steam()
+            && (matches!(key, "cal-start" | "cal-done") || (key == "cal-reset" && tab != 3))
+        {
+            return Err("Choose Direct input to calibrate a physical controller.".into());
+        }
         match key {
             "cal" => {
                 w.set_page("cal".into());
                 self.calibration_tab(w, 0);
                 w.set_hint(
-                    "Calibration applies to this pad number in every game. Choose Save to keep it."
-                        .into(),
+                    if self.route.steam() {
+                        "Steam handles calibration. Choose Direct input to measure your controller."
+                    } else {
+                        "Calibration applies to this pad number in every game. Choose Save to keep it."
+                    }.into(),
                 );
             }
             "cal-start" => {
@@ -468,7 +477,7 @@ impl Editor {
         w.set_cal_pad(pad.clone().into());
         w.set_cal_ready(connected && (tab != 2 || info.gyro));
         let raw = self.snapshot.frames[self.slot].unwrap_or_default();
-        let cal = self.book.library.calibration[self.slot];
+        let cal = self.calibration();
         let corrected = cal.apply(&raw);
         let mut values = [0.0f32; 10];
         let mut labels = std::array::from_fn::<_, 4, _>(|_| String::new());

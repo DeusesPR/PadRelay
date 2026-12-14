@@ -13,6 +13,7 @@ import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
+import { ControllerInput } from "input.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
@@ -129,6 +130,11 @@ export component App inherits Window {
     in property <string> meters;
     in-out property <bool> listening;
     in property <bool> dirty;
+    in property <int> input-mode;
+    in property <bool> input-offline;
+    in property <bool> input-busy;
+    in property <bool> input-running;
+    in property <string> input-path;
     in property <bool> playing;
     in property <bool> ask-resume;
     in property <bool> resume-allowed;
@@ -232,9 +238,10 @@ export component App inherits Window {
             Rectangle {horizontal-stretch:1;}
             Connection {
                 device:root.link-info; narrow:root.width < 1210px;
+                input-mode:root.input-mode; switching:root.input-busy;
                 playing:root.playing; testing:root.testing;
                 needs-help:root.page=="" && !root.playing;
-                help=>{root.command("connect");}
+                help=>{root.command(root.input-mode==0 ? "connect":"input");}
             }
             HorizontalLayout {
                 width:102px;
@@ -376,7 +383,7 @@ export component App inherits Window {
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if root.page=="tools" && !root.playing && !root.creating : KeyButton {
                         title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
@@ -392,6 +399,11 @@ export component App inherits Window {
                     }
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                }
+                if root.page=="input" : ControllerInput {
+                    mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
+                    small:root.small; connected:root.can-play; creating:root.creating; path:root.input-path;
+                    command(k)=>{root.command(k);}
                 }
                 if root.page=="find" : FindControl {
                     rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
@@ -472,7 +484,7 @@ export component App inherits Window {
                     again=>{root.command("health");}
                 }
                 if root.page=="cal" : Calibrate {
-                    tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
+                    physical:root.input-mode!=1;tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
                     running:root.cal-running;status:root.cal-status;progress:root.cal-progress;
                     values:root.cal-values; readings:root.cal-readings; recommend:root.cal-recommend;
                     intervals:root.cal-intervals;report:root.cal-report;
@@ -517,25 +529,30 @@ export component App inherits Window {
                     Rectangle {vertical-stretch:1;}
                 }
                 if root.page=="tools" : VerticalLayout {
-                    spacing:12px;
+                    spacing:root.small?9px:12px;
                     HorizontalLayout {
                         spacing:12px;
-                        MenuItem {title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
-                        MenuItem {title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
                     }
                     HorizontalLayout {
                         spacing:12px;
-                        MenuItem {title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
-                        MenuItem {title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
                     }
                     HorizontalLayout {
                         spacing:12px;
-                        MenuItem {title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
-                        MenuItem {title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
+                    }
+                    HorizontalLayout {
+                        spacing:12px;
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"Controller input";detail:root.input-busy?"Switching input…":root.input-mode==1?"Steam Input selected for this session":root.input-mode==2?"Controllers released · Select a source to resume":"Direct input, Steam Input or release controllers";icon:@image-url("icons/input.svg");open=>{root.command("input");}}
+                        MenuItem {width:(parent.width - 12px) / 2;compact:root.small;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
                     }
                     Divider {}
                     Heading {text:root.profiles[root.profile];}
-                    Muted {text:root.game-folder;wrap:word-wrap;}
+                    Muted {text:root.game-folder;wrap:word-wrap;max-height:root.small?36px:72px;}
                     if root.profile>0 && !root.playing : HorizontalLayout {
                         spacing:10px;
                         KeyButton {title:"Link another file…"; hit=>{root.command("link");}}

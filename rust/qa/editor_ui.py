@@ -141,7 +141,15 @@ class Editor:
         self.size(1020, 640)
         small = self.frame("compact")
         self.click(55, 610)
-        self.frame("tools")
+        tools = self.frame("tools")
+        self.click(218, 369)
+        controller_input = self.frame("controller-input")
+        require(
+            self.region(tools, 520, 144, 320, 225)
+            != self.region(controller_input, 520, 144, 320, 225),
+            "Controller input did not open",
+        )
+        self.click(55, 610)
         self.click(646, 90)
         reverted = self.frame("revert")
         self.click(776, 610)

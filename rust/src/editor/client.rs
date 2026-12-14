@@ -59,9 +59,11 @@ pub struct Client {
     inbox: Arc<Mutex<Inbox>>,
 }
 impl Client {
-    pub fn new() -> Result<Self, String> {
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-            .arg("--relay")
+    pub fn new(source: padrelay::input::Source) -> Result<Self, String> {
+        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        command.arg("--relay");
+        source.configure(&mut command);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

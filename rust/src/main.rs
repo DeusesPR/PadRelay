@@ -6,17 +6,27 @@ mod popup;
 mod raster;
 mod ui;
 use editor::{Editor, workspace::Workspace};
+use padrelay::input::Source;
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = std::env::args_os().nth(1);
     if arg.as_deref() == Some(std::ffi::OsStr::new("--relay")) {
-        padrelay::relay::serve();
+        let steam =
+            std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--steam-input"));
+        padrelay::relay::serve(if steam { Source::Steam } else { Source::Direct });
         return Ok(());
     }
     let offline = arg.as_deref() == Some(std::ffi::OsStr::new("--offline"));
     let login = arg.as_deref() == Some(std::ffi::OsStr::new("--play"));
+    let source = if offline {
+        Source::Direct
+    } else if arg.as_deref() == Some(std::ffi::OsStr::new("--steam-input")) {
+        Source::Steam
+    } else {
+        Source::launch()
+    };
     let owner = match instance::acquire(offline, !login) {
         Ok(Some(lock)) => Rc::new(lock),
         Ok(None) => return Ok(()),
@@ -56,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let w = ui::App::new()?;
     w.on_locate(editor::locate);
     let mut art = artwork::Art::new(&w);
-    let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline)));
+    let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline, source)));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
             let weak=w.as_weak();

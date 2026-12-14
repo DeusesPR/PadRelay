@@ -23,6 +23,7 @@ pub enum Command {
     Editor,
     Test,
     Players,
+    Input,
     Play,
     Updates,
     Startup,

@@ -280,6 +280,12 @@ fn valid_page(url: &str) -> bool {
             .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub(super) fn steam_library() -> Result<(), String> {
+    open_with_system(std::ffi::OsStr::new("steam://open/games"))
+        .then_some(())
+        .ok_or_else(|| "Open Steam and choose Games → Add a Non-Steam Game.".into())
+}
+
 fn open_link(url: &str) -> Result<(), String> {
     if url != STEAM_SETTINGS && !valid_page(url) {
         return Err("This release link could not be verified.".into());

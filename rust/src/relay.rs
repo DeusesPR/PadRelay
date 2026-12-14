@@ -9,7 +9,7 @@ use crate::{
     calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
     feedback,
-    input::{DeviceInfo, Frame, Input},
+    input::{DeviceInfo, Frame, Input, Source},
     profiles::{Library, Store, root},
     runtime::{Mapper, Sample, sdl_path},
 };
@@ -587,7 +587,12 @@ impl Session {
     }
     fn command(&mut self, command: Control, now: u64, input: &mut Input) -> Result<(), String> {
         match command {
-            Control::Play(lib, choices) => {
+            Control::Play(mut lib, choices) => {
+                // Steam delivers already calibrated axes. Do not apply the
+                // direct reader's per-slot offsets to that virtual controller.
+                if input.source() == Source::Steam {
+                    lib.calibration = Default::default();
+                }
                 self.play
                     .select(&mut self.devices, &lib, choices, &self.current.frames, true)?;
                 self.library = *lib;
@@ -817,9 +822,9 @@ fn wait_for_poll(commands: &Receiver<Control>, ids: Ids, playing: bool) -> Optio
 
 /// This process never handles a simulated input command. Mock input is entirely
 /// local to the editor, where it cannot reach any native output device.
-pub fn run() -> Result<(), String> {
+pub fn run(source: Source) -> Result<(), String> {
     let commands = listen();
-    let mut input = Input::open_idle(&sdl_path()?)?;
+    let mut input = Input::open_idle(&sdl_path()?, source)?;
     #[cfg(windows)]
     let _bridge = crate::windows_output::RelaySession;
     let mut session = Session::default();
@@ -882,8 +887,8 @@ pub fn run() -> Result<(), String> {
     }
 }
 
-pub fn serve() {
-    if let Err(e) = run() {
+pub fn serve(source: Source) {
+    if let Err(e) = run(source) {
         let _ = notify(Notice::Error(e));
     }
 }

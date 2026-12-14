@@ -52,6 +52,7 @@
 //! state <id> power <sdl_power_state> <percent>
 //! state <id> touchpads <count>
 //! state <id> path <token>
+//! state <id> steam <handle>
 //! state <id> connected <0|1>
 //! end
 //! ```
@@ -269,6 +270,10 @@ enum Cmd {
         id: u32,
         path: String,
     },
+    Steam {
+        id: u32,
+        handle: u64,
+    },
     Connected {
         id: u32,
         connected: bool,
@@ -281,6 +286,7 @@ struct Poll {
 }
 
 struct Device {
+    steam: u64,
     vendor: u16,
     product: u16,
     connected: bool,
@@ -302,6 +308,7 @@ impl Device {
         Self {
             vendor,
             product,
+            steam: 0,
             connected: true,
             buttons: [false; 32],
             axes: [0; 6],
@@ -771,6 +778,11 @@ fn parse_state(parts: &[&str], line: usize, live: &BTreeSet<u32>) -> Result<Cmd,
             };
             Ok(Cmd::Path { id, path })
         }
+        "steam" => {
+            need(parts, 4, line)?;
+            let handle = parts[3].parse().map_err(|_| bad("invalid Steam handle"))?;
+            Ok(Cmd::Steam { id, handle })
+        }
         "connected" => {
             need(parts, 4, line)?;
             let connected = parse_bit(parts[3]).ok_or_else(|| bad("connected must be 0 or 1"))?;
@@ -1043,6 +1055,11 @@ impl World {
                     device.path = text;
                 }
             }
+            Cmd::Steam { id, handle } => {
+                if let Some(device) = self.devices.get_mut(&id) {
+                    device.steam = handle;
+                }
+            }
             Cmd::Connected { id, connected } => {
                 if let Some(device) = self.devices.get_mut(&id) {
                     device.connected = connected;
@@ -1203,6 +1220,12 @@ pub extern "C" fn SDL_OpenGamepad(id: u32) -> *mut c_void {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn SDL_CloseGamepad(_handle: *mut c_void) {}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn SDL_GetGamepadSteamHandle(handle: *mut c_void) -> u64 {
+    let id = handle_id(handle);
+    with_world(|world| world.devices.get(&id).map_or(0, |d| d.steam)).unwrap_or(0)
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn SDL_GamepadConnected(handle: *mut c_void) -> bool {

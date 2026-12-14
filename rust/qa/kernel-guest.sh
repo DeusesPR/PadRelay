@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 umask 022
 root="$work/root"
-mkdir -p "$root"/{bin,dev,proc,sys,run,tmp,relay}
+mkdir -p "$root"/{bin,dev,proc,sys,run,tmp,relay,steam}
 export CARGO_TARGET_DIR=$(realpath -m "$(printenv CARGO_TARGET_DIR || echo target)")
 cargo test --release --locked --no-run --test linux_guest --message-format=json > "$work/build.json"
 runner=$(python3 - "$work/build.json" <<'PY'
@@ -30,9 +30,13 @@ cp "$runner" "$root/bin/verify"
 cp "$CARGO_TARGET_DIR/release/padrelay" "$root/relay/padrelay"
 rustc --edition 2024 --crate-type cdylib --crate-name sdl3 -C panic=abort -C opt-level=2 \
     tests/fixtures/fake_sdl.rs -o "$root/relay/libSDL3.so.0"
+# A second relay runs against the same SDL build that ships with the
+# desktop package. The test creates its virtual Steam slot inside the guest.
+bash build-linux.sh --sdl-only "$root/steam"
+ln "$root/relay/padrelay" "$root/steam/padrelay"
 cp "$busybox" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
-for file in "$root"/relay/* "$root/bin/verify"; do
+for file in "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/bin/verify"; do
     ldd "$file" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | while read -r lib; do
         cp -L --parents "$lib" "$root"
     done
@@ -58,8 +62,8 @@ else
 fi
 busybox poweroff -f
 INIT
-chmod 755 "$root/init" "$root" "$root/relay" "$root/relay/padrelay"
-chmod 644 "$root/relay/libSDL3.so.0"
+chmod 755 "$root/init" "$root" "$root/steam" "$root/relay" "$root/relay/padrelay"
+chmod 644 "$root/relay/libSDL3.so.0" "$root/steam/libSDL3.so.0"
 (cd "$root" && find . -print0 | cpio -o --null --quiet --owner=0:0 -H newc | gzip -1) > "$work/guest.gz"
 extra=()
 if [[ -n "$(printenv PADRELAY_QEMU_DATA || true)" ]]; then
@@ -69,5 +73,6 @@ timeout 110 "$qemu" "${extra[@]}" -nodefaults -no-user-config -no-reboot -nic no
     -machine pc,accel=tcg -cpu max -smp 2 -m 512 -display none -serial stdio -monitor none \
     -kernel "$kernel" -initrd "$work/guest.gz" \
     -append 'console=ttyS0 quiet panic=-1 padrelay_qa_guest=1' | tee "$work/serial.log"
+grep -q 'Real SDL Steam Input checks passed' "$work/serial.log"
 grep -q 'PadRelay kernel relay checks passed' "$work/serial.log"
 grep -q 'PadRelay guest test finished' "$work/serial.log"

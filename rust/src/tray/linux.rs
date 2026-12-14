@@ -42,10 +42,11 @@ mod impl_sni {
     const ID_STARTUP: i32 = 8;
     const ID_SEP_3: i32 = 9;
     const ID_QUIT: i32 = 10;
+    const ID_INPUT: i32 = 11;
 
-    const ALL_MENU_IDS: [i32; 10] = [
-        ID_EDITOR, ID_TEST, ID_PLAYERS, ID_SEP_1, ID_PLAY, ID_SEP_2, ID_UPDATES, ID_STARTUP,
-        ID_SEP_3, ID_QUIT,
+    const ALL_MENU_IDS: [i32; 11] = [
+        ID_EDITOR, ID_TEST, ID_PLAYERS, ID_INPUT, ID_SEP_1, ID_PLAY, ID_SEP_2, ID_UPDATES,
+        ID_STARTUP, ID_SEP_3, ID_QUIT,
     ];
 
     static INSTANCE_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -109,6 +110,7 @@ mod impl_sni {
             ID_EDITOR => Some(Command::Editor),
             ID_TEST => Some(Command::Test),
             ID_PLAYERS => Some(Command::Players),
+            ID_INPUT => Some(Command::Input),
             ID_PLAY => Some(Command::Play),
             ID_UPDATES => Some(Command::Updates),
             ID_STARTUP => Some(Command::Startup),
@@ -160,7 +162,12 @@ mod impl_sni {
                 insert("visible", owned_bool(true));
             }
             ID_PLAYERS => {
-                insert("label", owned_str("P_layers"));
+                insert("label", owned_str("P_layer profiles"));
+                insert("enabled", owned_bool(true));
+                insert("visible", owned_bool(true));
+            }
+            ID_INPUT => {
+                insert("label", owned_str("Controller _input…"));
                 insert("enabled", owned_bool(true));
                 insert("visible", owned_bool(true));
             }
@@ -686,6 +693,7 @@ mod impl_sni {
                 (ID_EDITOR, Command::Editor),
                 (ID_TEST, Command::Test),
                 (ID_PLAYERS, Command::Players),
+                (ID_INPUT, Command::Input),
                 (ID_PLAY, Command::Play),
                 (ID_UPDATES, Command::Updates),
                 (ID_STARTUP, Command::Startup),

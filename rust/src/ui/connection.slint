@@ -23,6 +23,8 @@ export component Connection inherits HorizontalLayout {
     in property <bool> playing;
     in property <bool> narrow;
     in property <bool> needs-help;
+    in property <int> input-mode;
+    in property <bool> switching;
     callback help();
     private property <int> bars: device.dbm >= 0 ? 0 : device.dbm >= -50 ? 4 : device.dbm >= -65 ? 3 : device.dbm >= -80 ? 2 : 1;
     private property <bool> have-battery: device.battery >= 0 || device.charging || device.full;
@@ -32,13 +34,15 @@ export component Connection inherits HorizontalLayout {
     alignment: end;
     padding-right: narrow ? 2px : 8px;
     if device.connection == "" : Muted {
-        text: root.playing ? "Waiting for controller" : root.testing ? "Offline test" : "Offline preview";
+        text: root.switching ? "Switching…" : root.input-mode==2 ? "Pads released"
+            : root.input-mode==1 ? "Waiting for Steam" : root.playing ? "Waiting for controller"
+            : root.testing ? "Offline test" : "Offline preview";
         font-size: root.narrow ? 13px : 14px;
     }
     if device.connection == "" && needs-help && !narrow : HorizontalLayout {
         padding-top: (parent.height - 34px) / 2;
         padding-bottom: self.padding-top;
-        KeyButton { title: "How to connect"; hit => { root.help(); } }
+        KeyButton { title: root.input-mode==0 ? "How to connect" : "Controller input"; hit => { root.help(); } }
     }
     if device.connection != "" : HorizontalLayout {
         spacing: root.narrow ? 6px : 12px;

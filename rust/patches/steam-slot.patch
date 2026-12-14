@@ -1,0 +1,31 @@
+diff --git a/src/joystick/SDL_steam_virtual_gamepad.c b/src/joystick/SDL_steam_virtual_gamepad.c
+--- a/src/joystick/SDL_steam_virtual_gamepad.c
++++ b/src/joystick/SDL_steam_virtual_gamepad.c
+@@ -63,7 +63,9 @@
+     struct stat sb;
+ 
+     if (stat(file, &sb) == 0) {
+-        modification_time = (Uint64)sb.st_mtime;
++        // PadRelay Linux: Steam can reassign a controller twice in the
++        // same second. Compare the complete timestamp supplied by stat.
++        modification_time = (Uint64)sb.st_mtim.tv_sec * SDL_NS_PER_SECOND + (Uint64)sb.st_mtim.tv_nsec;
+     }
+ #endif
+     return modification_time;
+@@ -180,8 +182,14 @@
+     SDL_steam_virtual_gamepad_info_check_time = now;
+ 
+     mtime = GetFileModificationTime(SDL_steam_virtual_gamepad_info_file);
+-    if (mtime == 0 || mtime == SDL_steam_virtual_gamepad_info_file_mtime) {
+-        return false;
++    if (mtime == SDL_steam_virtual_gamepad_info_file_mtime) {
++        return false;
++    }
++    // PadRelay Linux: detach the old slot if Steam removed its metadata.
++    if (mtime == 0) {
++        SDL_FreeSteamVirtualGamepadInfo();
++        SDL_steam_virtual_gamepad_info_file_mtime = 0;
++        return true;
+     }
+ 
+     data = (char *)SDL_LoadFile(SDL_steam_virtual_gamepad_info_file, &size);

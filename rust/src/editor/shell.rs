@@ -116,7 +116,7 @@ impl Editor {
         self.players.matcher = Matching::start(&self.book.library);
         self.close_panel(w);
         self.opening = true;
-        self.pending_test = false;
+        self.after_pause = super::AfterPause::Edit;
         w.set_hint("Starting game input…".into());
         Ok(())
     }
@@ -214,6 +214,14 @@ impl Editor {
             w.set_ask_resume(false);
         }
         match cmd {
+            Command::Input => {
+                super::focus::show(w);
+                self.command(w, "input")
+            }
+            Command::Play if self.client.is_none() => {
+                super::focus::show(w);
+                self.command(w, "input")
+            }
             Command::Play if !w.get_playing() => self.request_resume(w),
             Command::Play | Command::Editor | Command::Test => {
                 super::focus::show(w);

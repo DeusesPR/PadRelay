@@ -1,10 +1,11 @@
 import { ScrollView } from "std-widgets.slint";
 import { Ink, KeyButton, Label, Muted, Heading, Divider, Field } from "common.slint";
 
-component CopyButton inherits KeyButton {
+export component CopyButton inherits KeyButton {
+    in property <string> action: "Copy summary";
     in property <string> data;
     property <bool> copied:false;
-    title: copied?"Copied":"Copy summary";
+    title: copied?"Copied":action;
     enabled: data!="";
     buffer:=TextInput {
         text:root.data;
@@ -23,7 +24,8 @@ export component MenuItem inherits Rectangle {
     in property <bool> enabled:true;
     in property <bool> alert;
     callback open();
-    height:72px;horizontal-stretch:1;
+    in property <bool> compact: false;
+    height:compact ? 64px : 72px; horizontal-stretch:1;
     background:touch.has-hover || keys.has-focus ? #242834 : Ink.panel;
     border-width:1px;border-radius:11px;
     border-color:keys.has-focus ? Ink.main : touch.has-hover ? #5d6272 : Ink.hairline;
@@ -32,7 +34,7 @@ export component MenuItem inherits Rectangle {
         padding-left:18px;padding-right:16px;spacing:16px;
         Image {source:root.icon;width:23px;image-fit:contain;colorize:root.alert?Ink.coral:Ink.muted;}
         VerticalLayout {
-            padding-top:11px; padding-bottom:11px;horizontal-stretch:1;
+            padding-top:root.compact?8px:11px; padding-bottom:self.padding-top;horizontal-stretch:1;
             Label {text:root.title;font-size:16px;font-weight:600;color:root.alert?Ink.coral:Ink.main;}
             Muted {text:root.detail;}
         }
@@ -165,6 +167,7 @@ export component Calibrate inherits VerticalLayout {
     in property <int> tab;
     in property <string> pad;
     in property <bool> can-measure;
+    in property <bool> physical;
     in property <bool> running;
     in property <string> status;
     in property <float> progress;
@@ -179,7 +182,7 @@ export component Calibrate inherits VerticalLayout {
     HorizontalLayout {
         spacing:6px;
         for item[i] in ["Sticks","Triggers","Gyro","Diagnostics"] : KeyButton {
-            title:item;selected:i==root.tab;hit=>{if i!=root.tab {root.select(i);}}
+            title:item;enabled:root.physical || i==3;selected:i==root.tab;hit=>{if i!=root.tab {root.select(i);}}
         }
         Rectangle {horizontal-stretch:1;}
         Label {text:root.pad;color:root.can-measure ? Ink.mint : Ink.muted;}
