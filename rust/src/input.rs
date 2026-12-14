@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use libloading::Library;
 
 mod source;
+#[cfg(test)]
+mod virtual_pad;
 pub use source::Source;
 
 const MAX_SLOTS: usize = 4;
@@ -32,6 +34,8 @@ const SDL_INIT_GAMEPAD: u32 = 0x0000_2000;
 
 const SDL_HINT_OVERRIDE: c_int = 2;
 
+const SDL_EVENT_JOYSTICK_BATTERY_UPDATED: u32 = 0x607;
+const SDL_EVENT_GAMEPAD_REMAPPED: u32 = 0x655;
 const SDL_EVENT_GAMEPAD_AXIS_MOTION: u32 = 0x650;
 const SDL_EVENT_GAMEPAD_BUTTON_DOWN: u32 = 0x651;
 const SDL_EVENT_GAMEPAD_BUTTON_UP: u32 = 0x652;
@@ -690,6 +694,7 @@ impl SdlFns {
 
 #[derive(Clone, Copy, Debug)]
 enum BackendEvent {
+    Refresh(u32),
     GamepadAdded(u32),
     GamepadRemoved(u32),
     SteamHandleChanged(u32),
@@ -849,6 +854,11 @@ impl Backend for SdlBackend {
         // SAFETY: SDL_CommonEvent has the same initialized leading fields in every SDL event.
         self.timestamp = unsafe { ev.gdevice.timestamp };
         let parsed = match ev_type {
+            SDL_EVENT_GAMEPAD_REMAPPED | SDL_EVENT_JOYSTICK_BATTERY_UPDATED => {
+                // SAFETY: both event types begin with SDL_CommonEvent followed
+                // by the joystick ID, as in SDL_GamepadDeviceEvent.
+                BackendEvent::Refresh(unsafe { ev.gdevice.which })
+            }
             SDL_EVENT_GAMEPAD_ADDED => {
                 // SAFETY: `SDL_EVENT_GAMEPAD_ADDED` populates `gdevice`.
                 BackendEvent::GamepadAdded(unsafe { ev.gdevice.which })
@@ -1052,6 +1062,7 @@ struct Slot<H: Copy> {
     has_gyro: bool,
     gyro_enabled: bool,
     gyro_received_ns: u64,
+    scanned_ns: u64,
     state: Frame,
 }
 
@@ -1112,6 +1123,7 @@ struct InputCore<B: Backend> {
     limit: usize,
     source: Source,
     steam_scan_ns: u64,
+    scan_slot: usize,
     gyro_mask: u8,
     monitor: Option<Box<Monitor>>,
     slots: [Option<Slot<B::Handle>>; MAX_SLOTS],
@@ -1136,6 +1148,7 @@ impl<B: Backend> InputCore<B> {
         let mut core = Self {
             limit: limit.clamp(1, MAX_SLOTS),
             source,
+            scan_slot: 0,
             steam_scan_ns: backend.clock_ns().saturating_add(1_000_000_000),
             gyro_mask,
             monitor: None,
@@ -1208,11 +1221,10 @@ impl<B: Backend> InputCore<B> {
         let has_gyro = self.backend.has_gyro(handle);
         let requested = self.gyro_mask & (1 << slot_idx) != 0;
         let gyro_enabled = requested && has_gyro && self.backend.set_gyro_enabled(handle, true);
-        let (state, power) = self.sample_handle(handle, [0.0; 3], Some(0));
-        self.slots[slot_idx] = Some(Slot {
+        let mut slot = Slot {
             info: DeviceInfo {
                 product,
-                power,
+                power: 0,
                 gyro: has_gyro && (!requested || gyro_enabled),
             },
             id,
@@ -1220,8 +1232,14 @@ impl<B: Backend> InputCore<B> {
             has_gyro,
             gyro_enabled,
             gyro_received_ns: 0,
-            state,
-        });
+            scanned_ns: 0,
+            state: Frame {
+                gyro_ns: Some(0),
+                ..Frame::default()
+            },
+        };
+        Self::sample_handle(&mut self.backend, &mut slot, true);
+        self.slots[slot_idx] = Some(slot);
     }
 
     fn close_slot(&mut self, slot_idx: usize) -> Option<u32> {
@@ -1261,55 +1279,49 @@ impl<B: Backend> InputCore<B> {
         }
     }
 
-    fn sample_handle(
-        &mut self,
-        handle: B::Handle,
-        gyro: [f32; 3],
-        gyro_ns: Option<u64>,
-    ) -> (Frame, i32) {
-        let mut buttons = 0u64;
-
-        for &(bit, sdl_btn) in &HARDWARE_BUTTONS {
-            if self.backend.button(handle, sdl_btn) {
-                buttons |= 1u64 << bit;
+    // SDL getters take the joystick lock and resolve bindings individually.
+    // Every changed input is already in state from the ordered gamepad events.
+    // Recheck active inputs on every pass so a missed release cannot keep a
+    // key held, trigger a delayed hold, or carry motion into the next poll.
+    fn sample_handle(backend: &mut B, slot: &mut Slot<B::Handle>, full: bool) {
+        let handle = slot.handle;
+        let state = &mut slot.state;
+        let check = if full { u64::MAX } else { state.buttons };
+        let mut buttons = 0;
+        if check != 0 {
+            for &(bit, sdl) in &HARDWARE_BUTTONS {
+                if check & (1 << bit) != 0 && backend.button(handle, sdl) {
+                    buttons |= 1 << bit;
+                }
+            }
+            for &(bit, sensor) in &CAPSENSE_BUTTONS {
+                if check & (1 << bit) != 0 && backend.capsense(handle, sensor) {
+                    buttons |= 1 << bit;
+                }
             }
         }
-
-        for &(bit, sdl_cs) in &CAPSENSE_BUTTONS {
-            if self.backend.capsense(handle, sdl_cs) {
-                buttons |= 1u64 << bit;
+        for (value, axis) in state.axes.iter_mut().zip(SDL_AXES) {
+            if full || *value != 0 {
+                *value = backend.axis(handle, axis);
             }
         }
-
-        let mut axes = [0i16; 6];
-        for (axis_idx, &sdl_axis) in SDL_AXES.iter().enumerate() {
-            axes[axis_idx] = self.backend.axis(handle, sdl_axis);
-        }
-
-        let num_pads = self.backend.num_touchpads(handle);
-        let mut pads = [None; 2];
-        for (pad_idx, pad_out) in pads.iter_mut().enumerate() {
-            if (pad_idx as c_int) < num_pads
-                && let Some(pos) = self.backend.touchpad_finger(handle, pad_idx as c_int)
-            {
-                *pad_out = Some(pos);
-                buttons |= 1u64 << TOUCHPAD_TOUCH_BITS[pad_idx];
+        if full || state.pads.iter().any(Option::is_some) {
+            let count = backend.num_touchpads(handle);
+            for (index, pad) in state.pads.iter_mut().enumerate() {
+                if (index as c_int) < count && (full || pad.is_some()) {
+                    *pad = backend.touchpad_finger(handle, index as c_int);
+                    if pad.is_some() {
+                        buttons |= 1 << TOUCHPAD_TOUCH_BITS[index];
+                    }
+                } else {
+                    *pad = None;
+                }
             }
         }
-
-        let (power, battery) = self.backend.battery(handle);
-
-        (
-            Frame {
-                buttons,
-                axes,
-                battery,
-                gyro,
-                gyro_ns,
-                pads,
-            },
-            power,
-        )
+        state.buttons = buttons;
+        if full {
+            (slot.info.power, state.battery) = backend.battery(handle);
+        }
     }
 
     fn poll(&mut self) -> [Option<Frame>; MAX_SLOTS] {
@@ -1320,11 +1332,26 @@ impl<B: Backend> InputCore<B> {
         &mut self,
         mut on_edge: impl FnMut(usize, Frame),
     ) -> [Option<Frame>; MAX_SLOTS] {
-        self.poll_timed_edges(Default::default(), |slot, frame, _| on_edge(slot, frame))
+        // The public snapshot API always asks SDL for the complete state.
+        self.collect(true, Default::default(), |slot, frame, _| {
+            on_edge(slot, frame)
+        })
     }
 
     fn poll_timed_edges(
         &mut self,
+        sampling: [Sampling; MAX_SLOTS],
+        on_edge: impl FnMut(usize, Frame, u64),
+    ) -> [Option<Frame>; MAX_SLOTS] {
+        // Steam can change the interpretation of its virtual pad on the fly.
+        // Monitoring also wants a fully reconciled calibration sample.
+        let full = self.source == Source::Steam || self.monitor.is_some();
+        self.collect(full, sampling, on_edge)
+    }
+
+    fn collect(
+        &mut self,
+        full: bool,
         sampling: [Sampling; MAX_SLOTS],
         mut on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
@@ -1351,6 +1378,11 @@ impl<B: Backend> InputCore<B> {
                 m.push(self.backend.last_event_ns());
             }
             match ev {
+                BackendEvent::Refresh(id) => {
+                    if let Some(i) = self.find_slot_by_id(id) {
+                        self.slots[i].as_mut().unwrap().scanned_ns = 0;
+                    }
+                }
                 BackendEvent::GamepadAdded(id) => {
                     if !detached_ids[..detached_len].contains(&id) {
                         self.attach(id);
@@ -1541,20 +1573,23 @@ impl<B: Backend> InputCore<B> {
         }
         let mut frames = [None; MAX_SLOTS];
         for (idx, frame_out) in frames.iter_mut().enumerate() {
-            let Some((handle, gyro, gyro_ns)) = self.slots[idx]
-                .as_ref()
-                .map(|slot| (slot.handle, slot.state.gyro, slot.state.gyro_ns))
-            else {
+            let Some(slot) = self.slots[idx].as_mut() else {
                 continue;
             };
-            let (frame, power) = self.sample_handle(handle, gyro, gyro_ns);
-            if let Some(slot) = self.slots[idx].as_mut() {
-                slot.state = frame;
-                slot.info.power = power;
-                *frame_out = Some(slot.snapshot(now));
+            // Rotate full snapshots across players, with an independent 4 ms
+            // deadline. Always reconcile at attach, after a stall or clock reset.
+            let scan = full
+                || self.scan_slot == idx
+                || slot.scanned_ns == 0
+                || now <= slot.scanned_ns
+                || now - slot.scanned_ns >= 4_000_000;
+            Self::sample_handle(&mut self.backend, slot, scan);
+            if scan {
+                slot.scanned_ns = now;
             }
+            *frame_out = Some(slot.snapshot(now));
         }
-
+        self.scan_slot = (self.scan_slot + 1) % MAX_SLOTS;
         frames
     }
 
@@ -1636,6 +1671,8 @@ mod tests {
     struct MockState {
         event_stamps: VecDeque<u64>,
         current_stamp: u64,
+        clock: u64,
+        samples: usize,
         devices: HashMap<u32, FakeDevice>,
         enumerated_ids: Vec<u32>,
         events: VecDeque<BackendEvent>,
@@ -1679,6 +1716,10 @@ mod tests {
             self.state.borrow().current_stamp
         }
 
+        fn clock_ns(&self) -> u64 {
+            let st = self.state.borrow();
+            st.clock.max(st.current_stamp)
+        }
         fn list_gamepad_ids(&mut self) -> Vec<u32> {
             self.state.borrow().enumerated_ids.clone()
         }
@@ -1754,7 +1795,8 @@ mod tests {
         }
 
         fn battery(&mut self, handle: Self::Handle) -> (i32, i32) {
-            let st = self.state.borrow();
+            let mut st = self.state.borrow_mut();
+            st.samples += 1;
             st.handles
                 .get(&handle)
                 .and_then(|id| st.devices.get(id))
@@ -2305,6 +2347,138 @@ mod tests {
         });
         assert_eq!(edges, [(0, 1 << BIT_A, 12_000_100), (0, 0, 322_000_400)]);
         assert_eq!(core.monitor.as_ref().unwrap().last.unwrap().0, 322_000_400);
+    }
+
+    #[test]
+    fn a_missed_release_is_reconciled_on_the_first_poll() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            let mut dev = FakeDevice::triton(TRITON_PRODUCT_BLE);
+            dev.buttons.insert(SDL_GAMEPAD_BUTTON_SOUTH, true);
+            dev.capsense.insert(SDL_GAMEPAD_CAPSENSE_LEFT_GRIP, true);
+            dev.pads[1] = Some((0.3, 0.9));
+            dev.axes[5] = 31_000;
+            st.devices.insert(1, dev);
+            st.enumerated_ids.push(1);
+            st.clock = 1_000_000;
+        }
+        let mut core = InputCore::new(backend);
+        let read = |core: &mut InputCore<MockBackend>| {
+            core.poll_timed_edges(Default::default(), |_, _, _| {})[0].unwrap()
+        };
+        let before = read(&mut core);
+        assert_eq!(
+            before.buttons,
+            (1 << BIT_A) | (1 << BIT_LG_TOUCH) | (1 << BIT_RPAD_TOUCH)
+        );
+        assert_eq!(before.axes[5], 31_000);
+        assert!(before.pads[1].is_some());
+        {
+            let mut st = state.borrow_mut();
+            st.samples = 0;
+            st.clock += 1_000_000;
+            let device = st.devices.get_mut(&1).unwrap();
+            device.buttons.clear();
+            device.capsense.clear();
+            device.pads[1] = None;
+            device.axes[5] = 0;
+        }
+        let after = read(&mut core);
+        assert_eq!(state.borrow().samples, 0);
+        assert_eq!(after.buttons, 0);
+        assert_eq!(after.axes[5], 0);
+        assert!(after.pads[1].is_none());
+        // A clock reset or a stalled poll also recovers a silent press.
+        for now in [1, 10_000_000] {
+            state.borrow_mut().clock = now;
+            state.borrow_mut().devices.get_mut(&1).unwrap().axes[1] = now as i16;
+            assert_eq!(read(&mut core).axes[1], now as i16);
+        }
+    }
+
+    #[test]
+    fn direct_reader_rotates_snapshots_without_deferring_events() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            for id in 1..=4 {
+                st.devices
+                    .insert(id, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+                st.enumerated_ids.push(id);
+            }
+            st.clock = 1_000_000;
+        }
+        let mut core = InputCore::new(backend);
+        let read = |core: &mut InputCore<MockBackend>, ms| {
+            state.borrow_mut().clock = ms * 1_000_000u64;
+            core.poll_timed_edges(Default::default(), |_, _, _| {})
+        };
+        read(&mut core, 1);
+        state.borrow_mut().samples = 0;
+        for ms in 2..=9 {
+            let pressed = ms % 2 == 0;
+            let value = ms as i16 * 1000;
+            {
+                let mut st = state.borrow_mut();
+                for id in 1..=4 {
+                    let dev = st.devices.get_mut(&id).unwrap();
+                    dev.buttons.insert(SDL_GAMEPAD_BUTTON_SOUTH, pressed);
+                    dev.axes[0] = value;
+                    st.events.push_back(BackendEvent::Button {
+                        id,
+                        button: SDL_GAMEPAD_BUTTON_SOUTH,
+                        down: pressed,
+                    });
+                    st.events.push_back(BackendEvent::Axis {
+                        id,
+                        axis: SDL_GAMEPAD_AXIS_LEFTX,
+                        value,
+                    });
+                }
+            }
+            let frames = read(&mut core, ms);
+            for f in frames.into_iter().map(Option::unwrap) {
+                assert_eq!(f.buttons & 1 != 0, pressed);
+                assert_eq!(f.axes[0], value);
+            }
+        }
+        // One four-controller sweep for every four polls, not one per pad per poll.
+        assert_eq!(state.borrow().samples, 8);
+        // No SDL events. A silent release is immediate. A silent new axis
+        // motion is recovered by the full scan even when the queue is empty.
+        for dev in state.borrow_mut().devices.values_mut() {
+            dev.axes[0] = 0;
+            dev.axes[2] = 4000;
+        }
+        for ms in 10..=13 {
+            let frames = read(&mut core, ms);
+            assert!(frames.iter().flatten().all(|f| f.axes[0] == 0));
+            assert_eq!(
+                frames
+                    .into_iter()
+                    .flatten()
+                    .filter(|f| f.axes[2] == 4000)
+                    .count(),
+                ms as usize - 9
+            );
+        }
+        // A power or mapping update, a stall and a snapshot request all bypass the rotation.
+        {
+            let mut st = state.borrow_mut();
+            st.devices.get_mut(&1).unwrap().battery_percent = 55;
+            st.events.push_back(BackendEvent::Refresh(1));
+        }
+        assert_eq!(read(&mut core, 14)[0].unwrap().battery, 55);
+        state.borrow_mut().samples = 0;
+        read(&mut core, 23);
+        assert_eq!(state.borrow().samples, 4);
+        state.borrow_mut().clock += 1;
+        core.poll();
+        assert_eq!(state.borrow().samples, 8);
+        // A disconnect is checked on every pass including non-scanned slots.
+        state.borrow_mut().devices.get_mut(&1).unwrap().connected = false;
+        assert!(read(&mut core, 24)[0].is_none());
     }
 
     #[test]

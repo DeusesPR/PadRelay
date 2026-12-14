@@ -74,6 +74,14 @@ The test verifies the checksum of the local `.deb`, extracts its files and boots
 
 In addition to the kernel test requirements, use `libwayland-dev`, `libwayland-bin`, `xkb-data`, `fonts-dejavu-core`, GCC and the locked Cargo dependencies. The script caches Sway and Grim alongside QEMU. Look for **PadRelay Wayland desktop checks passed**. These checks exercise the packaged application, independent of any graphics acceleration, portal service, real display scaling or hardware on a player's desktop.
 
+## Reader and mapper cost
+
+Run `python3 -B rust/qa/virtual_input.py` from the repository root with the pinned SDL submodule, Git, CMake, Ninja, a C/C++ compiler and the locked Cargo dependencies cached. On Windows use `python` and the same LLVM-MinGW setup as the SDL build. The script builds a separate copy of SDL containing only the in-process virtual joystick driver and caches it under Cargo's target directory. A revision check guards the test against loading the regular build. No physical controller, host input device or virtual Xbox driver is needed.
+
+The release test runs 20,000 polls after warmup for one, two and four simulated controllers. **neutral** leaves them at rest. **stick_button** moves a stick on each pad every poll and alternates A every 20 polls. The test checks the stick value, every mapped button state and the exact number of button edges. Times in nanoseconds cover the SDL event pump, reader and stock mapper for all active players together. The loop runs without a sleep to measure processing cost. Device I/O, output delivery, UI and scheduling latency are outside the measurement.
+
+For mapper-only time and allocation counts, run `cargo run --release --locked --offline --no-default-features --manifest-path rust/Cargo.toml --example measure -- --csv`.
+
 ## Editor checks
 
 Run **Check editor controls and screenshots** in the [development workspace](../../tools/PadRelay.code-workspace). Use Python 3.10 or newer. On Linux and in the Ubuntu WSL distribution, install `xvfb`, `python3-xlib` and `libxkbcommon-x11-0` in addition to the build dependencies.
