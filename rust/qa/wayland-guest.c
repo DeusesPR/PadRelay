@@ -62,7 +62,7 @@ int main(void) {
     // View, Switch sets, Edit buttons, L4, Xbox X, Rapid, Save changes.
     const uint32_t points[][2] = {
         {252,217}, {1185,237}, {1242,609}, {1064,678},
-        {1180,385}, {1227,542}, {1125,772}
+        {1225,385}, {1227,542}, {1125,772}
     };
     for (size_t i = 0; i < sizeof points / sizeof points[0]; i++) {
         zwlr_virtual_pointer_v1_motion_absolute(mouse, ms(), points[i][0], points[i][1], 1360, 810);

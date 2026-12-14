@@ -1,22 +1,24 @@
 import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
 
-component TileGrid inherits Rectangle {
+// Each row fits a group of related actions. The ids are independent of the
+// display order so the same choice works on a short screen or a large one.
+component TileGrid inherits VerticalLayout {
     in property <[string]> names;
-    in property <int> columns;
+    in property <[[int]]> rows;
     in property <int> first;
-    in property <int> gap-at: -1;
     in property <int> current;
     callback clicked(int);
-    height: ceil((root.names.length + (root.gap-at>=0 ? 1 : 0)) / root.columns) * 37px - 5px;
-    for name[i] in root.names : KeyButton {
-        property <int> slot: root.gap-at>=0 && i>=root.gap-at ? i + 1 : i;
-        x: mod(self.slot,root.columns) * (self.width + 5px);
-        y: floor(self.slot / root.columns) * 37px;
-        width: (parent.width - (root.columns - 1) * 5px) / root.columns;
-        height:32px; compact:true;
-        title:name; type-size:13px;
-        selected:root.current == root.first + i;
-        hit => {root.clicked(root.first + i);}
+    spacing:5px;
+    for row in root.rows : HorizontalLayout {
+        height:32px;
+        spacing:5px;
+        for id in row : KeyButton {
+            horizontal-stretch:1;
+            compact:true;
+            title:root.names[id - root.first]; type-size:13px;
+            selected:root.current == id;
+            hit => {root.clicked(id);}
+        }
     }
 }
 export component BindingPanel inherits VerticalLayout {
@@ -34,6 +36,7 @@ export component BindingPanel inherits VerticalLayout {
     in property <string> switch-name;
     in property <bool> shortcut-eligible;
     in property <bool> compact;
+    in property <bool> short;
     in-out property <int> family;
     in-out property <bool> advanced;
     in-out property <bool> capturing;
@@ -67,9 +70,8 @@ export component BindingPanel inherits VerticalLayout {
         }
         if root.family==0 : TileGrid {
             names:["A","B","X","Y","LB","RB","LS","RS","View","Menu","Guide","↑","↓","←","→","LT","RT"];
-            // At short heights keep the D-pad and both triggers on
-            // one row so every Xbox output is visible together.
-            columns:root.compact ? 6 : 5;gap-at:root.compact ? 11 : -1;
+            rows:root.short ? [[1,2,3,4,5,6],[7,8,9,10,11],[12,13,14,15,16,17]] :
+                [[1,2,3,4],[5,6,16,17],[7,8,9,10,11],[12,13,14,15]];
             first:1;current:root.output;clicked(n)=>{root.change("output",n);}
         }
         if root.family==1 : VerticalLayout {
@@ -98,7 +100,7 @@ export component BindingPanel inherits VerticalLayout {
         }
         if root.family==2 : TileGrid {
             names:["Left","Right","Middle","Back","Forward","Wheel up","Wheel down"];
-            columns:3;first:19;current:root.output;clicked(n)=>{root.change("output",n);}
+            rows:[[19,20,21],[22,23],[24,25]];first:19;current:root.output;clicked(n)=>{root.change("output",n);}
         }
         if root.family==3 : VerticalLayout {
             spacing:8px;

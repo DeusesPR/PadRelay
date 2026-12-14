@@ -56,7 +56,10 @@ export component Deck inherits Rectangle {
     horizontal-stretch: 1;
     clip: true;
     private property <length> gap: self.width < 300px ? 3px : clamp(self.width * 0.033 - 6px,5px,16px);
-    private property <length> chip-area: min(self.width - (self.width < 300px ? 12px : 16px), 655px);
+    // Keep an inset on both sides of the split and next to the inspector.
+    // Narrow decks still need room for all six rear labels.
+    private property <length> edge: self.width < 300px ? 6px : clamp((self.width - 300px) * 0.13,8px,32px);
+    private property <length> chip-area: min(self.width - 2 * edge,655px);
     private property <length> trigger-gap: min(chip-area * 0.26,154px);
     private property <length> row-height: landscape ? (single ? 35px : 31px) : compact ? 27px : self.height > 545px ? 39px : 32px;
     if !root.landscape || !root.single : Label { text: root.title; y: root.landscape ? 5px : root.compact ? 1px : 10px; height: root.compact ? 21px : 28px; font-size: root.compact ? 15px : 18px; font-weight: 700; horizontal-alignment: center; }

@@ -413,7 +413,7 @@ export component App inherits Window {
                                     wrap:word-wrap;
                                 }
                                 if !root.tuning : BindingPanel {
-                                    compact:root.short; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
+                                    compact:root.small;short:root.short; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
                                     shortcut-eligible:root.chosen<32;modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
                                     layer:root.layer;reserved:root.reserved;switch-name:root.switch-name;
                                     family <=> root.family; advanced <=> root.advanced; capturing <=> root.capturing;
@@ -651,7 +651,11 @@ export component App inherits Window {
             KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
             if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
             if root.editing && root.page=="" && !root.creating : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
-            Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:Ink.text(#c4cadd);font-size:14px;}
+            HorizontalLayout {
+                padding-left:root.narrow ? 0px : 12px; padding-right:self.padding-left;
+                horizontal-stretch:1;
+                Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:Ink.text(#c4cadd);font-size:14px;}
+            }
             if !root.playing && root.page=="" && (root.can-undo || !root.slim) : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
             if !root.playing && root.page=="" && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
             if root.page=="sharing" : KeyButton {dense:root.slim;

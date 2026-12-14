@@ -82,6 +82,8 @@ class Editor:
             "controls",
             "compact",
             "binding",
+            "scaled-desktop",
+            "scaled-notebook",
             "laptop",
             "laptop-back",
             "laptop-test",
@@ -148,7 +150,7 @@ class Editor:
             (1185, 237),
             (1242, 609),
             (1064, 678),
-            (1180, 385),
+            (1225, 385),
             (1227, 542),
         ]:
             self.click(*point)
@@ -169,6 +171,31 @@ class Editor:
             != self.region(rapid, 396, 108, 112, 23),
             "Editing set still displays Base after creating Custom",
         )
+        # Common effective sizes on laptops using display scaling. A
+        # resize must not shift a Rapid binding to a different Xbox tile.
+        self.app.hover(self.px(714), self.px(25))
+        self.size(1280, 642)
+        desktop = self.frame("scaled-desktop")
+        selected = bytes.fromhex("492c2e")
+        require(
+            selected in self.region(desktop, 1111, 282, 57, 20)
+            and selected in self.region(desktop, 1111, 442, 57, 16),
+            "Xbox X or Rapid moved out of view in the four-row inspector",
+        )
+        # Both outer labels need space for their remap and shortcut markers.
+        base = bytes.fromhex("101116")
+        for x in (0, 445, 465, 907):
+            strip = self.region(desktop, x, 218 if x < 462 else 520, 14, 16)
+            require(strip == base * (len(strip) // 3), "No inset around the map")
+        self.size(1092, 540)
+        compact = self.frame("scaled-notebook")
+        require(
+            selected in self.region(compact, 942, 383, 57, 16)
+            and selected in self.region(compact, 876, 261, 41, 20)
+            and selected in self.region(compact, 916, 82, 36, 22),
+            "Compact inspector lost Rapid, Xbox X or the active controller face",
+        )
+        self.size(1360, 810)
         self.click(342, 28)
         testing = self.frame("test")
         require(
