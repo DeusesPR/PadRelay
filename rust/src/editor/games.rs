@@ -1,9 +1,5 @@
 //! Scanning and foreground matching stay off both the UI and the controller loop.
-use padrelay::{
-    games::{self, GameCandidate},
-    profiles::Library,
-    relay::Choices,
-};
+use padrelay::{games, profiles::Library, relay::Choices};
 use std::{
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     time::Duration,
@@ -75,53 +71,6 @@ impl Players {
             }
         }
         self.automatic = 0;
-    }
-}
-
-#[derive(Default)]
-pub struct Picker {
-    pub pending: Option<Receiver<Vec<GameCandidate>>>,
-    pub games: Vec<GameCandidate>,
-    pub shown: Vec<usize>,
-    pub scanned: bool,
-}
-impl Picker {
-    pub fn scan(&mut self) {
-        if self.pending.is_some() {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(games::discover());
-        });
-        self.pending = Some(rx);
-    }
-    pub fn receive(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
-            return false;
-        };
-        self.games = match rx.try_recv() {
-            Ok(data) => data,
-            Err(mpsc::TryRecvError::Disconnected) => vec![],
-            Err(_) => return false,
-        };
-        self.pending = None;
-        self.scanned = true;
-        true
-    }
-    pub fn filter(&mut self, query: &str) {
-        let q = query.trim().to_lowercase();
-        self.shown = self
-            .games
-            .iter()
-            .enumerate()
-            .filter_map(|(i, g)| {
-                (q.is_empty()
-                    || g.title.to_lowercase().contains(&q)
-                    || g.store.to_lowercase().contains(&q))
-                .then_some(i)
-            })
-            .collect();
     }
 }
 

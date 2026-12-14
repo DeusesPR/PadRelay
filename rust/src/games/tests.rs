@@ -134,7 +134,15 @@ fn select_filters_helpers_and_ranks_packaged_builds() {
         "Steam",
         &["Launcher.exe", "../bad.exe"],
     );
-    assert_eq!(got, vec![shipping]);
+    assert_eq!(got, vec![shipping.clone()]);
+    let other = dir.path().join("Arena-DX12.exe");
+    write_fixture(&other, b"MZ");
+    write_fixture(&dir.path().join("OtherGame.exe"), b"MZ");
+    let (first, aliases) = super::select::launch_files(dir.path(), "Arena", "Steam", &[]).unwrap();
+    let files = std::iter::once(first).chain(aliases).collect::<Vec<_>>();
+    assert!(files.contains(&shipping));
+    assert!(files.contains(&other));
+    assert_eq!(files.len(), 2);
 
     // Helper-only installation yields no plausible executables.
     let helper_dir = TempDir::new().expect("tempdir");

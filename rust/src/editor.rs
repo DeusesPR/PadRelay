@@ -5,6 +5,7 @@ mod focus;
 mod games;
 mod library;
 mod map;
+mod picker;
 mod preview;
 mod sharing;
 mod shell;
@@ -13,7 +14,7 @@ mod version;
 pub mod workspace;
 use crate::ui::{App, Point};
 use client::Client;
-use games::{Matching, Picker, Players};
+use games::{Matching, Players};
 use padrelay::{
     actions::{self, EDITOR, LABELS as OUTPUT, Outputs},
     engine::{Binding, Mode},
@@ -22,6 +23,7 @@ use padrelay::{
     relay::{Notice, Request, Snapshot},
     runtime::Mapper,
 };
+use picker::Picker;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::{rc::Rc, time::Instant};
 use workspace::{Workspace, confirm};
@@ -516,7 +518,9 @@ impl Editor {
                 self.status(w);
                 return Ok(());
             }
-            "pin" | "profile" | "restore" | "game-row" => return self.library_change(w, key, n),
+            "pin" | "profile" | "restore" | "game-row" | "game-store" | "game-file" => {
+                return self.library_change(w, key, n);
+            }
             "example" => {
                 if n < self.book.profile().layout.names().len() {
                     self.restart(w);
@@ -944,7 +948,9 @@ impl Editor {
         self.shell_tick(w);
         if self.picker.receive() {
             w.set_scanning(false);
-            self.search(w, &w.get_query());
+            if w.get_page() == "games" {
+                self.filter_games(w, &w.get_query(), true);
+            }
         }
         if w.get_playing()
             && let Some(next) = self.players.matcher.as_ref().and_then(Matching::latest)

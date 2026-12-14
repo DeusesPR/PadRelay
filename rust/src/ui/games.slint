@@ -1,0 +1,111 @@
+import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
+import { ShareRow, SourceList } from "sharing.slint";
+
+export struct GameInfo {
+    title:string, selected:int, options:[string], file:int, action:string,
+    explain:string, creating:bool, available:bool, paths:[string],
+}
+
+export component GamePicker inherits VerticalLayout {
+    in property <GameInfo> info;
+    in property <bool> scanning;
+    in property <bool> small;
+    in property <[ShareRow]> rows;
+    in property <[string]> choices;
+    in property <[string]> stores;
+    in property <int> store;
+    in-out property <int> source;
+    in-out property <string> query;
+    in-out property <string> name;
+    callback command(string);
+    callback search(string);
+    callback change(string,int);
+    spacing:small?10px:16px;
+    vertical-stretch:1;
+    HorizontalLayout {
+        spacing:12px;height:38px;
+        LineEdit {
+            horizontal-stretch:1;
+            placeholder-text:"Search installed games";text <=> root.query;
+            accessible-label:"Search installed games";
+            edited(s)=>{root.search(s);}
+        }
+        ComboBox {
+            width:165px;model:root.stores;current-index:root.store;
+            accessible-label:"Game store";enabled:root.stores.length>1;
+            selected(s)=>{root.change("game-store",self.current-index);}
+        }
+        KeyButton {title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
+        KeyButton {title:"Add manually…";icon:@image-url("icons/add.svg");hit=>{root.command("manual");}}
+    }
+    HorizontalLayout {
+        spacing:20px;vertical-stretch:1;
+        VerticalLayout {
+            width:365px;spacing:8px;
+            Muted {
+                text:root.scanning ? "Checking local game libraries…" :
+                    root.rows.length==1 ? "1 game" : root.rows.length+" games";
+            }
+            if root.rows.length==0 : Rectangle {
+                vertical-stretch:1;
+                Muted {
+                    x:12px;width:parent.width - 24px;wrap:word-wrap;horizontal-alignment:center;
+                    text:root.scanning ? "You can also add a game manually." :
+                        root.query!="" || root.store>0 ? "No matches. Try a different name or store." :
+                        "No games found. Add a game manually to start a profile.";
+                }
+            }
+            if root.rows.length>0 : SourceList {
+                records:root.rows;selected:root.info.selected;filter:root.query;tab:root.store;
+                pick(i)=>{root.change("game-row",i);}
+            }
+        }
+        Rectangle {
+            horizontal-stretch:1;background:Ink.panel;border-radius:12px;border-width:1px;border-color:Ink.hairline;
+            if root.info.title=="" : VerticalLayout {
+                padding:26px;spacing:10px;alignment:center;
+                Heading {text:"Choose a game";}
+                Label {text:"Select a game to review the files it uses and choose the controls to start with.";wrap:word-wrap;}
+                Muted {text:"If the game isn’t listed, choose Add manually and pick the file that stays open while you play.";wrap:word-wrap;}
+            }
+            if root.info.title!="" : VerticalLayout {
+                padding:root.small?14px:20px;spacing:root.small?9px:15px;
+                Heading {text:root.info.title;height:25px;}
+                Label {text:root.info.explain;wrap:word-wrap;}
+                if root.info.options.length>1 : ComboBox {
+                    model:root.info.options; current-index:root.info.file; accessible-label:"Game files to use";
+                    selected(s)=>{root.change("game-file",self.current-index);}
+                }
+                ListView {
+                    vertical-stretch:1;horizontal-scrollbar-policy:always-off;
+                    min-height:47px;
+                    for f in root.info.paths : Rectangle {
+                        height:max(38px,path.preferred-height + 10px);
+                        path:=Muted {
+                            y:3px; x:0px;width:parent.width - 15px;wrap:char-wrap;
+                            text:f;
+                        }
+                    }
+                }
+                if root.info.creating : HorizontalLayout {
+                    spacing:12px;
+                    Field {
+                        title:"Profile name";
+                        LineEdit {min-width:140px;text <=> root.name;}
+                    }
+                    Field {
+                        title:"Start with";
+                        ComboBox {min-width:155px;model:root.choices;current-index <=> root.source;}
+                    }
+                }
+                Divider {}
+                HorizontalLayout {
+                    spacing:10px;
+                    Muted {horizontal-stretch:1;text:root.info.creating ? "You can test before saving." : "Your existing controls are kept.";wrap:word-wrap;}
+                    KeyButton {title:root.info.action;primary:true;enabled:root.info.available && (!root.info.creating || root.name!="");hit=>{root.command("game-accept");}}
+                }
+            }
+        }
+    }
+}

@@ -185,17 +185,32 @@ impl Workspace {
     pub fn add(
         &mut self,
         title: &str,
-        exe: PathBuf,
+        files: &[PathBuf],
         source_profile: Option<usize>,
         layer: usize,
         source: usize,
     ) -> Result<(), String> {
-        if let Some(id) = self.library.find(&exe) {
-            self.current = id;
-            return Ok(());
-        }
+        use super::picker::{Plan, plan};
+        let first = files.first().ok_or("Choose a game file.")?;
+        // A multi-file change must be undoable as one operation. An invalid
+        // path or the 16-file limit must not leave a partially linked profile.
         let mut next = self.library.clone();
-        let game = next.add(title, exe, source_profile)?;
+        let game = match plan(&self.library, files) {
+            Plan::New => next.add(title, first.clone(), source_profile)?,
+            Plan::Link(id) => id,
+            Plan::Separate => {
+                return Err("These files use separate profiles. Pick one file or store.".into());
+            }
+            Plan::Open(id) => {
+                self.current = id;
+                return Ok(());
+            }
+        };
+        for path in files {
+            if next.find(path) != Some(game) {
+                next.link(game, path.clone())?;
+            }
+        }
         self.remember(layer, source, true, "");
         self.library = next;
         self.current = game;
@@ -216,6 +231,39 @@ pub fn confirm(title: &str, text: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn grouped_game_edits_are_atomic_and_preserve_their_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(Store::open(temp.path()).unwrap(), Library::default());
+        let files = (0..19)
+            .map(|i| temp.path().join(format!("build-{i}.exe")))
+            .collect::<Vec<_>>();
+        w.profile_mut().tuning.deadzone = 11;
+        w.add("Island", &files[..2], Some(0), 0, 0).unwrap();
+        assert_eq!(w.current, 1);
+        assert_eq!(w.profile().tuning.deadzone, 11);
+        w.profile_mut().tuning.deadzone = 7;
+        assert_eq!(w.library.default.tuning.deadzone, 11);
+        w.add("Wrong name", &files[..3], None, 0, 0).unwrap();
+        assert_eq!(w.library.title(1), "Island");
+        assert_eq!(w.profile().tuning.deadzone, 7);
+        assert_eq!(w.library.games[0].executables, files[..3]);
+        w.travel(false, 0, 0).unwrap();
+        assert_eq!(w.library.games[0].executables, files[..2]);
+        let before = w.library.clone();
+        assert!(w.add("Too many", &files, None, 0, 0).is_err());
+        assert_eq!(w.library, before);
+        w.add("Elsewhere", &files[2..3], None, 0, 0).unwrap();
+        let before = w.library.clone();
+        assert!(w.add("Mixed", &files[..3], None, 0, 0).is_err());
+        assert_eq!(w.library, before);
+        assert_eq!(w.current, 2);
+        w.add("Already exists", &files[..1], Some(2), 0, 0).unwrap();
+        assert_eq!(w.current, 1);
+        assert_eq!(w.library, before);
+        w.travel(false, 0, 0).unwrap();
+        assert_eq!(w.library.games.len(), 1);
+    }
+    #[test]
     fn history_crosses_games_and_slider_drags_safely() {
         let temp = tempfile::tempdir().unwrap();
         let mut w = Workspace::new(Store::open(temp.path()).unwrap(), Library::default());
@@ -223,7 +271,7 @@ mod tests {
             w.remember(0, 0, false, "zone");
             w.profile_mut().tuning.deadzone = n;
         }
-        w.add("Test", temp.path().join("test.exe"), Some(0), 0, 4)
+        w.add("Test", &[temp.path().join("test.exe")], Some(0), 0, 4)
             .unwrap();
         w.remember(0, 3, false, "");
         w.profile_mut().tuning.deadzone = 60;

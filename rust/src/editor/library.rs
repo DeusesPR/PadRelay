@@ -1,6 +1,7 @@
+use super::picker::{Plan, plan};
 use super::*;
+use crate::ui::{GameInfo, ShareRow};
 use padrelay::{games::valid_executable, profiles::Library};
-use std::path::PathBuf;
 
 impl Editor {
     pub(super) fn refresh_library(&self, w: &App) {
@@ -42,25 +43,109 @@ impl Editor {
     }
 
     pub fn search(&mut self, w: &App, q: &str) {
-        self.picker.filter(q);
-        let lib = &self.book.library;
-        w.set_game_rows(strings(self.picker.shown.iter().map(|&i| {
-            let g = &self.picker.games[i];
-            let suffix = if lib.find(&g.executable).is_some() {
-                "Open profile"
-            } else {
-                "Add game"
-            };
-            format!("{}     ·     {}     ·     {}", g.title, g.store, suffix)
-        })));
+        self.filter_games(w, q, false);
     }
-    fn add_game(&mut self, w: &App, title: &str, path: PathBuf) -> Result<(), String> {
-        if !valid_executable(&path) {
-            return Err("Choose the local game file that stays open while you play.".into());
+    pub(super) fn filter_games(&mut self, w: &App, q: &str, keep_manual: bool) {
+        let selected = self.picker.current().map(|e| e.paths(self.picker.file));
+        let name = w.get_game_name();
+        self.picker.filter(q, keep_manual);
+        w.set_game_rows(model(self.picker.rows.iter().map(|r| ShareRow {
+            title: r.title.as_str().into(),
+            detail: r.detail().into(),
+            kind: 0,
+        })));
+        w.set_game_stores(strings(
+            std::iter::once("All stores").chain(self.picker.stores.iter().map(String::as_str)),
+        ));
+        w.set_game_store(self.picker.store as i32);
+        self.review_game(w);
+        if let Some(paths) = selected
+            && self
+                .picker
+                .current()
+                .is_some_and(|entry| entry.paths(self.picker.file) == paths)
+        {
+            w.set_game_name(name);
+        }
+    }
+
+    fn review_game(&self, w: &App) {
+        let Some(entry) = self.picker.current() else {
+            w.set_game_info(GameInfo {
+                selected: -1,
+                ..Default::default()
+            });
+            w.set_game_name("".into());
+            return;
+        };
+        let book = &self.book.library;
+        let n = self.picker.file;
+        let paths = entry.paths(n);
+        let copies = entry.multiple_stores(n);
+        let action = plan(book, &paths);
+        let (button,explain)=match action {
+            Plan::New if paths.len()>16=>("Choose one file","One profile can hold up to 16 files. Choose a single file or filter by store.".into()),
+            Plan::New if copies=>("Add copies","Use one independent profile for these copies. Choose a single store to keep them separate.".into()),
+            Plan::New if paths.len()>1=>("Add game","These files will share one profile. Choose a specific file to keep its controls separate.".into()),
+            Plan::New=>("Add game","Your starting controls will be copied. Changes here will only affect this game.".into()),
+            Plan::Open(i)=>("Open profile",format!("Already uses {}. Open it to review its controls.",book.title(i))),
+            Plan::Link(i)=>(if copies{"Link copies"}else{"Link files"},format!("Use the existing {} profile for all the files below. Its controls will stay the same.",book.title(i))),
+            Plan::Separate=>("Choose one file","These files use separate profiles. Pick a store or one file to keep the profiles separate.".into()),
+        };
+        w.set_game_info(GameInfo {
+            title: entry.title.as_str().into(),
+            selected: self.picker.selected.map_or(-1, |i| i as i32),
+            options: strings(entry.options()),
+            file: n as i32,
+            action: button.into(),
+            explain: explain.into(),
+            creating: action == Plan::New,
+            available: action != Plan::Separate && !paths.is_empty() && paths.len() <= 16,
+            paths: strings(paths.iter().map(|p| p.display().to_string())),
+        });
+        let name = entry.proposed_name(book, n);
+        w.set_game_name(name.into());
+    }
+
+    fn accept_game(&mut self, w: &App) -> Result<(), String> {
+        if w.get_page() != "games" || w.get_playing() {
+            return Ok(());
+        }
+        let entry = self
+            .picker
+            .current()
+            .ok_or("Choose an installed game or select Add manually.")?;
+        let files = entry.paths(self.picker.file);
+        let action = plan(&self.book.library, &files);
+        if !matches!(action, Plan::Open(_)) && files.iter().any(|p| !valid_executable(p)) {
+            return Err(
+                "A selected file is no longer available. Check again or add the file manually."
+                    .into(),
+            );
+        }
+        let title = w.get_game_name();
+        if action == Plan::New
+            && self
+                .book
+                .library
+                .names()
+                .any(|s| s.eq_ignore_ascii_case(title.trim()))
+        {
+            return Err("Choose a different profile name to tell the two games apart.".into());
         }
         let start = usize::try_from(w.get_game_source() - 1).ok();
-        self.book.add(title, path, start, self.layer, self.source)?;
+        self.book
+            .add(&title, &files, start, self.layer, self.source)?;
         self.select_game(w, self.book.current);
+        if !matches!(action, Plan::Open(_)) {
+            w.set_hint(
+                format!(
+                    "{} is ready to edit. Save changes to use these controls in game.",
+                    self.book.library.title(self.book.current)
+                )
+                .into(),
+            );
+        }
         Ok(())
     }
 
@@ -76,15 +161,21 @@ impl Editor {
                 self.sync_choices(w)?;
             }
             "profile" if !w.get_playing() => self.select_game(w, n),
-            "game-row" if !w.get_playing() => {
-                let game = self
-                    .picker
-                    .shown
-                    .get(n)
-                    .and_then(|i| self.picker.games.get(*i))
-                    .ok_or("Select a game first.")?
-                    .clone();
-                self.add_game(w, &game.title, game.executable)?;
+            "game-row" | "game-store" | "game-file"
+                if w.get_page() == "games" && !w.get_playing() =>
+            {
+                match key {
+                    "game-store" if n <= self.picker.stores.len() => {
+                        self.picker.store = n;
+                        self.search(w, &w.get_query());
+                        return Ok(());
+                    }
+                    "game-file" => self.picker.file = n,
+                    "game-row" => self.picker.select(n),
+                    _ => return Ok(()),
+                }
+                self.review_game(w);
+                return Ok(());
             }
             "restore" if !w.get_playing() => {
                 let item = self.backups.get(n).ok_or("Select a backup first.")?;
@@ -133,12 +224,8 @@ impl Editor {
                 w.set_hint("Game file linked. Choose Save changes to keep it.".into());
             }
         } else {
-            let title = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Game")
-                .to_string();
-            self.add_game(w, &title, p)?;
+            self.picker.manual(p);
+            self.review_game(w);
         }
         Ok(())
     }
@@ -150,15 +237,20 @@ impl Editor {
                 w.set_testing(false);
                 if key == "games" {
                     w.set_query("".into());
-                    w.set_game_source(0);
+                    self.picker.reset();
+                    w.set_game_source(self.book.current as i32 + 1);
                 }
                 w.set_page("games".into());
-                self.search(w, &w.get_query());
+                w.set_hint("Choose a game and review its files. Controls stay in your draft until you save.".into());
+                if key == "games" {
+                    self.search(w, &w.get_query());
+                }
                 if !self.picker.scanned || key == "scan" {
                     self.picker.scan();
                 }
                 w.set_scanning(self.picker.pending.is_some());
             }
+            "game-accept" => self.accept_game(w)?,
             "manual" | "link" => self.manual(w, key == "link")?,
             "forget" if self.book.current > 0 => {
                 if confirm(

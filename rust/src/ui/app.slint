@@ -8,7 +8,8 @@ import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
-export { Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+import { GamePicker, GameInfo } from "games.slint";
+export { GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
@@ -53,7 +54,11 @@ export component App inherits Window {
     in property <[string]> profiles;
     in property <[string]> pin-choices;
     in property <[string]> game-options;
-    in property <[string]> game-rows;
+    in property <[ShareRow]> game-rows;
+    in property <[string]> game-stores;
+    in property <int> game-store;
+    in property <GameInfo> game-info;
+    in-out property <string> game-name;
     in property <[string]> backup-rows;
     in property <[int]> pins;
     in property <[string]> pad-status;
@@ -359,6 +364,7 @@ export component App inherits Window {
                 x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
+                    height:38px;
                     Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
@@ -438,23 +444,11 @@ export component App inherits Window {
                     intervals:root.cal-intervals;report:root.cal-report;
                     command(k)=>{root.command(k);} select(n)=>{root.change("cal-tab",n);}
                 }
-                if root.page=="games" : VerticalLayout {
-                    spacing:12px;
-                    HorizontalLayout {
-                        spacing:12px;
-                        Field {title:"Search installed games";LineEdit {placeholder-text:"Title or store";text <=> root.query;edited(s)=>{root.search(s);}}}
-                        Field {title:"Start with";ComboBox {model:root.game-options;current-index <=> root.game-source;}}
-                        VerticalLayout {Rectangle {} KeyButton {title:"Add manually…";hit=>{root.command("manual");}}}
-                    }
-                    Muted {text:root.scanning?"Looking for installed games…":root.game-rows.length==0?"No matching game found. Choose Add manually to select the file that stays open while you play.":"Choose a game to add or open its profile.";wrap:word-wrap;}
-                    ScrollView {
-                        horizontal-scrollbar-policy:always-off;
-                        VerticalLayout {
-                            spacing:6px;
-                            for game[i] in root.game-rows : KeyButton {title:game;hit=>{root.change("game-row",i);}}
-                        }
-                    }
-                    KeyButton {title:"Check again";enabled:!root.scanning;hit=>{root.command("scan");}}
+                if root.page=="games" : GamePicker {
+                    small:root.small;scanning:root.scanning;info:root.game-info;
+                    stores:root.game-stores;store:root.game-store;choices:root.game-options;rows:root.game-rows;
+                    source <=> root.game-source;query <=> root.query;name <=> root.game-name;
+                    command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.search(s);}
                 }
                 if root.page=="sharing" : Sharing {
                     tight:root.small;data:root.share-data;profile:root.profiles[root.profile];

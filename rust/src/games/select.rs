@@ -783,16 +783,27 @@ pub(crate) fn find_game_executables(
     ranked.into_iter().map(|rel| dir.join(rel)).collect()
 }
 
-/// Select the single best verified game executable inside `dir`, if any.
-pub(crate) fn select_best_executable(
+/// Unrelated utilities can live beside the playable binary. Offer other
+/// builds (DX11, DX12, packaged shipping binary) only for the same family.
+pub(crate) fn launch_files(
     dir: &Path,
     title: &str,
     store: &str,
     declared_launches: &[&str],
-) -> Option<PathBuf> {
-    find_game_executables(dir, title, store, declared_launches)
-        .into_iter()
-        .next()
+) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let family = |p: &Path| {
+        let name = p.file_name()?.to_str()?.to_ascii_lowercase();
+        let key = game_family(strip_known_exe_suffix(&name));
+        (!key.is_empty()).then_some(key)
+    };
+    let mut ranked = find_game_executables(dir, title, store, declared_launches).into_iter();
+    let first = ranked.next()?;
+    let id = family(&first);
+    let aliases = ranked
+        .filter(|path| id.is_some() && family(path) == id)
+        .take(15)
+        .collect();
+    Some((first, aliases))
 }
 
 fn try_add_candidate(

@@ -66,16 +66,17 @@ component Detail inherits Rectangle {
 }
 
 // One detent should not jump past a short row. Keep smaller trackpad deltas.
-component SourceList inherits ListView {
-    in property <ShareData> data;
+export component SourceList inherits ListView {
+    in property <[ShareRow]> records;
     in property <string> filter;
-    private property <int> tab:data.tab;
+    in property <int> selected;
+    in property <int> tab;
     callback pick(int);
     horizontal-scrollbar-policy:always-off;vertical-stretch:1;
     changed tab=>{self.content-y=0px;}
     changed filter=>{self.content-y=0px;}
-    for entry[i] in root.data.list : LayoutChoice {
-        record:entry;current:i==root.data.selected;
+    for entry[i] in root.records : LayoutChoice {
+        record:entry;current:i==root.selected;
         select=>{root.pick(i);}
         roll(d)=>{root.content-y=clamp(root.content-y+clamp(d,-62px,62px),min(0px,root.visible-height - root.content-height),0px);}
     }
@@ -168,7 +169,7 @@ export component Sharing inherits VerticalLayout {
                     edited(s)=>{root.search(s);}
                 }
                 SourceList {
-                    data:root.data;filter:root.query;
+                    records:root.data.list;selected:root.data.selected;tab:root.data.tab;filter:root.query;
                     pick(i)=>{root.change("share-pick",i);}
                 }
                 if root.data.tab==1 && root.data.selected>=0 : KeyButton {

@@ -36,6 +36,8 @@ pub struct GameCandidate {
     pub title: String,
     /// Verified absolute path to the selected game executable.
     pub executable: PathBuf,
+    /// Other verified launch files in the same game's executable family.
+    pub aliases: Vec<PathBuf>,
     /// Store identifier (e.g. `"Steam"`, `"Epic Games"`, `"GOG"`, `"Heroic"`, `"Lutris"`, `"Xbox"`).
     pub store: String,
 }

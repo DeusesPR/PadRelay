@@ -17,9 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 use super::GameCandidate;
-use super::select::{
-    is_helper_executable, local_directory, select_best_executable, valid_executable,
-};
+use super::select::{is_helper_executable, launch_files, local_directory, valid_executable};
 use super::vdf::{MAX_VDF_BYTES, parse_vdf};
 
 const MAX_META_BYTES: usize = 2 * 1024 * 1024;
@@ -116,10 +114,10 @@ impl Catalog {
             return;
         }
 
-        let Some(exe) = select_best_executable(dir, &title, store, declared_launches) else {
+        let Some((exe, aliases)) = launch_files(dir, &title, store, declared_launches) else {
             return;
         };
-        self.push_verified(store, title, exe);
+        self.push_verified(store, title, exe, aliases);
     }
 
     /// Add a direct executable path (e.g. from Heroic sideload or Lutris YAML)
@@ -140,10 +138,16 @@ impl Catalog {
         if is_helper_executable(name) {
             return;
         }
-        self.push_verified(store, title, exe.to_path_buf());
+        self.push_verified(store, title, exe.to_path_buf(), Vec::new());
     }
 
-    fn push_verified(&mut self, store: &str, title: String, exe: PathBuf) {
+    fn push_verified(
+        &mut self,
+        store: &str,
+        title: String,
+        exe: PathBuf,
+        mut aliases: Vec<PathBuf>,
+    ) {
         if self.at_capacity() {
             return;
         }
@@ -151,7 +155,9 @@ impl Catalog {
         if !self.seen_exes.insert(key) {
             return;
         }
+        aliases.retain(|a| self.seen_exes.insert(normalize_dedup_path(a)));
         self.candidates.push(GameCandidate {
+            aliases,
             title,
             executable: exe,
             store: store.to_owned(),
