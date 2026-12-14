@@ -59,7 +59,11 @@ class Editor:
 
     def size(self, w, h):
         expected = self.px(w), self.px(h)
-        if self.app.size() != expected:
+        # Window managers can deliver a queued DPI resize after the first
+        # SetWindowPos. Wait for the exact client size before capturing pixels.
+        for _ in range(4):
+            if self.app.size() == expected:
+                break
             self.app.resize(*expected)
         actual = self.app.size()
         require(actual == expected, f"Expected {expected}, got {actual}")

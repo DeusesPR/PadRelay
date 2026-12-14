@@ -102,6 +102,19 @@
         "problemMatcher": []
       },
       {
+        "label": "Build and verify desktop packages",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/Package-Preview.sh"],
+        "windows": {
+          "command": "powershell.exe",
+          "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "rust/Package-Preview.ps1"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "build",
+        "problemMatcher": []
+      },
+      {
         "label": "Measure controller mapping",
         "type": "process",
         "command": "cargo",

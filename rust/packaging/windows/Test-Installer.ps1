@@ -6,6 +6,7 @@ param(
     [string]$Iscc,
     [string]$InputDir,
     [string]$OutDir,
+    [switch]$VerifyFiles,
     [string]$Version = '0.1.0-dev'
 )
 
@@ -181,6 +182,7 @@ if ($OutDir) {
 
     $inputBefore = Get-DirectoryManifest $inputFull
     $buildParams = @{
+        VerifyFiles = $VerifyFiles
         OutDir  = $OutDir
         Version = $Version
     }

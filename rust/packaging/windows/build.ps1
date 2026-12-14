@@ -4,6 +4,7 @@ param(
     [string]$Iscc,
     [string]$InputDir,
     [string]$OutDir,
+    [switch]$VerifyFiles,
     [string]$Version = '0.1.0-dev'
 )
 
@@ -242,6 +243,10 @@ try {
         $record += "$($hash.Hash.ToLowerInvariant())  $filename"
     }
     Set-Content -LiteralPath (Join-Path $licenseDir 'SOURCE-REVISION.txt') -Value $record -Encoding ASCII
+
+    if ($VerifyFiles) {
+        & (Join-Path $packagingDir 'Test-Payload.ps1') -Iscc $resolvedIscc -StageDir $stageDir
+    }
 
     $issPath = Join-Path $packagingDir 'PadRelay-Next.iss'
     $isccArgs = @(
