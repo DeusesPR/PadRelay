@@ -229,9 +229,9 @@ impl Game {
         });
     }
 
-    fn minimize(&self) {
+    fn minimize(&self, window: Window) {
         let message =
-            ClientMessageEvent::new(32, self.id, self.atom(b"WM_CHANGE_STATE"), [3, 0, 0, 0, 0]);
+            ClientMessageEvent::new(32, window, self.atom(b"WM_CHANGE_STATE"), [3, 0, 0, 0, 0]);
         self.server
             .send_event(
                 false,
@@ -243,8 +243,8 @@ impl Game {
             .check()
             .unwrap();
         let state = self.atom(b"WM_STATE");
-        wait("fullscreen game to minimize", || {
-            (self.property(self.id, state, state)? == 3).then_some(())
+        wait("window to minimize", || {
+            (self.property(window, state, state)? == 3).then_some(())
         });
     }
 }
@@ -309,6 +309,16 @@ touch 11 0 0 1 0 0.5 2495000000
 touch 11 0 0 0 0 0.5 2500000000
 end\n",
     );
+    // The user minimizes the editor with the title bar after this Steam press.
+    for (i, button) in [5, 0].into_iter().enumerate() {
+        for n in [0, 1] {
+            let t = (26_u64 + 2 * i as u64 + n) * 100_000_000;
+            s.push_str(&format!(
+                "poll {t}\nbutton 11 {button} {} {t}\nend\n",
+                1 - n
+            ));
+        }
+    }
     fs::write("fake.script", s).unwrap();
     fs::write("fake.cursor", "0").unwrap();
 }
@@ -380,7 +390,7 @@ fn controller_round_trip() {
         if n == 9 {
             // Some exclusive-fullscreen games minimize themselves as soon
             // as they lose focus. That leaves no ordinary MRU fallback.
-            game.minimize();
+            game.minimize(game.id);
         }
         assert_eq!(game.foreground(), Some(editor_id));
         println!("Steam opened the maximized editor. Returning with the same button.");
@@ -398,6 +408,17 @@ fn controller_round_trip() {
         pad.event(1, code, 0);
     }
     println!("Short stick and trackpad gestures produced Xbox Y and X.");
+    step(16);
+    let editor_id = game.expect_editor(&editor);
+    step(17);
+    game.expect_maximized(editor_id);
+    println!("Minimizing the editor with the window manager.");
+    game.minimize(editor_id);
+    game.expect_game();
+    thread::sleep(Duration::from_secs(1));
+    game_action(&mut pad, 18);
+    assert_eq!(devices(PAD, 1), std::slice::from_ref(&path));
+    println!("Window-manager minimize resumed the saved game controls.");
     drop(editor);
     assert!(devices(PAD, 0).is_empty());
     println!("PadRelay X11 controller and focus checks passed.");

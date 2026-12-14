@@ -58,7 +58,7 @@ Run **Test the controller return shortcut on X11** in the development workspace 
 bash rust/qa/ubuntu-guest.sh --x11
 ```
 
-This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. With **Open maximized** enabled, pressing the simulated Steam button must open the editor maximized in both directions. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses.
+This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. With **Open maximized** enabled, pressing the simulated Steam button must fill the available desktop with the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses. The last pass minimizes the editor with the window manager and checks that game input resumes.
 
 The test uses the kernel prerequisites plus `xvfb`, `x11-xkb-utils`, `xkb-data`, `util-linux`, `fonts-dejavu-core`, `libxkbcommon-x11-0` and the editor runtime libraries. It extracts Openbox into the private build cache. Look for **PadRelay X11 controller and focus checks passed**.
 
