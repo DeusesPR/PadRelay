@@ -206,3 +206,63 @@ fn short_cue_mixes_with_game_and_expires() {
     assert_eq!(m.update(501), Some((0, 0)));
     assert_eq!(m.update(900), None);
 }
+
+#[test]
+fn slot_calibration_precedes_trigger_stages_and_never_affects_other_players() {
+    use crate::calibration::{StickCenter, TriggerRange};
+    let mut lib = Library::default();
+    lib.calibration[2].triggers[0] = TriggerRange { min: 10, max: 70 };
+    lib.calibration[2].sticks[0] = StickCenter { x: 0.1, y: 0.0 };
+    lib.default.layout.set_digital(
+        0,
+        22,
+        Binding {
+            output: 2,
+            ..Default::default()
+        },
+    );
+    let mut d = Mock::default();
+    let mut play = Play::default();
+    play.select(&mut d, &lib, [0; 4], &[Some(frame(0)); 4], true)
+        .unwrap();
+    let mut raw = frame(0);
+    raw.axes[0] = 3277;
+    raw.axes[4] = 19660; // 60%, above full pull only for the calibrated pad.
+    for slot in 0..4 {
+        play.sample(&mut d, &lib, slot, raw, 20).unwrap();
+    }
+    assert!(d.axes[2][0].abs() <= 1);
+    assert!(d.axes[2][4] > raw.axes[4]);
+    assert_eq!(d.buttons, [0, 0, 1 << 2, 0]);
+    assert_eq!(d.axes[0], raw.axes);
+    assert_eq!(d.axes[1], raw.axes);
+    assert_eq!(d.axes[3], raw.axes);
+    play.disconnect(&mut d, 2).unwrap();
+    play.sample(&mut d, &lib, 2, raw, 31).unwrap();
+    assert_eq!(
+        d.buttons[2], 0,
+        "a squeeze across reconnect must start neutral"
+    );
+    play.sample(&mut d, &lib, 2, frame(0), 33).unwrap();
+    play.sample(&mut d, &lib, 2, raw, 34).unwrap();
+    assert_eq!(d.buttons[2], 1 << 2);
+}
+
+#[test]
+fn vibration_setting_scales_only_game_motors_and_cues_end_cleanly() {
+    let mut m = Haptic {
+        game: (12000, 3000),
+        cue: (2000, 9000),
+        until: 100,
+        reduction: 50,
+        ..Default::default()
+    };
+    assert_eq!(m.update(1), Some((6000, 9000)));
+    assert_eq!(m.update(90), None);
+    assert_eq!(m.update(100), Some((6000, 1500)));
+    m.reduction = 100;
+    assert_eq!(m.update(101), Some((0, 0)));
+    m.until = 150;
+    assert_eq!(m.update(102), Some((2000, 9000)));
+    assert_eq!(m.update(150), Some((0, 0)));
+}

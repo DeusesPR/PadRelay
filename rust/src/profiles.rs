@@ -1,6 +1,7 @@
 //! Private game library. Only a single Layout can cross the sharing boundary.
 use crate::{
     analog::Tuning,
+    calibration::Calibration,
     layout::{Layout, platform},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,12 @@ pub struct Library {
     version: u8,
     pub default: Profile,
     pub games: Vec<Game>,
+    /// Measurements and alert preferences belong to the local controller slots.
+    /// They are never embedded in a game layout.
+    #[serde(default)]
+    pub calibration: [Calibration; 4],
+    #[serde(default)]
+    pub battery_alert: u8,
 }
 
 impl Default for Library {
@@ -44,6 +51,8 @@ impl Default for Library {
             version: VERSION,
             default: Profile::default(),
             games: vec![],
+            calibration: Default::default(),
+            battery_alert: 0,
         }
     }
 }
@@ -158,6 +167,12 @@ impl Library {
     pub fn validate(&self) -> Result<(), String> {
         if self.version != VERSION || self.games.len() > MAX_GAMES {
             return Err("Unsupported profile database.".into());
+        }
+        if !self.calibration.iter().all(Calibration::valid) {
+            return Err("Controller calibration is out of range.".into());
+        }
+        if !crate::feedback::valid_threshold(self.battery_alert) {
+            return Err("Choose a low battery alert between 5% and 50%, or Off.".into());
         }
         let mut paths = HashSet::new();
         for g in &self.games {

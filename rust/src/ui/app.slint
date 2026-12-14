@@ -1,13 +1,15 @@
-import { ComboBox, LineEdit, Slider, CheckBox, Palette, ScrollView } from "std-widgets.slint";
-import { Ink, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
+import { ComboBox, LineEdit, CheckBox, Palette, ScrollView } from "std-widgets.slint";
+import { Ink, Slider, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
 import { Point, Deck } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
-export { Point }
+import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
+export { Point, ReportLine }
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
+    default-font-size: 15px;
     icon: @image-url("../../../assets/logo/padrelay-128.png");
     preferred-width: 1360px;
     preferred-height: 810px;
@@ -50,6 +52,21 @@ export component App inherits Window {
     in property <int> delay;
     in property <string> status;
     in property <string> hint;
+    in property <[ReportLine]> setup-lines;
+    in property <string> setup-summary;
+    in property <bool> checking;
+    in property <int> cal-tab;
+    in property <string> cal-pad;
+    in property <bool> cal-ready;
+    in property <bool> cal-running;
+    in property <bool> cal-recommend;
+    in property <string> cal-status;
+    in property <float> cal-progress;
+    in property <[float]> cal-values;
+    in property <[string]> cal-readings;
+    in property <[float]> cal-intervals;
+    in property <string> cal-report;
+    in property <string> diagnostic;
     in property <string> shortcut;
     in property <string> reserved;
     in property <string> switch-name;
@@ -104,31 +121,55 @@ export component App inherits Window {
     callback search(string);
     private property <bool> side-open: details || testing || creating || tuning;
     private property <bool> editing: !testing && !playing;
-    private property <int> mark: testing || playing ? -1 : creating ? first : details ? chosen : -1;
+    private property <int> mark: testing || playing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
     private property <bool> narrow: self.width < 1150px;
     private property <bool> small: self.height < 715px;
 
+    forward-focus: shortcuts;
+    shortcuts:=FocusScope {
+        key-pressed(e)=>{
+            if root.capturing {return reject;}
+            if e.text==Key.Escape {
+                if root.page!="" {root.command("close");}
+                else if root.creating {root.command("cancel-set");}
+                else if root.testing {root.command("edit");}
+                else if root.listening || root.details {root.command("map");}
+                else {return reject;}
+                return accept;
+            }
+            if !root.playing && !root.creating && root.page=="" && e.modifiers.control && !e.modifiers.alt {
+                if e.text=="s" && root.dirty {root.command("save");return accept;}
+                if e.text=="t" {root.command(root.testing?"edit":"test");return accept;}
+                if e.text=="z" && !e.modifiers.shift && root.can-undo {root.command("undo");return accept;}
+                if (e.text=="y" || ((e.text=="Z" || e.text=="z") && e.modifiers.shift)) && root.can-redo {
+                    root.command("redo");return accept;
+                }
+            }
+            if e.text==Key.F1 {root.command("guide");return accept;}
+            return reject;
+        }
     VerticalLayout {
         x: 0px; y: 0px; width: 100%; height: 100%;
         HorizontalLayout {
             height: root.small ? 53px : 63px;
             padding-left: 22px; padding-right: 20px; spacing: 8px;
             Image {width: 34px; source: @image-url("../../../assets/logo/padrelay-128.png");image-fit: contain;}
-            Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 134px;}
-            Nav {title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
-            Nav {title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
-            Nav {title:"Layouts & sharing";enabled:!root.playing;current:root.page=="sharing";hit=>{root.command("sharing");}}
-            Nav {title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
+            Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 126px;}
+            VerticalLayout {padding-top:13px;padding-bottom:13px; Rectangle {width:1px;background:Ink.hairline;}}
+            Nav {icon:@image-url("icons/edit.svg");title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
+            Nav {icon:@image-url("icons/test.svg");title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
+            Nav {icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing;current:root.page=="sharing";hit=>{root.command("sharing");}}
+            Nav {icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
             Rectangle {horizontal-stretch:1;}
             Label {
                 text:root.status; color:root.can-play? Ink.mint:Ink.muted;
-                horizontal-alignment:right; width:root.narrow ? 176px : 252px; font-size:14px;
+                horizontal-alignment:right; width:root.narrow ? 152px : 258px; font-size:14px;
             }
             HorizontalLayout {
-                width:106px;
+                width:102px;
                 padding-top:root.small?9px:14px; padding-bottom:root.small?9px:14px;
                 ComboBox {
-                    width: 106px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];current-index:root.player;
+                    width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];current-index:root.player;
                     selected(s)=>{root.change("player",self.current-index);}
                 }
             }
@@ -143,18 +184,18 @@ export component App inherits Window {
                     title:"Game profile";
                     HorizontalLayout {
                         spacing:6px;
-                        ComboBox {width: root.narrow ? 176px : 217px; model:root.profiles;current-index:root.profile;enabled:!root.playing && !root.creating;
+                        ComboBox {width: root.narrow ? 153px : 217px; model:root.profiles;current-index:root.profile;enabled:!root.playing && !root.creating;
                             selected(s)=>{root.change("profile",self.current-index);}}
-                        if root.editing : KeyButton {title:"+ Add game"; enabled:!root.creating;hit=>{root.command("games");}}
+                        if root.editing : KeyButton {icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
                 }
                 if root.editing : Field {
                     title:"Editing set";
                     HorizontalLayout {
                         spacing:6px;
-                        ComboBox {width: root.narrow ? 156px : 180px;model:root.sets;current-index:root.layer;enabled:!root.creating;
+                        ComboBox {width: root.narrow ? 144px : 180px;model:root.sets;current-index:root.layer;enabled:!root.creating;
                             selected(s)=>{root.change("set",self.current-index);}}
-                        KeyButton {title:root.narrow ? "+ New set" : "+ Hold or toggle set"; enabled:!root.creating;hit=>{root.command("new");}}
+                        KeyButton {icon:@image-url("icons/add.svg");title:root.width < 1260px ? "New set" : "Hold or toggle set"; enabled:!root.creating;hit=>{root.command("new");}}
                         if root.layer>0 : KeyButton {title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
                     }
                 }
@@ -173,8 +214,9 @@ export component App inherits Window {
                     }
                 }
                 if root.editing : VerticalLayout {
+                    width: 98px;
                     Rectangle {}
-                    KeyButton {title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
+                    KeyButton {icon:@image-url("icons/gyro.svg");title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
                 }
             }
             Divider {}
@@ -182,13 +224,13 @@ export component App inherits Window {
                 vertical-stretch:1;
                 if root.side!=2 : Deck {
                     title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
-                    summary:root.front-summary; front:true;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;background:Ink.hairline;}
                 if root.side!=1 : Deck {
                     title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
-                    summary:root.rear-summary;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.pick(n);}
                 }
                 if root.side-open && !root.playing : Rectangle {
@@ -218,8 +260,9 @@ export component App inherits Window {
                                 Field {title:"Mapped action";Heading {text:root.result;wrap:word-wrap;}}
                                 if root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;}
                                 if root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
-                                KeyButton {title:"Release all & reset";hit=>{root.command("test");}}
-                                KeyButton {title:"Back to editing";hit=>{root.command("edit");}}
+                                if root.diagnostic!="" : Muted {text:root.diagnostic;wrap:word-wrap;}
+                                KeyButton {icon:@image-url("icons/backup.svg");title:"Release all & reset";hit=>{root.command("test");}}
+                                KeyButton {icon:@image-url("icons/edit.svg");title:"Back to editing";hit=>{root.command("edit");}}
                             }
                             if root.creating && root.editing : VerticalLayout {
                                 spacing:12px;
@@ -248,7 +291,7 @@ export component App inherits Window {
                                 }
                                 Field {
                                     title:"Hold delay  ·  "+root.hold+" ms";
-                                    Slider {maximum:3000;value:root.hold;changed(v)=>{root.hold=round(v / 50)*50;}}
+                                    Slider {accessible-label:"Hold delay, milliseconds"; maximum:3000;step:50;value:root.hold;changed(v)=>{root.hold=v;}}
                                 }
                                 Muted {
                                     text:root.hold>0 ? "A short tap keeps the usual action." : root.second>=0 ? "Press either button alone for its usual action." : "Instant switches replace the usual press. Try 250 ms to keep a short tap.";
@@ -257,7 +300,7 @@ export component App inherits Window {
                                 HorizontalLayout {
                                     spacing:6px;
                                     KeyButton {title:"Cancel"; hit=>{root.command("cancel-set");}}
-                                    KeyButton {title:"Edit buttons";primary:true;enabled:root.first>=0;
+                                    KeyButton {icon:@image-url("icons/right.svg");title:"Edit buttons";primary:true;enabled:root.first>=0;
                                         hit=>{root.create(root.new-name,root.latch,root.hold);}}
                                 }
                                 if root.editing-switch>0 : KeyButton {title:"Remove this set";quiet:true;hit=>{root.command("remove");}}
@@ -268,7 +311,7 @@ export component App inherits Window {
                                     spacing:8px;
                                     if root.axis-index>=0 : Heading {text:root.axis-label; horizontal-stretch:1;}
                                     if root.axis-index<0 : ComboBox {model:root.sources;current-index:root.chosen;selected(s)=>{root.change("digital",self.current-index);}}
-                                    KeyButton {title:"Done"; hit=>{root.command("map");}}
+                                    KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{root.command("map");}}
                                 }
                                 if root.axis-index>=0 && root.axis-index<6 : AxisTabs {
                                     axis-index:root.axis-index; main-input:root.axis-main; touch-input:root.axis-touch;
@@ -302,10 +345,22 @@ export component App inherits Window {
             background:Ink.base;
             vertical-stretch:1;
             VerticalLayout {
-                padding:24px; spacing:16px;
+                x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
+                padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
-                    Heading {text:root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
-                    KeyButton {title:"Close";hit=>{root.command("close");}}
+                    Heading {text:root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
+                    KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
+                }
+                if root.page=="health" : Setup {
+                    results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
+                    again=>{root.command("health");}
+                }
+                if root.page=="cal" : Calibrate {
+                    tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
+                    running:root.cal-running;status:root.cal-status;progress:root.cal-progress;
+                    values:root.cal-values; readings:root.cal-readings; recommend:root.cal-recommend;
+                    intervals:root.cal-intervals;report:root.cal-report;
+                    command(k)=>{root.command(k);} select(n)=>{root.change("cal-tab",n);}
                 }
                 if root.page=="games" : VerticalLayout {
                     spacing:12px;
@@ -329,10 +384,10 @@ export component App inherits Window {
                     spacing:14px;
                     Heading {text:root.profiles[root.profile];}
                     Label {text:"Open a PadRelay layout in the editor. Try it in Test before you save.";wrap:word-wrap;}
-                    KeyButton {title:"Open layout…";hit=>{root.command("open");}}
+                    KeyButton {icon:@image-url("icons/import.svg");title:"Open layout…";hit=>{root.command("open");}}
                     Divider {}
                     Label {text:"Export a portable layout for Windows and Linux. Game paths and personal settings stay here.";wrap:word-wrap;}
-                    KeyButton {title:"Export layout…";hit=>{root.command("export");}}
+                    KeyButton {icon:@image-url("icons/export.svg");title:"Export layout…";hit=>{root.command("export");}}
                     Rectangle {vertical-stretch:1;}
                 }
                 if root.page=="guide" : VerticalLayout {
@@ -372,8 +427,13 @@ export component App inherits Window {
                     spacing:12px;
                     HorizontalLayout {
                         spacing:12px;
-                        KeyButton {title:"Player profiles"; hit=>{root.command("players");}}
-                        KeyButton {title:"Restore a backup";enabled:!root.playing;hit=>{root.command("backups");}}
+                        MenuItem {title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
+                        MenuItem {title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
+                    }
+                    HorizontalLayout {
+                        spacing:12px;
+                        MenuItem {title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
+                        MenuItem {title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
                     }
                     Divider {}
                     Heading {text:root.profiles[root.profile];}
@@ -391,13 +451,14 @@ export component App inherits Window {
         HorizontalLayout {
             height:root.small?58px:72px;padding-left:16px;padding-right:16px;spacing:8px;
             padding-top: root.small?10px:15px; padding-bottom:root.small?10px:15px;
-            KeyButton {title:"Tools";selected:root.page=="tools";hit=>{root.command("tools");}}
-            if root.editing && root.page=="" && !root.creating : KeyButton {title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
+            KeyButton {icon:@image-url("icons/tools.svg");title:"Tools";selected:root.page=="tools";hit=>{root.command("tools");}}
+            if root.editing && root.page=="" && !root.creating : KeyButton {icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
             Label {text:root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
-            if !root.playing : KeyButton {title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
-            if !root.playing && root.can-redo : KeyButton {title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
-            if !root.playing : KeyButton {title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
-            KeyButton {title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:true; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if !root.playing : KeyButton {icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
+            if !root.playing && root.can-redo : KeyButton {icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
+            if !root.playing : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
+            KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
+    }
     }
 }

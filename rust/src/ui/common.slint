@@ -1,5 +1,5 @@
 export global Ink {
-    out property <color> main: #f4f5fa;
+    out property <color> main: #f6f7fb;
     out property <color> muted: #b2b9ca;
     out property <color> hairline: #323540;
     out property <color> field: #242730;
@@ -18,6 +18,9 @@ export component Muted inherits Label { color: Ink.muted; font-size: 14px; }
 export component Heading inherits Label { font-size: 21px; font-weight: 700; }
 export component KeyButton inherits Rectangle {
     in property <string> title;
+    in property <image> icon;
+    in property <length> icon-size: 18px;
+    in property <bool> round-key;
     in property <bool> selected;
     in property <bool> primary;
     in property <bool> active;
@@ -28,19 +31,33 @@ export component KeyButton inherits Rectangle {
     out property <bool> hovered: touch.has-hover || keys.has-focus;
     callback hit();
     min-height: compact ? 30px : 36px;
-    min-width: compact ? 20px : caption.preferred-width + 22px;
+    private property <length> icon-space: icon.width > 0 ? icon-size + (title == "" ? 0px : 8px) : 0px;
+    private property <length> group-width: min(self.width - 4px, root.icon-space + (root.title=="" ? 0px : caption.preferred-width));
+    in property <color> tint: Ink.main;
+    private property <color> ink: !enabled ? #9398a6 : primary ? #210e0b : active ? Ink.mint : selected ? #ff9a8c : quiet && !hovered ? Ink.muted : tint;
+    min-width: compact ? 20px : caption.preferred-width + icon-space + 24px;
     preferred-height: compact ? 32px : 38px;
     vertical-stretch: 0;
-    border-radius: 8px;
+    horizontal-stretch: 0;
+    border-radius: round-key ? self.height / 2 : 9px;
     border-width: 1px;
-    border-color: keys.has-focus ? #fff : active ? Ink.mint : selected ? Ink.coral : hovered ? #616878 : quiet || primary ? transparent : #393d48;
-    background: primary ? (hovered ? #ff9282 : Ink.coral) : active ? #173e36 : selected ? #492c2e : hovered ? #303440 : quiet ? transparent : Ink.field;
-    opacity: enabled ? (touch.pressed ? 0.76 : 1) : 0.44;
+    border-color: !enabled ? #323540 : keys.has-focus ? #fff : active ? Ink.mint : selected ? Ink.coral : hovered ? #616878 : quiet || primary ? transparent : #393d48;
+    background: !enabled ? #1d2028 : primary ? (hovered ? #ff9282 : Ink.coral) : active ? #173e36 : selected ? #492c2e : hovered ? #303440 : quiet ? transparent : @linear-gradient(180deg, #2b2e38, #22252e);
+    opacity: enabled && touch.pressed ? 0.84 : 1;
     forward-focus: keys;
+    if root.icon-space > 0px : Image {
+        x: (parent.width - root.group-width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.icon-size; height: root.icon-size;
+        source:root.icon; colorize:root.ink; image-fit:contain;
+        accessible-role:none;
+    }
     caption := Label {
+        x: (parent.width - root.group-width) / 2 + root.icon-space;
+        width: max(0px,root.group-width - root.icon-space);
         text: root.title; font-size: root.type-size; font-weight: 600;
         horizontal-alignment: center;
-        color: root.primary ? #1a0f0c : root.active ? Ink.mint : root.selected ? #ff9888 : root.quiet && !root.hovered ? Ink.muted : Ink.main;
+        color:root.ink; accessible-role:none;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -61,15 +78,25 @@ export component KeyButton inherits Rectangle {
 }
 export component Nav inherits Rectangle {
     in property <string> title;
+    in property <image> icon;
     in property <bool> current;
     in property <bool> enabled: true;
     callback hit();
-    min-width: text.preferred-width + 24px;
+    private property <color> ink: current || touch.has-hover || keys.has-focus ? Ink.main : Ink.muted;
+    min-width: text.preferred-width + 49px;
+    horizontal-stretch:0;
     opacity: enabled ? 1 : 0.5;
     forward-focus: keys;
     background: touch.has-hover || keys.has-focus ? #232630 : transparent;
+    Image {
+        x: (parent.width - text.preferred-width - 27px) / 2;
+        y: (parent.height - self.height) / 2;
+        width:20px; height:20px; source:root.icon;
+        colorize:root.ink; image-fit:contain; accessible-role:none;
+    }
     text := Label {
-        text: root.title; color: root.current || touch.has-hover ? Ink.main : Ink.muted;
+        x: 27px; width:parent.width - self.x;
+        text: root.title; color:root.ink; accessible-role:none;
         font-weight: 600; font-size: 15px; horizontal-alignment: center;
     }
     if root.current : Rectangle {height: 3px; y: parent.height - self.height; background: Ink.coral;}
@@ -93,3 +120,71 @@ export component Field inherits VerticalLayout {
     @children
 }
 export component Divider inherits Rectangle { height: 1px; background: Ink.hairline; }
+
+export component Slider inherits Rectangle {
+    in property <int> minimum;
+    in property <int> maximum:100;
+    in property <int> step:1;
+    in property <int> value;
+    in property <bool> enabled:true;
+    callback changed(int);
+    private property <float> progress:clamp((value - minimum) / max(1,maximum - minimum),0,1);
+    property <length> slider-width:max(1px,self.width - 22px);
+    min-width:50px; height:28px; horizontal-stretch:1;
+    forward-focus:keys;
+    opacity:enabled ? 1 : 0.5;
+    function update(v:float) {
+        if self.enabled {
+            let n=clamp(round(v / self.step)*self.step,self.minimum,self.maximum);
+            if n!=self.value { self.changed(n); }
+        }
+    }
+    function move-handle() {
+        root.update(root.minimum + (target.mouse-x - 11px) / root.slider-width * (root.maximum - root.minimum));
+    }
+    Rectangle {
+        x:11px;y:(parent.height - self.height)/2;width:root.slider-width;height:5px;
+        background:#454954; border-radius:2.5px;
+        Rectangle { width:parent.width*root.progress; border-radius:2.5px; background:Ink.coral; }
+    }
+    Rectangle {
+        x:root.slider-width * root.progress; y:(parent.height - self.height) / 2;
+        height:22px; width:22px; border-radius:11px;
+        background:keys.has-focus||target.has-hover ? #492c2e : Ink.panel;
+        border-width:1px; border-color:keys.has-focus ? Ink.main : target.has-hover ? Ink.coral : #565964;
+        Rectangle {
+            width:target.has-hover ? 14px : 12px;height:self.width;
+            x:(parent.width - self.width) / 2;y:self.x;
+            border-radius:7px;background:target.pressed ? Ink.main : Ink.coral;
+        }
+    }
+    target:=TouchArea {
+        enabled:root.enabled;mouse-cursor:pointer;
+        pointer-event(e) => {
+            if e.button==PointerEventButton.left && e.kind==PointerEventKind.down {
+                keys.focus();
+                root.move-handle();
+            }
+        }
+        moved => { if self.pressed {root.move-handle();} }
+    }
+    keys:=FocusScope {
+        enabled:root.enabled; width:0px;
+        key-pressed(e)=>{
+            if e.text==Key.LeftArrow || e.text==Key.DownArrow {root.update(root.value - root.step);return accept;}
+            if e.text==Key.RightArrow || e.text==Key.UpArrow {root.update(root.value + root.step);return accept;}
+            if e.text==Key.Home {root.update(root.minimum);return accept;}
+            if e.text==Key.End {root.update(root.maximum);return accept;}
+            return reject;
+        }
+    }
+    accessible-role:slider;
+    accessible-enabled:enabled;
+    accessible-value:value;
+    accessible-value-minimum:minimum;
+    accessible-value-maximum:maximum;
+    accessible-value-step:step;
+    accessible-action-set-value(v)=>{if v.is-float() {root.update(v.to-float());}}
+    accessible-action-increment=>{root.update(root.value + root.step);}
+    accessible-action-decrement=>{root.update(root.value - root.step);}
+}

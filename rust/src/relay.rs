@@ -3,8 +3,10 @@
 //! never raw handles. Its closed control pipe stops all input.
 use crate::{
     actions::{EDITOR, Outputs},
+    calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
-    input::{Frame, Input},
+    feedback,
+    input::{DeviceInfo, Frame, Input},
     profiles::{Library, Store, root},
     runtime::{Mapper, Sample, sdl_path},
 };
@@ -29,6 +31,7 @@ type Ids = [Option<u32>; SLOTS];
 pub enum Request {
     Play(Choices),
     Switch(Choices),
+    Monitor(Option<usize>),
     Pause,
     Rumble {
         slot: usize,
@@ -42,6 +45,7 @@ pub enum Request {
 pub struct Snapshot {
     pub ids: Ids,
     pub frames: Frames,
+    pub devices: [DeviceInfo; SLOTS],
     pub time_ms: u64,
 }
 
@@ -57,6 +61,11 @@ pub struct Edge {
 pub enum Notice {
     Input(Box<Snapshot>, Vec<Edge>),
     Started,
+    Timing {
+        slot: usize,
+        id: u32,
+        stats: Box<DiagSnapshot>,
+    },
     Editing {
         player: Option<usize>,
         profile: usize,
@@ -64,6 +73,7 @@ pub enum Notice {
     Set {
         player: usize,
         profile: usize,
+        previous: usize,
         layer: usize,
     },
     Error(String),
@@ -209,7 +219,9 @@ impl Play {
             *p = Player {
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
                 profile,
-                gate: frames[slot].as_ref().map_or_else(Gate::default, Gate::at),
+                gate: frames[slot]
+                    .as_ref()
+                    .map_or_else(Gate::default, |f| Gate::at(&lib.calibration[slot].apply(f))),
                 layer: 0,
             };
         }
@@ -234,6 +246,7 @@ impl Play {
             return Ok(None);
         }
         let p = &mut self.players[slot];
+        let f = lib.calibration[slot].apply(&f);
         let mapper = p.mapper.get_or_insert_with(|| {
             let data = lib.profile(p.profile).expect("validated profile");
             p.gate = Gate::at(&f);
@@ -311,6 +324,7 @@ impl Devices for Native {
 enum Control {
     Play(Box<Library>, Choices),
     Switch(Choices),
+    Monitor(Option<usize>),
     Pause,
     Rumble(usize, u16, u16, u32),
     Invalid(String),
@@ -337,6 +351,9 @@ fn listen() -> Receiver<Control> {
                 }
                 Ok(Request::Switch(choices)) => Control::Switch(choices),
                 Ok(Request::Pause) => Control::Pause,
+                Ok(Request::Monitor(slot)) if slot.is_none_or(|i| i < SLOTS) => {
+                    Control::Monitor(slot)
+                }
                 Ok(Request::Rumble {
                     slot,
                     low,
@@ -373,14 +390,19 @@ struct Haptic {
     until: u64,
     sent: (u16, u16),
     refresh: u64,
+    reduction: u8,
 }
 impl Haptic {
     fn update(&mut self, now: u64) -> Option<(u16, u16)> {
-        let out = if now < self.until {
-            (self.cue.0.max(self.game.0), self.cue.1.max(self.game.1))
-        } else {
-            self.game
-        };
+        let (low, high, _) = feedback::mix(
+            self.game.0,
+            self.game.1,
+            self.reduction,
+            self.cue.0,
+            self.cue.1,
+            feedback::cue_ms_left(now, self.until),
+        );
+        let out = (low, high);
         if out != self.sent || (out != (0, 0) && now >= self.refresh) {
             self.refresh = now.saturating_add(150);
             self.sent = out;
@@ -398,6 +420,7 @@ struct Session {
     library: Library,
     current: Snapshot,
     haptics: [Haptic; SLOTS],
+    next_stats: u64,
 }
 
 impl Session {
@@ -411,21 +434,43 @@ impl Session {
         notify(Notice::Editing { player, profile })?;
         neutral
     }
-    fn command(&mut self, command: Control, now: u64) -> Result<(), String> {
+    fn rescale(&mut self, choices: Choices) {
+        for (h, profile) in self.haptics.iter_mut().zip(choices) {
+            h.reduction = self.library.profile(profile).unwrap().layout.reduction();
+        }
+    }
+    fn command(&mut self, command: Control, now: u64, input: &mut Input) -> Result<(), String> {
         match command {
             Control::Play(lib, choices) => {
                 self.play
                     .select(&mut self.devices, &lib, choices, &self.current.frames, true)?;
                 self.library = *lib;
+                self.rescale(choices);
+                input.monitor(None);
                 notify(Notice::Started)
             }
-            Control::Switch(choices) if self.play.running => self.play.select(
-                &mut self.devices,
-                &self.library,
-                choices,
-                &self.current.frames,
-                false,
-            ),
+            Control::Monitor(slot) => {
+                input.monitor(if self.play.running { None } else { slot });
+                self.next_stats = 0;
+                Ok(())
+            }
+            Control::Switch(choices) if self.play.running => {
+                let prev = self.play.players.each_ref().map(|p| p.profile);
+                self.play.select(
+                    &mut self.devices,
+                    &self.library,
+                    choices,
+                    &self.current.frames,
+                    false,
+                )?;
+                for i in 0..SLOTS {
+                    if prev[i] != choices[i] {
+                        self.haptics[i].until = 0;
+                    }
+                }
+                self.rescale(choices);
+                Ok(())
+            }
             Control::Switch(_) => Ok(()),
             Control::Pause => self.pause(None),
             Control::Invalid(error) => Err(error),
@@ -437,16 +482,34 @@ impl Session {
         }
     }
     fn step(&mut self, slot: usize, frame: Frame, ms: u64) -> Result<(), String> {
+        let previous = self.play.players[slot].layer;
         match self
             .play
             .sample(&mut self.devices, &self.library, slot, frame, ms)?
         {
             Some(Event::Open) => self.pause(Some(slot)),
-            Some(Event::Set(layer)) => notify(Notice::Set {
-                player: slot,
-                profile: self.play.players[slot].profile,
-                layer,
-            }),
+            Some(Event::Set(layer)) => {
+                let profile = self.play.players[slot].profile;
+                // Apply the pulse here so it begins on the same sample as the
+                // new mapping. Audio and pop-ups stay on the UI side.
+                if let Some(cue) = self
+                    .library
+                    .profile(profile)
+                    .unwrap()
+                    .layout
+                    .cue(if layer == 0 { previous } else { layer })
+                {
+                    let (low, high, duration) = cue.motors(layer != 0);
+                    self.haptics[slot].cue = (low, high);
+                    self.haptics[slot].until = ms + u64::from(duration);
+                }
+                notify(Notice::Set {
+                    player: slot,
+                    profile,
+                    previous,
+                    layer,
+                })
+            }
             None => Ok(()),
         }
     }
@@ -466,12 +529,25 @@ impl Session {
         self.current = Snapshot {
             frames,
             ids: std::array::from_fn(|i| input.slot_id(i)),
+            devices: std::array::from_fn(|i| input.info(i)),
             time_ms: ms,
         };
         for (i, previous) in ids.into_iter().enumerate() {
             if previous != self.current.ids[i] {
                 self.play.disconnect(&mut self.devices, i)?;
                 self.haptics[i] = Haptic::default();
+            }
+        }
+        if !self.play.running && ms >= self.next_stats {
+            self.next_stats = ms + 200;
+            if let Some((slot, stats)) = input.reading()
+                && let Some(id) = self.current.ids[slot]
+            {
+                notify(Notice::Timing {
+                    slot,
+                    id,
+                    stats: Box::new(stats),
+                })?;
             }
         }
         edges.retain(|e| self.current.ids[e.slot] == Some(e.id));
@@ -541,7 +617,7 @@ pub fn run() -> Result<(), String> {
         loop {
             match commands.try_recv() {
                 Ok(cmd) => {
-                    if let Err(e) = session.command(cmd, ms) {
+                    if let Err(e) = session.command(cmd, ms, &mut input) {
                         session.pause(None)?;
                         notify(Notice::Error(e))?;
                     }
@@ -570,7 +646,7 @@ pub fn run() -> Result<(), String> {
         let snapshot = session.current;
         let changed = last.is_none_or(|s| {
             s.ids != snapshot.ids
-                || ms.saturating_sub(s.time_ms) >= 1000
+                || ms.saturating_sub(s.time_ms) >= if input.monitoring() { 16 } else { 1000 }
                 || (!session.play.running && (!edges.is_empty() || s.frames != snapshot.frames))
         });
         if changed {

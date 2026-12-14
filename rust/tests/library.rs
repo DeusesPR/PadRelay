@@ -190,3 +190,28 @@ fn migration_corrupt_recovery_and_external_edits() {
             .any(|f| fs::read(f.path()).unwrap() == b"broken settings")
     );
 }
+
+#[test]
+fn calibration_and_battery_settings_stay_in_private_storage() {
+    use padrelay::{
+        calibration::TriggerRange,
+        profiles::{Library, Store},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut store = Store::open(tmp.path()).unwrap();
+    let mut lib = Library::default();
+    lib.calibration[1].triggers[0] = TriggerRange { min: 3, max: 87 };
+    lib.battery_alert = 25;
+    store.save(&lib).unwrap();
+    assert_eq!(store.load().unwrap(), lib);
+    let path = tmp.path().join("Exchange.json");
+    lib.default.layout.save(&path).unwrap();
+    let data = std::fs::read_to_string(path).unwrap().to_lowercase();
+    assert!(!data.contains("calibration") && !data.contains("battery"));
+    lib.battery_alert = 24;
+    assert!(store.save(&lib).is_err());
+    lib.battery_alert = 25;
+    lib.calibration[1].triggers[0].max = 1;
+    assert!(store.save(&lib).is_err());
+    assert_eq!(store.load().unwrap().battery_alert, 25);
+}

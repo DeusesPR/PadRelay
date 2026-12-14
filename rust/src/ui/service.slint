@@ -1,0 +1,273 @@
+import { ScrollView, ComboBox } from "std-widgets.slint";
+import { Ink, KeyButton, Label, Muted, Heading, Divider, Field } from "common.slint";
+
+component CopyButton inherits KeyButton {
+    in property <string> data;
+    property <bool> copied:false;
+    title: copied?"Copied":"Copy summary";
+    enabled: data!="";
+    buffer:=TextInput {
+        text:root.data;
+        width:0px; height:0px;
+        read-only:true;single-line:false;
+        accessible-role:none;
+    }
+    hit=>{buffer.select-all();buffer.copy();root.copied=true;}
+    Timer {interval:1600ms; running:root.copied; triggered=>{root.copied=false;}}
+}
+
+export component MenuItem inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <image> icon;
+    in property <bool> enabled:true;
+    in property <bool> alert;
+    callback open();
+    height:72px;horizontal-stretch:1;
+    background:touch.has-hover || keys.has-focus ? #242834 : Ink.panel;
+    border-width:1px;border-radius:11px;
+    border-color:keys.has-focus ? Ink.main : touch.has-hover ? #5d6272 : Ink.hairline;
+    opacity:enabled?1:0.54;
+    HorizontalLayout {
+        padding-left:18px;padding-right:16px;spacing:16px;
+        Image {source:root.icon;width:23px;image-fit:contain;colorize:root.alert?Ink.coral:Ink.muted;}
+        VerticalLayout {
+            padding-top:11px; padding-bottom:11px;horizontal-stretch:1;
+            Label {text:root.title;font-size:16px;font-weight:600;color:root.alert?Ink.coral:Ink.main;}
+            Muted {text:root.detail;}
+        }
+        Image {source:@image-url("icons/arrow.svg");width:16px;image-fit:contain;colorize:Ink.muted;}
+    }
+    forward-focus:keys;
+    touch:=TouchArea {enabled:root.enabled;mouse-cursor:pointer;clicked=>{root.open();}}
+    keys:=FocusScope {enabled:root.enabled;width:0px;
+        key-pressed(event)=>{
+            if event.text==Key.Space || event.text==Key.Return {root.open(); return accept;}
+            return reject;
+        }
+    }
+    accessible-role:button;accessible-enabled:enabled;
+    accessible-label:title+"  "+detail;
+    accessible-action-default=>{if enabled {open();}}
+}
+
+export struct ReportLine { title:string, detail:string, severity:int, }
+export component Setup inherits VerticalLayout {
+    in property <[ReportLine]> results;
+    in property <string> summary;
+    in property <bool> checking;
+    callback again();
+    spacing:14px;
+    HorizontalLayout {
+        spacing:10px;
+        Muted {text:"This checks controller access and other mapping apps on this computer. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
+        CopyButton {data:root.summary;}
+        KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking;hit=>{root.again();}}
+    }
+    scroll := ScrollView {
+        horizontal-scrollbar-policy:always-off;
+        content-height:checks.preferred-height;
+        checks:=VerticalLayout {
+            width:scroll.visible-width;height:self.preferred-height;spacing:12px;
+            for row in root.results : Rectangle {
+                background:Ink.panel; border-radius:10px;
+                height:body.preferred-height;
+                body:=VerticalLayout {
+                    spacing:7px;padding:16px;
+                    HorizontalLayout {
+                        spacing:8px;
+                        Label {text:row.title;font-size:16px;font-weight:600;horizontal-stretch:1;}
+                        Label {
+                            color:row.severity==0 ? Ink.mint : row.severity==2 ? #ffbd83 : Ink.muted;
+                            text:row.severity==0?"Ready":row.severity==2?"Check this":"Note";
+                            horizontal-alignment:right;
+                        }
+                    }
+                    Muted {text:row.detail;wrap:word-wrap;}
+                }
+            }
+        }
+    }
+}
+
+component Scope inherits Rectangle {
+    in property <float> x-raw;
+    in property <float> y-raw;
+    in property <float> x-adjusted;
+    in property <float> y-adjusted;
+    in property <float> deadzone;
+    background:#11141b; border-radius:self.width / 2; border-width:1px; border-color:#484e5e;
+    Rectangle {
+        width:parent.width * 0.5;height:self.width;
+        border-radius: self.width / 2;
+        border-width:1px;border-color:#303543;
+        x:(parent.width - self.width) / 2; y:self.x;
+    }
+    Rectangle {width:1px;height:parent.height;x:parent.width / 2;background:#353c4b;}
+    Rectangle {height:1px;width:parent.width;y:parent.height / 2;background:#353c4b;}
+    if root.deadzone>0 : Rectangle {
+        width:parent.width * root.deadzone;height:self.width;x:(parent.width - self.width) / 2;y:self.x;
+        border-radius:self.width / 2; background:#ff77671b;border-width:1px;border-color:#ff77676b;
+    }
+    for i in [0,1] : Rectangle {
+        width:i==0 ? 17px : 9px; height:self.width;
+        x:(parent.width - self.width) / 2 + clamp(i==0?root.x-raw:root.x-adjusted,-1.0,1.0)*parent.width / 2;
+        y:(parent.height - self.height) / 2 + clamp(i==0?root.y-raw:root.y-adjusted,-1.0,1.0)*parent.height / 2;
+        background:i==0?transparent:Ink.mint; border-radius:self.width / 2;
+        border-width:i==0 ? 2px : 0px;border-color:Ink.coral;
+    }
+}
+
+component AxisPlot inherits Rectangle {
+    in property <string> title;
+    in property <string> reading;
+    in property <[float]> numbers;
+    in property <int> index;
+    in property <bool> trigger;
+    background: Ink.panel; border-radius: 12px; min-height:195px;
+    VerticalLayout {
+        padding:15px;spacing:9px;
+        Label {text:root.title;horizontal-alignment:center;font-size:16px;font-weight:600;height:22px;}
+        Rectangle {
+            vertical-stretch:1;min-height:105px;
+            if !root.trigger : Scope {
+    width: min(parent.height - 10px, parent.width - 20px,260px);
+    height: self.width;
+    x:(parent.width - self.width) / 2;
+    y:(parent.height - self.height) / 2;
+
+                x-raw:root.numbers[root.index];
+                y-raw:root.numbers[root.index+1];
+                x-adjusted:root.numbers[root.index+2];
+                y-adjusted:root.numbers[root.index+3];
+                deadzone:root.numbers[root.index+4];
+            }
+            if root.trigger : VerticalLayout {
+                alignment:center;spacing:14px;padding:10px;
+                for i in [0,1] : Rectangle {
+                    height:19px; border-radius:4px;background:#393e4b;
+                    Rectangle {
+                        height:100%;width:parent.width*clamp(root.numbers[root.index+i],0,1);
+                        background:i==0?Ink.coral:Ink.mint;border-radius:4px;
+                    }
+                    for k in [2,3] : Rectangle {
+                        x:parent.width*root.numbers[root.index+k] - 1px;
+                        y:-5px; height:parent.height+10px; width:2px;background:#ebebf7;
+                    }
+                }
+            }
+        }
+        Muted {text:root.reading;horizontal-alignment:center;wrap:word-wrap;min-height:36px;}
+    }
+}
+
+export component Calibrate inherits VerticalLayout {
+    in property <int> tab;
+    in property <string> pad;
+    in property <bool> can-measure;
+    in property <bool> running;
+    in property <string> status;
+    in property <float> progress;
+    in property <[float]> values;
+    in property <[string]> readings;
+    in property <[float]> intervals;
+    in property <string> report;
+    in property <bool> recommend;
+    callback select(int);
+    callback command(string);
+    spacing:13px;
+    HorizontalLayout {
+        spacing:6px;
+        for item[i] in ["Sticks","Triggers","Gyro","Diagnostics"] : KeyButton {
+            title:item;selected:i==root.tab;hit=>{if i!=root.tab {root.select(i);}}
+        }
+        Rectangle {horizontal-stretch:1;}
+        Label {text:root.pad;color:root.can-measure ? Ink.mint : Ink.muted;}
+    }
+    if root.tab!=3 : VerticalLayout {
+        spacing:12px;vertical-stretch:1;
+        HorizontalLayout {
+            spacing:12px;vertical-stretch:1;
+            for side in [0,1] : AxisPlot {
+                visible:root.tab!=2 || side==0;
+                title:root.tab==2?"Gyroscope":root.tab==1?(side==0?"L2  ·  Left trigger":"R2  ·  Right trigger"):(side==0?"Left stick":"Right stick");
+                trigger:root.tab==1; index:side * 5; numbers:root.values;reading:root.readings[side];
+                horizontal-stretch:1;
+            }
+            if root.tab==2 : Rectangle {
+                width:280px; border-radius:12px;background:Ink.panel;
+                VerticalLayout {
+                    padding:18px;spacing:14px;
+                    Label {text:"Aim sensitivity";font-size:16px;font-weight:600;}
+                    Muted {text:"Presets change the current set. Choose Gyro in Edit to set an output and activation button.";wrap:word-wrap;}
+                    for item[i] in ["Precision · 60%","Balanced · 100%","Fast · 165%","High · 230%"] : KeyButton {
+                        title:item;compact:true;enabled:!root.running;hit=>{root.command("gyro-speed-"+i);}
+                    }
+                    Rectangle {vertical-stretch:1;}
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment:center;spacing:16px;
+            Label {color:Ink.coral;text:"○  Raw input";font-size:14px;}
+            Label {color:Ink.mint;text:"●  Corrected";font-size:14px;}
+            Muted {text:root.tab==1?"Lines mark soft and full pull":"Shaded area marks the deadzone";}
+        }
+        Rectangle {
+            height:4px;background:root.running ? Ink.field : transparent;
+            Rectangle {width:parent.width*clamp(root.progress,0,1); background:Ink.coral;}
+        }
+        HorizontalLayout {
+            spacing:10px;
+            Label {text:root.status;wrap:word-wrap;horizontal-stretch:1;}
+            if root.running : KeyButton {title:"Cancel";hit=>{root.command("cal-cancel");}}
+            if !root.running : KeyButton {title:"Reset";enabled:true;hit=>{root.command("cal-reset");}}
+            if !root.running && root.recommend : KeyButton {title:"Use deadzones";hit=>{root.command("cal-apply");}}
+            KeyButton {
+                title:root.running?(root.tab==1?"Finish capture":"Measuring…"):root.tab==0?"Measure drift":root.tab==1?"Calibrate range":"Calibrate bias";
+                enabled:root.can-measure && (!root.running || root.tab==1);primary:true;
+                hit=>{root.command(root.running?"cal-done":"cal-start");}
+            }
+        }
+    }
+    if root.tab==3 : VerticalLayout {
+        vertical-stretch:1;spacing:12px;
+        HorizontalLayout {
+            spacing:10px;
+            for name[i] in ["Input rate","Average interval","Longest interval","Gaps"] : Rectangle {
+                height:76px;background:Ink.panel;border-radius:10px;
+                VerticalLayout {
+                    padding:12px;spacing:5px;
+                    Muted {text:name;}
+                    Heading {text:root.readings[i];}
+                }
+            }
+        }
+        Rectangle {
+            min-height:100px;vertical-stretch:1;background:Ink.panel;border-radius:10px;
+            if root.intervals.length==0 : VerticalLayout {
+                alignment:center;spacing:10px;
+                Image {source:@image-url("icons/test.svg");height:32px;image-fit:contain;colorize:Ink.muted;}
+                Muted {text:root.can-measure?"Move a stick to begin":"Waiting for a controller";horizontal-alignment:center;}
+            }
+            HorizontalLayout {
+                spacing:4px;padding:14px;
+                for dt in root.intervals : Rectangle {
+                    Rectangle {
+                        height: max(2px,parent.height*clamp(dt / 32,0.0,1.0));
+                        y:parent.height - self.height;background:dt > 25 ? #ffbc81 : Ink.mint;
+                        border-radius:3px;
+                    }
+                }
+            }
+        }
+        Label {text:root.status;wrap:word-wrap;}
+        Muted {text:"Intervals between controller events received by PadRelay. Gaps count long intervals during active input. Idle periods are excluded.";wrap:word-wrap;}
+        HorizontalLayout {
+            spacing:10px;
+            KeyButton {title:"Reset counters";enabled:root.can-measure;hit=>{root.command("cal-reset");}}
+            Rectangle {horizontal-stretch:1;}
+            CopyButton {data:root.report;}
+        }
+    }
+}

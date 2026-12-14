@@ -1,5 +1,5 @@
-import {ComboBox, Slider} from "std-widgets.slint";
-import {Ink, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
+import {ComboBox} from "std-widgets.slint";
+import {Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
 
 component TileGrid inherits Rectangle {
     in property <[string]> names;
@@ -114,11 +114,11 @@ export component BindingPanel inherits VerticalLayout {
             }
             if root.mode==2 || root.mode==3 : Field {
                 title:"Rapid  ·  "+root.rate+" presses per second";
-                Slider {minimum:1;maximum:25;value:root.rate;changed(v)=>{root.change("rate",round(v));}}
+                Slider {accessible-label:"Presses per second";minimum:1;maximum:25;value:root.rate;changed(v)=>{root.change("rate",round(v));}}
             }
             if root.mode>=4 && root.mode<=6 : Field {
                 title:"Time  ·  "+root.delay+" ms";
-                Slider {minimum:50;maximum:3000;value:root.delay;changed(v)=>{root.change("delay",round(v / 10)*10);}}
+                Slider {accessible-label:"Time, milliseconds";minimum:50;maximum:3000;step:10;value:root.delay;changed(v)=>{root.change("delay",round(v / 10)*10);}}
             }
             if root.advanced || root.also!=0 : Field {
                 title:"Also press";

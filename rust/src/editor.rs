@@ -1,6 +1,8 @@
 mod client;
+mod diagnostics;
 mod games;
 mod library;
+mod map;
 mod preview;
 mod tuning;
 pub mod workspace;
@@ -143,6 +145,7 @@ pub struct Editor {
     physical: u64,
     preview: preview::Preview,
     players: Players,
+    tools: diagnostics::Tools,
     picker: Picker,
     backups: Vec<Backup>,
     return_armed: bool,
@@ -253,6 +256,7 @@ impl Editor {
             physical: 0,
             preview,
             players: Players::default(),
+            tools: Default::default(),
             picker: Picker::default(),
             backups: vec![],
             return_armed: false,
@@ -271,107 +275,6 @@ impl Editor {
             .into(),
         );
         state
-    }
-
-    fn points(&self, layer: usize, items: &[(usize, i32, i32)]) -> (ModelRc<Point>, SharedString) {
-        let stock = Layout::default();
-        let layout = &self.book.profile().layout;
-        let names = layout.names();
-        let mut changes = 0;
-        let mut switches = vec![];
-        let data = model(items.iter().map(|&(i, x, y)| {
-            let b = layout.binding(layer, i);
-            let switch = layout.switch_for(i);
-            let description = if let Some(n) = switch {
-                let text = switch_text(layout.switch(n).unwrap(), &names[n]);
-                switches.push(NAMES[i]);
-                if layout.is_instant_switch(i) {
-                    text
-                } else {
-                    format!("{text} · Tap for {}", binding_text(b))
-                }
-            } else {
-                format!("{}  →  {}", NAMES[i], binding_text(b))
-            };
-            let changed = !layout.is_instant_switch(i)
-                && b != if layer == 0 {
-                    stock.binding(0, i)
-                } else {
-                    layout.binding(0, i)
-                };
-            if changed {
-                changes += 1;
-            }
-            Point {
-                id: i as i32,
-                name: match i {
-                    28 => "L grip",
-                    29 => "R grip",
-                    24 => "L soft",
-                    25 => "R soft",
-                    _ => NAMES[i],
-                }
-                .into(),
-                cx: x as f32,
-                cy: y as f32,
-                lit: self.preview.last & (1 << i) != 0,
-                changed,
-                switcher: switch.is_some(),
-                description: description.into(),
-            }
-        }));
-        let mut text = String::new();
-        if changes > 0 {
-            text = format!(
-                "●  {changes} {}",
-                if layer == 0 {
-                    "custom controls"
-                } else {
-                    "changed from Base"
-                }
-            );
-        }
-        if !switches.is_empty() {
-            if !text.is_empty() {
-                text.push_str("     ");
-            }
-            text.push_str(&format!("◆  Switch with {}", switches.join(", ")));
-        }
-        if text.is_empty() {
-            text = if layer == 0 {
-                if items == FRONT {
-                    "Click a control to change what it does"
-                } else {
-                    "Select a paddle, grip or trigger"
-                }
-            } else {
-                "Same as Base controls"
-            }
-            .into();
-        }
-        (data, text.into())
-    }
-
-    fn map(&self, w: &App) {
-        let layer = if w.get_testing() {
-            self.preview.layer
-        } else {
-            self.layer
-        };
-        let (front, a) = self.points(layer, &FRONT);
-        let (rear, b) = self.points(layer, &REAR);
-        w.set_front(front);
-        w.set_rear(rear);
-        w.set_front_summary(if w.get_testing() {
-            "Click to hold or release a control".into()
-        } else {
-            a
-        });
-        w.set_rear_summary(if w.get_testing() {
-            "Click a paddle, grip or trigger".into()
-        } else {
-            b
-        });
     }
 
     fn refresh(&self, w: &App) {
@@ -558,8 +461,15 @@ impl Editor {
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
         match key {
+            "cal-tab" => {
+                self.calibration_tab(w, n as i32);
+                return Ok(());
+            }
             "player" => {
                 self.slot = n.min(3);
+                if w.get_page() == "cal" {
+                    self.calibration_tab(w, w.get_cal_tab());
+                }
                 self.physical = self.snapshot.frames[self.slot].map_or(0, |f| f.buttons);
                 self.return_armed = false;
                 self.restart(w);
@@ -726,7 +636,7 @@ impl Editor {
         if w.get_playing()
             && !matches!(
                 cmd,
-                "edit" | "test" | "guide" | "tools" | "players" | "close" | "automatic"
+                "edit" | "test" | "guide" | "tools" | "health" | "players" | "close" | "automatic"
             )
         {
             return Ok(());
@@ -829,6 +739,10 @@ impl Editor {
                 w.set_listening(false);
                 w.set_page(cmd.into());
             }
+            "health" => self.setup(w)?,
+            _ if cmd == "cal" || cmd.starts_with("cal-") || cmd.starts_with("gyro-speed-") => {
+                self.cal_command(w, cmd)?
+            }
             _ => self.library_command(w, cmd)?,
         }
         self.refresh(w);
@@ -891,6 +805,7 @@ impl Editor {
             Notice::Set {
                 player,
                 profile,
+                previous: _,
                 layer,
             } => {
                 if let Some(p) = self.book.library.profile(profile)
@@ -899,13 +814,18 @@ impl Editor {
                     w.set_hint(format!("Pad {}  ·  {name}", player + 1).into());
                 }
             }
+            Notice::Timing { slot, id, stats } => self.display_stats(w, slot, id, *stats),
             Notice::Input(_, _) => {}
         }
     }
     fn status(&self, w: &App) {
         let describe = |i: usize| match self.snapshot.frames[i] {
-            Some(f) if f.battery >= 0 => format!("Connected  ·  {}%", f.battery),
-            Some(_) => "Connected".into(),
+            Some(f) if f.battery >= 0 => format!(
+                "{}  ·  {}%",
+                self.snapshot.devices[i].connection(),
+                f.battery
+            ),
+            Some(_) => self.snapshot.devices[i].connection().into(),
             None => "Offline".into(),
         };
         let connected = self.snapshot.ids.iter().any(Option::is_some);
@@ -924,7 +844,10 @@ impl Editor {
     }
 
     pub fn cadence(&self, w: &App) -> u64 {
-        if self.opening || w.get_testing() {
+        if self.opening
+            || w.get_cal_running()
+            || (w.get_testing() && (self.snapshot.ids[self.slot].is_some() || self.preview.busy()))
+        {
             8
         } else if w.get_playing() {
             60
@@ -954,7 +877,10 @@ impl Editor {
         if let Some(s) = inbox.latest {
             self.snapshot = s;
         }
-        let has_event = !inbox.events.is_empty();
+        let has_event = inbox
+            .events
+            .iter()
+            .any(|n| !matches!(n, Notice::Timing { .. }));
         for event in inbox.events {
             self.handle(w, event);
         }
@@ -987,7 +913,8 @@ impl Editor {
             }
             self.status(w);
         }
-        if w.get_playing() || self.opening {
+        self.diagnostic_tick(w);
+        if w.get_playing() || self.opening || w.get_page() == "cal" {
             return;
         }
         let mut down = 0;

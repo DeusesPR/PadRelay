@@ -231,6 +231,54 @@ pub struct Frame {
     pub pads: [Option<(f32, f32)>; 2],
 }
 
+/// Metadata used for connection and power indicators. Avoids sending hardware IDs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeviceInfo {
+    pub product: u16,
+    pub power: i32,
+    pub gyro: bool,
+}
+
+impl DeviceInfo {
+    pub fn connection(self) -> &'static str {
+        match self.product {
+            TRITON_PRODUCT_WIRED => "USB-C",
+            TRITON_PRODUCT_BLE => "Bluetooth",
+            TRITON_PRODUCT_PROTEUS_DONGLE | TRITON_PRODUCT_NEREID_DONGLE => "Puck",
+            _ => "Connected",
+        }
+    }
+}
+
+/// Track SDL report timestamps only while a panel is displaying measurements.
+/// Use the SDL clock for intervals and monotonic elapsed time for idle detection.
+struct Monitor {
+    slot: usize,
+    reports: crate::calibration::DiagTracker,
+    last: Option<(u64, std::time::Instant)>,
+}
+impl Monitor {
+    fn new(slot: usize) -> Self {
+        Self {
+            slot,
+            reports: Default::default(),
+            last: None,
+        }
+    }
+    fn push(&mut self, timestamp: u64) {
+        if timestamp > 0 && self.last.is_none_or(|(stamp, _)| timestamp > stamp) {
+            self.last = Some((timestamp, std::time::Instant::now()));
+            self.reports.push(timestamp);
+        }
+    }
+    fn reading(&self) -> crate::calibration::DiagSnapshot {
+        let now = self.last.map_or(0, |(stamp, at)| {
+            stamp.saturating_add(at.elapsed().as_nanos() as u64)
+        });
+        self.reports.snapshot(now)
+    }
+}
+
 /// Real Steam Controller input session backed by a dynamically loaded SDL3 library.
 pub struct Input {
     core: InputCore<SdlBackend>,
@@ -259,6 +307,27 @@ impl Input {
 
     pub fn slot_id(&self, index: usize) -> Option<u32> {
         self.core.slots.get(index)?.as_ref().map(|slot| slot.id)
+    }
+
+    pub fn info(&self, index: usize) -> DeviceInfo {
+        self.core
+            .slots
+            .get(index)
+            .and_then(Option::as_ref)
+            .map_or_else(DeviceInfo::default, |s| s.info)
+    }
+
+    pub fn monitor(&mut self, slot: Option<usize>) {
+        self.core.monitor = slot
+            .filter(|i| *i < MAX_SLOTS)
+            .map(|i| Box::new(Monitor::new(i)));
+    }
+
+    pub fn monitoring(&self) -> bool {
+        self.core.monitor.is_some()
+    }
+    pub fn reading(&self) -> Option<(usize, crate::calibration::DiagSnapshot)> {
+        self.core.monitor.as_ref().map(|m| (m.slot, m.reading()))
     }
 
     /// Sends a rumble command to the controller in `slot` (`0..4`), no-oping if out of range or empty.
@@ -571,6 +640,9 @@ trait Backend {
 
     fn update_gamepads(&mut self);
     fn poll_event(&mut self) -> Option<BackendEvent>;
+    fn last_event_ns(&self) -> u64 {
+        0
+    }
     fn list_gamepad_ids(&mut self) -> Vec<u32>;
     fn vendor_product(&mut self, id: u32) -> (u16, u16);
     fn open_gamepad(&mut self, id: u32) -> Option<Self::Handle>;
@@ -579,7 +651,7 @@ trait Backend {
     fn button(&mut self, handle: Self::Handle, button: c_int) -> bool;
     fn capsense(&mut self, handle: Self::Handle, sensor: c_int) -> bool;
     fn axis(&mut self, handle: Self::Handle, axis: c_int) -> i16;
-    fn battery(&mut self, handle: Self::Handle) -> i32;
+    fn battery(&mut self, handle: Self::Handle) -> (i32, i32);
     fn num_touchpads(&mut self, handle: Self::Handle) -> c_int;
     fn touchpad_finger(&mut self, handle: Self::Handle, touchpad: c_int) -> Option<(f32, f32)>;
     fn has_gyro(&mut self, handle: Self::Handle) -> bool;
@@ -590,6 +662,7 @@ trait Backend {
 }
 
 struct SdlBackend {
+    timestamp: u64,
     fns: SdlFns,
     // Field drop order is significant:
     // InputCore::drop runs first (closing gamepads and calling SDL_Quit while `_lib` is loaded),
@@ -611,6 +684,7 @@ impl SdlBackend {
         // Pack into SdlBackend before calling into SDL so even early error drops unload `_lib`
         // before releasing `_session`.
         let backend = Self {
+            timestamp: 0,
             fns,
             _lib: lib,
             _session: session,
@@ -650,6 +724,9 @@ impl SdlBackend {
 
 impl Backend for SdlBackend {
     type Handle = *mut SdlGamepad;
+    fn last_event_ns(&self) -> u64 {
+        self.timestamp
+    }
 
     fn update_gamepads(&mut self) {
         // SAFETY: SDL gamepad subsystem is initialized.
@@ -665,6 +742,8 @@ impl Backend for SdlBackend {
         }
         // SAFETY: `type_` is the leading field of every `SDL_Event` union member.
         let ev_type = unsafe { ev.type_ };
+        // SAFETY: SDL_CommonEvent has the same initialized leading fields in every SDL event.
+        self.timestamp = unsafe { ev.gdevice.timestamp };
         let parsed = match ev_type {
             SDL_EVENT_GAMEPAD_ADDED => {
                 // SAFETY: `SDL_EVENT_GAMEPAD_ADDED` populates `gdevice`.
@@ -796,11 +875,11 @@ impl Backend for SdlBackend {
         unsafe { (self.fns.get_gamepad_axis)(handle, axis) }
     }
 
-    fn battery(&mut self, handle: Self::Handle) -> i32 {
+    fn battery(&mut self, handle: Self::Handle) -> (i32, i32) {
         let mut percent: c_int = -1;
         // SAFETY: `handle` is a live opened `SDL_Gamepad*`; `percent` is writable.
         let state = unsafe { (self.fns.get_gamepad_power_info)(handle, &mut percent) };
-        normalize_battery(state, percent)
+        (state, normalize_battery(state, percent))
     }
 
     fn num_touchpads(&mut self, handle: Self::Handle) -> c_int {
@@ -862,6 +941,7 @@ impl Backend for SdlBackend {
 // ---------------------------------------------------------------------------
 
 struct Slot<H: Copy> {
+    info: DeviceInfo,
     id: u32,
     handle: H,
     gyro_enabled: bool,
@@ -869,6 +949,7 @@ struct Slot<H: Copy> {
 }
 
 struct InputCore<B: Backend> {
+    monitor: Option<Box<Monitor>>,
     slots: [Option<Slot<B::Handle>>; MAX_SLOTS],
     backend: B,
 }
@@ -877,6 +958,7 @@ impl<B: Backend> InputCore<B> {
     fn new(mut backend: B) -> Self {
         backend.update_gamepads();
         let mut core = Self {
+            monitor: None,
             slots: [None, None, None, None],
             backend,
         };
@@ -910,8 +992,13 @@ impl<B: Backend> InputCore<B> {
         };
         let gyro_enabled =
             self.backend.has_gyro(handle) && self.backend.set_gyro_enabled(handle, true);
-        let state = self.sample_handle(handle, gyro_enabled, [0.0; 3]);
+        let (state, power) = self.sample_handle(handle, gyro_enabled, [0.0; 3]);
         self.slots[slot_idx] = Some(Slot {
+            info: DeviceInfo {
+                product,
+                power,
+                gyro: gyro_enabled,
+            },
             id,
             handle,
             gyro_enabled,
@@ -921,6 +1008,12 @@ impl<B: Backend> InputCore<B> {
 
     fn close_slot(&mut self, slot_idx: usize) -> Option<u32> {
         let slot = self.slots[slot_idx].take()?;
+        if let Some(m) = self.monitor.as_mut()
+            && m.slot == slot_idx
+        {
+            m.reports.reset();
+            m.last = None;
+        }
         if slot.gyro_enabled {
             let _ = self.backend.set_gyro_enabled(slot.handle, false);
         }
@@ -955,7 +1048,7 @@ impl<B: Backend> InputCore<B> {
         handle: B::Handle,
         gyro_enabled: bool,
         prev_gyro: [f32; 3],
-    ) -> Frame {
+    ) -> (Frame, i32) {
         let mut buttons = 0u64;
 
         for &(bit, sdl_btn) in &HARDWARE_BUTTONS {
@@ -992,15 +1085,18 @@ impl<B: Backend> InputCore<B> {
             [0.0; 3]
         };
 
-        let battery = self.backend.battery(handle);
+        let (power, battery) = self.backend.battery(handle);
 
-        Frame {
-            buttons,
-            axes,
-            battery,
-            gyro,
-            pads,
-        }
+        (
+            Frame {
+                buttons,
+                axes,
+                battery,
+                gyro,
+                pads,
+            },
+            power,
+        )
     }
 
     fn poll(&mut self) -> [Option<Frame>; MAX_SLOTS] {
@@ -1015,6 +1111,16 @@ impl<B: Backend> InputCore<B> {
         let mut detached_len = 0usize;
 
         while let Some(ev) = self.backend.poll_event() {
+            if let Some(m) = self.monitor.as_mut()
+                && let BackendEvent::Button { id, .. }
+                | BackendEvent::Axis { id, .. }
+                | BackendEvent::Touchpad { id, .. }
+                | BackendEvent::CapSense { id, .. }
+                | BackendEvent::GyroUpdate { id, .. } = ev
+                && self.slots[m.slot].as_ref().is_some_and(|s| s.id == id)
+            {
+                m.push(self.backend.last_event_ns());
+            }
             match ev {
                 BackendEvent::GamepadAdded(id) => self.attach(id),
                 BackendEvent::GamepadRemoved(id) => {
@@ -1150,9 +1256,10 @@ impl<B: Backend> InputCore<B> {
             else {
                 continue;
             };
-            let frame = self.sample_handle(handle, gyro_enabled, prev_gyro);
+            let (frame, power) = self.sample_handle(handle, gyro_enabled, prev_gyro);
             if let Some(slot) = self.slots[idx].as_mut() {
                 slot.state = frame;
+                slot.info.power = power;
             }
             *frame_out = Some(frame);
         }
@@ -1343,13 +1450,18 @@ mod tests {
                 .unwrap_or(0)
         }
 
-        fn battery(&mut self, handle: Self::Handle) -> i32 {
+        fn battery(&mut self, handle: Self::Handle) -> (i32, i32) {
             let st = self.state.borrow();
             st.handles
                 .get(&handle)
                 .and_then(|id| st.devices.get(id))
-                .map(|d| normalize_battery(d.power_state, d.battery_percent))
-                .unwrap_or(-1)
+                .map(|d| {
+                    (
+                        d.power_state,
+                        normalize_battery(d.power_state, d.battery_percent),
+                    )
+                })
+                .unwrap_or((0, -1))
         }
 
         fn num_touchpads(&mut self, handle: Self::Handle) -> c_int {

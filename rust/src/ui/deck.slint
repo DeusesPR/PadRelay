@@ -1,7 +1,7 @@
 import { Ink, Label, Muted, KeyButton } from "common.slint";
 export struct Point {
     id: int, name: string, cx: float, cy: float, lit: bool,
-    changed: bool, switcher: bool, description: string,
+    changed: bool, switcher: bool, description: string, label:string,
 }
 export component Deck inherits Rectangle {
     in property <image> photo;
@@ -9,6 +9,7 @@ export component Deck inherits Rectangle {
     in property <[Point]> points;
     in property <int> chosen;
     in property <bool> front;
+    in property <bool> stages;
     in property <string> summary;
     in property <int> secondary: -1;
     callback pick(int);
@@ -19,7 +20,9 @@ export component Deck inherits Rectangle {
     min-height: 380px;
     horizontal-stretch: 1;
     clip: true;
-    private property <length> gap: self.width > 500px ? 12px : 5px;
+    private property <length> gap: clamp(self.width * 0.033 - 6px,5px,16px);
+    private property <length> chip-area: min(self.width - 16px, 655px);
+    private property <length> trigger-gap: min(chip-area * 0.26,154px);
     private property <length> row-height: self.height > 545px ? 39px : 32px;
     Label { text: root.title; y: 10px; height: 28px; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
     artwork := Rectangle {
@@ -54,22 +57,71 @@ export component Deck inherits Rectangle {
         }
     }
     for p[i] in root.points : chip := KeyButton {
+        // Short and full trigger stages are separate simulation targets.
+        visible: root.stages || (p.id != 24 && p.id != 25);
+        property <bool> face: root.front && self.chip-row == 1;
+        property <bool> arrow: self.face && p.id>=11 && p.id<=14;
+        property <bool> triggers: !root.front && !root.stages && self.chip-row==0;
+        property <length> inner-gap: self.face ? min(root.gap, 10px) : root.gap;
+        property <length> stride: self.width + self.inner-gap;
+        property <int> column: self.triggers && i>3 ? i - 2 : self.chip-column;
+        property <length> area: self.face ? min(570px,root.chip-area) :
+            self.triggers ? min(520px, root.chip-area) : min(540px,root.chip-area);
+        property <int> shown: self.triggers ? 4 : self.count;
+        property <length> mid-gap: self.triggers ? root.trigger-gap : 0px;
+        property <length> typical: (self.area - self.mid-gap - self.inner-gap * (self.shown - 1)) / self.shown;
         property <int> chip-row: root.front ? (i < 5 ? 0 : i < 13 ? 1 : 2) : (i < 6 ? 0 : 2);
         property <int> chip-column: root.front ? (i < 5 ? i : i < 13 ? i - 5 : i - 13) : mod(i,6);
         property <int> count: root.front ? (self.chip-row == 1 ? 8 : 5) : 6;
-        width: min(self.count == 8 ? 47px : 76px, (parent.width - 16px - root.gap * (self.count - 1)) / self.count);
-        height: root.row-height - 3px;
-        x: (parent.width - self.width * self.count - root.gap * (self.count - 1)) / 2 + self.chip-column * (self.width + root.gap);
+        width: self.face ? min(root.row-height, (self.area - 7 * self.inner-gap) / 8) :
+            min(self.triggers ? 52px : 77px,self.typical);
+        height: self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
+        x: self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
+           (parent.width - self.width * self.shown - self.inner-gap * (self.shown - 1) - self.mid-gap) / 2 + self.column * self.stride + (self.column >= 2 ? self.mid-gap : 0px);
         y: self.chip-row == 2 ? parent.height - self.height - 41px : 44px + self.chip-row * (root.row-height + 3px);
-        title: p.name;
+        title: self.arrow ? "" : p.name;
+        accessible-label: p.description;
+        icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
+        icon-size:self.width>=35px ? 22px : 18px;
+        round-key:self.face;
+        tint:p.id==0 ? #7de4bb : p.id==1 ? #ff9588 : p.id==2 ? #89beff : p.id==3 ? #ffd993 : Ink.main;
         compact: true;
-        type-size: self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
-        selected: root.chosen == p.id || root.secondary == p.id;
+        type-size: self.face ? 16px : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
+        selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
         active: p.lit;
         hit => {root.pick(p.id);}
         changed hovered => {
             if self.hovered { root.hover = i; }
             else if root.hover == i {root.hover = -1;}
+        }
+        if (chip.selected || p.lit) && p.cx > 0 : Rectangle {
+            property <length> start-y: chip.chip-row==2 ? 0px :
+                root.front && chip.chip-row==0 && chip.column!=2 && root.width<610px ?
+                    chip.height + root.row-height + 6px : chip.height - 1px;
+            property <length> target-x: artwork.x + stage.x + stage.width * p.cx / 800 - chip.x;
+            property <length> target-y: artwork.y + stage.y + stage.height * p.cy / 450 - chip.y;
+            property <color> tint: p.lit ? Ink.mint : Ink.coral;
+            // Only paint a tight rectangle around the connector.
+            x:min(chip.width / 2,self.target-x) - 2px; y:min(self.start-y,self.target-y) - 2px;
+            width:abs(chip.width / 2 - self.target-x)+4px;height:abs(self.start-y - self.target-y)+4px;
+            Path {
+                width:parent.width; height:parent.height;
+                property <float> sx:(chip.width / 2 - parent.x) / 1px;
+                property <float> sy:(parent.start-y - parent.y) / 1px;
+                property <float> tx:(parent.target-x - parent.x) / 1px;
+                property <float> ty:(parent.target-y - parent.y) / 1px;
+                property <float> elbow:self.sy + (self.ty - self.sy) * 0.35;
+                viewbox-width:self.width / 1px;viewbox-height:self.height / 1px;
+                stroke:parent.tint; stroke-width:1.5px;
+                MoveTo { x:parent.sx; y:parent.sy; }
+                LineTo { x:parent.sx; y:parent.elbow; }
+                LineTo { x:parent.tx; y:parent.ty; }
+            }
+            Rectangle {
+                x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
+                width:8px;height:8px;border-radius:4px;background:parent.tint;
+                border-width:1.5px;border-color:#18191b;
+            }
         }
         if p.changed : Rectangle {
             x:parent.width - 7px; y:-2px; width:9px; height:9px; border-radius: 5px;

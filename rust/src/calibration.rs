@@ -807,7 +807,7 @@ impl DiagTracker {
 }
 
 /// One diagnostic reading. [`Self::recent`] is oldest-to-newest.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DiagSnapshot {
     pub total_reports: u64,
     pub window_reports: u32,

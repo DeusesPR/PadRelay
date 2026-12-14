@@ -61,6 +61,13 @@ impl Preview {
         }
     }
 
+    pub(super) fn busy(&self) -> bool {
+        self.sim != 0
+            || self.assisted != 0
+            || self.release_at.is_some()
+            || !self.held_repeats.is_empty()
+            || !self.visible.is_empty()
+    }
     fn now(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -168,7 +175,8 @@ impl Editor {
             w.set_simulating_switch(held);
         }
         let before = (p.layer, p.last);
-        let sample = p.mapper.update(frame, p.sim | p.assisted, now);
+        let corrected = self.book.library.calibration[self.slot].apply(frame);
+        let sample = p.mapper.update(&corrected, p.sim | p.assisted, now);
         if !p.view(sample, now) {
             return;
         }
@@ -189,8 +197,10 @@ impl Editor {
             w.set_live_set(title.into());
             self.shortcut_hint(w);
         }
-        if before != (self.preview.layer, self.preview.last) {
+        if before.0 != self.preview.layer {
             self.map(w);
+        } else if before.1 != self.preview.last {
+            self.light(w, before.1 ^ self.preview.last);
         }
     }
 }

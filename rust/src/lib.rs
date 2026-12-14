@@ -7,6 +7,7 @@ pub mod desktop;
 pub mod engine;
 pub mod feedback;
 pub mod games;
+pub mod health;
 pub mod input;
 pub mod layout;
 #[cfg(target_os = "linux")]

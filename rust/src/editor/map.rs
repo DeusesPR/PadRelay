@@ -1,0 +1,349 @@
+//! Combine each control's movement, press, touch and directions on the map.
+//! Hidden subpages are excluded from both indicators and their descriptions.
+use super::*;
+use padrelay::axis::{self, Axis, Target};
+use slint::Model;
+
+fn members(id: usize, separated: bool) -> u64 {
+    let extra = match id {
+        6 => (1 << 26) | (15 << 40),
+        7 => (1 << 27) | (15 << 44),
+        21 => (1 << 30) | (15 << 32),
+        20 => (1 << 31) | (15 << 36),
+        22 | 23 if !separated => 1 << (id + 2),
+        _ => 0,
+    };
+    (1 << id) | extra
+}
+
+fn visible_axes(mut a: Axis, i: usize) -> Axis {
+    // Imported layouts may spell out the default threshold, or remember
+    // sensitivity for an output that's currently off.
+    if a.target == Target::Off {
+        a = Axis {
+            target: a.target,
+            threshold: a.threshold,
+            soft: a.soft,
+            ..Axis::stock(i)
+        };
+    }
+    a.soft = a.soft_threshold();
+    a
+}
+
+fn active_members(l: &Layout, layer: usize, id: usize, separated: bool) -> u64 {
+    let mask = members(id, separated);
+    if mask.count_ones() == 1 || id >= 22 {
+        return mask;
+    }
+    let side = axis::source_axis(id).unwrap();
+    if l.axis(layer, side).target.directional() {
+        mask
+    } else {
+        mask & 0xffff_ffff
+    }
+}
+
+fn changed(l: &Layout, layer: usize, id: usize, reference: &Layout, mut mask: u64) -> bool {
+    if id < 24
+        && let Some(i) = axis::source_axis(id)
+        && visible_axes(l.axis(layer, i), i) != visible_axes(reference.axis(0, i), i)
+    {
+        return true;
+    }
+    while mask != 0 {
+        let source = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        if !l.is_instant_switch(source) && l.digital(layer, source) != reference.digital(0, source)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn control_name(id: usize) -> &'static str {
+    match id {
+        4 => "Left bumper",
+        5 => "Right bumper",
+        6 => "Left stick",
+        7 => "Right stick",
+        11 => "D-pad up",
+        12 => "D-pad down",
+        13 => "D-pad left",
+        14 => "D-pad right",
+        15 => "Right paddle R4",
+        16 => "Left paddle L4",
+        17 => "Right paddle R5",
+        18 => "Left paddle L5",
+        20 => "Right trackpad",
+        21 => "Left trackpad",
+        22 => "Left trigger",
+        23 => "Right trigger",
+        24 => "L2 soft pull",
+        25 => "R2 soft pull",
+        _ => NAMES[id],
+    }
+}
+
+fn summary(l: &Layout, layer: usize, id: usize, mask: u64) -> String {
+    if let Some(i) = axis::source_axis(id).filter(|_| id < 24) {
+        let a = l.axis(layer, i);
+        let mut parts = vec![];
+        if a.target != Target::Off && !(matches!(i, 2 | 3) && l.is_instant_switch(id)) {
+            parts.push(a.target.label().to_owned());
+        }
+        let mut sub = mask & 0xffff_ffff;
+        while sub != 0 {
+            let source = sub.trailing_zeros() as usize;
+            sub &= sub - 1;
+            let action = l.digital(layer, source);
+            if action.output != 0 {
+                let part = match source {
+                    22 | 23 => "Full",
+                    24 | 25 => "Soft",
+                    26..=31 => "Touch",
+                    _ => "Click",
+                };
+                parts.push(format!("{part}  {}", binding_text(action)));
+            }
+        }
+        if !parts.is_empty() {
+            return parts.join("  ·  ");
+        }
+    }
+    binding_text(l.digital(layer, id))
+}
+
+fn point(
+    l: &Layout,
+    reference: &Layout,
+    names: &[String],
+    layer: usize,
+    id: usize,
+    separated: bool,
+    pressed: u64,
+) -> Point {
+    let mask = active_members(l, layer, id, separated);
+    let different = changed(l, layer, id, reference, mask);
+    let switch = (1..l.layer_count()).find(|&n| l.switch(n).is_some_and(|s| s.mask() & mask != 0));
+    let mut label = summary(l, layer, id, mask);
+    let description = if let Some(n) = switch {
+        let s = l.switch(n).unwrap();
+        let mut text = switch_text(s, &names[n]);
+        if s.hold_ms > 0 && s.second.is_none() && s.source == id && l.digital(layer, id).output != 0
+        {
+            text.push_str(&format!("  ·  Tap for {label}"));
+        }
+        label = format!("Switch to {}", names[n]);
+        text
+    } else {
+        format!("{}  →  {label}", control_name(id))
+    };
+    Point {
+        id: id as i32,
+        name: match id {
+            28 => "L grip",
+            29 => "R grip",
+            24 => "L soft",
+            25 => "R soft",
+            _ => NAMES[id],
+        }
+        .into(),
+        label: label.into(),
+        lit: mask & pressed != 0,
+        changed: different,
+        switcher: switch.is_some(),
+        description: description.into(),
+        ..Default::default()
+    }
+}
+
+impl Editor {
+    fn points(
+        &self,
+        layer: usize,
+        items: &[(usize, i32, i32)],
+        separated: bool,
+    ) -> (ModelRc<Point>, SharedString) {
+        let layout = &self.book.profile().layout;
+        let names = layout.names();
+        let stock;
+        let reference = if layer == 0 {
+            stock = Layout::default();
+            &stock
+        } else {
+            layout
+        };
+        let mut changes = vec![];
+        let mut switches = vec![];
+        let data = model(items.iter().map(|&(id, x, y)| {
+            let mut p = point(
+                layout,
+                reference,
+                &names,
+                layer,
+                id,
+                separated,
+                self.preview.last,
+            );
+            p.cx = x as f32;
+            p.cy = y as f32;
+            if !matches!(id, 24 | 25) || separated {
+                if p.changed {
+                    changes.push(NAMES[id]);
+                }
+                if p.switcher {
+                    switches.push(NAMES[id]);
+                }
+            }
+            p
+        }));
+        let mut parts = vec![];
+        if !changes.is_empty() {
+            let label = if layer == 0 { "custom" } else { "vs Base" };
+            let names = if changes.len() <= 3 {
+                format!(" ({})", changes.join(", "))
+            } else {
+                String::new()
+            };
+            parts.push(format!("●  {} {label}{names}", changes.len()));
+        }
+        if !switches.is_empty() {
+            parts.push(format!("◆  Switch with {}", switches.join(", ")));
+        }
+        if parts.is_empty() {
+            parts.push(
+                if layer > 0 {
+                    "Same as Base controls"
+                } else if items == FRONT {
+                    "Click a control to change what it does"
+                } else {
+                    "Select a paddle, grip or trigger"
+                }
+                .into(),
+            );
+        }
+        (data, parts.join("     ").into())
+    }
+    pub(super) fn map(&self, w: &App) {
+        let testing = w.get_testing();
+        let layer = if testing {
+            self.preview.layer
+        } else {
+            self.layer
+        };
+        let (front, a) = self.points(layer, &FRONT, false);
+        let (rear, b) = self.points(layer, &REAR, testing || w.get_creating());
+        w.set_front(front);
+        w.set_rear(rear);
+        w.set_front_summary(if testing {
+            "Click to hold or release a control".into()
+        } else {
+            a
+        });
+        w.set_rear_summary(if testing {
+            "Click a paddle, grip or trigger".into()
+        } else {
+            b
+        });
+    }
+    // Input edges change a handful of lights. Preserve keyboard focus and
+    // hover by keeping the same model until a mapping actually changes.
+    pub(super) fn light(&self, w: &App, mask: u64) {
+        for (display, coords) in [
+            (w.get_front(), FRONT.as_slice()),
+            (w.get_rear(), REAR.as_slice()),
+        ] {
+            for (i, &(id, _, _)) in coords.iter().enumerate() {
+                let group = members(id, true);
+                if group & mask == 0 {
+                    continue;
+                }
+                let Some(mut p) = display.row_data(i) else {
+                    continue;
+                };
+                let lit = self.preview.last & group != 0;
+                if p.lit != lit {
+                    p.lit = lit;
+                    display.set_row_data(i, p);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn inspect(l: &Layout, layer: usize, id: usize) -> Point {
+        let stock = Layout::default();
+        point(
+            l,
+            if layer == 0 { &stock } else { l },
+            &l.names(),
+            layer,
+            id,
+            false,
+            0,
+        )
+    }
+    #[test]
+    fn hidden_directions_and_shortcuts_do_not_add_false_dots() {
+        let mut l = Layout::default();
+        for id in 0..24 {
+            assert!(!inspect(&l, 0, id).changed);
+        }
+        l.set_digital(
+            0,
+            32,
+            Binding {
+                output: 2,
+                ..Default::default()
+            },
+        );
+        l.set_digital(
+            0,
+            46,
+            Binding {
+                output: 3,
+                ..Default::default()
+            },
+        );
+        l.add_layer("Flight", 10, false, 0).unwrap();
+        assert!(inspect(&l, 0, 10).switcher);
+        assert!(!inspect(&l, 0, 10).changed);
+        assert!(!inspect(&l, 0, 21).changed);
+        assert!(!inspect(&l, 0, 7).changed);
+        let mut a = l.axis(1, 4);
+        a.target = Target::DPad;
+        l.set_axis(1, 4, a).unwrap();
+        assert!(inspect(&l, 1, 21).changed);
+        assert!(!inspect(&l, 0, 21).changed);
+    }
+    #[test]
+    fn grouped_switch_roles_and_partial_pulls_match_the_inspector() {
+        let mut l = Layout::default();
+        l.add_layer("Zoom", 26, false, 0).unwrap();
+        assert!(inspect(&l, 0, 6).switcher);
+        assert!(!inspect(&l, 0, 6).changed);
+        l.set_digital(
+            0,
+            25,
+            Binding {
+                output: 1,
+                ..Default::default()
+            },
+        );
+        let rt = inspect(&l, 0, 23);
+        assert!(rt.changed && rt.description.contains("Xbox A"));
+        assert!(!inspect(&l, 1, 23).changed);
+        let mut a = l.axis(1, 2);
+        a.soft = 15;
+        l.set_axis(1, 2, a).unwrap();
+        assert!(!inspect(&l, 1, 22).changed);
+        a.soft = 10;
+        l.set_axis(1, 2, a).unwrap();
+        assert!(inspect(&l, 1, 22).changed);
+    }
+}
