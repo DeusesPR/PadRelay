@@ -1,4 +1,4 @@
-param([string]$Distribution = "")
+param([string]$Distribution = "", [string]$LinuxBinary = "")
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/.."
 $previous = $env:PADRELAY_EXCHANGE_DIR
@@ -12,7 +12,9 @@ try {
     if ($LASTEXITCODE) { throw "Windows export failed" }
     $flags = @()
     if ($Distribution) { $flags = @('-d', $Distribution) }
-    wsl.exe @flags --exec python3 -B tools/exchange.py "dist/exchange-$id"
+    $extra = @()
+    if ($LinuxBinary) { $extra += $LinuxBinary }
+    wsl.exe @flags --exec python3 -B tools/exchange.py "dist/exchange-$id" @extra
     if ($LASTEXITCODE) { throw "Linux import / export failed" }
     $env:PADRELAY_EXCHANGE_READ = "1"
     go test -count=1 -run '^TestPortableExchange$' ./standalone

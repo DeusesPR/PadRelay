@@ -134,6 +134,14 @@ _DEFAULT_XBOX_PASSTHROUGH: Dict[str, str] = {
     "rpad-down": "down",
     "rpad-left": "left",
     "rpad-right": "right",
+    "ls-up": "up",
+    "ls-down": "down",
+    "ls-left": "left",
+    "ls-right": "right",
+    "rs-up": "up",
+    "rs-down": "down",
+    "rs-left": "left",
+    "rs-right": "right",
 }
 
 

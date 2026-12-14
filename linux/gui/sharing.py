@@ -33,6 +33,7 @@ import unicodedata
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 
@@ -470,7 +471,7 @@ class LinuxProfile:
                 "back", "start", "guide", "up", "down", "left", "right",
             ):
                 buttons[sid] = ButtonBinding(output=sid)
-            elif sid.startswith(("lpad-", "rpad-")) and sid.split("-", 1)[1] in ("up", "down", "left", "right"):
+            elif sid.startswith(("lpad-", "rpad-", "ls-", "rs-")) and sid.split("-", 1)[1] in ("up", "down", "left", "right"):
                 buttons[sid] = ButtonBinding(output=sid.split("-", 1)[1])
             else:
                 buttons[sid] = ButtonBinding(output="none")
@@ -506,10 +507,10 @@ class LinuxProfile:
         used_names: set[str] = set()
         for s in self.sets:
             s.name = sanitize_conf_set_name(s.name, used_names)
-            if s.trigger not in BUTTON_SOURCE_SET:
+            if s.trigger not in WINDOWS_CAN_ACTIVATE_LINUX:
                 s.trigger = "l5"
             sec = parse_button_source(s.second) if s.second else None
-            s.second = sec if (sec is not None and sec != s.trigger) else ""
+            s.second = sec if (sec is not None and sec in WINDOWS_CAN_ACTIVATE_LINUX and sec != s.trigger) else ""
             s.toggle = bool(s.toggle)
             s.hold_ms = max(0, min(MAX_HOLD_MS, int(s.hold_ms)))
             s.buttons = {
@@ -734,8 +735,20 @@ def parse_button_mode_conf(raw: str) -> Optional[str]:
         return "toggle"
     if lower in ("rapid", "rapid-held", "turbo"):
         return "rapid"
-    if lower in ("rapid-toggle", "tap", "long", "double", "press", "release", "press-release"):
-        return lower
+    if lower == "rapid-toggle":
+        return "rapid-toggle"
+    if lower == "tap":
+        return "tap"
+    if lower in ("long", "long-press"):
+        return "long"
+    if lower in ("double", "double-press"):
+        return "double"
+    if lower in ("press", "start"):
+        return "press"
+    if lower == "release":
+        return "release"
+    if lower in ("press-release", "edges"):
+        return "press-release"
     return None
 
 
@@ -788,7 +801,7 @@ def _is_strict_int(val: Any) -> bool:
 
 def _parse_conf_binding(value: str) -> ButtonBinding:
     parts = [p.strip() for p in value.split(",")]
-    if not parts or len(parts) > 3:
+    if not parts:
         raise LayoutError(f"invalid button binding '{value}'")
 
     head = parts[0]
@@ -815,24 +828,69 @@ def _parse_conf_binding(value: str) -> ButtonBinding:
     mode = "held"
     rate = DEFAULT_RAPID_RATE
     delay_ms = 0
+    saw_mode = False
+    saw_positional_param = False
 
-    if len(parts) >= 2 and parts[1]:
-        parsed_mode = parse_button_mode_conf(parts[1])
-        if parsed_mode is None:
-            raise LayoutError(f"unknown button mode '{parts[1]}'")
-        mode = parsed_mode
+    for tok in parts[1:]:
+        if not tok:
+            continue
+        if "=" in tok:
+            k_raw, v_raw = (s.strip() for s in tok.split("=", 1))
+            k = k_raw.lower()
+            if k == "also":
+                sec = parse_output_action(v_raw)
+                if sec is None:
+                    raise LayoutError(f"unknown secondary output '{v_raw}'")
+                if sec == "none":
+                    also = ""
+                else:
+                    if out == "none":
+                        raise LayoutError("secondary output requires a primary output")
+                    if sec == "open-editor" or out == "open-editor":
+                        raise LayoutError("open-editor cannot be combined with a secondary output")
+                    if sec == out:
+                        raise LayoutError(f"duplicate simultaneous output '{out}'")
+                    also = sec
+            elif k == "mode":
+                pm = parse_button_mode_conf(v_raw)
+                if pm is None:
+                    raise LayoutError(f"unknown button mode '{v_raw}'")
+                mode = pm
+                saw_mode = True
+            elif k == "rate":
+                pr = _parse_int_strict(v_raw)
+                if pr is None:
+                    raise LayoutError(f"invalid rapid rate '{v_raw}'")
+                rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, pr))
+            elif k in ("delay", "delay_ms"):
+                pd = _parse_int_strict(v_raw)
+                if pd is None:
+                    raise LayoutError(f"invalid delay '{v_raw}'")
+                delay_ms = 0 if pd == 0 else max(MIN_DELAY_MS, min(MAX_DELAY_MS, pd))
+            else:
+                raise LayoutError(f"unknown binding attribute '{k}'")
+            continue
 
-    if out == "open-editor" and mode != "held":
+        if not saw_mode:
+            parsed_mode = parse_button_mode_conf(tok)
+            if parsed_mode is None:
+                raise LayoutError(f"unknown button mode '{tok}'")
+            mode = parsed_mode
+            saw_mode = True
+        elif not saw_positional_param:
+            parsed_param = _parse_int_strict(tok)
+            if parsed_param is None:
+                raise LayoutError(f"invalid mode parameter '{tok}'")
+            saw_positional_param = True
+            if mode in TIMED_BUTTON_MODES:
+                delay_ms = 0 if parsed_param == 0 else max(MIN_DELAY_MS, min(MAX_DELAY_MS, parsed_param))
+            else:
+                rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, parsed_param))
+        else:
+            raise LayoutError(f"too many fields in button binding '{value}'")
+
+    if out == "open-editor" and (mode != "held" or also):
         raise LayoutError("open-editor only supports normal held mode")
-
-    if len(parts) >= 3 and parts[2]:
-        parsed_param = _parse_int_strict(parts[2])
-        if parsed_param is None:
-            raise LayoutError(f"invalid mode parameter '{parts[2]}'")
-        if mode in RAPID_BUTTON_MODES:
-            rate = max(MIN_RAPID_RATE, min(MAX_RAPID_RATE, parsed_param))
-        elif mode in TIMED_BUTTON_MODES:
-            delay_ms = 0 if parsed_param == 0 else max(MIN_DELAY_MS, min(MAX_DELAY_MS, parsed_param))
 
     b = ButtonBinding(output=out, mode=mode, rate_hz=rate, also=also, delay_ms=delay_ms)
     b.sanitize()
@@ -1016,10 +1074,10 @@ def parse_conf_text(text: str, base: Optional[LinuxProfile] = None) -> LinuxProf
                 raise LayoutError(f"line {line_no}: {exc}") from exc
         elif section_kind == "set":
             aset = p.sets[current_set_idx]
-            if klower == "trigger":
+            if klower in ("trigger", "hold"):
                 trig = parse_button_source(val)
-                if trig is None:
-                    raise LayoutError(f"line {line_no}: unknown trigger source '{val}'")
+                if trig is None or trig not in WINDOWS_CAN_ACTIVATE_LINUX:
+                    raise LayoutError(f"line {line_no}: invalid trigger source '{val}'")
                 aset.trigger = trig
             elif klower == "second":
                 vlow = val.strip().lower()
@@ -1027,8 +1085,8 @@ def parse_conf_text(text: str, base: Optional[LinuxProfile] = None) -> LinuxProf
                     aset.second = ""
                 else:
                     sec = parse_button_source(vlow)
-                    if sec is None:
-                        raise LayoutError(f"line {line_no}: unknown second trigger source '{val}'")
+                    if sec is None or sec not in WINDOWS_CAN_ACTIVATE_LINUX:
+                        raise LayoutError(f"line {line_no}: invalid second trigger source '{val}'")
                     aset.second = sec
             elif klower == "toggle":
                 b = _parse_bool_strict(val)
@@ -2026,6 +2084,18 @@ def import_windows_json_text(text: str) -> ConversionResult:
                 raise LayoutError(f"unknown axis source '{ax_id}'")
             profile.axes[ax_id] = _convert_windows_axis(ax_id, raw_ax)
 
+    # On Windows, ls-*/rs-* default to unassigned ("") whereas Linux defaults them to D-pad directions.
+    # When a stick is actively configured as D-pad in Windows JSON, preserve omitted directions as unassigned.
+    explicit_bindings = set(raw_bindings.keys()) if isinstance(raw_bindings, dict) else set()
+    if profile.axes["left-stick"].target == "d-pad":
+        for d in ("ls-up", "ls-down", "ls-left", "ls-right"):
+            if d not in explicit_bindings:
+                profile.buttons[d] = ButtonBinding(output="none")
+    if profile.axes["right-stick"].target == "d-pad":
+        for d in ("rs-up", "rs-down", "rs-left", "rs-right"):
+            if d not in explicit_bindings:
+                profile.buttons[d] = ButtonBinding(output="none")
+
     _, raw_sets = _lookup_ci(raw_profile, "sets")
     if raw_sets is not None:
         if not isinstance(raw_sets, list):
@@ -2195,6 +2265,7 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     and `standalone/profiles.go` without personal paths or sounds, and lists any
     lossy adjustments in `limitations`.
     """
+    raw_sets_pre_sanitize = copy.deepcopy(profile.sets[:MAX_ACTION_SETS])
     clean = profile.clone()
     clean.sanitize()
     defaults = LinuxProfile.defaults()
@@ -2219,11 +2290,30 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     if rounded_reduction != 0:
         win_profile["gameRumbleReduction"] = rounded_reduction
 
-    # Base button overrides relative to Xbox 360 defaults (which match Windows defaults)
+    # Base button overrides relative to Windows defaults (note: on Windows ls-*/rs-* default to "",
+    # so emit them explicitly when the corresponding stick uses target="d-pad").
+    ls_uses_dpad = clean.axes["left-stick"].target == "d-pad" or any(
+        s.axes.get("left-stick", clean.axes["left-stick"]).target == "d-pad" for s in clean.sets
+    )
+    rs_uses_dpad = clean.axes["right-stick"].target == "d-pad" or any(
+        s.axes.get("right-stick", clean.axes["right-stick"]).target == "d-pad" for s in clean.sets
+    )
     win_bindings: Dict[str, Any] = {}
     for sid in BUTTON_SOURCE_ORDER:
         b = clean.buttons[sid]
-        if b != defaults.buttons[sid]:
+        if sid.startswith("ls-") and sid.split("-", 1)[1] in ("up", "down", "left", "right"):
+            if ls_uses_dpad:
+                if b.output != "none":
+                    win_bindings[sid] = _binding_to_windows_dict(b)
+            elif b != defaults.buttons[sid]:
+                win_bindings[sid] = _binding_to_windows_dict(b)
+        elif sid.startswith("rs-") and sid.split("-", 1)[1] in ("up", "down", "left", "right"):
+            if rs_uses_dpad:
+                if b.output != "none":
+                    win_bindings[sid] = _binding_to_windows_dict(b)
+            elif b != defaults.buttons[sid]:
+                win_bindings[sid] = _binding_to_windows_dict(b)
+        elif b != defaults.buttons[sid]:
             win_bindings[sid] = _binding_to_windows_dict(b)
     if win_bindings:
         win_profile["bindings"] = win_bindings
@@ -2252,23 +2342,28 @@ def export_windows_json(profile: LinuxProfile, title: Optional[str] = None) -> J
     seen_names_ci: set[str] = set()
     seen_masks: set[frozenset[str]] = set()
 
-    for aset in clean.sets:
-        if aset.trigger not in WINDOWS_CAN_ACTIVATE_LINUX:
+    for raw_s, aset in zip(raw_sets_pre_sanitize, clean.sets):
+        raw_trig = parse_button_source(raw_s.trigger) if raw_s.trigger else None
+        if raw_trig is None or raw_trig not in WINDOWS_CAN_ACTIVATE_LINUX:
+            bad_lbl = BUTTON_SOURCE_LABELS.get(raw_trig or raw_s.trigger, raw_s.trigger)
             _add_limitation(
                 limitations,
-                f"Action set '{aset.name}': trigger '{BUTTON_SOURCE_LABELS[aset.trigger]}' "
+                f"Action set '{aset.name}': trigger '{bad_lbl}' "
                 f"cannot activate a set on Windows; set was omitted.",
             )
             continue
 
-        second_btn = aset.second
-        if second_btn and second_btn not in WINDOWS_CAN_ACTIVATE_LINUX:
+        raw_sec = parse_button_source(raw_s.second) if raw_s.second else None
+        if raw_s.second and (raw_sec is None or raw_sec not in WINDOWS_CAN_ACTIVATE_LINUX):
+            bad_sec_lbl = BUTTON_SOURCE_LABELS.get(raw_sec or raw_s.second, raw_s.second)
             _add_limitation(
                 limitations,
-                f"Action set '{aset.name}': second chord button '{BUTTON_SOURCE_LABELS[second_btn]}' "
+                f"Action set '{aset.name}': second chord button '{bad_sec_lbl}' "
                 f"cannot activate a set on Windows and was omitted.",
             )
             second_btn = ""
+        else:
+            second_btn = aset.second
 
         mask = frozenset({aset.trigger, second_btn} - {""})
         if mask in seen_masks:

@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linux/gui"))
 import gi
 gi.require_version("Gdk", "3.0")
 import sharing
-from profile_model import Draft, dump
+from profile_model import Draft, dump, read
 
 root = Path(sys.argv[1])
 text = (root / "Windows.json").read_text(encoding="utf-8")
@@ -18,6 +18,11 @@ draft = Draft(conf, conf)
 assert draft.value("l4") == "b"
 draft.assign("r5", "a")
 draft.record()
-result = sharing.export_windows_json(sharing.parse_conf_text(dump(draft.data)), "Friends")
+edited = dump(draft.data)
+if len(sys.argv) > 2:
+    path = root / "edited.conf"
+    path.write_text(edited, encoding="utf-8")
+    edited = read(sys.argv[2], path)
+result = sharing.export_windows_json(sharing.parse_conf_text(edited), "Friends")
 assert not result.is_lossy, result.limitations
 (root / "Linux.json").write_text(result.text, encoding="utf-8")

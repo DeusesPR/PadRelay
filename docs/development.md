@@ -161,4 +161,4 @@ The updater reads stable release metadata from `DeusesPR/PadRelay`. Forks distri
 
 Run `cmake -S portable -B build/portable`, `cmake --build build/portable --config Release` and `ctest --test-dir build/portable -C Release --output-on-failure` to exercise the C++ mapping engine without controller hardware. The portable workflow covers Windows, Linux and both Intel and Apple silicon Macs. It does not build a macOS driver or app.
 
-On Windows, run `tools/Test-Exchange.ps1 -Distribution Ubuntu` with your WSL distribution name and the [Linux desktop dependencies](../linux/README.md). The test uses a temporary Windows layout, edits it in the Linux profile model, and validates the JSON returned to the Windows importer.
+On Windows, run `tools/Test-Exchange.ps1 -Distribution Ubuntu` with your WSL distribution name and the [Linux desktop dependencies](../linux/README.md). Add `-LinuxBinary /path/to/padrelay` to verify the saved profile with the compiled Linux relay too. The test uses a temporary Windows layout, edits it in the Linux profile model, and validates the JSON returned to the Windows importer.

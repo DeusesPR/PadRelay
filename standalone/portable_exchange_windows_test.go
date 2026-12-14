@@ -27,6 +27,7 @@ func TestPortableExchange(t *testing.T) {
 		for key, b := range advanced {
 			p.Bindings[key] = b
 		}
+		p.Axes["gyro"] = axisOptions{Target: targetMouse, Curve: curveLinear, Sensitivity: 125, Activation: "lb"}
 		p.Axes["right-pad"] = axisOptions{Target: targetMouse, Curve: curveLinear, Sensitivity: 110}
 		p.Axes["right-trigger"] = axisOptions{Target: targetOff, Curve: curveLinear, Sensitivity: 100, Soft: 20, Threshold: 75}
 		p.Title = "Private game title"
@@ -57,6 +58,9 @@ func TestPortableExchange(t *testing.T) {
 		if got.Output != expected.Output || got.Mode != expected.Mode || got.Also != expected.Also || got.Delay != expected.Delay || expected.Rate != 0 && got.Rate != expected.Rate {
 			t.Errorf("%s changed from %+v to %+v", key, expected, got)
 		}
+	}
+	if g := p.Axes["gyro"]; g.Target != targetMouse || g.Sensitivity != 125 || g.Activation != "lb" {
+		t.Error("lost gyro settings")
 	}
 	if p.Axes["right-pad"].Target != targetMouse || p.Axes["right-trigger"].Soft != 20 || p.Axes["right-trigger"].Threshold != 75 || p.Sets[0].Second != "rb" || p.Sets[0].HoldMS != 300 {
 		t.Error("lost trigger, mouse, chord or timing settings")
