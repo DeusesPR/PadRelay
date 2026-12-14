@@ -115,6 +115,7 @@ if(PADRELAY_BUILD_TESTS)
 
         add_executable(padrelay_triton_patch_test "${TRITON_TEST_SRC}")
         set_target_properties(padrelay_triton_patch_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+        target_compile_definitions(padrelay_triton_patch_test PRIVATE _POSIX_C_SOURCE=200809L)
         target_include_directories(padrelay_triton_patch_test PRIVATE
             "${TRITON_SHIM_DIR}"
             "${TRITON_SHIM_DIR}/src/joystick/hidapi"
