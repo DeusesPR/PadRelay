@@ -104,6 +104,8 @@ class Window:
                     w.get_wm_name() == "PadRelay Next"
                     and w.get_attributes().map_state == X.IsViewable
                 ):
+                    if w.get_wm_class() != ("padrelay-next", "padrelay-next"):
+                        raise AssertionError(f"Unexpected launcher identity: {w.get_wm_class()}")
                     self.win = w
                     w.set_input_focus(X.RevertToParent, X.CurrentTime)
                     self.d.sync()

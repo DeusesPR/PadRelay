@@ -44,6 +44,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .show();
         }
     })?;
+    #[cfg(target_os = "linux")]
+    {
+        // winit uses this application name for both the Wayland app_id and
+        // X11 WM_CLASS. Keep it in sync with the desktop launcher and icon.
+        use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+        slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|a| a.with_name("padrelay-next", "padrelay-next"))
+            .select()?;
+    }
     let w = ui::App::new()?;
     w.on_locate(editor::locate);
     let mut art = artwork::Art::new(&w);
