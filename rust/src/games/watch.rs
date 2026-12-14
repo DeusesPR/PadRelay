@@ -61,15 +61,7 @@ impl Players {
         self.pinned.map(|n| n.unwrap_or(self.automatic))
     }
     pub fn rebind(&mut self, old: &Library, current: &Library) {
-        let remap = |n: usize| {
-            if n == 0 {
-                Some(0)
-            } else {
-                old.games
-                    .get(n - 1)
-                    .and_then(|g| g.executables.iter().find_map(|p| current.find(p)))
-            }
-        };
+        let remap = |n| current.corresponding(old, n);
         for pin in &mut self.pinned {
             *pin = pin.and_then(remap);
         }

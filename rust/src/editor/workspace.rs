@@ -111,8 +111,8 @@ impl Workspace {
         Ok(())
     }
 
-    /// A controller can request a different game. Match by executable, never
-    /// by list index since a draft can add, remove or reorder game profiles.
+    /// A draft can add, remove, relink or reorder game profiles. Resolve a
+    /// controller's request in that draft before switching the active game.
     pub fn unpark(&mut self, players: &mut Players, requested: Option<usize>) -> Option<usize> {
         let parked = self.parked.take()?;
         let changed = players.pinned;
@@ -122,16 +122,9 @@ impl Workspace {
                 *pin = parked.draft_pins[i];
             }
         }
-        self.current = match requested {
-            Some(0) => 0,
-            Some(n) => self
-                .library
-                .games
-                .get(n - 1)
-                .and_then(|g| g.executables.iter().find_map(|p| parked.draft.find(p)))
-                .unwrap_or(parked.game),
-            None => parked.game,
-        };
+        self.current = requested
+            .and_then(|n| parked.draft.corresponding(&self.library, n))
+            .unwrap_or(parked.game);
         self.library = parked.draft;
         Some(if self.current == parked.game {
             parked.layer
@@ -152,10 +145,8 @@ impl Workspace {
         self.remember(layer, source, true, "");
         players.rebind(&self.library, &self.saved);
         self.current = self
-            .current
-            .checked_sub(1)
-            .and_then(|i| self.library.games.get(i))
-            .and_then(|g| g.executables.iter().find_map(|p| self.saved.find(p)))
+            .saved
+            .corresponding(&self.library, self.current)
             .unwrap_or(0);
         self.library.clone_from(&self.saved);
         true
@@ -351,6 +342,44 @@ mod tests {
         book.library.battery_alert = 15;
         assert!(!book.revert(&mut players, 0, 0));
         assert_eq!(book.library.battery_alert, 15);
+    }
+
+    #[test]
+    fn game_pins_follow_a_move_across_play_saved_and_undo() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        let old = temp.path().join("A.exe");
+        lib.add("Alpha", old.clone(), None).unwrap();
+        lib.add("Beta", temp.path().join("B.exe"), None).unwrap();
+        let mut book = Workspace::new(Store::open(temp.path()).unwrap(), lib);
+        let mut players = Players {
+            automatic: 2,
+            pinned: [Some(1), Some(2), Some(0), None],
+            ..Default::default()
+        };
+        book.save().unwrap();
+        book.current = 1;
+        book.remember(0, 0, true, "");
+        book.library
+            .relink(1, 0, temp.path().join("Moved.exe"))
+            .unwrap();
+        book.library.relink(2, 0, old).unwrap();
+        book.library.games.swap(0, 1);
+        book.current = 2;
+        players.rebind(&book.saved, &book.library);
+        assert_eq!(players.resolve(), [2, 1, 0, 1]);
+        book.park(&mut players, 0).unwrap();
+        assert_eq!(players.resolve(), [1, 2, 0, 2]);
+        assert_eq!(book.unpark(&mut players, Some(1)), Some(0));
+        assert_eq!(book.current, 2);
+        assert_eq!(players.resolve(), [2, 1, 0, 1]);
+        assert!(book.revert(&mut players, 0, 0));
+        assert_eq!(book.current, 1);
+        assert_eq!(players.resolve(), [1, 2, 0, 2]);
+        let old = book.library.clone();
+        assert!(book.travel(false, 0, 0).unwrap().2);
+        players.rebind(&old, &book.library);
+        assert_eq!(players.resolve(), [2, 1, 0, 1]);
     }
 
     #[test]

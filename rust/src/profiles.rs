@@ -11,6 +11,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,6 +31,12 @@ pub struct Game {
     pub name: String,
     pub executables: Vec<PathBuf>,
     pub profile: Profile,
+    // Snapshots of the same game share an allocation during a session. This
+    // lets a pin follow a moved executable through Undo and Play saved even
+    // if another game now uses its old path. The unit values compare equal,
+    // so a reload still compares cleanly and nothing extra is written to disk.
+    #[serde(skip)]
+    lineage: Arc<()>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -123,6 +130,19 @@ impl Library {
             })
             .map(|i| i + 1)
     }
+    /// Resolve an index from a different revision. A separately loaded
+    /// database (such as a backup) can only be matched by a linked file.
+    pub fn corresponding(&self, previous: &Self, index: usize) -> Option<usize> {
+        if index == 0 {
+            return Some(0);
+        }
+        let game = previous.games.get(index - 1)?;
+        self.games
+            .iter()
+            .position(|g| Arc::ptr_eq(&g.lineage, &game.lineage))
+            .map(|i| i + 1)
+            .or_else(|| game.executables.iter().find_map(|p| self.find(p)))
+    }
     /// Adding a previously seen executable opens its existing profile without replacing it.
     pub fn add(
         &mut self,
@@ -147,18 +167,56 @@ impl Library {
             name: name.to_owned(),
             executables: vec![path],
             profile,
+            lineage: Arc::default(),
         });
         Ok(self.games.len())
+    }
+    fn game_mut(&mut self, index: usize) -> Result<&mut Game, String> {
+        index
+            .checked_sub(1)
+            .and_then(|i| self.games.get_mut(i))
+            .ok_or("Choose a game profile first.".into())
+    }
+    pub fn rename(&mut self, index: usize, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        validate_title(title)?;
+        self.game_mut(index)?.name = title.to_owned();
+        Ok(())
+    }
+    /// Change only the link. Neither the old file nor the new one is modified.
+    pub fn relink(&mut self, index: usize, file: usize, path: PathBuf) -> Result<(), String> {
+        let key = path_key(&path)?;
+        let current = self
+            .game_mut(index)?
+            .executables
+            .get(file)
+            .ok_or("Choose a linked game file.")?;
+        if key == path_key(current)? {
+            return Ok(());
+        }
+        if self.find(&path).is_some() {
+            return Err("This file already has a game profile.".into());
+        }
+        self.game_mut(index)?.executables[file] = path;
+        Ok(())
+    }
+    pub fn unlink(&mut self, index: usize, file: usize) -> Result<(), String> {
+        let files = &mut self.game_mut(index)?.executables;
+        if file >= files.len() {
+            return Err("Choose a linked game file.".into());
+        }
+        if files.len() == 1 {
+            return Err("Keep one game file linked or remove the profile.".into());
+        }
+        files.remove(file);
+        Ok(())
     }
     pub fn link(&mut self, game: usize, path: PathBuf) -> Result<(), String> {
         path_key(&path)?;
         if self.find(&path).is_some() {
             return Err("This file already has a game profile.".into());
         }
-        let g = game
-            .checked_sub(1)
-            .and_then(|i| self.games.get_mut(i))
-            .ok_or("Choose a game profile first.")?;
+        let g = self.game_mut(game)?;
         if g.executables.len() >= 16 {
             return Err("A game can have up to 16 linked files.".into());
         }

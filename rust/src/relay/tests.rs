@@ -2,9 +2,7 @@ use super::*;
 use crate::{
     actions::index,
     engine::{Binding, Mode},
-    profiles::Profile,
 };
-use std::path::PathBuf;
 
 #[test]
 fn disconnected_players_wake_for_commands_without_reordering() {
@@ -167,11 +165,8 @@ fn independent_wheel_edges_and_no_event_replay() {
 #[test]
 fn automatic_game_change_only_resets_the_changing_player() {
     let (mut p, mut d, mut lib) = (Play::default(), Mock::default(), Library::default());
-    lib.games.push(crate::profiles::Game {
-        name: "New game".into(),
-        executables: vec![PathBuf::from("test")],
-        profile: Profile::default(),
-    });
+    lib.add("New game", std::env::temp_dir().join("test"), None)
+        .unwrap();
     for source in [0usize, 24, 30, 40] {
         lib.games[0].profile.layout.set_binding(
             0,

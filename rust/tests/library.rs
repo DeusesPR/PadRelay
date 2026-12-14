@@ -370,3 +370,59 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     assert!(store.save_display_options(&next).is_err());
     assert_eq!(fs::read(settings).unwrap(), future);
 }
+
+#[test]
+fn a_moved_game_keeps_its_layout_and_only_changes_the_selected_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name| dir.path().join(name);
+    let mut library = Library::default();
+    let drift = library.add("Drift", file("one.exe"), None).unwrap();
+    let other = library.add("Drift", file("two.exe"), None).unwrap();
+    library.link(drift, file("store-copy.exe")).unwrap();
+    library
+        .profile_mut(drift)
+        .unwrap()
+        .layout
+        .set_binding(0, 15, button(3));
+    let before = library.clone();
+    for invalid in [
+        "",
+        "    ",
+        "Bad\nname",
+        "Spoof\u{202e}exe",
+        &"X".repeat(129),
+    ] {
+        assert!(library.rename(drift, invalid).is_err());
+    }
+    for index in [0, 3, usize::MAX] {
+        assert!(library.rename(index, "Name").is_err());
+        assert!(library.relink(index, 0, file("test.exe")).is_err());
+        assert!(library.unlink(index, 0).is_err());
+    }
+    assert!(library.relink(drift, 0, file("two.exe")).is_err());
+    assert!(library.relink(drift, 0, file("store-copy.exe")).is_err());
+    assert!(library.relink(drift, 2, file("new.exe")).is_err());
+    assert!(library.relink(drift, 0, "relative.exe".into()).is_err());
+    assert!(library.unlink(drift, usize::MAX).is_err());
+    assert!(library.unlink(other, 0).is_err());
+    library.relink(drift, 0, file("one.exe")).unwrap();
+    assert_eq!(library, before);
+
+    library.rename(drift, "  Drift Rally  ").unwrap();
+    library.relink(drift, 0, file("moved.exe")).unwrap();
+    library.unlink(drift, 1).unwrap();
+    assert_eq!(library.title(drift), "Drift Rally");
+    assert_eq!(library.find(&file("moved.exe")), Some(drift));
+    assert_eq!(library.find(&file("one.exe")), None);
+    assert_eq!(library.find(&file("store-copy.exe")), None);
+    assert_eq!(library.profile(drift), before.profile(drift));
+    assert_eq!(library.games[1], before.games[1]);
+    let mut store = Store::open(dir.path()).unwrap();
+    store.save(&library).unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded, library);
+    assert_eq!(loaded.corresponding(&library, drift), Some(drift));
+    assert_eq!(loaded.corresponding(&before, drift), None);
+    let data = serde_json::to_value(&loaded).unwrap();
+    assert_eq!(data["games"][0].as_object().unwrap().len(), 3);
+}
