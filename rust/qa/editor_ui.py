@@ -190,10 +190,43 @@ class Editor:
             saved == json.loads(self.file.read_bytes()),
             "Browsing controls modified the saved profile",
         )
+        self.move_shortcut(saved)
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
             )
+
+    def move_shortcut(self, saved):
+        self.click(253, 29)  # Return to the map.
+
+        def choose_existing():
+            self.click(974, 678)  # R4
+            self.click(1185, 237)  # Switch sets
+            self.click(1328, 244)
+            self.click(1177, 290)  # Custom, formerly assigned to View
+            self.click(1310, 525)  # Keep tap at 250 ms
+            self.click(1218, 525)  # Exact 251 ms
+
+        choose_existing()
+        self.click(1084, 599)  # Cancel
+        self.click(1125, 774)  # Save would be enabled if the draft changed.
+        require(
+            json.loads(self.file.read_bytes()) == saved,
+            "Canceling a shortcut edit changed the saved set",
+        )
+        choose_existing()
+        self.click(1244, 599)  # Edit buttons
+        require(
+            json.loads(self.file.read_bytes()) == saved,
+            "Moving a shortcut bypassed Save",
+        )
+        self.click(1125, 774)
+        self.frame("reassigned")
+        saved["default"]["sets"][0].update(hold="r4", delay=251)
+        require(
+            json.loads(self.file.read_bytes()) == saved,
+            "Moving a shortcut changed its set, mappings or feedback",
+        )
 
     def keyboard(self):
         # XTEST is confined to this script's own Xvfb server. The Windows

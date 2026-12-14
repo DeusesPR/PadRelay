@@ -230,11 +230,15 @@ const MODE_NAMES: [&str; 10] = [
     "On press and release",
 ];
 
-fn switch_text(s: Shortcut, name: &str) -> String {
-    let buttons = match s.second {
+fn shortcut_buttons(s: Shortcut) -> String {
+    match s.second {
         Some(n) => format!("{} + {}", NAMES[s.source], NAMES[n]),
         None => NAMES[s.source].to_owned(),
-    };
+    }
+}
+
+fn switch_text(s: Shortcut, name: &str) -> String {
+    let buttons = shortcut_buttons(s);
     let delay = if s.hold_ms > 0 {
         format!(" for {} ms", s.hold_ms)
     } else {
@@ -431,6 +435,14 @@ impl Editor {
         } else {
             None
         };
+        w.set_switch_targets(if here && edit.is_none() && names.len() > 1 {
+            let mut options = names;
+            options[0] = "Create a new set".into();
+            strings(&options)
+        } else {
+            ModelRc::default()
+        });
+        w.set_previous_switch("".into());
         w.set_new_name(name.into());
         w.set_first(switch.map_or_else(
             || {
@@ -548,6 +560,20 @@ impl Editor {
                     w.set_example(n as i32);
                     self.shortcut_hint(w);
                 }
+                return Ok(());
+            }
+            "switch-target" if w.get_creating() => {
+                let l = &self.book.profile().layout;
+                let original = l.switch(n);
+                if n > 0 && original.is_none() {
+                    return Err("Choose an existing set or create a new one.".into());
+                }
+                // Keep the proposed controls (including any chord the player
+                // picked). Use the existing set’s timing and toggle behavior.
+                w.set_editing_switch(n as i32);
+                w.set_previous_switch(original.map(shortcut_buttons).unwrap_or_default().into());
+                w.set_hold(original.map_or(0, |s| i32::from(s.hold_ms)));
+                w.set_latch(original.is_some_and(|s| s.toggle));
                 return Ok(());
             }
             "first" | "second" => {

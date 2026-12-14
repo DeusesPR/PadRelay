@@ -1,0 +1,101 @@
+import { LineEdit, SpinBox } from "std-widgets.slint";
+import { Choice, Ink, Slider, Muted, Heading, KeyButton, Field } from "common.slint";
+
+// Selecting an existing set only changes this proposal. The saved layout and
+// the previously chosen shortcut stay intact until Edit buttons is pressed.
+export component ShortcutPanel inherits VerticalLayout {
+    in property <[string]> targets;
+    in property <[string]> buttons;
+    in property <int> selection;
+    in property <string> previous;
+    in-out property <string> name;
+    in-out property <bool> pairing;
+    in-out property <bool> latch;
+    in-out property <int> first;
+    in-out property <int> second;
+    in-out property <int> hold;
+    callback change(string, int);
+    callback command(string);
+    callback apply(string, bool, int);
+    private property <bool> choose: root.targets.length > 1;
+    private property <bool> replacing: root.choose && root.selection > 0;
+    spacing: 11px;
+
+    Heading { text: root.choose ? "Switch sets" : root.selection > 0 ? "Edit switch shortcut" : "New action set"; }
+    if root.choose : Field {
+        title: "Switch to";
+        Choice {
+            model: root.targets; selection: root.selection;
+            chosen(i) => { root.change("switch-target", i); }
+        }
+    }
+    if root.replacing : Muted {
+        text: "Replaces " + root.previous + ". Mappings and alerts stay the same.";
+        color: Ink.mint; wrap: word-wrap;
+    }
+    if !root.choose : Muted {
+        text: "Click a control or press it on your pad. Hold two together for a pair.";
+        wrap: word-wrap;
+    }
+    if !root.replacing : Field {
+        title: "Set name"; LineEdit { text <=> root.name; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        KeyButton { title: "First button"; selected: !root.pairing; hit => { root.pairing = false; } }
+        KeyButton { title: "Second (optional)"; selected: root.pairing; hit => { root.pairing = true; } }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Choice {
+            min-width: 90px; model: root.buttons; selection: root.first + 1;
+            chosen(i) => { root.change("first", i); }
+        }
+        Choice {
+            min-width: 90px; model: root.buttons; selection: root.second + 1;
+            chosen(i) => { root.change("second", i); }
+        }
+    }
+    Field {
+        title: "How to switch";
+        HorizontalLayout {
+            spacing: 5px;
+            KeyButton { title: "While held"; selected: !root.latch; hit => { root.latch = false; } }
+            KeyButton { title: "Toggle on / off"; selected: root.latch; hit => { root.latch = true; } }
+        }
+    }
+    Field {
+        title: "Hold delay (ms)";
+        HorizontalLayout {
+            spacing: 8px;
+            Slider {
+                accessible-label: "Hold delay, milliseconds";
+                maximum: 3000; step: 50; value: root.hold;
+                changed(v) => { root.hold = v; }
+            }
+            SpinBox { width: 105px; minimum: 0; maximum: 3000; step-size: 1; value <=> root.hold; }
+            KeyButton {
+                title: root.hold > 0 ? "Instant" : "250 ms"; compact: true; width: 70px;
+                hit => { root.hold = root.hold > 0 ? 0 : 250; }
+            }
+        }
+    }
+    Muted {
+        text: root.hold > 0 ? "A short tap keeps the usual action." :
+            root.second >= 0 ? "Press either button alone for its usual action." :
+            "Instant switches replace the usual press. Try 250 ms to keep a short tap.";
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        KeyButton { title: "Cancel"; hit => { root.command("cancel-set"); } }
+        KeyButton {
+            icon: @image-url("icons/right.svg"); title: "Edit buttons"; primary: true;
+            enabled: root.first >= 0 && root.first != root.second;
+            hit => { root.apply(root.replacing ? root.targets[root.selection] : root.name, root.latch, root.hold); }
+        }
+    }
+    if root.selection > 0 && !root.choose : KeyButton {
+        title: "Remove this set"; quiet: true; hit => { root.command("remove"); }
+    }
+}
