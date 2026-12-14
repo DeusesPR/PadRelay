@@ -2,7 +2,7 @@
 //! stationary outlines while the live grip or touch position changes.
 //! Both use the same boundary as pointer picking in the original photo.
 use super::{Command, Point, Region, SHAPES, XY, stick, wire};
-use crate::ui::{App, Highlight, Pen};
+use crate::ui::{App, Cap, Highlight, Pen};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Join, Mask, Stroke, Transform};
 
@@ -59,7 +59,7 @@ impl Region {
         let half = pen.weight / 2.;
         let mut mask = Mask::new(self.path.as_slice());
         mask.transform(Some(scale)).render_offset((half, half));
-        draw(mask, pen)
+        draw(mask, pen, self.rocker.then_some(&self.cap))
     }
 
     // A wire can arrive from any side, and even meet a thin shoulder before
@@ -109,7 +109,7 @@ impl Region {
     }
 }
 
-pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen) -> Image {
+pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen, rocker: Option<&Cap>) -> Image {
     let (w, h) = (pen.width as u32, pen.height as u32);
     if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 4 * 1024 * 1024 {
         return Image::default();
@@ -121,8 +121,36 @@ pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen) -> Image {
     stroke.scale(false).join(Join::Round);
     mask.style(stroke)
         .render_into(&mut pixels[..(w * h) as usize], None);
+    if let Some(cap) = rocker {
+        fade_hub(&mut pixels[..(w * h) as usize], cap, pen);
+    }
     tint_in_place(pixels, pen.tint);
     Image::from_rgba8_premultiplied(image)
+}
+
+// Each direction is one arm of the same rocker. The full polygon still
+// owns its click area, but its rim fades before the shared centre.
+fn fade_hub(coverage: &mut [u8], cap: &Cap, pen: &Pen) {
+    let sx = cap.wide / (pen.width as f32 - pen.weight).max(1.);
+    let sy = cap.tall / (pen.height as f32 - pen.weight).max(1.);
+    let inset = (1. - pen.weight) * 0.5;
+    for (j, row) in coverage.chunks_exact_mut(pen.width as usize).enumerate() {
+        let y = (cap.top + (j as f32 + inset) * sy - 112.7).abs();
+        if y >= 23. {
+            continue;
+        }
+        for (i, alpha) in row.iter_mut().enumerate() {
+            if *alpha != 0 {
+                let x = (cap.left + (i as f32 + inset) * sx - 233.5).abs();
+                let distance = x.max(y);
+                if distance < 15. {
+                    *alpha = 0;
+                } else if distance < 23. {
+                    *alpha = (*alpha as f32 * ((distance - 14.) / 9.)).round() as u8;
+                }
+            }
+        }
+    }
 }
 
 // Zeno writes one byte per pixel into the start of the blank RGBA image.
@@ -249,6 +277,37 @@ mod tests {
     }
 
     #[test]
+    fn dpad_keeps_the_hub_open_and_the_outer_edges_lit() {
+        for &control in FRONT.iter().filter(|p| matches!(p.0, 11..=14)) {
+            let region = Region::new(control, true);
+            for scale in [0.35, 0.7, 1., 1.25, 1.5, 2., 4.] {
+                let c = &region.cap;
+                let pen = Pen {
+                    width: (c.wide * scale + 2.).round() as i32,
+                    height: (c.tall * scale + 2.).round() as i32,
+                    weight: 2.,
+                    tint: Color::from_rgb_u8(255, 119, 103),
+                };
+                let image = region.outline(&pen).to_rgba8_premultiplied().unwrap();
+                let mut visible = 0;
+                for (i, px) in image.as_slice().iter().enumerate() {
+                    let u = (i % pen.width as usize) as f32 - 0.5;
+                    let v = (i / pen.width as usize) as f32 - 0.5;
+                    let x = c.left + u * c.wide / (pen.width - 2) as f32;
+                    let y = c.top + v * c.tall / (pen.height - 2) as f32;
+                    let d = (x - 233.5).abs().max((y - 112.7).abs());
+                    if d < 14.99 {
+                        assert_eq!(px.a, 0, "the hub was boxed in for {}", control.0);
+                    } else if d >= 23. && px.a >= 200 {
+                        visible += 1;
+                    }
+                }
+                assert!(visible > 5);
+            }
+        }
+    }
+
+    #[test]
     fn callouts_meet_the_outline_from_every_side() {
         for (front, controls) in [
             (true, FRONT.as_slice()),
@@ -322,7 +381,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            draw(Mask::new([Command::Close].as_slice()), &pen)
+            draw(Mask::new([Command::Close].as_slice()), &pen, None)
                 .size()
                 .width,
             0
@@ -333,7 +392,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            draw(Mask::new([Command::Close].as_slice()), &pen)
+            draw(Mask::new([Command::Close].as_slice()), &pen, None)
                 .size()
                 .height,
             0

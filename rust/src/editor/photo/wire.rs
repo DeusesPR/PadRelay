@@ -159,7 +159,7 @@ impl Route {
         let mut path = self.knots.map(|p| Command::LineTo(p - offset));
         path[0] = Command::MoveTo(self.knots[0] - offset);
         Wire {
-            graphic: highlight::draw(Mask::new(&path[..n]), &pen),
+            graphic: highlight::draw(Mask::new(&path[..n]), &pen, None),
             left: offset.x,
             top: offset.y,
         }

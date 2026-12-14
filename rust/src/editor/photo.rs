@@ -18,6 +18,7 @@ struct Region {
     polygon: Vec<XY>,
     path: Vec<Command>,
     pickable: bool,
+    rocker: bool,
 }
 
 // One half of the controller. Mirror these asymmetric shapes for the
@@ -200,6 +201,7 @@ impl Region {
             path,
             polygon: points,
             pickable: !matches!(control.0, 24 | 25),
+            rocker: matches!(control.0, 11..=14),
         }
     }
     fn distance(&self, x: f32, y: f32) -> f32 {
