@@ -61,7 +61,7 @@ else:
         )
 
 
-def run(win, seconds, resize=None):
+def run(win, seconds, resize=None, sweeps=0, scale=1):
     start = time.perf_counter()
     win.start(settle=0)
     visible = time.perf_counter()
@@ -93,6 +93,27 @@ def run(win, seconds, resize=None):
             resized_mib=resident / 2**20,
             resized_peak_mib=peak / 2**20,
         )
+    if sweeps:
+        from photo import CONTROLS, highlight
+
+        size = (round(1360 * scale), round(810 * scale))
+        if win.size() != size:
+            win.resize(*size)
+            time.sleep(1.5)
+        if win.size() != size:
+            raise RuntimeError(f"Expected a {size} window for the hover test")
+        points = [(round(x * scale), round(y * scale)) for _, x, y, *_ in CONTROLS]
+        before = stats(win)[0]
+        for _ in range(sweeps):
+            for point in points:
+                with highlight(win, *point, scale):
+                    pass
+        time.sleep(0.15)
+        after, _, peak = stats(win)
+        result.update(
+            highlight_cpu_us=(after - before) * 1e6 / (len(points) * sweeps),
+            highlight_peak_mib=peak / 2**20,
+        )
     win.stop()
     return result
 
@@ -110,14 +131,23 @@ def main():
         choices=("1360x810", "1920x1080", "2560x1440", "3840x2160"),
         help="After measuring idle, resize the client area in physical pixels",
     )
+    parser.add_argument(
+        "--sweeps",
+        type=int,
+        default=0,
+        help="Move over every callout this many times and measure process CPU per target",
+    )
     options = parser.parse_args()
+    if options.sweeps < 0:
+        parser.error("Choose a nonnegative number of sweeps")
     if options.runs < 1 or options.idle < 0.25:
         parser.error("Choose one or more runs and at least 0.25 seconds idle")
     with tempfile.TemporaryDirectory(prefix="padrelay-cost-") as home:
         win = Window(options.exe, home, options.scale)
         try:
             samples = [
-                run(win, options.idle, options.resize) for _ in range(options.runs)
+                run(win, options.idle, options.resize, options.sweeps, options.scale)
+                for _ in range(options.runs)
             ]
         finally:
             win.finish()
@@ -128,6 +158,7 @@ def main():
                 scale=options.scale,
                 idle_seconds=options.idle,
                 resize=options.resize,
+                sweeps=options.sweeps,
                 median={
                     k: round(statistics.median(row[k] for row in samples), 3)
                     for k in samples[0]

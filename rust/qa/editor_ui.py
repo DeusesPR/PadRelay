@@ -158,8 +158,16 @@ class Editor:
         rapid = self.frame("binding")
         rear_photo = (668, 353, 150, 146)
         rear_detail = self.region(rapid, *rear_photo)
-        # Returning to an already selected paddle must not build up multiple
-        # layers of tint from overlapping partial repaints.
+        # The line ends at the rim. Even the dim stamped L4 inside must
+        # match the untouched photo, with no tint or dot in Edit or Test.
+        self.click(710, 678)  # R4, same size artwork
+        bare_paddle = self.region(self.frame(), 865, 469, 13, 17)
+        require(
+            self.region(rapid, 865, 469, 13, 17) == bare_paddle,
+            "The L4 connector or highlight covers the paddle",
+        )
+        self.click(873, 479)  # Pick L4 itself through the transparent center.
+        # An already selected paddle should remain identical after a hover.
         for x, y in [(793, 678), (889, 418), (1044, 700)]:
             self.app.hover(self.px(x), self.px(y))
             region = (850, 449, 44, 61)
@@ -217,6 +225,17 @@ class Editor:
                 break
         else:
             raise AssertionError("L4 did not use Rapid in the selected test set")
+        test_paddle = self.region(testing, 865, 469, 13, 17)
+        require(
+            test_paddle == bare_paddle
+            and self.region(testing, *rear_photo) == rear_detail,
+            "Switching to Test moved the controller photo",
+        )
+        pressed = self.region(live, 865, 469, 13, 17, channels=4)
+        require(
+            all(pressed[2 - c :: 4] == test_paddle[c::3] for c in range(3)),
+            "Live highlights cover the paddle in Test",
+        )
         self.click(793, 678)
         self.click(253, 29)
         self.size(1020, 640)

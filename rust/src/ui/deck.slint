@@ -5,12 +5,13 @@ export struct Cap {
 }
 export struct Pen { width:int, height:int, weight:float, tint:color }
 export struct Trace {
+    origin-x:float, origin-y:float, scale:float,
     start-x:float, start-y:float, turn:float, lane:float, corner:float, elbow:float,
     bend-x:float, bend-y:float, end-x:float, end-y:float,
 }
 export global Highlight {
-    pure callback outline(bool, int, Pen, bool) -> image;
-    pure callback connector(Trace, Pen) -> image;
+    pure callback outline(bool, int, Pen) -> image;
+    pure callback connector(bool, int, Trace, Pen) -> image;
 }
 export struct Point {
     cap:Cap,
@@ -95,7 +96,7 @@ export component Deck inherits Rectangle {
                     source:Highlight.outline(root.front, i, {
                         width:round(self.width / 1phx), height:round(self.height / 1phx),
                         weight:self.weight / 1phx, tint:p.lit ? Ink.mint : Ink.coral,
-                    }, p.lit);
+                    });
                     accessible-role:none;
                 }
                 if pad.control >= 0 && pad.control < 4 && pad.pos.active : Rectangle {
@@ -225,16 +226,15 @@ export component Deck inherits Rectangle {
             property <length> detour:outer ? -(chip.height + 5px) / 2 : 0px;
             property <length> first-x:outer ? start-x + (chip.column<4 ? 1 : -1) * (chip.width / 2 + 5px) : path-x;
             property <length> start-y:root.detail || chip.diamond ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
-            // Stop at the rim of each moving surface. Route the stick
-            // leader outside its trackpad so a fingertip stays visible.
+            // Aim through the control. The renderer cuts the line at the exact
+            // outline, including the curved paddles and tilted touch surfaces.
             property <bool> stick: p.id == 6 || p.id == 7;
-            property <bool> track: p.id == 20 || p.id == 21;
             property <length> origin-x: artwork.x + stage.x - chip.x;
             property <length> origin-y: artwork.y + stage.y - chip.y;
             property <length> scale: stage.width / 800;
             property <float> direction: p.cx < 400 ? -1 : 1;
-            property <length> target-x: origin-x + scale * (p.cx + direction * (stick ? 30 : track && root.detail ? 57 : 0));
-            property <length> target-y: origin-y + scale * (p.cy + (stick ? 9 : track && !root.detail ? 57 : 0));
+            property <length> target-x: origin-x + scale * p.cx;
+            property <length> target-y: origin-y + scale * p.cy;
             property <length> bend-x: stick ? origin-x + scale * (400 + 188 * direction) : target-x;
             property <length> bend-y: stick ? origin-y + scale * 195 : target-y;
             property <color> tint: p.lit ? Ink.mint : Ink.coral;
@@ -250,7 +250,9 @@ export component Deck inherits Rectangle {
                 property <length> corner:angled ? parent.start-x + (parent.bend-x - parent.start-x) * 0.6 :
                     root.detail || chip.diamond ? parent.path-x + (parent.target-x - parent.path-x) * 0.22 : parent.path-x;
                 property <length> elbow:angled ? parent.start-y - 9px : root.detail || chip.diamond ? parent.start-y + parent.detour : parent.upper ? parent.start-y + root.row-height + 9px : parent.start-y + (parent.target-y - parent.start-y) * 0.35;
-                source:Highlight.connector({
+                source:Highlight.connector(root.front, i, {
+                    origin-x:(parent.origin-x - parent.x) / 1phx, origin-y:(parent.origin-y - parent.y) / 1phx,
+                    scale:parent.scale / 1phx,
                     start-x:(parent.start-x - parent.x) / 1phx, start-y:(parent.start-y - parent.y) / 1phx,
                     turn:(parent.upper ? 4px : parent.detour) / 1phx, lane:(parent.first-x - parent.x) / 1phx,
                     corner:(self.corner - parent.x) / 1phx, elbow:(self.elbow - parent.y) / 1phx,
@@ -261,11 +263,6 @@ export component Deck inherits Rectangle {
                     weight:1.5px / 1phx, tint:parent.tint,
                 });
                 accessible-role:none;
-            }
-            Rectangle {
-                x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
-                width:8px;height:8px;border-radius:4px;background:parent.tint;
-                border-width:1.5px;border-color:Ink.surface(#18191b);
             }
         }
         if p.changed : Rectangle {

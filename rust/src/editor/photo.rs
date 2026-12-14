@@ -22,95 +22,105 @@ struct Region {
 // opposite side. The thin seam between bumper and trigger stays selectable.
 const SHOULDER: &[XY] = &[
     (202., 62.),
-    (212., 52.),
-    (225., 46.),
+    (210., 54.),
+    (226., 46.),
     (246., 41.),
     (265., 40.),
-    (280., 42.),
-    (272., 45.),
+    (274., 41.),
+    (277., 43.),
+    (264., 45.),
     (245., 48.),
     (226., 52.),
     (212., 58.),
 ];
 const BUMPER: &[XY] = &[
-    (186., 61.),
+    (187., 60.),
     (192., 47.),
     (201., 38.),
     (217., 30.),
     (236., 26.),
     (255., 25.),
-    (270., 26.),
-    (276., 30.),
-    (276., 46.),
-    (266., 47.),
+    (269., 26.),
+    (275., 30.),
+    (276., 42.),
+    (271., 47.),
     (257., 46.),
     (238., 46.),
     (218., 49.),
     (201., 54.),
 ];
 const TRIGGER: &[XY] = &[
-    (184., 85.),
-    (184., 73.),
+    (185.5, 84.),
+    (184.4, 83.1),
+    (184.2, 80.5),
+    (185., 72.),
     (189., 61.),
     (201., 54.),
     (217., 50.),
     (238., 47.),
     (258., 47.),
-    (272., 48.),
-    (275., 55.),
-    (272., 66.),
+    (271., 49.),
+    (274., 54.),
+    (272., 64.),
     (265., 67.),
     (250., 67.),
     (228., 68.),
     (209., 72.),
-    (194., 81.),
+    (194., 80.),
+    (188., 83.3),
 ];
 const TOP_PADDLE: &[XY] = &[
     (232., 247.),
     (235., 233.),
     (242., 222.),
-    (250., 216.),
-    (260., 219.),
-    (269., 230.),
-    (272., 243.),
-    (268., 253.),
+    (250., 217.),
+    (260., 220.),
+    (268., 230.),
+    (271., 242.),
+    (268., 252.),
     (260., 262.),
-    (249., 273.),
-    (240., 276.),
-    (233., 271.),
+    (249., 272.),
+    (241., 275.),
+    (235., 271.),
     (232., 260.),
 ];
 const LOW_PADDLE: &[XY] = &[
     (213., 323.),
     (217., 310.),
     (224., 300.),
-    (232., 295.),
-    (240., 300.),
+    (232., 296.),
+    (239., 300.),
     (243., 311.),
     (243., 328.),
     (239., 343.),
-    (232., 353.),
-    (224., 355.),
+    (232., 352.),
+    (224., 354.),
     (217., 349.),
     (213., 338.),
 ];
 
+// Match the measured contours and cubic tangents in the original Windows
+// photo view (standalone/photo_shape_windows.go). Sample once in artwork
+// space. The picker, outline and callout then all see the same curve.
 fn contour(points: &[XY], right: bool) -> Vec<XY> {
-    // Two rounds of corner cutting, preserving the small concavities on
-    // both shoulders without introducing overshoot at the seams.
-    let mut result: Vec<_> = points
-        .iter()
-        .map(|&(x, y)| (if right { 800. - x } else { x }, y))
-        .collect();
-    for _ in 0..2 {
-        let mut smooth = Vec::with_capacity(result.len() * 2);
-        let mut a = *result.last().unwrap();
-        for &b in &result {
-            smooth.push((0.75 * a.0 + 0.25 * b.0, 0.75 * a.1 + 0.25 * b.1));
-            smooth.push((0.25 * a.0 + 0.75 * b.0, 0.25 * a.1 + 0.75 * b.1));
-            a = b;
+    let n = points.len();
+    let point = |i: usize| {
+        let (x, y) = points[i % n];
+        Point::new(if right { 800. - x } else { x }, y)
+    };
+    let mut result = Vec::with_capacity(4 * n);
+    for i in 0..n {
+        let (a, b) = (point(i), point(i + 1));
+        let len = a.distance_to(b);
+        let c = a + (b - point(i + n - 1)).normalize() * (len / 3.);
+        let d = b + (a - point(i + 2)).normalize() * (len / 3.);
+        let steps = 3.max((len / 5.).ceil() as usize);
+        for j in 0..steps {
+            let t = j as f32 / steps as f32;
+            let u = 1. - t;
+            let p = a * (u * u * u) + c * (3. * u * u * t) + d * (3. * u * t * t) + b * (t * t * t);
+            result.push((p.x, p.y));
         }
-        result = smooth;
     }
     result
 }
@@ -139,10 +149,10 @@ fn polygon((id, x, y): Control, front: bool) -> Vec<XY> {
         6 | 7 => rounded(x, y, 32., 32., 32., 0.),
         8 | 9 => rounded(x, y, 18., 8., 8., 0.),
         10 => rounded(x, y, 18., 18., 18., 0.),
-        11 => rounded(234., 91., 15., 18., 6., 0.),
-        12 => rounded(233., 134., 15., 18., 6., 0.),
-        13 => rounded(210., 113., 19., 15., 6., -3.),
-        14 => rounded(257., 112., 19., 15., 6., -3.),
+        11 => rounded(233.9, 91.5, 15.7, 18., 6., 0.),
+        12 => rounded(233., 134., 15.7, 18., 6., 0.),
+        13 => rounded(210., 113.5, 19., 15.3, 6., -3.),
+        14 => rounded(257., 112., 19., 15.3, 6., -3.),
         15 | 16 => contour(TOP_PADDLE, mirror),
         17 | 18 => contour(LOW_PADDLE, mirror),
         19 => rounded(x, y, 24., 10., 10., 0.),

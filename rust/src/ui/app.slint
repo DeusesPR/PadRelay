@@ -327,7 +327,9 @@ export component App inherits Window {
                 }
                 if !root.editing : Field {
                     title:root.testing ? "Active set" : "Game input"; inline:root.low;
-                    Label {text:root.testing?root.live-set:"Playing";color:Ink.mint;font-size:18px;font-weight:700;width:190px;height:36px;}
+                    // Match Edit's controls so changing tabs keeps the photo
+                    // and its pick targets at the same pixel coordinates.
+                    Label {text:root.testing?root.live-set:"Playing";color:Ink.mint;font-size:18px;font-weight:700;width:190px;height:38px;}
                 }
                 Rectangle {horizontal-stretch:1;}
                 Field {
