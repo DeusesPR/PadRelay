@@ -2,7 +2,7 @@
 //! The matcher still checks the process owner and executable in /proc.
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{Atom, AtomEnum, ConnectionExt, Window},
+    protocol::xproto::{Atom, AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window},
     rust_connection::RustConnection,
 };
 
@@ -63,9 +63,73 @@ impl Display {
         property.value32()?.next().filter(|v| *v != 0)
     }
 
+    fn active(&self) -> Option<Window> {
+        self.value(self.root, self.active_window, AtomEnum::WINDOW)
+    }
+
     pub fn pid(&self) -> Option<u32> {
-        let w = self.value(self.root, self.active_window, AtomEnum::WINDOW)?;
+        let w = self.active()?;
         self.value(w, self.window_pid, AtomEnum::CARDINAL)
+    }
+}
+
+/// Remember only the client active at the controller's request. A full-screen
+/// game may iconify on focus loss, leaving no window for the WM to fall back to.
+pub struct ReturnTarget {
+    window: Window,
+    pid: u32,
+}
+
+impl ReturnTarget {
+    fn owner(d: &Display, window: Window) -> Option<u32> {
+        use std::os::unix::fs::MetadataExt;
+        let pid = d.value(window, d.window_pid, AtomEnum::CARDINAL)?;
+        if pid == std::process::id() {
+            return None;
+        }
+        let info = std::fs::metadata(format!("/proc/{pid}")).ok()?;
+        (info.uid() == unsafe { libc::geteuid() }).then_some(pid)
+    }
+
+    fn active(d: &Display) -> Option<Self> {
+        let window = d.active()?;
+        Some(Self {
+            window,
+            pid: Self::owner(d, window)?,
+        })
+    }
+
+    pub fn remember() -> Option<Self> {
+        Self::active(&Display::open()?)
+    }
+
+    pub fn resume(self) {
+        if let Some(d) = Display::open() {
+            self.request(&d);
+        }
+    }
+
+    fn request(&self, d: &Display) -> Option<()> {
+        // An XID can be re-used while the player is editing. Never activate a
+        // replacement, or claim pager privileges to bypass focus prevention.
+        if Self::owner(d, self.window)? != self.pid {
+            return None;
+        }
+        let from = d
+            .active()
+            .filter(|&w| d.value(w, d.window_pid, AtomEnum::CARDINAL) == Some(std::process::id()))
+            .unwrap_or_default();
+        let message = ClientMessageEvent::new(32, self.window, d.active_window, [1, 0, from, 0, 0]);
+        d.connection
+            .send_event(
+                false,
+                d.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            )
+            .ok()?
+            .check()
+            .ok()
     }
 }
 
@@ -183,7 +247,38 @@ mod focused_game {
             )
         };
         assert_eq!(focus(windows[1]), Focus::Game(1));
+        let game = ReturnTarget::active(&server).expect("active game");
         assert_eq!(focus(windows[2]), Focus::PadRelay);
+        assert!(ReturnTarget::active(&server).is_none());
+        // Our private mock root also plays the role of the WM.
+        use x11rb::protocol::{Event, xproto::ChangeWindowAttributesAux};
+        c.change_window_attributes(
+            root,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        assert_eq!(game.request(&server), Some(()));
+        let Some(Event::ClientMessage(event)) = c.poll_for_event().unwrap() else {
+            panic!("missing restore request");
+        };
+        assert_eq!(event.window, windows[1]);
+        assert_eq!(event.type_, server.active_window);
+        assert_eq!(event.data.as_data32(), [1, 0, windows[2], 0, 0]);
+
+        // Recycle the target window for another valid user-owned process.
+        c.change_property32(
+            PropMode::REPLACE,
+            windows[1],
+            server.window_pid,
+            AtomEnum::CARDINAL,
+            &[children[0].0.id()],
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        assert_eq!(game.request(&server), None);
         assert_eq!(focus(windows[0]), Focus::Game(0));
         // Ignore a bogus type and multi-value hints rather than trusting
         // the first number in a malformed window property.

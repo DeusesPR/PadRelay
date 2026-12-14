@@ -48,6 +48,11 @@ for file in ${udev:+"$udev"} "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/b
         cp -L --parents "$lib" "$root"
     done
 done
+ram=512
+if [[ -n ${PADRELAY_GUEST_X11:-} ]]; then
+    bash qa/stage-x11.sh "$root"
+    ram=1024
+fi
 cat > "$root/init" <<'INIT'
 #!/bin/sh
 set -e
@@ -66,7 +71,9 @@ if [ -c /dev/uinput ]; then
             busybox insmod "/$driver.ko" || busybox poweroff -f
         done
     fi
-    if /bin/verify --ignored --test-threads=1 --nocapture ; then
+    if [ -f /desktop-x11 ]; then
+        if /bin/sh /seat; then echo 'PadRelay guest test finished.'; fi
+    elif /bin/verify --ignored --test-threads=1 --nocapture --exact non_root_relay_in_kernel; then
         echo 'PadRelay guest test finished.'
     fi
 else
@@ -82,11 +89,15 @@ if [[ -n "$(printenv PADRELAY_QEMU_DATA || true)" ]]; then
     extra+=(-L "$PADRELAY_QEMU_DATA")
 fi
 timeout 110 "$qemu" "${extra[@]}" -nodefaults -no-user-config -no-reboot -nic none \
-    -machine pc,accel=tcg -cpu max -smp 2 -m 512 -display none -serial stdio -monitor none \
+    -machine pc,accel=tcg -cpu max -smp 2 -m "$ram" -display none -serial stdio -monitor none \
     -kernel "$kernel" -initrd "$work/guest.gz" \
-    -append 'console=ttyS0 quiet panic=-1 padrelay_qa_guest=1' | tee "$work/serial.log"
-grep -q 'Real SDL Steam Input checks passed' "$work/serial.log"
-grep -q 'PadRelay kernel relay checks passed' "$work/serial.log"
+    -append 'console=ttyS0 quiet panic=-1 padrelay_qa_guest=1' </dev/null | tee "$work/serial.log"
+if [[ -n ${PADRELAY_GUEST_X11:-} ]]; then
+    grep -q 'PadRelay X11 controller and focus checks passed' "$work/serial.log"
+else
+    grep -q 'Real SDL Steam Input checks passed' "$work/serial.log"
+    grep -q 'PadRelay kernel relay checks passed' "$work/serial.log"
+fi
 grep -q 'PadRelay guest test finished' "$work/serial.log"
 if [[ -n ${PADRELAY_GUEST_HID:-} ]]; then
     grep -q 'Real SDL direct HID checks passed' "$work/serial.log"

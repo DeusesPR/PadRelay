@@ -93,6 +93,7 @@ case "$*" in
             )
         fi
         PADRELAY_GUEST_HID="$folder" bash qa/kernel-guest.sh ;;
+    --x11) PADRELAY_GUEST_X11=1 bash qa/kernel-guest.sh ;;
     --wayland) bash qa/wayland-guest.sh ;;
-    *) echo 'Expected no arguments, --hid or --wayland.' >&2; exit 2 ;;
+    *) echo 'Expected no arguments, --hid, --x11 or --wayland.' >&2; exit 2 ;;
 esac

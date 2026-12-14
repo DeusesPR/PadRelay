@@ -30,6 +30,8 @@ pub(super) fn active(app: &App) -> bool {
 pub(super) struct GameWindow {
     #[cfg(windows)]
     target: Option<(isize, u32)>,
+    #[cfg(target_os = "linux")]
+    target: Option<padrelay::games::ReturnTarget>,
 }
 
 #[cfg(windows)]
@@ -77,8 +79,21 @@ mod platform {
     }
 }
 
-// X11 and Wayland choose the next foreground window on minimize.
-#[cfg(not(windows))]
+// Native Wayland compositors manage their own focus stack. ReturnTarget
+// only opens local X11 sessions, never the XWayland compatibility display.
+#[cfg(target_os = "linux")]
+impl GameWindow {
+    pub fn remember(&mut self) {
+        self.target = padrelay::games::ReturnTarget::remember();
+    }
+    pub fn resume(&mut self) {
+        if let Some(game) = self.target.take() {
+            game.resume();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 impl GameWindow {
     pub fn remember(&mut self) {}
     pub fn resume(&mut self) {}

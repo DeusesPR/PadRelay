@@ -89,6 +89,32 @@
         "problemMatcher": []
       },
       {
+        "label": "Test Steam Controller reports with the packaged SDL",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/ubuntu-guest.sh", "--hid"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/ubuntu-guest.sh", "--hid"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
+        "label": "Test the controller return shortcut on X11",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/ubuntu-guest.sh", "--x11"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/ubuntu-guest.sh", "--x11"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Test Linux package in an isolated Wayland desktop",
         "type": "process",
         "command": "bash",

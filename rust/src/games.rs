@@ -29,6 +29,8 @@ mod select;
 pub(crate) mod vdf;
 #[cfg(all(target_os = "linux", feature = "editor"))]
 mod x11;
+#[cfg(all(target_os = "linux", feature = "editor"))]
+pub use x11::ReturnTarget;
 
 #[cfg(test)]
 mod tests;

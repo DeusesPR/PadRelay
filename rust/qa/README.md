@@ -28,6 +28,28 @@ The test checks all of the following.
 
 Look for **PadRelay kernel relay checks passed** followed by a clean shutdown. The script fails if either is missing. It cannot measure physical latency, device pairing, wireless behavior, actual motor strength or a game's compatibility.
 
+## Direct controller reports
+
+For a test with real SDL and a controller emulated below the HID driver, run **Test Steam Controller reports with the packaged SDL** or use the following command.
+
+```sh
+bash rust/qa/ubuntu-guest.sh --hid
+```
+
+This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to the HID device, the Steam shortcut and disconnect. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
+
+## Controller shortcut on X11
+
+Run **Test the controller return shortcut on X11** in the development workspace or use the following command from the repository root.
+
+```sh
+bash rust/qa/ubuntu-guest.sh --x11
+```
+
+This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. Pressing the simulated Steam button must open the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss.
+
+The test uses the kernel prerequisites plus `xvfb`, `x11-xkb-utils`, `xkb-data`, `util-linux`, `fonts-dejavu-core`, `libxkbcommon-x11-0` and the editor runtime libraries. It extracts Openbox into the private build cache. Look for **PadRelay X11 controller and focus checks passed**.
+
 ## Wayland package test
 
 Build the Linux packages first. Run **Test Linux package in an isolated Wayland desktop** in the development workspace, or run the following from the repository root in Ubuntu.

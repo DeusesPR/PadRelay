@@ -32,6 +32,8 @@ mod console_guest;
 mod steam_guest;
 #[path = "fixtures/triton_guest.rs"]
 mod triton_guest;
+#[path = "fixtures/x11_guest.rs"]
+mod x11_guest;
 const PAD: &str = "Microsoft X-Box 360 pad";
 const DESKTOP: &str = "PadRelay Desktop";
 const LIMIT: Duration = Duration::from_secs(6);

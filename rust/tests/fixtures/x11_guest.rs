@@ -1,0 +1,353 @@
+//! A game window and a real desktop session inside the diskless QA kernel.
+//! Only the controller is scripted. No window or input device on the host
+//! is reachable from this guest.
+use super::{PAD, Reader, devices};
+use padrelay::{
+    actions,
+    engine::Binding,
+    layout::INPUTS,
+    profiles::{Library, Store, root},
+};
+use std::{
+    fs,
+    path::Path,
+    process::{Child, Command},
+    thread,
+    time::{Duration, Instant},
+};
+use x11rb::{
+    connection::Connection,
+    protocol::xproto::{
+        Atom, AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, PropMode,
+        Window, WindowClass,
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
+};
+
+struct Editor(Child);
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait<T>(description: &str, mut predicate: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(25);
+    loop {
+        if let Some(t) = predicate() {
+            return t;
+        }
+        assert!(Instant::now() < end, "Timed out waiting for {description}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+struct Game {
+    server: RustConnection,
+    desktop: Window,
+    id: Window,
+    active: Atom,
+    pid: Atom,
+}
+
+impl Game {
+    fn start() -> Self {
+        let (server, screen) = x11rb::connect(None).unwrap();
+        let desktop = server.setup().roots[screen].root;
+        let atom = |name: &[u8]| {
+            server
+                .intern_atom(false, name)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        };
+        let pid = atom(b"_NET_WM_PID");
+        let active = atom(b"_NET_ACTIVE_WINDOW");
+        let manager = atom(b"_NET_SUPPORTING_WM_CHECK");
+        wait("Openbox", || {
+            server
+                .get_property(false, desktop, manager, AtomEnum::WINDOW, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?
+                .value32()?
+                .next()
+        });
+        // The WM claims its check window before it starts managing clients.
+        // Wait until it has selected the root's map requests as well.
+        let current_desktop = atom(b"_NET_CURRENT_DESKTOP");
+        wait("desktop initialization", || {
+            let attrs = server.get_window_attributes(desktop).ok()?.reply().ok()?;
+            if !attrs
+                .all_event_masks
+                .contains(EventMask::SUBSTRUCTURE_REDIRECT)
+            {
+                return None;
+            }
+            server
+                .get_property(false, desktop, current_desktop, AtomEnum::CARDINAL, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?
+                .value32()?
+                .next()
+        });
+        let id = server.generate_id().unwrap();
+        server
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                id,
+                desktop,
+                25,
+                25,
+                800,
+                600,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new().background_pixel(0x204365),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        server
+            .change_property8(
+                PropMode::REPLACE,
+                id,
+                AtomEnum::WM_NAME,
+                AtomEnum::STRING,
+                b"Practice game",
+            )
+            .unwrap();
+        server
+            .change_property8(
+                PropMode::REPLACE,
+                id,
+                AtomEnum::WM_CLASS,
+                AtomEnum::STRING,
+                b"practice\0Practice\0",
+            )
+            .unwrap();
+        server
+            .change_property32(
+                PropMode::REPLACE,
+                id,
+                pid,
+                AtomEnum::CARDINAL,
+                &[std::process::id()],
+            )
+            .unwrap();
+        server.map_window(id).unwrap().check().unwrap();
+        let game = Self {
+            server,
+            desktop,
+            id,
+            active,
+            pid,
+        };
+        wait("the game to be visible", || {
+            use x11rb::protocol::xproto::MapState;
+            (game
+                .server
+                .get_window_attributes(id)
+                .ok()?
+                .reply()
+                .ok()?
+                .map_state
+                == MapState::VIEWABLE)
+                .then_some(())
+        });
+        let activate = ClientMessageEvent::new(32, id, active, [1, 0, 0, 0, 0]);
+        game.server
+            .send_event(
+                false,
+                desktop,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                activate,
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        println!("Game mapped on X11. Requesting initial focus.");
+        game.expect_game();
+        game
+    }
+
+    fn property(&self, id: Window, property: Atom, kind: Atom) -> Option<u32> {
+        self.server
+            .get_property(false, id, property, kind, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+    }
+
+    fn foreground(&self) -> Option<Window> {
+        self.property(self.desktop, self.active, AtomEnum::WINDOW.into())
+    }
+
+    fn expect_game(&self) {
+        wait("the game to regain focus", || {
+            (self.foreground()? == self.id).then_some(())
+        });
+    }
+
+    fn expect_editor(&self, app: &Editor) -> Window {
+        wait("the editor to receive focus", || {
+            let window = self.foreground()?;
+            (self.property(window, self.pid, AtomEnum::CARDINAL.into())? == app.0.id())
+                .then_some(window)
+        })
+    }
+
+    fn minimize(&self) {
+        let atom = |name: &[u8]| {
+            self.server
+                .intern_atom(false, name)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        };
+        let message =
+            ClientMessageEvent::new(32, self.id, atom(b"WM_CHANGE_STATE"), [3, 0, 0, 0, 0]);
+        self.server
+            .send_event(
+                false,
+                self.desktop,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        let state = atom(b"WM_STATE");
+        wait("fullscreen game to minimize", || {
+            (self.property(self.id, state, state)? == 3).then_some(())
+        });
+    }
+}
+
+fn controls() {
+    let mut library = Library::default();
+    let game = library
+        .add("Practice", "/bin/verify".into(), Some(0))
+        .unwrap();
+    for (source, output) in [("guide", "open-editor"), ("a", "b")] {
+        let i = INPUTS.iter().position(|s| *s == source).unwrap();
+        library.profile_mut(game).unwrap().layout.set_digital(
+            0,
+            i,
+            Binding {
+                output: actions::index(output).unwrap(),
+                ..Default::default()
+            },
+        );
+    }
+    let mut store = Store::open(&root().unwrap()).unwrap();
+    store.save(&library).unwrap();
+}
+
+fn script() {
+    let mut s = String::from("poll 1000000000\nadd 11 0x28de 0x1302\nend\n");
+    // The game repeatedly presses A, opens the editor with Steam, then
+    // returns to play with Steam. Leave each event visible until observed.
+    for (i, button) in [0, 5, 5, 0, 5, 5, 0].into_iter().enumerate() {
+        for n in [0, 1] {
+            let t = (11_u64 + 2 * i as u64 + n) * 100_000_000;
+            s.push_str(&format!(
+                "poll {t}\nbutton 11 {button} {} {t}\nend\n",
+                1 - n
+            ));
+        }
+    }
+    fs::write("fake.script", s).unwrap();
+    fs::write("fake.cursor", "0").unwrap();
+}
+
+fn step(n: usize) {
+    fs::write("next", n.to_string()).unwrap();
+    fs::rename("next", "fake.cursor").unwrap();
+    thread::sleep(Duration::from_millis(250));
+}
+
+fn game_action(pad: &mut Reader, n: usize) {
+    step(n);
+    pad.event(1, 0x131, 1); // Xbox B from the game profile
+    step(n + 1);
+    pad.event(1, 0x131, 0);
+}
+
+#[test]
+#[ignore = "exclusively for the QEMU desktop with Openbox"]
+fn controller_round_trip() {
+    if !fs::read_to_string("/proc/cmdline")
+        .is_ok_and(|cmd| cmd.split_whitespace().any(|s| s == "padrelay_qa_guest=1"))
+        || !Path::new("/desktop-x11").exists()
+    {
+        return;
+    }
+    assert_eq!(
+        fs::canonicalize("/proc/self/exe").unwrap(),
+        Path::new("/bin/verify")
+    );
+    assert_eq!(root().unwrap(), Path::new("/run/PadRelay-Next"));
+    assert_eq!(std::env::current_dir().unwrap(), Path::new("/run"));
+    assert_eq!(unsafe { libc::geteuid() }, 1000);
+    let game = Game::start();
+    controls();
+    script();
+    let editor = Editor(
+        Command::new("/relay/padrelay")
+            .arg("--play")
+            .env("PADRELAY_SDL_SCRIPT", "/run/fake.script")
+            .env("PADRELAY_SDL_CURSOR", "/run/fake.cursor")
+            .spawn()
+            .unwrap(),
+    );
+    println!("Game active. Waiting for the unprivileged virtual controller.");
+    let path = wait("the Xbox device", || {
+        let input = fs::read_dir("/sys/class/input").ok()?;
+        input
+            .flatten()
+            .find(|e| {
+                let p = e.file_name();
+                p.to_string_lossy().starts_with("event")
+                    && fs::read_to_string(e.path().join("device/name"))
+                        .is_ok_and(|s| s.trim() == PAD)
+                    && fs::File::open(Path::new("/dev/input").join(p)).is_ok()
+            })
+            .map(|e| Path::new("/dev/input").join(e.file_name()))
+    });
+    let mut pad = Reader::new(&path);
+    game.expect_game();
+    thread::sleep(Duration::from_secs(1));
+    game_action(&mut pad, 1);
+    println!("X11 game profile mapped A to B.");
+    for n in [3, 9] {
+        step(n);
+        let editor_id = game.expect_editor(&editor);
+        step(n + 1);
+        if n == 9 {
+            // Some exclusive-fullscreen games minimize themselves as soon
+            // as they lose focus. That leaves no ordinary MRU fallback.
+            game.minimize();
+        }
+        assert_eq!(game.foreground(), Some(editor_id));
+        println!("Steam opened the editor. Returning with the same button.");
+        step(n + 2);
+        step(n + 3);
+        game.expect_game();
+        assert_eq!(devices(PAD, 1), std::slice::from_ref(&path));
+        thread::sleep(Duration::from_secs(1));
+        game_action(&mut pad, n + 4);
+        println!("The game is focused again and A still produces Xbox B.");
+    }
+    drop(editor);
+    assert!(devices(PAD, 0).is_empty());
+    println!("PadRelay X11 controller and focus checks passed.");
+}
