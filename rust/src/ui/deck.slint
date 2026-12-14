@@ -1,6 +1,10 @@
 import { Ink, Label, Muted, KeyButton } from "common.slint";
 import { Position } from "test.slint";
+export struct Cap {
+    left:float, top:float, wide:float, tall:float, commands:string,
+}
 export struct Point {
+    cap:Cap,
     id: int, name: string, cx: float, cy: float, lit: bool,
     changed: bool, switcher: bool, description: string, label:string, long-name:string, rank:int,
 }
@@ -20,9 +24,11 @@ export component Deck inherits Rectangle {
     in property <bool> stages;
     in property <string> summary;
     in property <int> secondary: -1;
+    pure callback locate(float, float) -> int;
     callback pick(int);
     callback measured(int);
-    private property <int> hover: -1;
+    private property <int> cap-hover: -1;
+    private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
     background: @radial-gradient(circle, #21242c 0%, Ink.base 76%);
     min-width: 292px;
     min-height: 380px;
@@ -49,26 +55,38 @@ export component Deck inherits Rectangle {
             Image { source: root.photo; width: 100%; height: 100%; image-fit: contain; }
             for p[i] in root.points : pad := Rectangle {
                 visible:(p.id!=24 && p.id!=25) || root.stages;
-                x: parent.width * p.cx / 800 - self.width / 2;
-                y: parent.height * p.cy / 450 - self.height / 2;
-                width: max(16px, parent.width * (p.id == 20 || p.id == 21 ? 0.128 : p.id == 6 || p.id == 7 ? 0.069 : 0.041));
-                height: self.width;
-                border-radius: p.id == 20 || p.id == 21 ? self.width * 0.18 : self.width / 2;
-                border-width: 2px;
-                border-color: p.lit ? Ink.mint : root.chosen == p.id || root.secondary == p.id || root.hover == i ? Ink.coral : transparent;
-                background: p.lit ? #6ce7bf22 : transparent;
+                x: stage.width * p.cap.left / 800;
+                y: stage.height * p.cap.top / 450;
+                width: stage.width * p.cap.wide / 800;
+                height: stage.height * p.cap.tall / 450;
+                private property <bool> highlighted: p.lit || root.chosen == p.id || root.secondary == p.id || root.hover == i;
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
+                if pad.highlighted : Path {
+                    x: -self.stroke-width / 2; y: -self.stroke-width / 2;
+                    width: parent.width + self.stroke-width; height: parent.height + self.stroke-width;
+                    viewbox-width: p.cap.wide; viewbox-height: p.cap.tall;
+                    commands: p.cap.commands;
+                    stroke: p.lit ? Ink.mint : Ink.coral;
+                    stroke-width: clamp(stage.width / 390,1.5px,3.5px);
+                    fill: p.lit ? #6ce7bf22 : #ff77671a;
+                }
                 if pad.control >= 0 && pad.control < 4 && pad.pos.active : Rectangle {
-                    width: clamp(parent.width * 0.20,8px,13px); height: self.width;
-                    x: (parent.width - self.width) * (0.5 + parent.pos.dx / 215);
-                    y: (parent.height - self.height) * (0.5 + parent.pos.dy / 215);
+                    // The touch surfaces are rotated 9° in opposite directions.
+                    private property <float> sine: p.id==21 ? 0.156 : p.id==20 ? -0.156 : 0;
+                    private property <float> cosine: pad.control>=2 ? 0.988 : 1;
+                    private property <float> ax: self.cosine * pad.pos.dx - self.sine * pad.pos.dy;
+                    private property <float> ay: self.sine * pad.pos.dx + self.cosine * pad.pos.dy;
+                    private property <length> radius: stage.width * (pad.control>=2 ? 0.058 : 0.031);
+                    width: clamp(parent.width * 0.17,8px,13px); height: self.width;
+                    x: (parent.width - self.width) / 2 + self.ax * self.radius / 100;
+                    y: (parent.height - self.height) / 2 + self.ay * self.radius / 100;
                     border-width: 1.5px; border-color: #121b23; border-radius: self.width / 2;
                     background: Ink.mint;
                     accessible-role: none;
                 }
                 if pad.control >= 4 && pad.pos.active : Rectangle {
-                    width: max(26px, parent.width * 1.45); height: 6px;
+                    width: max(26px, parent.width * 0.7); height: 6px;
                     x: (parent.width - self.width) / 2; y: parent.height + 3px;
                     border-width: 1px; border-color: #101116; border-radius: 3px;
                     background: Ink.field;
@@ -76,12 +94,14 @@ export component Deck inherits Rectangle {
                         height:4px; border-radius:2px; background:Ink.mint;}
                     accessible-role: none;
                 }
-                hotspot := TouchArea {
-                    enabled:p.id!=24 && p.id!=25;
-                    mouse-cursor: pointer; clicked => {root.pick(p.id);}
-                    changed has-hover => {
-                        if self.has-hover { root.hover = i; }
-                        else if root.hover == i { root.hover = -1; }
+            }
+            photo-area := TouchArea {
+                property <int> index-under-pointer: self.has-hover ?
+                    root.locate(self.mouse-x * 800 / max(1px,self.width),self.mouse-y * 450 / max(1px,self.height)) : -1;
+                mouse-cursor: self.index-under-pointer>=0 ? pointer : default;
+                clicked => {
+                    if self.index-under-pointer>=0 && self.index-under-pointer<root.points.length {
+                        root.pick(root.points[self.index-under-pointer].id);
                     }
                 }
             }
@@ -143,15 +163,15 @@ export component Deck inherits Rectangle {
                 mouse-cursor:pointer;
                 clicked=>{root.pick(p.id);}
                 changed has-hover=>{
-                    if self.has-hover {root.hover=i;}
-                    else if root.hover==i {root.hover= -1;}
+                    if self.has-hover {root.cap-hover=i;}
+                    else if root.cap-hover==i {root.cap-hover= -1;}
                 }
             }
         }
         hit => {root.pick(p.id);}
         changed hovered => {
-            if self.hovered { root.hover = i; }
-            else if root.hover == i {root.hover = -1;}
+            if self.hovered { root.cap-hover = i; }
+            else if root.cap-hover == i {root.cap-hover = -1;}
         }
         if (chip.selected || p.lit) && p.cx > 0 : Rectangle {
             // Thread the upper wires through gaps between the face buttons.
@@ -163,14 +183,28 @@ export component Deck inherits Rectangle {
             property <length> path-x: root.detail ? (chip.on-left ? root.rail : root.width - root.rail) - chip.x : upper ? (chip.column<2 ? lane : root.width - lane) - chip.x : chip.width / 2;
             property <length> start-x:root.detail ? path-x : clamp(path-x,6px,chip.width - 6px);
             property <length> start-y:root.detail ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
-            property <length> target-x: artwork.x + stage.x + stage.width * p.cx / 800 - chip.x;
-            property <length> target-y: artwork.y + stage.y + stage.height * p.cy / 450 - chip.y;
+            // Stop at the rim of each moving surface. Route the stick
+            // leader outside its trackpad so a fingertip stays visible.
+            property <bool> stick: p.id == 6 || p.id == 7;
+            property <bool> track: p.id == 20 || p.id == 21;
+            property <length> origin-x: artwork.x + stage.x - chip.x;
+            property <length> origin-y: artwork.y + stage.y - chip.y;
+            property <length> scale: stage.width / 800;
+            property <float> direction: p.cx < 400 ? -1 : 1;
+            property <length> target-x: origin-x + scale * (p.cx + direction * (stick ? 30 : track && root.detail ? 57 : 0));
+            property <length> target-y: origin-y + scale * (p.cy + (stick ? 9 : track && !root.detail ? 57 : 0));
+            property <length> bend-x: stick ? origin-x + scale * (400 + 188 * direction) : path-x;
+            property <length> bend-y: stick ? origin-y + scale * 195 : start-y;
             property <color> tint: p.lit ? Ink.mint : Ink.coral;
             // Only paint a tight rectangle around the connector.
-            x:min(self.start-x,self.target-x,self.path-x) - 2px; y:min(self.start-y,self.target-y) - 2px;
-            width:max(self.start-x,self.target-x,self.path-x) - self.x + 2px;height:abs(self.start-y - self.target-y)+4px;
+            x:min(self.start-x,self.target-x,self.path-x,self.bend-x) - 2px; y:min(self.start-y,self.target-y,self.bend-y) - 2px;
+            width:max(self.start-x,self.target-x,self.path-x,self.bend-x) - self.x + 2px;
+            height:max(self.start-y,self.target-y,self.bend-y) - self.y + 2px;
             Path {
                 width:parent.width; height:parent.height;
+                property <bool> parent-stick: parent.stick;
+                property <float> detour-x: (parent.bend-x - parent.x) / 1px;
+                property <float> detour-y: (parent.bend-y - parent.y) / 1px;
                 property <float> sx:(parent.start-x - parent.x) / 1px;
                 property <float> turn:parent.upper ? 4 : 0;
                 property <float> lane-x:(parent.path-x - parent.x) / 1px;
@@ -187,9 +221,10 @@ export component Deck inherits Rectangle {
                 MoveTo { x:parent.sx; y:parent.sy; }
                 LineTo { x:parent.lane-x; y:parent.sy + parent.turn; }
                 LineTo { x:root.detail ? parent.lane-x + (parent.tx - parent.lane-x) * 0.22 : parent.lane-x; y:parent.elbow; }
+                LineTo { x:parent.parent-stick ? parent.detour-x : parent.tx; y:parent.parent-stick ? parent.detour-y : parent.ty; }
                 LineTo { x:parent.tx; y:parent.ty; }
             }
-            if p.id != 6 && p.id != 7 && p.id != 20 && p.id != 21 : Rectangle {
+            Rectangle {
                 x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
                 width:8px;height:8px;border-radius:4px;background:parent.tint;
                 border-width:1.5px;border-color:#18191b;

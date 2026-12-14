@@ -6,6 +6,8 @@ mod games;
 mod library;
 mod live;
 mod map;
+mod photo;
+pub(crate) use photo::locate;
 mod picker;
 mod preview;
 mod sharing;

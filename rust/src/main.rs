@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
     let w = ui::App::new()?;
+    w.on_locate(editor::locate);
     let mut art = artwork::Art::new(&w);
     let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline)));
     macro_rules! wire{

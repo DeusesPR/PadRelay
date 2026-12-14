@@ -229,9 +229,11 @@ impl Editor {
         };
         let mut changes = vec![];
         let mut switches = vec![];
-        let data = model(items.iter().map(|&(id, x, y)| {
+        let front = items == FRONT;
+        let data = model(items.iter().enumerate().map(|(index, &(id, x, y))| {
             let mut p = point(layout, reference, &names, layer, id, separated, lights);
-            p.rank = column_row(items == FRONT, separated, id);
+            p.rank = column_row(front, separated, id);
+            p.cap = photo::cap(front, index);
             p.cx = x as f32;
             p.cy = y as f32;
             if !matches!(id, 24 | 25) || separated {
