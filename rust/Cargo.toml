@@ -41,4 +41,8 @@ required-features = ["editor"]
 [profile.dev]
 debug = 0
 
+# Keep deployment builds small. Development builds still support the debugger.
+[profile.release]
+strip = "symbols"
+
 [workspace]

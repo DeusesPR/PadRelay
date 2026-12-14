@@ -67,8 +67,13 @@ if ($outItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
 }
 $dllPath = Join-Path $outItem.FullName 'PadRelayBridge.dll'
 
+$scratch = (New-Item -ItemType Directory -Force (Join-Path $repoRoot 'rust\target')).FullName
+if ((Get-Item -LiteralPath $scratch -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Choose a regular build directory for the optional bridge.'
+}
+$leaf = "padrelay-bridge-" + [guid]::NewGuid()
+$work = Join-Path $scratch $leaf
 Push-Location -LiteralPath $PSScriptRoot
-$work = Join-Path ([IO.Path]::GetTempPath()) ("padrelay-bridge-" + [guid]::NewGuid())
 $prevPath = $env:PATH
 $prevCgo = $env:CGO_ENABLED
 $prevCc = $env:CC
@@ -98,7 +103,8 @@ try {
     $modfile = Join-Path $work 'bridge.mod'
     Copy-Item go.mod $modfile
     Copy-Item go.sum (Join-Path $work 'bridge.sum')
-    & $goPath mod edit "-modfile=$modfile" "-replace=github.com/Alia5/VIIPER=$copy"
+    # Go records replace directives verbatim in the DLL even with -trimpath.
+    & $goPath mod edit "-modfile=$modfile" "-replace=github.com/Alia5/VIIPER=../target/$leaf/viiper"
     if ($LASTEXITCODE) { throw 'Could not stage VIIPER module.' }
     if ($Test -or $Race) {
         $flags = @()
@@ -121,7 +127,7 @@ try {
     if ((Test-Path -LiteralPath $work) -and
         (Resolve-Path -LiteralPath $work).Path -eq [IO.Path]::GetFullPath($work) -and
         !((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Split-Path -Leaf $work) -match '^padrelay-bridge-[0-9a-f-]{36}$' -and
-        (Resolve-Path -LiteralPath (Split-Path -Parent $work)).Path -eq (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path) {
+        (Resolve-Path -LiteralPath (Split-Path -Parent $work)).Path -eq $scratch) {
         Remove-Item -LiteralPath $work -Recurse -Force
     }
 }
