@@ -5,6 +5,7 @@ set -euo pipefail
 export LC_ALL=C
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
+download="$PWD/qa/download-guest.sh"
 if [[ $(uname -m) != x86_64 ]]; then echo 'Use an x86_64 Ubuntu build environment.' >&2; exit 1; fi
 for tool in apt-get apt-cache dpkg-deb rustc cargo cpio file busybox python3 gzip; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
@@ -34,7 +35,7 @@ if [[ ! -f "$bundle/ready" ]]; then
         awk '/^Inst / {print $2}' plan > list
         printf '%s\n' qemu-system-x86 qemu-system-common qemu-system-data seabios "$kernel" >> list
         mapfile -t packages < <(sort -u list)
-        apt-get download "${packages[@]}"
+        bash "$download" "${packages[@]}"
         for deb in ./*.deb; do dpkg-deb -x "$deb" ../tools; done
         cd ../tools
         cp usr/share/seabios/bios-256k.bin usr/share/qemu/
@@ -58,4 +59,8 @@ export PADRELAY_GUEST_KERNEL="$bundle/boot/vmlinuz-${kernel#linux-image-}"
 # Keep Linux Cargo objects on the Linux filesystem when running on WSL.
 export CARGO_TARGET_DIR=$(printenv CARGO_TARGET_DIR || echo "$cache/target")
 export CARGO_BUILD_JOBS=$(printenv CARGO_BUILD_JOBS || echo 4)
-bash qa/kernel-guest.sh
+case "$*" in
+    '') bash qa/kernel-guest.sh ;;
+    --wayland) bash qa/wayland-guest.sh ;;
+    *) echo 'Expected no arguments or --wayland.' >&2; exit 2 ;;
+esac

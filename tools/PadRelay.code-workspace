@@ -89,6 +89,19 @@
         "problemMatcher": []
       },
       {
+        "label": "Test Linux package in an isolated Wayland desktop",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/ubuntu-guest.sh", "--wayland"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/ubuntu-guest.sh", "--wayland"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Check editor controls and screenshots",
         "type": "process",
         "command": "bash",

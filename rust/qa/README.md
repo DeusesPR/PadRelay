@@ -28,6 +28,18 @@ The test checks all of the following.
 
 Look for **PadRelay kernel relay checks passed** followed by a clean shutdown. The script fails if either is missing. It cannot measure physical latency, device pairing, wireless behavior, actual motor strength or a game's compatibility.
 
+## Wayland package test
+
+Build the Linux packages first. Run **Test Linux package in an isolated Wayland desktop** in the development workspace, or run the following from the repository root in Ubuntu.
+
+```sh
+bash rust/qa/ubuntu-guest.sh --wayland
+```
+
+The test verifies the checksum of the local `.deb`, extracts its files and boots a fresh guest with Sway. There is no X11 server. It launches the installed menu command as a regular user and checks the Wayland application ID. A second launch must return to the same window. A virtual pointer inside the guest creates a View shortcut, maps L4 to Rapid Xbox X and saves the layout. The test reads the temporary profile and checks for a redraw. It does not install packages on the host or send the host any pointer events.
+
+In addition to the kernel test requirements, use `libwayland-dev`, `libwayland-bin`, `xkb-data`, `fonts-dejavu-core`, GCC and the locked Cargo dependencies. The script caches Sway and Grim alongside QEMU. Look for **PadRelay Wayland desktop checks passed**. These checks exercise the packaged application, independent of any graphics acceleration, portal service, real display scaling or hardware on a player's desktop.
+
 ## Editor checks
 
 Run **Check editor controls and screenshots** in the [development workspace](../../tools/PadRelay.code-workspace). Use Python 3.10 or newer. On Linux and in the Ubuntu WSL distribution, install `xvfb`, `python3-xlib` and `libxkbcommon-x11-0` in addition to the build dependencies.
