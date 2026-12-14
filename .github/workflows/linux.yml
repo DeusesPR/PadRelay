@@ -1,0 +1,52 @@
+name: Linux build and package
+
+# Maintainer-initiated builds only. This job cannot sign or publish releases.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Ubuntu build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libudev-dev
+
+      - name: Initialize pinned SDL submodule
+        run: |
+          git -c core.autocrlf=false submodule update --init --depth 1 deps/SDL
+
+      - name: Build, test simulated mapping, and package archive
+        run: |
+          bash linux/scripts/build-package.sh
+          if [[ -n "$(git status --porcelain --ignore-submodules=none)" ]]; then
+            echo "Unexpected working tree or submodule changes after build:" >&2
+            git status --porcelain --ignore-submodules=none >&2
+            exit 1
+          fi
+          ls -lh dist/linux/PadRelay-linux-x86_64.tar.gz dist/linux/PadRelay-linux-x86_64.tar.gz.sha256
+
+      - name: Upload Linux x86_64 archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PadRelay-linux-x86_64
+          path: |
+            dist/linux/PadRelay-linux-x86_64.tar.gz
+            dist/linux/PadRelay-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14

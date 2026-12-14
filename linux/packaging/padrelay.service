@@ -1,0 +1,13 @@
+[Unit]
+Description=PadRelay — 2026 Steam Controller to Xbox 360 Virtual Gamepad Relay
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/padrelay run
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
