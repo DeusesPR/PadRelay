@@ -6,6 +6,8 @@ One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Us
 
 ![PadRelay Next with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
 
+Hover over a label or a control in the photo to see its white outline. Click to select it in coral. Live input lights up in mint. Each line stops at the edge of the control, even as it moves. The small dot on a label marks a remap, and a diamond marks a set shortcut.
+
 ## Try a layout in a minute
 
 You can follow these steps without a controller or a virtual controller driver. Launch with `--offline` to leave connected devices alone.
