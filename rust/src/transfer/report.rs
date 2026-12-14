@@ -1,9 +1,11 @@
+mod changes;
 use super::Proposal;
 use crate::{
     axis::{self, Axis, Curve, Target},
     labels::{NAMES, binding_text, control_name, switch_text},
     layout::Layout,
 };
+pub use changes::changes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
@@ -15,6 +17,7 @@ pub enum LineKind {
 pub struct ReviewLine {
     pub title: String,
     pub detail: String,
+    pub before: Option<String>,
     pub kind: LineKind,
 }
 
@@ -22,6 +25,7 @@ fn item(title: &str, detail: &str, kind: LineKind) -> ReviewLine {
     ReviewLine {
         title: title.into(),
         detail: detail.into(),
+        before: None,
         kind,
     }
 }
@@ -77,16 +81,34 @@ fn visible(layout: &Layout, layer: usize, id: usize) -> bool {
             || axis::source_axis(id).is_some_and(|a| layout.axis(layer, a).target.directional()))
 }
 
-/// Changes come first. Report only effective controls in each set, then show
-/// the base mapping once, including deliberate removals of default actions.
-pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
+fn button_name(id: usize) -> &'static str {
+    match id {
+        6 => "Left stick click",
+        7 => "Right stick click",
+        20 => "Right pad click",
+        21 => "Left pad click",
+        22 => "L2 full pull",
+        23 => "R2 full pull",
+        _ => control_name(id),
+    }
+}
+
+fn action(layout: &Layout, layer: usize, id: usize) -> String {
+    let mut text = binding_text(layout.digital(layer, id));
+    if layout.switch_for(id).is_some() && layout.digital(layer, id).output != 0 {
+        text.push_str("  ·  Short tap");
+    }
+    text
+}
+
+fn preface(p: &Proposal) -> Vec<ReviewLine> {
     use LineKind::*;
     let l = &p.layout;
     let mut rows = Vec::new();
     if l.uses_desktop() {
         rows.push(item(
             "Desktop input",
-            "Sends keys or mouse input during Play.",
+            "Sends keyboard or mouse input during play.",
             Note,
         ));
     }
@@ -104,6 +126,14 @@ pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
         };
         rows.push(item("Custom sounds", &detail, Control));
     }
+    rows
+}
+
+/// Effective overrides for each set, followed by the complete Base mapping.
+pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
+    use LineKind::*;
+    let mut rows = preface(p);
+    let l = &p.layout;
     if l.reduction() != 0 {
         rows.push(item(
             "Game vibration",
@@ -142,19 +172,8 @@ pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
             if b.output == 0 && id >= 15 && (layer == 0 || l.digital(0, id).output == 0) {
                 continue;
             }
-            let label = match id {
-                6 => "Left stick click",
-                7 => "Right stick click",
-                20 => "Right pad click",
-                21 => "Left pad click",
-                22 => "L2 full pull",
-                23 => "R2 full pull",
-                _ => control_name(id),
-            };
-            let mut text = binding_text(b);
-            if l.switch_for(id).is_some() {
-                text.push_str("  ·  Short tap");
-            }
+            let label = button_name(id);
+            let text = action(l, layer, id);
             rows.push(item(label, &text, Control));
         }
         if start == rows.len() {

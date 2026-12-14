@@ -115,9 +115,9 @@ class Window:
         finally:
             window.destroy()
 
-    def start(self, settle=0.6):
+    def start(self, settle=0.6, handoff=()):
         self.app = subprocess.Popen(
-            [self.exe, "--offline"], env=self.env, cwd=self.home
+            [self.exe, *handoff, "--offline"], env=self.env, cwd=self.home
         )
         for _ in range(1000):
             if self.app.poll() is not None:

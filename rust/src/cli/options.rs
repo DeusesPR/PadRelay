@@ -44,7 +44,7 @@ impl Args {
             ),
             "validate" => (1, "", ""),
             "export" => (1, "profile game", "sounds earlier"),
-            "import" => (1, "game index", "apply sounds accept-warnings"),
+            "import" => (1, "game index", "apply sounds accept-warnings changes"),
             _ => {
                 return Err(format!(
                     "Unknown command '{verb}'. Use help to list commands."
@@ -95,6 +95,9 @@ impl Args {
         }
         if args.has("profile") && args.has("game") {
             return Err("Choose a layout file or a saved game, one at a time.".into());
+        }
+        if args.has("changes") && args.has("apply") {
+            return Err("Review changes first. Use --apply separately to save.".into());
         }
         if args.has("offline") && args.has("steam-input") {
             return Err("An offline preview cannot read Steam Input.".into());

@@ -263,7 +263,7 @@ impl Document {
     }
 }
 
-fn review(index: usize, item: &Proposal, detail: bool) {
+fn review(index: usize, item: &Proposal, detail: bool, compare: Option<(&Layout, bool)>) {
     eprintln!(
         "{}. {} · {} sets · {}% game vibration · {} attached sounds",
         index + 1,
@@ -272,12 +272,18 @@ fn review(index: usize, item: &Proposal, detail: bool) {
         100 - item.layout.reduction(),
         item.attachments()
     );
-    if item.layout.uses_desktop() {
+    if !detail && item.layout.uses_desktop() {
         eprintln!("   This layout includes keyboard or mouse actions.");
     }
     if detail {
-        for line in transfer::report::lines(item) {
-            if line.detail.is_empty() {
+        let report = match compare {
+            Some((current, custom)) => transfer::report::changes(current, item, custom),
+            None => transfer::report::lines(item),
+        };
+        for line in report {
+            if let Some(before) = line.before {
+                eprintln!("     {}  ·  {before}  →  {}", line.title, line.detail);
+            } else if line.detail.is_empty() {
                 eprintln!("   {}", line.title);
             } else {
                 eprintln!("     {}  ·  {}", line.title, line.detail);
@@ -299,11 +305,26 @@ pub(super) fn import(args: &Args) -> Result<(), String> {
         .filter(|i| *i < proposals.len())
         .ok_or("No layout at that index.")?;
     if args.verb == "validate" || !args.has("apply") {
+        let target = if args.has("changes") {
+            if proposals.len() > 1 && !args.has("index") {
+                return Err("Use --index N to compare one layout.".into());
+            }
+            let document = Document::open(args, false)?;
+            eprintln!("Changes to {}", document.title);
+            Some(document.layout)
+        } else {
+            None
+        };
         for (i, p) in proposals.iter().enumerate() {
             if args.has("index") && index != i {
                 continue;
             }
-            review(i, p, proposals.len() == 1 || args.has("index"));
+            review(
+                i,
+                p,
+                proposals.len() == 1 || args.has("index"),
+                target.as_ref().map(|current| (current, args.has("sounds"))),
+            );
         }
         if args.verb == "import" {
             if proposals.len() > 1 && !args.has("index") {
@@ -317,7 +338,7 @@ pub(super) fn import(args: &Args) -> Result<(), String> {
         return Err("Use --index N to choose one of the listed layouts.".into());
     }
     let item = &proposals[index];
-    review(index, item, false);
+    review(index, item, false, None);
     for warning in &item.warnings {
         eprintln!("   {warning}");
     }

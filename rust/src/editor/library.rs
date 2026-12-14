@@ -56,6 +56,7 @@ impl Editor {
         w.set_game_rows(model(self.picker.rows.iter().map(|r| ShareRow {
             title: r.title.as_str().into(),
             detail: r.detail().into(),
+            before: Default::default(),
             kind: 0,
         })));
         w.set_game_stores(strings(

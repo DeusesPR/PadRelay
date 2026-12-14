@@ -135,8 +135,10 @@ pub fn switch_text(s: Shortcut, name: &str) -> String {
             "{} {buttons}{delay} to toggle {name}",
             if s.hold_ms > 0 { "Hold" } else { "Press" }
         )
+    } else if s.hold_ms > 0 {
+        format!("Hold {buttons}{delay} to use {name}")
     } else {
-        format!("Hold {buttons}{delay} for {name}")
+        format!("Hold {buttons} for {name}")
     }
 }
 

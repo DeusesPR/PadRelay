@@ -37,7 +37,7 @@ const HELP: &str = r#"PadRelay Next · controller tools
   padrelay-next rumble PERCENT
   padrelay-next validate FILE
   padrelay-next export NEW.json [--sounds] [--earlier]
-  padrelay-next import FILE [--apply] [--index N] [--sounds] [--accept-warnings]
+  padrelay-next import FILE [--changes|--apply] [--index N] [--sounds] [--accept-warnings]
 
 The Windows terminal command is PadRelay-Next-CLI.exe. Opening the desktop app
 without arguments starts the shared editor. The earlier padrelay configure
@@ -46,6 +46,7 @@ command is now padrelay-next configure.
 Edit Default or select a saved game with --game NAME. Use --set NAME on map
 or axis to edit a set. Use --profile FILE.json or FILE.conf to work on a
 separate file instead. Import reviews a layout until you add --apply.
+Use import FILE --changes to compare against Default or the selected game.
 
 Modes   held, toggle, rapid, rapid-toggle, tap, long, double, press, release,
         press-release. Use 1..25 Hz for rapid modes or 50..3000 ms for timing.

@@ -200,6 +200,7 @@ class Editor:
             "Browsing controls modified the saved profile",
         )
         self.move_shortcut(saved)
+        self.handoff(saved, start)
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
@@ -265,6 +266,63 @@ class Editor:
         require(
             json.loads(self.file.read_bytes()) == saved,
             "Moving a shortcut changed its set, mappings or feedback",
+        )
+
+    def handoff(self, saved, initial):
+        """The terminal's editor action preserves its game or reviews a file."""
+        self.app.stop()
+        game = {
+            "name": "Harbor racing",
+            "executables": [str(self.app.home / "Library" / "Harbor.exe")],
+            "profile": saved["default"],
+        }
+        saved["games"] = [game]
+        self.file.write_text(json.dumps(saved), encoding="utf-8")
+        self.app.start(handoff=("--edit-profile", "1"))
+        self.size(1360, 810)
+        selected = self.frame("profile-selected")
+        active = (36, 105, 155, 25)
+        require(
+            self.region(initial, *active) != self.region(selected, *active),
+            "Opening a saved game fell back to Default",
+        )
+        self.app.stop()
+        path = self.app.home / "Harbor controls.json"
+        sample = {
+            "format": "padrelay-layout-1",
+            "Title": "Harbor controls",
+            "Profile": {"bindings": {"a": {"output": "x", "mode": "held"}}},
+        }
+        path.write_text(json.dumps(sample), encoding="utf-8")
+        original = path.read_bytes()
+        self.app.start(handoff=("--review-layout", str(path)))
+        self.size(1360, 810)
+        changes = self.frame("layout-changes")
+        self.click(1130, 240)
+        controls = self.frame("layout-controls")
+        self.click(1030, 240)
+        again = self.frame()
+        report = (552, 285, 582, 206)
+        require(
+            self.region(changes, *report) != self.region(controls, *report)
+            and self.region(changes, *report) == self.region(again, *report),
+            "Could not switch between changes and all controls",
+        )
+        self.click(1108, 671)
+        self.frame("layout-draft")
+        require(
+            json.loads(self.file.read_bytes()) == saved,
+            "Review or Use in editor wrote an unconfirmed draft",
+        )
+        self.click(1125, 774)
+        self.frame()
+        after = json.loads(self.file.read_bytes())
+        require(
+            after["default"]["base"]["a"]["output"] == "x"
+            and not after["default"]["sets"]
+            and after["games"] == saved["games"]
+            and path.read_bytes() == original,
+            "Saving the reviewed controls changed the wrong profile or source file",
         )
 
     def keyboard(self):

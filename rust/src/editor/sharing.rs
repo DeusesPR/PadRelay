@@ -25,6 +25,7 @@ enum Load {
 #[derive(Default)]
 pub(super) struct Sharing {
     active: bool,
+    baseline: Option<Box<padrelay::layout::Layout>>,
     tab: usize,
     pending: Option<Receiver<Result<Load, String>>>,
     files: Vec<CopyFile>,
@@ -38,6 +39,7 @@ fn item(title: &str, detail: &str, kind: i32) -> ShareRow {
     ShareRow {
         title: title.into(),
         detail: detail.into(),
+        before: Default::default(),
         kind,
     }
 }
@@ -62,15 +64,17 @@ impl Sharing {
     fn reads_disk(&self) -> bool {
         matches!(self.tab, COPIES | STEAM)
     }
-    fn begin(&mut self, w: &App, tab: usize) {
+    fn begin(&mut self, w: &App, tab: usize, book: &Workspace) {
         *self = Self {
             active: true,
+            baseline: (tab != SAVE).then(|| Box::new(book.profile().layout.clone())),
             tab,
             ..Default::default()
         };
         w.set_share_data(ShareData {
             tab: tab as i32,
             selected: -1,
+            full: tab == SAVE,
             ..Default::default()
         });
         w.set_share_query("".into());
@@ -135,7 +139,7 @@ impl Sharing {
         }
     }
     fn tab(&mut self, w: &App, book: &Workspace, tab: usize) {
-        self.begin(w, tab);
+        self.begin(w, tab, book);
         let hint = match tab {
             COPIES => {
                 "Select a copy to preview it. Try in Test loads it into the draft without saving."
@@ -267,29 +271,35 @@ impl Sharing {
         }
     }
     fn preview(&self, w: &App) {
+        w.set_use_audio(false);
+        self.report(w, self.tab == SAVE, false);
+    }
+    fn report(&self, w: &App, full: bool, custom: bool) {
         let Some(p) = self.selection() else {
             return;
         };
         let mut data = w.get_share_data();
-        data.report = model(report::lines(p).into_iter().map(|line| {
-            item(
-                &line.title,
-                &line.detail,
-                match line.kind {
-                    LineKind::Control => 0,
-                    LineKind::Heading => 1,
-                    LineKind::Note => 2,
-                },
-            )
+        let rows = match self.baseline.as_deref() {
+            Some(current) if !full => report::changes(current, p, custom),
+            _ => report::lines(p),
+        };
+        data.full = full;
+        data.report = model(rows.into_iter().map(|line| ShareRow {
+            title: line.title.into(),
+            detail: line.detail.into(),
+            before: line.before.unwrap_or_default().into(),
+            kind: match line.kind {
+                LineKind::Control => 0,
+                LineKind::Heading => 1,
+                LineKind::Note => 2,
+            },
         }));
         data.title = p.title.as_str().into();
         data.has_audio = p.has_audio();
         data.extended = p.layout.needs_v2();
-        data.has_notes = !p.warnings.is_empty();
         data.ready = true;
         data.loading = false;
         data.message = "".into();
-        w.set_use_audio(false);
         w.set_share_data(data);
     }
 }
@@ -299,7 +309,10 @@ impl Editor {
     /// preview and consent steps as clicking Import in the editor.
     pub fn review_layout(&mut self, w: &App, path: std::path::PathBuf) {
         w.set_page("sharing".into());
-        self.sharing.begin(w, IMPORT);
+        self.sharing.begin(w, IMPORT, &self.book);
+        w.set_hint(
+            "Try a layout in Test or load it into this draft. Save when you’re ready.".into(),
+        );
         self.sharing
             .load(w, move || transfer::from_file(&path).map(Load::Profiles));
     }
@@ -314,6 +327,12 @@ impl Editor {
         match key {
             "share-tab" if n <= EARLIER => self.sharing.tab(w, &self.book, n),
             "share-pick" if n < self.sharing.visible.len() => self.sharing.pick(w, n),
+            "share-view" if self.sharing.tab != SAVE => {
+                self.sharing.report(w, n != 0, w.get_use_audio())
+            }
+            "share-audio" if self.sharing.tab != SAVE => {
+                self.sharing.report(w, w.get_share_data().full, n != 0)
+            }
             _ => {}
         }
     }

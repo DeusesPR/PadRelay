@@ -147,7 +147,7 @@ class Window:
         enum(self.desktop, examine, 0)
         return self.h
 
-    def _spawn(self):
+    def _spawn(self, handoff=()):
         p = ProcessInfo()
         s = StartupInfo()
         s.cb = c.sizeof(s)
@@ -167,7 +167,7 @@ class Window:
             )
         )
         cmd = c.create_unicode_buffer(
-            subprocess.list2cmdline([str(self.exe), "--offline"])
+            subprocess.list2cmdline([str(self.exe), *handoff, "--offline"])
         )
         require(
             start_process(
@@ -186,8 +186,8 @@ class Window:
         close(p.thread)
         return p
 
-    def start(self, settle=0.6):
-        p = self._spawn()
+    def start(self, settle=0.6, handoff=()):
+        p = self._spawn(handoff)
         self.proc, self.pid = p.proc, p.pid
         self.h = None
         for _ in range(700):

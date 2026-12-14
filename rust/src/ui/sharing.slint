@@ -1,10 +1,10 @@
 import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
 import { Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
 
-export struct ShareRow { title:string, detail:string, kind:int, }
+export struct ShareRow { title:string, detail:string, before:string, kind:int, }
 export struct ShareData {
     tab:int, list:[ShareRow], selected:int, report:[ShareRow], title:string,
-    loading:bool, ready:bool, has-audio:bool, has-notes:bool, extended:bool, can-add:bool, message:string,
+    full:bool, loading:bool, ready:bool, has-audio:bool, extended:bool, can-add:bool, message:string,
 }
 
 component LayoutChoice inherits Rectangle {
@@ -44,18 +44,31 @@ component Detail inherits Rectangle {
     callback roll(length);
     private property <bool> section:line.kind==1;
     private property <bool> warning:line.kind==2;
-    height:max(section ? 47px : 37px, value.preferred-height + 16px);
+    private property <bool> pair:line.before!="";
+    private property <length> start:min(164px,root.width * 0.28);
+    private property <length> column:max(1px,(root.width - start - 44px) / 2);
+    height:max(section ? 43px : 39px, max(value.preferred-height, max(label.preferred-height, previous.preferred-height)) + 18px);
     background:warning ? #302328 : transparent;
-    if !section : Muted {
-        x:8px;width:150px;y:8px;height:21px;
+    label:=Muted {
+        x:8px; width:max(1px,root.start - 16px);
         color:root.warning ? #ff9b8d : Ink.muted;
-        text:root.line.title;
+        text:root.section ? "" : root.line.title;
+        wrap:word-wrap; overflow:clip;
+    }
+    previous:=Muted {
+        x:root.start; width:root.column;
+        text:root.line.before; wrap:word-wrap; overflow:clip;
+    }
+    if root.pair : Label {
+        x:root.start + root.column; width:30px;
+        text:"→"; color:Ink.mint; font-size:18px;horizontal-alignment:center;
+        accessible-role:none;
     }
     value:=Label {
-        x:root.section ? 8px : 166px;
+        x:root.section ? 8px : root.start + (root.pair ? root.column + 30px : 0px);
         width:max(1px,parent.width - self.x - 12px);
         text:root.section ? root.line.title : root.line.detail;
-        font-weight:root.section ? 700 : 400;
+        font-weight:root.section ? 700 : root.pair ? 600 : 400;
         font-size:root.section ? 16px : 14px;
         wrap:word-wrap;overflow:clip;
     }
@@ -87,6 +100,8 @@ component Report inherits ListView {
     private property <string> title:data.title;
     changed selected=>{self.content-y=0px;}
     changed title=>{self.content-y=0px;}
+    private property <bool> full:data.full;
+    changed full=>{self.content-y=0px;}
     horizontal-scrollbar-policy:always-off;vertical-stretch:1;
     for entry in root.data.report : Detail {
         line:entry;
@@ -188,9 +203,16 @@ export component Sharing inherits VerticalLayout {
             VerticalLayout {
                 padding:root.tight?14px:20px;spacing:root.tight?10px:14px;
                 if root.data.ready : HorizontalLayout {
-                    height:28px;spacing:12px;
-                    Heading {text:root.data.title;horizontal-stretch:1;font-size:19px;}
-                    if root.data.has-notes : Muted {text:"Review notes below";color:#ffab9f;}
+                    height:root.save ? 28px : 34px;spacing:4px;
+                    Heading {text:root.data.title;horizontal-stretch:1;font-size:19px;min-width:50px;}
+                    if !root.save : KeyButton {
+                        title:"Changes"; selected:!root.data.full; quiet:!self.selected;
+                        hit=>{root.change("share-view",0);}
+                    }
+                    if !root.save : KeyButton {
+                        title:"All controls"; selected:root.data.full; quiet:!self.selected;
+                        hit=>{root.change("share-view",1);}
+                    }
                 }
                 if root.data.ready : Report {data:root.data;}
                 if !root.data.ready : Muted {
@@ -200,6 +222,7 @@ export component Sharing inherits VerticalLayout {
                 if root.data.ready && root.data.has-audio : CheckBox {
                     text:root.save ? "Include custom sounds in export" : "Use custom sounds for this layout and export";
                     checked <=> root.audio;
+                    toggled=>{root.change("share-audio",self.checked?1:0);}
                 }
                 if !root.save && root.data.ready : Divider {}
                 if !root.save && root.data.ready : HorizontalLayout {

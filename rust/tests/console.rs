@@ -331,6 +331,12 @@ fn importing_a_game_requires_a_choice_and_never_exports_associations() {
         text.contains("Left paddle L5") && text.contains("Xbox X") && !text.contains("Racer.exe"),
         "{text}"
     );
+    let compared = h.run(&["import", file, "--index", "2", "--changes"], "", true);
+    let text = String::from_utf8(compared.stderr).unwrap();
+    assert!(text.contains("Left paddle L5") && text.contains("Unassigned  →  Xbox X"));
+    assert!(!text.contains("Xbox A") && !text.contains("Secret"));
+    h.error(&["import", file, "--changes"]);
+    h.error(&["import", file, "--apply", "--changes", "--index", "2"]);
     h.error(&["import", file, "--index", "8"]);
     h.error(&["import", file, "--apply"]);
     h.error(&["import", file, "--apply", "--index", "0"]);
