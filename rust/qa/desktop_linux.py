@@ -211,6 +211,12 @@ class Window:
     def hover(self, x, y):
         self._event(X.MotionNotify, x=x, y=y)
 
+    def drag(self, x, y, stage):
+        # The display is a private, cookie-authenticated Xvfb.
+        self.hover(x, y)
+        if stage != "move":
+            self._event({"press": X.ButtonPress, "release": X.ButtonRelease}[stage], 1)
+
     def click(self, x, y):
         self.hover(x, y)
         self._event(X.ButtonPress, 1)

@@ -307,12 +307,39 @@ class Window:
         )
         time.sleep(0.4)
 
-    def pointer(self, x, y, events):
-        # Only this test window receives the client messages.
+    def check_target(self):
+        # Only the private window gets these messages. Never change the
+        # system cursor, desktop input queue or keyboard state.
         pid = DWORD()
         require(getpid(self.h, c.byref(pid)))
         if pid.value != self.pid or wait(self.proc, 0) != 0x102:
             raise RuntimeError("Editor test window closed")
+
+    def key(self, name):
+        # Extended navigation keys, sent directly to the private HWND.
+        vk, scan = {
+            "Home": (0x24, 0x47),
+            "End": (0x23, 0x4F),
+            "Left": (0x25, 0x4B),
+            "Right": (0x27, 0x4D),
+        }[name]
+        self.check_target()
+        key_info = 1 | (scan << 16) | (1 << 24)
+        require(post(self.h, 0x100, vk, key_info))
+        require(post(self.h, 0x101, vk, key_info | (3 << 30)))
+        time.sleep(0.1)
+
+    def drag(self, x, y, stage):
+        if stage == "press":
+            self.hover(x, y)
+        self.pointer(
+            x,
+            y,
+            [{"press": (0x201, 1), "move": (0x200, 1), "release": (0x202, 0)}[stage]],
+        )
+
+    def pointer(self, x, y, events):
+        self.check_target()
         point = x + y * 65536
         for msg, button in events:
             require(post(self.h, msg, button, point))

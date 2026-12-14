@@ -2,6 +2,7 @@
 //! exists in Test and never leaves the editor process.
 use super::*;
 use crate::ui::Position;
+use slint::Model;
 
 const TRIGGER_BITS: u64 = 15 << 22;
 const LABELS: [&str; 5] = [
@@ -57,14 +58,24 @@ fn travel(percent: u8) -> i16 {
 
 impl Preview {
     pub(in crate::editor) fn update_movement_ui(&self, w: &App) {
-        w.set_positions(model(self.movement.xy.into_iter().map(|p| {
+        let points = self.movement.xy.map(|p| {
             let (x, y) = p.unwrap_or_default();
             Position {
                 dx: x,
                 dy: y,
                 active: p.is_some(),
             }
-        })));
+        });
+        let displayed = w.get_positions();
+        if displayed.row_count() != points.len() {
+            w.set_positions(model(points.into_iter()));
+        } else {
+            for (i, point) in points.into_iter().enumerate() {
+                if displayed.row_data(i).as_ref() != Some(&point) {
+                    displayed.set_row_data(i, point);
+                }
+            }
+        }
         w.set_left_pull(i32::from(self.travel[0]));
         w.set_right_pull(i32::from(self.travel[1]));
     }

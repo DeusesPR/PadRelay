@@ -272,6 +272,36 @@ def levers(app):
         )
 
 
+def slider_drag(app):
+    app.click(1186, 228)
+    # A click alone misses rebuilt controls that release the pointer or
+    # keyboard focus as soon as the bound value changes. Check the track
+    # on each side of the thumb during the same uninterrupted drag.
+    for name, y in (("L2", 388), ("R2", 424)):
+
+        def check(x):
+            shot = app.frame()
+            for at, expected in ((x - 24, True), (x + 24, False)):
+                if 1064 <= at <= 1278:
+                    r, g, _ = app.region(shot, at, y, 1, 1)[:3]
+                    require(
+                        (r - g > 65) == expected,
+                        f"{name} stopped following at {x},{y}: {at} is {r},{g}",
+                    )
+
+        app.app.drag(app.px(1105), app.px(y), "press")
+        try:
+            check(1105)
+            for x in (1232, 1130, 1184):
+                app.app.drag(app.px(x), app.px(y), "move")
+                check(x)
+        finally:
+            app.app.drag(app.px(1184), app.px(y), "release")
+        for key, x in (("End", 1280), ("Home", 1062)):
+            app.app.key(key)
+            check(x)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
@@ -304,8 +334,9 @@ def main():
             front(app)
             motion(app)
             levers(app)
+            slider_drag(app)
             print(
-                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, lines and release passed at {options.scale:g}x"
+                f"All {len(CONTROLS)} controls, live sticks, triggers, paddles, lines, release and slider drags passed at {options.scale:g}x"
             )
         finally:
             win.finish()

@@ -88,11 +88,17 @@ component MovementPanel inherits VerticalLayout {
             KeyButton {title:"Release";compact:true;enabled:root.point.active;hit=>{root.gesture(root.current,0,0,false);}}
         }
     }
-    for p[i] in [root.left-pull, root.right-pull] : HorizontalLayout {
+    // Replacing a repeater model on a value change drops the slider's
+    // pointer grab and focus mid-gesture. Keep the rows and bind each value.
+    for name[i] in ["L2", "R2"] : HorizontalLayout {
         spacing:8px;
-        Label {width:23px;text:i==0 ? "L2" : "R2";}
-        Slider {value:p;accessible-label:i==0?"Left trigger travel":"Right trigger travel";changed(v)=>{root.gesture(i + 5,v,0,true);}}
-        Label {width:45px;text:p+"%";horizontal-alignment:right;color:p==0?Ink.muted:Ink.mint;}
+        Label {width:23px;text:name;}
+        pull := Slider {
+            value:i==0 ? root.left-pull : root.right-pull;
+            accessible-label:i==0 ? "Left trigger travel" : "Right trigger travel";
+            changed(v)=>{root.gesture(i + 5,v,0,true);}
+        }
+        Label {width:45px;text:pull.value+"%";horizontal-alignment:right;color:pull.value==0?Ink.muted:Ink.mint;}
     }
 }
 
