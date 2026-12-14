@@ -450,6 +450,11 @@ run_as_user "${FAKE_HOME}" bash "${PORTABLE}/install.sh"
 USER_APP="${FAKE_HOME}/.local/share/padrelay-next"
 assert_exec "${FAKE_HOME}/.local/bin/padrelay-next"
 assert_exec "${USER_APP}/lib/padrelay-next"
+# A second complete install must not mask damage in a portable copy.
+if other="$(run_as_user "$FAKE_HOME" env -u DISPLAY -u WAYLAND_DISPLAY -u PADRELAY_NEXT_ROOT "$BROKEN/padrelay-next" version 2>&1)"; then
+    fail "Broken archive used the per-user installation"
+fi
+assert_contains "$other" "libSDL3.so.0" "unrelated install must be ignored"
 assert_file "${USER_APP}/lib/libSDL3.so.0"
 assert_file "${FAKE_HOME}/.local/share/applications/padrelay-next.desktop"
 assert_file "${FAKE_HOME}/.local/share/icons/hicolor/256x256/apps/padrelay-next.png"

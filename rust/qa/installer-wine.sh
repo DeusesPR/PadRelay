@@ -14,18 +14,7 @@ if [[ ! -x $wine_root/bin/wine || ! -x $wine_root/bin/wineserver ]]; then
     echo 'Set PADRELAY_WINE_ROOT to the Wine 11 directory containing bin/wine.' >&2
     exit 1
 fi
-for program in bwrap xvfb-run xauth mawk; do
-    command -v "$program" >/dev/null || { echo "Missing test dependency: $program" >&2; exit 1; }
-done
-(cd "$packages"; sha256sum --check --strict "$setup.sha256")
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work"/etc/{fonts,alternatives}
-ln -s /usr/bin/mawk "$work/etc/alternatives/awk"
-printf 'tester:x:1100:1100:Test user:/tmp/home:/bin/bash\nroot:x:0:0:root:/root:/bin/bash\n' > "$work/etc/passwd"
-printf 'tester:x:1100:\nroot:x:0:\n' > "$work/etc/group"
-cp /etc/ld.so.cache "$work/etc/"
-cat >"$work/check.sh" <<'CHECK'
+bash rust/qa/private-installer.sh "$packages/$setup" "$wine_root" <<'CHECK'
 set -euo pipefail
 umask 077
 mkdir -p "$HOME" /tmp/runtime
@@ -94,17 +83,3 @@ remove_app
 wine reg query "$key" /v 'PadRelay Next' |grep -F -- "$other"
 echo 'Windows package lifecycle passed in Wine'
 CHECK
-
-# No network, host display socket, controller devices, program registry,
-# or writable host files. Everything the installer creates lives in tmpfs.
-timeout -k 5 180 bwrap --unshare-user --unshare-all --uid 1100 --gid 1100 \
-    --die-with-parent --new-session --clearenv \
-    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin \
-    --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-    --ro-bind "$work/etc" /etc --ro-bind /etc/fonts /etc/fonts \
-    --ro-bind "$wine_root" /opt/wine-stable \
-    --ro-bind "$packages/$setup" /test/setup.exe --ro-bind "$work/check.sh" /test/check.sh \
-    --dev /dev --proc /proc --tmpfs /tmp --chmod 1777 /tmp --dir /var --symlink /tmp /var/tmp --dir /run \
-    --setenv HOME /tmp/home --setenv USER tester --setenv LOGNAME tester --setenv LC_ALL C.UTF-8 \
-    --setenv PATH /opt/wine-stable/bin:/usr/bin:/usr/sbin:/bin --chdir /tmp \
-    /usr/bin/xvfb-run -a -s '-screen 0 1600x1000x24' bash /test/check.sh

@@ -163,6 +163,19 @@
         "problemMatcher": []
       },
       {
+        "label": "Check the Linux portable install and menu launcher",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/installer-portable.sh"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/installer-portable.sh"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Check Windows install and removal in isolated Wine",
         "type": "process",
         "command": "bash",

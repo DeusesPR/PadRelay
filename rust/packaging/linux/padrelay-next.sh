@@ -17,74 +17,26 @@ show_error() {
     fi
 }
 
-resolve_self() {
-    local target="${BASH_SOURCE[0]}"
-    if command -v readlink >/dev/null 2>&1; then
-        local resolved
-        if resolved="$(readlink -f -- "${target}" 2>/dev/null)"; then
-            printf '%s\n' "${resolved}"
-            return 0
-        fi
-    fi
-    local dir
-    while [[ -L "${target}" ]]; do
-        dir="$(cd -- "$(dirname -- "${target}")" && pwd -P)"
-        target="$(readlink -- "${target}")"
-        [[ "${target}" != /* ]] && target="${dir}/${target}"
-    done
-    dir="$(cd -- "$(dirname -- "${target}")" && pwd -P)"
-    printf '%s/%s\n' "${dir}" "$(basename -- "${target}")"
-}
-
-physical_dir() {
-    local dir="$1"
-    (CDPATH= cd -- "${dir}" 2>/dev/null && pwd -P)
-}
-
-is_bundle() {
-    local dir="$1"
-    local self="$2"
-    local bin_path self_path
-    [[ -n "${dir}" && -d "${dir}" ]] || return 1
-    [[ -f "${dir}/libSDL3.so.0" && ! -L "${dir}/libSDL3.so.0" ]] || return 1
-    [[ -x "${dir}/padrelay-next" && ! -L "${dir}/padrelay-next" ]] || return 1
-    bin_path="$(readlink -f -- "${dir}/padrelay-next" 2>/dev/null || printf '%s\n' "${dir}/padrelay-next")"
-    self_path="$(readlink -f -- "${self}" 2>/dev/null || printf '%s\n' "${self}")"
-    [[ "${bin_path}" != "${self_path}" ]]
-}
-
-find_bundle() {
-    local self="$1"
-    local self_dir candidate resolved
-    self_dir="$(dirname -- "${self}")"
-    local -a candidates=()
-    if [[ -n "${PADRELAY_NEXT_ROOT:-}" ]]; then
-        candidates+=("${PADRELAY_NEXT_ROOT}")
-    fi
-    candidates+=("${self_dir}/lib")
-    if resolved="$(physical_dir "${self_dir}/../lib/padrelay-next")"; then
-        candidates+=("${resolved}")
-    fi
-    if [[ -n "${XDG_DATA_HOME:-}" || -n "${HOME:-}" ]]; then
-        local xdg="${XDG_DATA_HOME:-${HOME}/.local/share}"
-        candidates+=("${xdg}/padrelay-next/lib")
-    fi
-    for candidate in "${candidates[@]}"; do
-        if is_bundle "${candidate}" "${self}"; then
-            physical_dir "${candidate}"
-            return 0
-        fi
-    done
-    return 1
-}
-
-SELF="$(resolve_self)"
-BUNDLE="$(find_bundle "${SELF}")" || {
+# Resolve the installer's per-user symlink once. A broken archive must not
+# silently start another (possibly older) copy from the application menu.
+self="$(readlink -f -- "${BASH_SOURCE[0]}")"
+directory="${self%/*}"
+bundle="$directory/lib"
+if [[ -n "${PADRELAY_NEXT_ROOT:-}" ]]; then
+    bundle=$PADRELAY_NEXT_ROOT
+elif [[ "$directory" == */bin && ! -d "$bundle" ]]; then
+    # The system packages put the program in /usr/lib/padrelay-next.
+    bundle="${directory%/*}/lib/padrelay-next"
+fi
+program="$bundle/padrelay-next"
+library="$bundle/libSDL3.so.0"
+if [[ ! -f "$library" || -L "$library" || ! -f "$program" ||
+      ! -x "$program" || -L "$program" || "$self" -ef "$program" ]]; then
     show_error "PadRelay Next" \
 "Could not find the PadRelay Next program and libSDL3.so.0 in the same directory.
 
 This preview loads that library from beside its executable. Extract the portable archive and run its padrelay-next launcher, or reinstall the padrelay-next package."
     exit 1
-}
+fi
 
-exec "${BUNDLE}/padrelay-next" "$@"
+exec "$program" "$@"
