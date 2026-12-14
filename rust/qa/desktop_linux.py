@@ -1,0 +1,161 @@
+"""Run the editor on a new Xvfb server with a private cookie and no TCP listener."""
+
+import os
+import secrets
+import select
+import socket
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+from Xlib import XK, X, display
+from Xlib.ext import xtest
+
+
+def auth(cookie, number):
+    """Xauthority FamilyLocal entry. The server reads the cookie before picking its number."""
+    parts = (socket.gethostname().encode(), number, b"MIT-MAGIC-COOKIE-1", cookie)
+    return struct.pack(">H", 256) + b"".join(
+        struct.pack(">H", len(p)) + p for p in parts
+    )
+
+
+class Window:
+    def __init__(self, exe, home, scale):
+        self.home = Path(home)
+        self.exe = Path(exe).resolve(strict=True)
+        self.app = None
+        rights = self.home / ".Xauthority"
+        cookie = secrets.token_bytes(16)
+        # WSLg mounts /tmp/.X11-unix read-only. Use a separate abstract
+        # socket, well clear of the normal range of real display numbers.
+        number = str(10000 + secrets.randbelow(30000)).encode()
+        display_name = ":" + number.decode("ascii")
+        rights.write_bytes(auth(cookie, number))
+        read, write = os.pipe()
+        try:
+            self.server = subprocess.Popen(
+                [
+                    "Xvfb",
+                    display_name,
+                    "-nolisten",
+                    "unix",
+                    "-nolisten",
+                    "tcp",
+                    "-noreset",
+                    "-displayfd",
+                    str(write),
+                    "-auth",
+                    str(rights),
+                    "-screen",
+                    "0",
+                    "3000x1900x24",
+                ],
+                pass_fds=(write,),
+            )
+        finally:
+            os.close(write)
+        try:
+            if not select.select([read], [], [], 12)[0]:
+                raise TimeoutError("Xvfb did not start")
+            if os.read(read, 64).strip() != number:
+                raise RuntimeError("Xvfb could not create the requested display")
+            os.environ["XAUTHORITY"] = str(rights)
+            self.d = display.Display(display_name)
+            with socket.fromfd(
+                self.d.fileno(), socket.AF_UNIX, socket.SOCK_STREAM
+            ) as peer:
+                creds = peer.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+                )
+                if struct.unpack("3i", creds)[0] != self.server.pid:
+                    raise RuntimeError("The display is not the private Xvfb server")
+            self.root = self.d.screen().root
+            self.env = dict(
+                os.environ,
+                XDG_CONFIG_HOME=str(home),
+                XDG_CACHE_HOME=str(home),
+                HOME=str(home),
+                DISPLAY=display_name,
+                WINIT_UNIX_BACKEND="x11",
+                SLINT_BACKEND="winit-software",
+                SLINT_SCALE_FACTOR=str(scale),
+                DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null",
+            )
+            self.env.pop("WAYLAND_DISPLAY", None)
+            self.env.pop("WAYLAND_SOCKET", None)
+        except Exception:
+            self.server.terminate()
+            self.server.wait()
+            raise
+        finally:
+            os.close(read)
+
+    def start(self, settle=0.6):
+        self.app = subprocess.Popen(
+            [self.exe, "--offline"], env=self.env, cwd=self.home
+        )
+        for _ in range(1000):
+            if self.app.poll() is not None:
+                raise RuntimeError("Editor exited before painting")
+            for w in self.root.query_tree().children:
+                if (
+                    w.get_wm_name() == "PadRelay Next"
+                    and w.get_attributes().map_state == X.IsViewable
+                ):
+                    self.win = w
+                    w.set_input_focus(X.RevertToParent, X.CurrentTime)
+                    self.d.sync()
+                    time.sleep(settle)
+                    return
+            time.sleep(0.01)
+        raise TimeoutError("No PadRelay Next window")
+
+    def stop(self):
+        if self.app is not None:
+            self.app.terminate()
+            self.app.wait(5)
+            self.app = None
+
+    def finish(self):
+        try:
+            self.stop()
+            self.d.close()
+        finally:
+            self.server.terminate()
+            self.server.wait(5)
+
+    def size(self):
+        a = self.win.get_geometry()
+        return a.width, a.height
+
+    def resize(self, width, height):
+        self.win.configure(width=width, height=height)
+        self.d.sync()
+        time.sleep(0.4)
+
+    def _event(self, *args, **kwargs):
+        xtest.fake_input(self.d, *args, **kwargs)
+        self.d.sync()
+        time.sleep(0.05)
+
+    def click(self, x, y):
+        self._event(X.MotionNotify, x=x, y=y)
+        self._event(X.ButtonPress, 1)
+        self._event(X.ButtonRelease, 1)
+        time.sleep(0.16)
+
+    def key(self, name, ctrl=False):
+        if ctrl:
+            self._event(X.KeyPress, self.d.keysym_to_keycode(XK.XK_Control_L))
+        code = self.d.keysym_to_keycode(XK.string_to_keysym(name))
+        self._event(X.KeyPress, code)
+        self._event(X.KeyRelease, code)
+        if ctrl:
+            self._event(X.KeyRelease, self.d.keysym_to_keycode(XK.XK_Control_L))
+            time.sleep(0.1)
+
+    def snapshot(self):
+        w, h = self.size()
+        return self.win.get_image(0, 0, w, h, X.ZPixmap, 0xFFFFFFFF).data

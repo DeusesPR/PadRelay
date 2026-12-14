@@ -2,7 +2,10 @@
 //! in a 16:9 frame. Keep transparency at the edges when drawing small views.
 use std::io::Cursor;
 
-pub const THUMB: u32 = 640;
+// At 1360 × 810 and 100% scale, the two controller photos have 361
+// logical pixels of available height. Match Deck's exact default width so
+// opening the map needs no background decode of either 2720 × 1530 file.
+pub const THUMB: u32 = (361 * 800 + 204) / 408;
 pub const MASTER: u32 = 2720;
 
 pub fn decode(bytes: &[u8]) -> Vec<u8> {

@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Drive a real editor in a disposable desktop, compare rendered controls and verify disk state."""
+
+import argparse
+import hashlib
+import json
+import struct
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+if sys.platform == "win32":
+    from desktop_windows import Window
+elif sys.platform == "linux":
+    from desktop_linux import Window
+else:
+    raise SystemExit("Run this desktop test on Windows or Linux")
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def chunk(kind, data):
+    return (
+        struct.pack(">I", len(data))
+        + kind
+        + data
+        + struct.pack(">I", zlib.crc32(kind + data))
+    )
+
+
+def png(w, h, rgb):
+    rows = b"".join(b"\x00" + rgb[j : j + w * 3] for j in range(0, len(rgb), w * 3))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+class Editor:
+    def __init__(self, app, options):
+        self.app = app
+        self.output = options.output
+        self.scale = options.scale
+        self.dimensions = None
+        self.file = app.home / "PadRelay-Next" / "preferences.json"
+        self.hashes = {}
+        if self.output:
+            self.output.mkdir(parents=True, exist_ok=True)
+
+    def px(self, value):
+        return round(self.scale * value)
+
+    def size(self, w, h):
+        expected = self.px(w), self.px(h)
+        if self.app.size() != expected:
+            self.app.resize(*expected)
+        actual = self.app.size()
+        require(actual == expected, f"Expected {expected}, got {actual}")
+        self.dimensions = expected
+
+    def click(self, x, y):
+        self.app.click(self.px(x), self.px(y))
+
+    def frame(self, name=None):
+        w, h = self.app.size()
+        require((w, h) == self.dimensions, f"Window changed size at {name}")
+        # Wait for a stable paint. In debug builds the full resolution controller
+        # photographs sometimes arrive a few frames after the initial thumbnails.
+        if name in ("controls", "compact", "binding"):
+            time.sleep(1.4)
+        last = None
+        for _ in range(20):
+            time.sleep(0.16)
+            raw = self.app.snapshot()
+            if raw == last:
+                break
+            last = raw
+        else:
+            raise AssertionError(f"Editor did not finish painting at {name}")
+        require(len(raw) == w * h * 4, "Use a 32-bit display surface")
+        rgb = bytearray(w * h * 3)
+        for i in range(3):
+            rgb[i::3] = raw[(2 - i) :: 4]
+        require(max(rgb) > 200 and min(rgb) < 50, "Editor did not draw")
+        if name:
+            digest = hashlib.sha256(rgb).hexdigest()
+            self.hashes[name] = digest
+            print(f"{name:15} {w}x{h}  {digest[:12]}", flush=True)
+            if self.output:
+                (self.output / f"{name}.png").write_bytes(png(w, h, rgb))
+        return rgb
+
+    def region(self, image, x, y, width, height):
+        stride = self.dimensions[0] * 3
+        start = self.px(x) * 3
+        end = self.px(x + width) * 3
+        return b"".join(
+            image[j * stride + start : j * stride + end]
+            for j in range(self.px(y), self.px(y + height))
+        )
+
+    def verify(self):
+        self.app.start()
+        self.size(1360, 810)
+        start = self.frame("controls")
+        # View -> Switch sets -> Edit buttons -> L4 -> Xbox X -> Rapid
+        for point in [
+            (252, 217),
+            (1185, 237),
+            (1242, 609),
+            (1064, 678),
+            (1180, 385),
+            (1227, 542),
+        ]:
+            self.click(*point)
+        rapid = self.frame("binding")
+        require(
+            self.region(start, 396, 108, 112, 23)
+            != self.region(rapid, 396, 108, 112, 23),
+            "Editing set still displays Base after creating Custom",
+        )
+        self.click(342, 28)
+        testing = self.frame("test")
+        require(
+            self.region(testing, 1020, 195, 310, 450)
+            != self.region(rapid, 1020, 195, 310, 450),
+            "Test did not replace the mapping inspector",
+        )
+        self.click(253, 29)
+        self.size(1020, 640)
+        small = self.frame("compact")
+        self.click(55, 610)
+        self.frame("tools")
+        self.click(646, 90)
+        reverted = self.frame("revert")
+        self.click(776, 610)
+        recovered = self.frame("undo")
+        label = (318, 92, 107, 24)
+        require(
+            self.region(reverted, *label) != self.region(small, *label),
+            "Undo all left the new set selected",
+        )
+        require(
+            self.region(recovered, *label) == self.region(small, *label),
+            "Undo did not restore the selected set",
+        )
+        require(not self.file.exists(), "Unsaved draft reached disk")
+        self.click(820, 611)
+        self.frame("saved")
+        saved = json.loads(self.file.read_bytes())
+        sets = saved["default"]["sets"]
+        require(
+            len(sets) == 1
+            and sets[0]["name"] == "Custom"
+            and sets[0]["hold"] == "back",
+            "Wrong or missing shortcut",
+        )
+        require(
+            sets[0]["changes"]["l4"]
+            == {"output": "x", "mode": "rapid-held", "rate": 10},
+            "Rapid edit did not survive Undo all",
+        )
+        require(not saved.get("games"), "Unexpected game profile")
+
+        self.app.stop()
+        self.app.start()
+        self.size(1360, 810)
+        self.click(550, 118)
+        self.click(454, 158)
+        reopened = self.frame()
+        require(
+            self.region(reopened, 396, 108, 112, 23)
+            == self.region(rapid, 396, 108, 112, 23),
+            "Saved set could not be reselected after restart",
+        )
+        if sys.platform == "linux":
+            self.keyboard()
+        require(
+            saved == json.loads(self.file.read_bytes()),
+            "Browsing controls modified the saved profile",
+        )
+        if self.output:
+            (self.output / "frames.json").write_text(
+                json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
+            )
+
+    def keyboard(self):
+        # XTEST is confined to this script's own Xvfb server. The Windows
+        # backend never sends keyboard input to the user's session.
+        def search(query, down=False):
+            self.app.key("f", ctrl=True)
+            for char in query:
+                self.app.key(char)
+            if down:
+                self.app.key("Down")
+            self.app.key("Return")
+            return self.frame()
+
+        l4 = search("rapid")
+        gyro = search("gyro")
+        rear = search("rear", down=True)
+        panel = (1025, 306, 299, 319)
+        require(
+            self.region(gyro, *panel) != self.region(l4, *panel),
+            "Second Ctrl+F missed after selecting a search result",
+        )
+        require(
+            self.region(rear, *panel) == self.region(l4, *panel),
+            "Down then Enter did not reopen L4",
+        )
+        self.app.key("Escape")
+        self.app.key("t", ctrl=True)
+        self.app.key("t", ctrl=True)
+        print("Keyboard search, exact result selection and repeated shortcuts passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--scale", type=float, default=1.0, choices=(1, 1.25, 1.5, 2))
+    parser.add_argument(
+        "--output", type=Path, help="Write captures and a manifest here"
+    )
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        help="Compare raw RGB checksums with a previous frames.json",
+    )
+    options = parser.parse_args()
+    expected = json.loads(options.compare.read_bytes()) if options.compare else None
+    with tempfile.TemporaryDirectory(prefix="padrelay-ui-") as home:
+        win = Window(options.exe, home, options.scale)
+        try:
+            test = Editor(win, options)
+            test.verify()
+            if expected is not None:
+                changed = sorted(
+                    k
+                    for k in expected.keys() | test.hashes.keys()
+                    if expected.get(k) != test.hashes.get(k)
+                )
+                require(not changed, f"Rendered frames differ: {changed}")
+                print("All RGB checksums match")
+        finally:
+            win.finish()
+    print("PadRelay Next editor checks passed")
+
+
+if __name__ == "__main__":
+    main()

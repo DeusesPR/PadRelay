@@ -1,0 +1,286 @@
+"""Run an offline Slint window on a private desktop. No global input or desktop switch."""
+
+import ctypes as c
+import os
+import struct
+import subprocess
+import time
+import uuid
+from ctypes.wintypes import (
+    BOOL,
+    BYTE,
+    DWORD,
+    HANDLE,
+    HWND,
+    LPARAM,
+    LPCWSTR,
+    LPWSTR,
+    RECT,
+    UINT,
+    WORD,
+    WPARAM,
+)
+from pathlib import Path
+
+
+class StartupInfo(c.Structure):
+    _fields_ = [
+        ("cb", DWORD),
+        ("reserved", LPWSTR),
+        ("desktop", LPWSTR),
+        ("title", LPWSTR),
+        ("x", DWORD),
+        ("y", DWORD),
+        ("w", DWORD),
+        ("h", DWORD),
+        ("xc", DWORD),
+        ("yc", DWORD),
+        ("fill", DWORD),
+        ("flags", DWORD),
+        ("show", WORD),
+        ("reserved2", WORD),
+        ("reservedPointer", c.POINTER(BYTE)),
+        ("stdin", HANDLE),
+        ("stdout", HANDLE),
+        ("stderr", HANDLE),
+    ]
+
+
+class ProcessInfo(c.Structure):
+    _fields_ = [("proc", HANDLE), ("thread", HANDLE), ("pid", DWORD), ("tid", DWORD)]
+
+
+u = c.WinDLL("user32", use_last_error=True)
+k = c.WinDLL("kernel32", use_last_error=True)
+g = c.WinDLL("gdi32", use_last_error=True)
+
+
+def func(lib, name, restype, *args):
+    f = getattr(lib, name)
+    f.restype = restype
+    f.argtypes = args
+    return f
+
+
+def require(result):
+    if not result:
+        raise c.WinError(c.get_last_error())
+    return result
+
+
+get_current_desktop = func(u, "GetThreadDesktop", HANDLE, DWORD)
+use_desktop = func(u, "SetThreadDesktop", BOOL, HANDLE)
+release = func(u, "CloseDesktop", BOOL, HANDLE)
+make = func(u, "CreateDesktopW", HANDLE, LPCWSTR, LPCWSTR, HANDLE, DWORD, DWORD, HANDLE)
+func(u, "SetThreadDpiAwarenessContext", HANDLE, HANDLE)(-4)
+getpid = func(u, "GetWindowThreadProcessId", DWORD, HWND, c.POINTER(DWORD))
+winproc = c.WINFUNCTYPE(BOOL, HWND, LPARAM)
+enum = func(u, "EnumDesktopWindows", BOOL, HANDLE, winproc, LPARAM)
+visible = func(u, "IsWindowVisible", BOOL, HWND)
+title = func(u, "GetWindowTextW", c.c_int, HWND, LPWSTR, c.c_int)
+bounds = func(u, "GetClientRect", BOOL, HWND, c.POINTER(RECT))
+start_process = func(
+    k,
+    "CreateProcessW",
+    BOOL,
+    LPCWSTR,
+    LPWSTR,
+    HANDLE,
+    HANDLE,
+    BOOL,
+    DWORD,
+    HANDLE,
+    LPCWSTR,
+    c.POINTER(StartupInfo),
+    c.POINTER(ProcessInfo),
+)
+close = func(k, "CloseHandle", BOOL, HANDLE)
+wait = func(k, "WaitForSingleObject", DWORD, HANDLE, DWORD)
+terminate = func(k, "TerminateProcess", BOOL, HANDLE, UINT)
+post = func(u, "PostMessageW", BOOL, HWND, UINT, WPARAM, LPARAM)
+get_dc = func(u, "GetDC", HANDLE, HWND)
+release_dc = func(u, "ReleaseDC", c.c_int, HWND, HANDLE)
+dc_for = func(g, "CreateCompatibleDC", HANDLE, HANDLE)
+make_bitmap = func(
+    g,
+    "CreateDIBSection",
+    HANDLE,
+    HANDLE,
+    HANDLE,
+    UINT,
+    c.POINTER(HANDLE),
+    HANDLE,
+    DWORD,
+)
+select = func(g, "SelectObject", HANDLE, HANDLE, HANDLE)
+free = func(g, "DeleteObject", BOOL, HANDLE)
+free_dc = func(g, "DeleteDC", BOOL, HANDLE)
+print_window = func(u, "PrintWindow", BOOL, HWND, HANDLE, UINT)
+
+
+class Window:
+    def __init__(self, exe, home, scale):
+        self.scale = scale
+        self.exe = Path(exe).resolve(strict=True)
+        self.home = Path(home)
+        self.parent = get_current_desktop(k.GetCurrentThreadId())
+        self.name = "PadrelayTesting-" + uuid.uuid4().hex
+        self.desktop = require(make(self.name, None, None, 0, 0xC7, None))
+        self.pid = 0
+        try:
+            require(use_desktop(self.desktop))
+        except Exception:
+            release(self.desktop)
+            raise
+
+    def find(self):
+        @winproc
+        def examine(win, _):
+            pid = DWORD()
+            if getpid(win, c.byref(pid)) and pid.value == self.pid and visible(win):
+                name = c.create_unicode_buffer(226)
+                title(win, name, len(name))
+                if name.value == "PadRelay Next":
+                    self.h = win
+            return True
+
+        enum(self.desktop, examine, 0)
+        return self.h
+
+    def start(self, settle=0.6):
+        p = ProcessInfo()
+        s = StartupInfo()
+        s.cb = c.sizeof(s)
+        s.desktop = self.name
+        env = dict(
+            os.environ,
+            APPDATA=str(self.home),
+            LOCALAPPDATA=str(self.home),
+            USERPROFILE=str(self.home),
+            SLINT_BACKEND="winit-software",
+            SLINT_SCALE_FACTOR=str(self.scale),
+        )
+        block = c.create_unicode_buffer(
+            "".join(
+                key + "=" + v + "\0"
+                for key, v in sorted(env.items(), key=lambda kv: kv[0].lower())
+            )
+        )
+        cmd = c.create_unicode_buffer(
+            subprocess.list2cmdline([str(self.exe), "--offline"])
+        )
+        require(
+            start_process(
+                str(self.exe),
+                cmd,
+                None,
+                None,
+                False,
+                0x8000400,
+                block,
+                str(self.home),
+                c.byref(s),
+                c.byref(p),
+            )
+        )
+        close(p.thread)
+        self.proc, self.pid = p.proc, p.pid
+        self.h = None
+        for _ in range(700):
+            if wait(p.proc, 10) == 0:
+                status = DWORD()
+                func(k, "GetExitCodeProcess", BOOL, HANDLE, c.POINTER(DWORD))(
+                    p.proc, c.byref(status)
+                )
+                raise RuntimeError("App exited %s" % status.value)
+            if self.find():
+                time.sleep(settle)
+                return
+        raise TimeoutError("No app window on private desktop")
+
+    def stop(self):
+        if self.pid:
+            if self.h:
+                post(self.h, 0x10, 0, 0)
+            if wait(self.proc, 600) == 0x102:
+                terminate(self.proc, 0)
+                if wait(self.proc, 5000) != 0:
+                    raise TimeoutError("Test process did not exit")
+            require(close(self.proc))
+            self.pid = 0
+
+    def finish(self):
+        try:
+            self.stop()
+        finally:
+            require(use_desktop(self.parent))
+            require(release(self.desktop))
+
+    def size(self):
+        r = RECT()
+        require(bounds(self.h, c.byref(r)))
+        return r.right, r.bottom
+
+    def resize(self, width, height):
+        r = RECT()
+        require(
+            func(u, "GetWindowRect", BOOL, HWND, c.POINTER(RECT))(self.h, c.byref(r))
+        )
+        w, h = self.size()
+        # Resize the client area without changing focus, location or Z order.
+        resize = func(
+            u,
+            "SetWindowPos",
+            BOOL,
+            HWND,
+            HWND,
+            c.c_int,
+            c.c_int,
+            c.c_int,
+            c.c_int,
+            UINT,
+        )
+        require(
+            resize(
+                self.h,
+                None,
+                0,
+                0,
+                r.right - r.left + width - w,
+                r.bottom - r.top + height - h,
+                22,
+            )
+        )
+        time.sleep(0.4)
+
+    def click(self, x, y):
+        # Only this test window receives the client messages.
+        pid = DWORD()
+        require(getpid(self.h, c.byref(pid)))
+        if pid.value != self.pid or wait(self.proc, 0) != 0x102:
+            raise RuntimeError("Editor test window closed")
+        point = x + y * 65536
+        for msg, button in [(0x200, 0), (0x201, 1), (0x202, 0)]:
+            require(post(self.h, msg, button, point))
+            time.sleep(0.07)
+        time.sleep(0.2)
+
+    def snapshot(self):
+        w, h = self.size()
+        dc = require(get_dc(self.h))
+        surface = require(dc_for(dc))
+        hdr = c.create_string_buffer(
+            struct.pack("<IiiHH6I", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        )
+        ptr = HANDLE()
+        bm = require(make_bitmap(dc, hdr, 0, c.byref(ptr), None, 0))
+        old = select(surface, bm)
+        try:
+            require(print_window(self.h, surface, 1))  # PW_CLIENTONLY
+            g.GdiFlush()
+            return c.string_at(ptr, w * h * 4)
+        finally:
+            select(surface, old)
+            free(bm)
+            free_dc(surface)
+            release_dc(self.h, dc)

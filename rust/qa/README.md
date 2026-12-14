@@ -27,3 +27,22 @@ The test checks all of the following.
 - Reconnecting, opening the editor with Steam, resuming and pausing release the right outputs. Exiting removes all virtual devices.
 
 Look for **PadRelay kernel relay checks passed** followed by a clean shutdown. The script fails if either is missing. It cannot measure physical latency, device pairing, wireless behavior, actual motor strength or a game's compatibility.
+
+## Editor checks
+
+Run **Check editor controls and screenshots** in the [development workspace](../../tools/PadRelay.code-workspace). Use Python 3.10 or newer. On Linux and in the Ubuntu WSL distribution, install `xvfb`, `python3-xlib` and `libxkbcommon-x11-0` in addition to the build dependencies.
+
+On Windows, the task runs the same workflow in a private Windows desktop and in the default WSL distribution, then compares every RGB pixel. Use these commands from PowerShell to exercise all four display scales. The first command builds from source. The second uses the staged binaries in `dist`.
+
+```powershell
+.\rust\qa\Compare-Editors.ps1 -Scale 1,1.25,1.5,2
+.\rust\qa\Compare-Editors.ps1 -Packaged -Scale 1,1.25,1.5,2
+```
+
+On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scaling. To test a different executable, run `python3 -B rust/qa/editor_ui.py path/to/padrelay-next --output dist/editor-qa/trial`. On Windows, use `python -B` and the path to the Windows executable.
+
+- Windows creates a private desktop and sends only client messages to the editor process. Linux starts Xvfb on a private display, checks its process ID and keeps the test input on that display.
+- Both use a disposable profile folder and `--offline`. They create a View shortcut, map L4 to Rapid Xbox X, open Test, shrink the window, undo all edits, undo that operation, save, reopen and verify the selected set. Linux also checks keyboard search.
+- The comparison uses the default and compact window sizes. Captures and RGB digests go to `dist/editor-qa`. Compare the same scale, build and UI state. A difference is a reason to inspect the two images. A different system fallback glyph or a slow asynchronous paint can change the digest.
+
+For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrelay-next --runs 5 --idle 10`. The output covers only the offline editor process. Window time ends when its window becomes visible, before all the artwork necessarily finishes. Startup CPU covers launch and the first 1.5 seconds after the window appears. Idle CPU is a percentage of one logical core. Short intervals may fall under the OS accounting resolution. Resident memory is the Windows working set or Linux VmRSS. No measurements here include gameplay, controller latency or the compositor.

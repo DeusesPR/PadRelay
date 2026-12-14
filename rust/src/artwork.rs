@@ -125,11 +125,9 @@ impl Art {
         art
     }
     fn preview(&mut self, app: &App, i: usize) {
-        show(
-            app,
-            i,
-            Image::from_rgba8_premultiplied(pixels(PREVIEWS[i], THUMB)),
-        );
+        let image = Image::from_rgba8_premultiplied(pixels(PREVIEWS[i], THUMB));
+        self.sides[i].put(THUMB, image.clone());
+        show(app, i, image);
         self.sides[i].current = THUMB;
     }
     pub fn tick(&mut self, app: &App) {
