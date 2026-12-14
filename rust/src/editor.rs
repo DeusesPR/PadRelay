@@ -950,7 +950,7 @@ impl Editor {
             self.refresh_library(w);
         }
         let inbox = self.client.as_ref().map(Client::read).unwrap_or_default();
-        let previous = self.snapshot;
+        let mut previous = self.snapshot;
         if let Some(s) = inbox.latest {
             self.snapshot = s;
         }
@@ -959,6 +959,12 @@ impl Editor {
             .iter()
             .any(|n| !matches!(n, Notice::Timing { .. }));
         for event in inbox.events {
+            // Entering Edit seeds the held controls and return shortcut from
+            // this exact report. A connection earlier in the same batch is
+            // already accounted for. Only a later replacement may disarm it.
+            if let Notice::Editing { state, .. } = &event {
+                previous = **state;
+            }
             self.handle(w, event);
         }
         if inbox.stopped {

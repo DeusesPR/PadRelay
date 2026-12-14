@@ -53,6 +53,24 @@ def build(directory):
         "(Tray::start().ok(), tray::startup_enabled())",
         "(Tray::start().ok(), false)",
     )
+    # One run delivers startup, controller connection and the opening Steam
+    # press in a single tick, as when the player presses it during startup.
+    # Other runs deliver reports immediately as normal.
+    replace(
+        "relay/client.rs",
+        "std::mem::take(&mut *self.inbox.lock().unwrap())",
+        """use std::sync::atomic::{AtomicBool, Ordering};
+        static OPENED: AtomicBool = AtomicBool::new(false);
+        let mut inbox = self.inbox.lock().unwrap();
+        if std::env::var_os("PADRELAY_QA_BATCH").is_some()
+            && !OPENED.load(Ordering::Relaxed) && !inbox.stopped {
+            if !inbox.events.iter().any(|ev| matches!(ev, Notice::Editing { .. })) {
+                return Inbox::default();
+            }
+            OPENED.store(true, Ordering::Relaxed);
+        }
+        std::mem::take(&mut *inbox)""",
+    )
     # Keep the normal Win32 tray thread and taskbar restart handling. Its
     # only shell-facing function writes to this test's scratch directory.
     replace(
@@ -281,6 +299,7 @@ def startup(exe, home, arguments):
                 arguments,
                 {
                     "PADRELAY_QA_DIR": str(home),
+                    **({"PADRELAY_QA_BATCH": "1"} if arguments == ("--play",) else {}),
                     "PADRELAY_SDL_SCRIPT": str(home / "script"),
                     "PADRELAY_SDL_CURSOR": str(home / "cursor"),
                     "PADRELAY_SDL_RUMBLE": str(home / "motors"),
