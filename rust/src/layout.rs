@@ -307,9 +307,9 @@ impl Layout {
             });
         }
 
-        // Defense-in-depth: instant switches never carry gameplay bindings.
+        // Preserve the short tap if a delayed pair can take priority.
         for layer in &self.layers {
-            if layer.instant() {
+            if layer.instant() && self.reserves_button(layer.source) {
                 base[layer.source] = Binding::default();
                 for compiled in &mut layers {
                     compiled.bindings[layer.source] = Binding::default();
@@ -414,7 +414,7 @@ impl Layout {
     /// Explicit assignments start digital trigger actions without also
     /// sending stock analog travel. An explicit analog mix is preserved.
     pub fn assign_action(&mut self, layer: usize, source: usize, b: Binding) -> bool {
-        if source >= INPUTS.len() || layer >= self.layer_count() || self.is_instant_switch(source) {
+        if source >= INPUTS.len() || layer >= self.layer_count() || self.reserves_button(source) {
             return false;
         }
         let mut disabled = false;
@@ -457,7 +457,7 @@ impl Layout {
         let actual = self.digital(layer, source);
         if is_trigger_full(source)
             && actual.output == 0
-            && !self.is_instant_switch(source)
+            && !self.reserves_button(source)
             && layer < self.layer_count()
             && self.axis(layer, source - 20).target == Axis::stock(source - 20).target
         {
@@ -468,7 +468,7 @@ impl Layout {
     }
 
     pub fn digital(&self, layer: usize, source: usize) -> Binding {
-        if source >= INPUTS.len() || self.is_instant_switch(source) {
+        if source >= INPUTS.len() || self.reserves_button(source) {
             return Binding::default();
         }
         if layer == 0 {
@@ -482,7 +482,7 @@ impl Layout {
     }
 
     pub fn set_digital(&mut self, layer: usize, source: usize, binding: Binding) {
-        if source >= INPUTS.len() || self.is_instant_switch(source) {
+        if source >= INPUTS.len() || self.reserves_button(source) {
             return;
         }
         let binding = sanitize_binding(binding);
@@ -496,7 +496,7 @@ impl Layout {
     /// Simple remaps replace the axis function. Advanced edits can opt in to
     /// separate analog travel and stage actions with set_axis and set_digital.
     pub fn set_binding(&mut self, layer: usize, source: usize, mut binding: Binding) {
-        if layer >= self.layer_count() || source >= INPUTS.len() || self.is_instant_switch(source) {
+        if layer >= self.layer_count() || source >= INPUTS.len() || self.reserves_button(source) {
             return;
         }
         if is_trigger_full(source) {
@@ -541,7 +541,7 @@ impl Layout {
             return;
         }
         if layer == 0 {
-            self.base[source] = if self.is_instant_switch(source) {
+            self.base[source] = if self.reserves_button(source) {
                 Binding::default()
             } else {
                 default_digital(source)
@@ -663,7 +663,7 @@ impl Layout {
     /// Touch, motion and trigger pulls must never close a window.
     pub fn return_buttons(&self, layer: usize) -> u64 {
         (0..22)
-            .filter(|&i| !self.is_instant_switch(i) && self.digital(layer, i).output == EDITOR)
+            .filter(|&i| !self.reserves_button(i) && self.digital(layer, i).output == EDITOR)
             .fold(0, |mask, i| mask | (1 << i))
     }
 
@@ -685,6 +685,18 @@ impl Layout {
         self.layers
             .get(layer - 1)
             .map(|l| (l.source, l.toggle, l.hold_ms))
+    }
+
+    /// Pressing a button on its own may switch sets immediately while a
+    /// delayed two-button shortcut can still leave its short tap available.
+    /// The second button must already be held when the first one is tapped.
+    pub fn reserves_button(&self, source: usize) -> bool {
+        self.is_instant_switch(source)
+            && !self.layers.iter().any(|l| {
+                l.hold_ms > 0
+                    && l.second.is_some()
+                    && (l.source == source || l.second == Some(source))
+            })
     }
 
     pub fn is_instant_switch(&self, source: usize) -> bool {
@@ -1664,6 +1676,63 @@ mod tests {
         layout.remove_layer(1);
         assert_eq!(layout.names(), vec!["Base".to_string(), "Aim".to_string()]);
         assert_eq!(layout.shortcut(1), Some((16, true, 250)));
+    }
+
+    #[test]
+    fn a_delayed_pair_can_release_the_tap_of_an_instant_shortcut() {
+        for (first, second) in [(15, 16), (16, 15)] {
+            for delay in [0, 200] {
+                let mut layout = Layout::default();
+                layout.set_digital(
+                    0,
+                    16,
+                    Binding {
+                        output: 3,
+                        ..Binding::default()
+                    },
+                );
+                layout.add_layer("Left", 16, false, 0).unwrap();
+                assert!(layout.reserves_button(16));
+                let pair = layout
+                    .configure_set(
+                        None,
+                        "Both",
+                        Shortcut {
+                            source: first,
+                            second: Some(second),
+                            hold_ms: delay,
+                            toggle: false,
+                        },
+                    )
+                    .unwrap();
+                assert!(layout.is_instant_switch(16));
+                assert_eq!(layout.reserves_button(16), delay == 0);
+                let mut engine = layout.engine();
+                let left = 1 << 16;
+                let right = 1 << 15;
+                assert_eq!(engine.update(left, 0), 0);
+                assert_eq!(engine.active_layer(), 1);
+                assert_eq!(engine.update(0, 70), 0);
+                engine.update(right, 100);
+                engine.update(left | right, 120);
+                let tap = if delay == 0 { 0 } else { 1 << 3 };
+                assert_eq!(engine.update(right, 160), tap);
+                assert_eq!(engine.update(right, 204), tap);
+                assert_eq!(engine.update(right, 205), 0);
+                engine.update(0, 240);
+                engine.update(right, 300);
+                engine.update(left | right, 320);
+                engine.update(left | right, 520);
+                assert_eq!(engine.active_layer(), pair);
+                assert_eq!(engine.update(right, 530), 0);
+                assert_eq!(engine.update(0, 550), 0);
+                layout.remove_layer(pair);
+                assert!(layout.reserves_button(16));
+                assert_eq!(layout.digital(0, 16).output, 0);
+                layout.remove_layer(1);
+                assert_eq!(layout.digital(0, 16).output, 3);
+            }
+        }
     }
 
     #[test]

@@ -76,7 +76,7 @@ fn analog(a: Axis, index: usize) -> String {
 }
 
 fn visible(layout: &Layout, layer: usize, id: usize) -> bool {
-    !layout.is_instant_switch(id)
+    !layout.reserves_button(id)
         && (id < 32
             || axis::source_axis(id).is_some_and(|a| layout.axis(layer, a).target.directional()))
 }

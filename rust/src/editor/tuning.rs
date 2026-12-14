@@ -29,11 +29,15 @@ impl Editor {
         self.close_panel(w);
         self.source = id;
         w.set_details(true);
-        let b = self.book.profile().layout.digital(self.layer, id);
+        let layout = &self.book.profile().layout;
+        let paired_tap = layout.is_instant_switch(id) && !layout.reserves_button(id);
+        let b = layout.digital(self.layer, id);
         w.set_family(family(b.output));
         w.set_advanced(b.mode as u8 > Mode::Rapid as u8 || b.also != 0);
         self.refresh(w);
-        w.set_hint(if w.get_reserved().is_empty() {
+        w.set_hint(if paired_tap {
+            "Hold the other shortcut button first, then tap this one.".into()
+        } else if w.get_reserved().is_empty() {
             format!("{}   →   {}", NAMES[id], binding_text(b)).into()
         } else {
             "This control switches sets.".into()

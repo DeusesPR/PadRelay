@@ -222,7 +222,7 @@ impl Editor {
         w.set_switch_name(
             switch.map_or_else(SharedString::default, |id| names[id].as_str().into()),
         );
-        w.set_reserved(if let Some(n)=switch && l.is_instant_switch(self.source) {
+        w.set_reserved(if let Some(n)=switch && l.reserves_button(self.source) {
             format!("{} switches to {} immediately. Set a hold delay to keep a separate tap action.",NAMES[self.source],names[n]).into()
         }else{"".into()});
         let b = l.digital(self.layer, self.source);

@@ -57,8 +57,7 @@ fn changed(l: &Layout, layer: usize, id: usize, reference: &Layout, mut mask: u6
     while mask != 0 {
         let source = mask.trailing_zeros() as usize;
         mask &= mask - 1;
-        if !l.is_instant_switch(source) && l.digital(layer, source) != reference.digital(0, source)
-        {
+        if !l.reserves_button(source) && l.digital(layer, source) != reference.digital(0, source) {
             return true;
         }
     }
@@ -71,7 +70,7 @@ fn summary(l: &Layout, layer: usize, id: usize, mask: u64) -> String {
     if let Some(i) = axis::source_axis(id).filter(|_| id < 24) {
         let a = l.axis(layer, i);
         let mut parts = vec![];
-        if a.target != Target::Off && !(matches!(i, 2 | 3) && l.is_instant_switch(id)) {
+        if a.target != Target::Off && !(matches!(i, 2 | 3) && l.reserves_button(id)) {
             parts.push(a.target.label().to_owned());
         }
         let mut sub = mask & 0xffff_ffff;

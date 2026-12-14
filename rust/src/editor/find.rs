@@ -91,7 +91,7 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<ControlRow> {
             continue;
         }
         let binding = l.digital(layer, id);
-        let reserved = l.is_instant_switch(id);
+        let reserved = l.reserves_button(id);
         let mut output = binding_text(binding);
         let mut shortcut = false;
         for (i, set) in names.iter().enumerate().skip(1) {

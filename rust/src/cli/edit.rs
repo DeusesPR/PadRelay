@@ -237,7 +237,7 @@ pub(super) fn apply(doc: &mut Document, a: &Args) -> Result<(), String> {
         }
         "map" => {
             let src = source(&a.words[0])?;
-            if doc.layout.is_instant_switch(src) {
+            if doc.layout.reserves_button(src) {
                 return Err("This button already switches sets immediately. Add a hold delay before assigning its tap.".into());
             }
             let binding = binding(a)?;

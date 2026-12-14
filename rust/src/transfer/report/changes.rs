@@ -63,7 +63,7 @@ fn inputs(rows: &mut Vec<ReviewLine>, current: Set, next: Set) {
             continue;
         }
         let inactive = |layout: &Layout| {
-            if layout.is_instant_switch(id) {
+            if layout.reserves_button(id) {
                 "Switch button"
             } else {
                 "Unassigned"
