@@ -31,6 +31,14 @@ if sys.platform == "win32":
     times = func(k, "GetProcessTimes", BOOL, HANDLE, *([c.POINTER(ticks)] * 4))
     memory = func(k, "K32GetProcessMemoryInfo", BOOL, HANDLE, c.POINTER(Memory), DWORD)
 
+    cycles = func(k, "QueryProcessCycleTime", BOOL, HANDLE, c.POINTER(ticks))
+
+    def process_cycles(win):
+        total = ticks()
+        if not cycles(win.proc, c.byref(total)):
+            raise c.WinError(c.get_last_error())
+        return total.value
+
     def stats(win):
         fields = [ticks() for _ in range(4)]
         m = Memory()
@@ -104,12 +112,20 @@ def run(win, seconds, resize=None, sweeps=0, scale=1):
             raise RuntimeError(f"Expected a {size} window for the hover test")
         points = [(round(x * scale), round(y * scale)) for _, x, y, *_ in CONTROLS]
         before = stats(win)[0]
+        if sys.platform == "win32":
+            first_cycle = process_cycles(win)
         for _ in range(sweeps):
             for point in points:
                 with highlight(win, *point, scale):
                     pass
         time.sleep(0.15)
         after, _, peak = stats(win)
+        if sys.platform == "win32":
+            # Keep raw cycles separate from time. Short draws can fall
+            # between the accounting ticks used for GetProcessTimes.
+            result["highlight_cycles"] = (process_cycles(win) - first_cycle) / (
+                len(points) * sweeps
+            )
         result.update(
             highlight_cpu_us=(after - before) * 1e6 / (len(points) * sweeps),
             highlight_peak_mib=peak / 2**20,

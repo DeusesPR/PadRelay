@@ -84,26 +84,43 @@ pub(super) fn draw(mut mask: Mask<'_, '_, &[Command]>, pen: &Pen) -> Image {
     if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 4 * 1024 * 1024 {
         return Image::default();
     }
-    let mut alpha = vec![0u8; (w * h) as usize];
     let mut image = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+    let pixels = image.make_mut_bytes();
     mask.size(w, h);
     let mut stroke = Stroke::new(pen.weight);
     stroke.scale(false).join(Join::Round);
-    mask.style(stroke).render_into(&mut alpha, None);
-    for (px, coverage) in image.make_mut_slice().iter_mut().zip(alpha) {
-        let put = |channel| scaled(channel, coverage.into());
-        *px = Rgba8Pixel {
-            r: put(pen.tint.red()),
-            g: put(pen.tint.green()),
-            b: put(pen.tint.blue()),
-            a: coverage,
-        };
-    }
+    mask.style(stroke)
+        .render_into(&mut pixels[..(w * h) as usize], None);
+    tint_in_place(pixels, pen.tint);
     Image::from_rgba8_premultiplied(image)
 }
 
-fn scaled(value: u8, alpha: u16) -> u8 {
-    ((value as u16 * alpha + 127) / 255) as u8
+// Zeno writes one byte per pixel into the start of the blank RGBA image.
+// Expand backwards so the four-byte writes never overwrite unread samples.
+// A long diagonal leaves most of its rectangle completely transparent.
+fn tint_in_place(pixels: &mut [u8], tint: slint::Color) {
+    let color = |alpha: u8| {
+        let put = |value: u8| ((value as u16 * alpha as u16 + 127) / 255) as u8;
+        [put(tint.red()), put(tint.green()), put(tint.blue()), alpha]
+    };
+    let mut end = pixels.len() / 4;
+    while let Some(&block) = pixels[..end].last_chunk::<16>() {
+        let start = end - block.len();
+        if block != [0; 16] {
+            pixels[start..end].fill(0);
+            let (rgba, _) = pixels[4 * start..4 * end].as_chunks_mut::<4>();
+            for (dst, alpha) in rgba.iter_mut().zip(block) {
+                if alpha != 0 {
+                    *dst = color(alpha);
+                }
+            }
+        }
+        end = start;
+    }
+    for i in (0..end).rev() {
+        let alpha = std::mem::take(&mut pixels[i]);
+        pixels[4 * i..][..4].copy_from_slice(&color(alpha));
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +128,26 @@ mod tests {
     use super::super::FRONT;
     use super::*;
     use slint::Color;
+
+    #[test]
+    fn sparse_strokes_expand_exactly_for_odd_sizes_and_empty_blocks() {
+        for len in 0..=257 {
+            let mut image = vec![0u8; len * 4];
+            let mut expected = Vec::new();
+            for (i, alpha) in image[..len].iter_mut().enumerate() {
+                *alpha = if (i / 32) % 2 == 1 {
+                    0
+                } else {
+                    (i * 197 + len) as u8
+                };
+                for c in [104, 231, 188, 255] {
+                    expected.push(((c * u32::from(*alpha) + 127) / 255) as u8);
+                }
+            }
+            tint_in_place(&mut image, Color::from_rgb_u8(104, 231, 188));
+            assert_eq!(image, expected, "{len} pixels");
+        }
+    }
 
     #[test]
     fn every_visible_outline_has_an_edge_and_premultiplied_transparency() {
