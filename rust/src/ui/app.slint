@@ -1,3 +1,4 @@
+import "../../assets/fonts/Inter.ttf";
 import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { LineEdit, Palette, ScrollView } from "std-widgets.slint";
@@ -17,6 +18,7 @@ export { ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, Alert
 export component App inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "PadRelay Next";
+    default-font-family: "Inter";
     default-font-size: 15px;
     icon: @image-url("../../../assets/logo/padrelay-128.png");
     preferred-width: 1360px;
