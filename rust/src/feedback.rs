@@ -14,7 +14,7 @@ mod wav;
 
 #[cfg(windows)]
 pub use play::winmm_output;
-pub use play::{AudioOutput, Player, sdl_output};
+pub use play::{AudioDevice, AudioOutput, Player, sdl_output};
 pub use share::{
     bundle_sounds, check_export_destination, custom_ids, decode_sounds, encode_sounds,
     export_filename_ok, layout_export_name, replace_missing, use_builtin_sounds, validate_sounds,

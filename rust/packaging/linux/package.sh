@@ -316,7 +316,7 @@ Maintainer: PadRelay Contributors <padrelay@users.noreply.github.com>
 Homepage: https://github.com/DeusesPR/PadRelay
 Installed-Size: ${INSTALLED_SIZE}
 Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxi6, libxcursor1, libdbus-1-3, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libudev1, udev, curl, xdg-utils, xdg-desktop-portal
-Recommends: hicolor-icon-theme
+Recommends: hicolor-icon-theme, libpipewire-0.3-0t64 | libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
 Description: Preview editor for the 2026 Steam Controller
  PadRelay Next is a 0.1.0-dev native Linux preview of the Rust and Slint
  editor. It is a separate package from the stable PadRelay desktop build

@@ -22,10 +22,14 @@ impl Alerts {
             let sink = feedback::winmm_output()?;
             #[cfg(not(windows))]
             let sink = feedback::sdl_output(&padrelay::runtime::sdl_path()?)?;
-            self.player = Some(Player::new(move |pcm| sink(pcm)));
+            self.player = Some(Player::with_output(sink));
         }
         Ok(self.player.as_ref().unwrap())
     }
+    pub(super) fn playback_failed(&self) -> bool {
+        self.player.as_ref().is_some_and(Player::take_failure)
+    }
+
     fn observe(&mut self, snapshot: &Snapshot, threshold: u8, playing: bool) -> Option<String> {
         let mut low = [0; 4];
         let mut count = 0;

@@ -5,7 +5,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
-pub type AudioOutput = Arc<dyn Fn(&[u8]) + Send + Sync>;
+use std::time::Duration;
+
+pub trait AudioDevice: Send + Sync {
+    fn play(&self, wav: &[u8]) -> bool;
+    fn idle_after(&self) -> Option<Duration> {
+        None
+    }
+    fn idle(&self) {}
+}
+pub type AudioOutput = Arc<dyn AudioDevice>;
+
+impl<F: Fn(&[u8]) + Send + Sync> AudioDevice for F {
+    fn play(&self, wav: &[u8]) -> bool {
+        self(wav);
+        true
+    }
+}
 
 enum Clip {
     Pcm(Vec<u8>),
@@ -35,6 +51,7 @@ struct Shared {
     pending: Mutex<Option<Clip>>,
     wake: Condvar,
     stop: AtomicBool,
+    failed: AtomicBool,
 }
 
 /// Starts its worker on the first non-empty [`Player::submit`].
@@ -46,15 +63,25 @@ pub struct Player {
 
 impl Player {
     pub fn new(output: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
+        Self::with_output(Arc::new(output))
+    }
+
+    pub fn with_output(output: AudioOutput) -> Self {
         Self {
             shared: Arc::new(Shared {
                 pending: Mutex::new(None),
                 wake: Condvar::new(),
                 stop: AtomicBool::new(false),
+                failed: AtomicBool::new(false),
             }),
-            output: Arc::new(output),
+            output,
             worker: Mutex::new(None),
         }
+    }
+
+    pub fn take_failure(&self) -> bool {
+        self.shared.failed.load(Ordering::Relaxed)
+            && self.shared.failed.swap(false, Ordering::Relaxed)
     }
 
     pub fn submit(&self, pcm: &[u8]) {
@@ -111,6 +138,9 @@ impl Player {
             .name("padrelay-feedback".into())
             .spawn(move || run(shared, output))
             .ok();
+        if worker.is_none() {
+            self.shared.failed.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -121,27 +151,42 @@ impl Drop for Player {
 }
 
 fn run(shared: Arc<Shared>, output: AudioOutput) {
+    let mut idle = None;
     loop {
-        let pcm = {
-            let mut pending = lock(&shared.pending);
-            loop {
-                if shared.stop.load(Ordering::SeqCst) && pending.is_none() {
-                    return;
-                }
-                if let Some(pcm) = pending.take() {
-                    break pcm;
-                }
-                pending = shared
+        let mut pending = lock(&shared.pending);
+        if let Some(clip) = pending.take() {
+            drop(pending);
+            let pcm = clip.render();
+            if lock(&shared.pending).is_some() {
+                continue;
+            }
+            let ok = output.play(&pcm);
+            shared.failed.store(!ok, Ordering::Relaxed);
+            idle = output.idle_after();
+        } else if shared.stop.load(Ordering::Relaxed) {
+            drop(pending);
+            output.idle();
+            return;
+        } else if let Some(delay) = idle.take() {
+            let (guard, _) = shared
+                .wake
+                .wait_timeout_while(pending, delay, |p| {
+                    p.is_none() && !shared.stop.load(Ordering::Relaxed)
+                })
+                .unwrap_or_else(|err| err.into_inner());
+            let quiet = guard.is_none();
+            drop(guard);
+            if quiet {
+                output.idle();
+            }
+        } else {
+            drop(
+                shared
                     .wake
                     .wait(pending)
-                    .unwrap_or_else(|err| err.into_inner());
-            }
-        };
-        let pcm = pcm.render();
-        if lock(&shared.pending).is_some() {
-            continue;
+                    .unwrap_or_else(|err| err.into_inner()),
+            );
         }
-        output(&pcm);
     }
 }
 
@@ -151,15 +196,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Loads `path` (the SDL3 library input already uses), balances its own audio subsystem reference on drop.
 pub fn sdl_output(path: &Path) -> Result<AudioOutput, String> {
-    let sink = Arc::new(SdlSink::bind(path)?);
-    Ok(Arc::new(move |pcm| sink.play(pcm)))
+    Ok(Arc::new(SdlSink::bind(path)?))
 }
 
 #[cfg(windows)]
 /// `winmm` `PlaySoundW` in memory. The next cue stops the previous one.
 pub fn winmm_output() -> Result<AudioOutput, String> {
-    let sink = Arc::new(Winmm::bind()?);
-    Ok(Arc::new(move |pcm| sink.play(pcm)))
+    Ok(Arc::new(Winmm::bind()?))
 }
 
 struct SdlSink {
@@ -185,7 +228,6 @@ struct SdlState {
     rate: i32,
     channels: i32,
     ready: bool,
-    failed: bool,
 }
 unsafe impl Send for SdlState {}
 
@@ -215,27 +257,35 @@ impl SdlSink {
                     rate: 0,
                     channels: 0,
                     ready: false,
-                    failed: false,
                 }),
                 _lib: lib,
             })
         }
     }
 
-    fn play(&self, wav: &[u8]) {
+    fn release(&self, state: &mut SdlState) {
+        if !state.stream.is_null() {
+            unsafe { (self.destroy)(state.stream) };
+            state.stream = std::ptr::null_mut();
+        }
+        if state.ready {
+            unsafe { (self.quit_audio)(0x10) };
+            state.ready = false;
+        }
+    }
+}
+
+impl AudioDevice for SdlSink {
+    fn play(&self, wav: &[u8]) -> bool {
         let Some((rate, channels, pcm)) = pcm_of(wav) else {
-            return;
+            return false;
         };
         let mut state = lock(&self.state);
-        if state.failed {
-            return;
-        }
         if !state.ready {
-            if unsafe { !(self.init)(0x10) } {
-                state.failed = true;
-                return;
+            state.ready = unsafe { (self.init)(0x10) };
+            if !state.ready {
+                return false;
             }
-            state.ready = true;
         }
         if state.stream.is_null() || state.rate != rate || state.channels != channels {
             if !state.stream.is_null() {
@@ -246,7 +296,7 @@ impl SdlSink {
                 channels,
                 freq: rate,
             };
-            let stream = unsafe {
+            state.stream = unsafe {
                 (self.open)(
                     0xFFFF_FFFF,
                     &spec,
@@ -254,34 +304,38 @@ impl SdlSink {
                     std::ptr::null_mut(),
                 )
             };
-            if stream.is_null() {
-                state.stream = std::ptr::null_mut();
-                return;
+            if state.stream.is_null() || !unsafe { (self.resume)(state.stream) } {
+                self.release(&mut state);
+                return false;
             }
-            unsafe { (self.resume)(stream) };
-            state.stream = stream;
             state.rate = rate;
             state.channels = channels;
         }
         let len = i32::try_from(pcm.len()).unwrap_or(i32::MAX);
-        unsafe {
-            (self.clear)(state.stream);
-            (self.put)(state.stream, pcm.as_ptr(), len);
-            (self.flush)(state.stream);
+        let ok = unsafe {
+            (self.clear)(state.stream)
+                && (self.put)(state.stream, pcm.as_ptr(), len)
+                && (self.flush)(state.stream)
+        };
+        if !ok {
+            self.release(&mut state);
         }
+        ok
+    }
+
+    fn idle_after(&self) -> Option<Duration> {
+        // Cues last at most three seconds. Avoid mixing silence for the rest of a game.
+        Some(Duration::from_secs(8))
+    }
+
+    fn idle(&self) {
+        self.release(&mut lock(&self.state));
     }
 }
 
 impl Drop for SdlSink {
     fn drop(&mut self) {
-        let state = lock(&self.state);
-        if !state.stream.is_null() {
-            unsafe { (self.destroy)(state.stream) };
-        }
-        if state.ready {
-            // SDL can own audio threads. Stop them before unloading the library.
-            unsafe { (self.quit_audio)(0x10) };
-        }
+        self.idle();
     }
 }
 
@@ -321,7 +375,11 @@ impl Winmm {
             _lib: lib,
         })
     }
-    fn play(&self, wav: &[u8]) {
+}
+
+#[cfg(windows)]
+impl AudioDevice for Winmm {
+    fn play(&self, wav: &[u8]) -> bool {
         let mut buf = lock(&self.buf);
         unsafe { (self.play)(std::ptr::null(), std::ptr::null_mut(), 0) };
         buf.clear();
@@ -330,6 +388,7 @@ impl Winmm {
         if ok == 0 {
             buf.clear();
         }
+        ok != 0
     }
 }
 
@@ -345,6 +404,39 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn playback_error_is_reported_once_and_an_idle_device_can_recover() {
+        use std::sync::mpsc;
+        struct Sink {
+            errors: AtomicUsize,
+            slept: mpsc::Sender<()>,
+        }
+        impl AudioDevice for Sink {
+            fn play(&self, _wav: &[u8]) -> bool {
+                self.errors.fetch_add(1, Ordering::Relaxed) > 0
+            }
+            fn idle_after(&self) -> Option<Duration> {
+                Some(Duration::from_millis(5))
+            }
+            fn idle(&self) {
+                let _ = self.slept.send(());
+            }
+        }
+        let (slept, done) = mpsc::channel();
+        let speaker = Player::with_output(Arc::new(Sink {
+            errors: AtomicUsize::new(0),
+            slept,
+        }));
+        speaker.submit(&[1]);
+        done.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(speaker.take_failure());
+        assert!(!speaker.take_failure());
+        speaker.submit(&[2]);
+        done.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!speaker.take_failure());
+        speaker.close();
+    }
 
     #[test]
     fn empty_submit_is_silent() {
@@ -364,3 +456,6 @@ mod tests {
         assert_eq!(got.lock().unwrap().as_slice(), &[7, 8, 9]);
     }
 }
+
+#[cfg(all(target_os = "linux", test))]
+mod linux;

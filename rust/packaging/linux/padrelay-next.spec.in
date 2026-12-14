@@ -29,6 +29,7 @@ Requires:       (libxkbcommon-x11 or libxkbcommon-x11-0)
 Requires:       (systemd-libs or libudev1)
 Recommends:     (systemd-udev or udev)
 Recommends:     hicolor-icon-theme
+Recommends:     (pipewire-libs or pulseaudio-libs or alsa-lib or libasound2)
 
 %description
 PadRelay Next is a 0.1.0-dev native Linux preview of the Rust and Slint

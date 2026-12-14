@@ -23,6 +23,14 @@ if (( $# )); then
     [[ $# -eq 2 && $1 == --sdl-only && $2 = /* ]] || { echo 'Expected --sdl-only /absolute/output/path' >&2; exit 1; }
     out="$2"
 fi
+# A controller-only developer build can still use --sdl-only. For desktop
+# packages ensure SDL cannot silently fall back to dummy/disk audio.
+if (( ! $# )); then
+    if ! pkg-config --exists libudev alsa libpulse 'libpipewire-0.3 >= 0.3.44'; then
+        echo 'Desktop builds require pkg-config, libudev-dev, libasound2-dev, libpulse-dev and libpipewire-0.3-dev.' >&2
+        exit 1
+    fi
+fi
 mkdir -p "$out"
 src="$(bash rust/prepare-linux-sdl.sh "$CARGO_TARGET_DIR/sources")"
 build="$src-build"

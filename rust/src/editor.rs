@@ -924,6 +924,9 @@ impl Editor {
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);
+        if self.alerts.playback_failed() {
+            w.set_hint("Couldn’t play the chime. Check your audio output and try again.".into());
+        }
         if self.picker.receive() {
             w.set_scanning(false);
             if w.get_page() == "games" {
