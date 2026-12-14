@@ -211,6 +211,11 @@ class Window:
     def hover(self, x, y):
         self._event(X.MotionNotify, x=x, y=y)
 
+    def drag_to(self, x, y):
+        # Send one movement on our private display without the usual wait.
+        xtest.fake_input(self.d, X.MotionNotify, x=x, y=y)
+        self.d.sync()
+
     def drag(self, x, y, stage):
         # The display is a private, cookie-authenticated Xvfb.
         self.hover(x, y)

@@ -329,6 +329,11 @@ class Window:
         require(post(self.h, 0x101, vk, key_info | (3 << 30)))
         time.sleep(0.1)
 
+    def drag_to(self, x, y):
+        # Drag benchmarks pace their own samples.
+        self.check_target()
+        require(post(self.h, 0x200, 1, x + (y << 16)))
+
     def drag(self, x, y, stage):
         if stage == "press":
             self.hover(x, y)

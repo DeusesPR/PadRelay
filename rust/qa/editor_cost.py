@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 import statistics
 import sys
@@ -10,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from editor_ui import Window
+from editor_ui import Editor, Window
 
 if sys.platform == "win32":
     import ctypes as c
@@ -69,7 +70,62 @@ else:
         )
 
 
-def run(win, seconds, resize=None, sweeps=0, scale=1):
+def measure_motion(win, scale):
+    """Measure steady motion independently of pointer-down and screenshot costs."""
+    app = Editor(win, argparse.Namespace(output=None, scale=scale))
+    app.size(1360, 810)
+    app.click(331, 30)  # Test
+    app.click(1185, 227)  # Movement
+    time.sleep(0.75)
+    result = {}
+    # Three full revolutions plus a partial turn. Ending away from the
+    # initial position lets the test verify that a drag moved the artwork.
+    rate = 60
+    count = 3 * rate + 17
+    for name, box in (
+        ("stick", (140, 342, 110, 100)),
+        ("trigger", (830, 302, 120, 76)),
+    ):
+
+        def position(index):
+            phase = math.tau * index / rate
+            if name == "stick":
+                return app.px(1076 + 44 * math.cos(phase)), app.px(
+                    310 + 44 * math.sin(phase)
+                )
+            return app.px(1170 + 88 * math.sin(phase)), app.px(388)
+
+        spots = [position(i + 1) for i in range(count)]
+        win.drag(*position(0), "press")
+        try:
+            before = app.frame()
+            cpu = stats(win)[0]
+            if sys.platform == "win32":
+                cycles_before = process_cycles(win)
+            start = time.perf_counter()
+            late = 0
+            for index, point in enumerate(spots):
+                wait = start + index / rate - time.perf_counter()
+                if wait > 0:
+                    time.sleep(wait)
+                elif wait < -1 / rate:
+                    late += 1
+                win.drag_to(*point)
+            time.sleep(0.18)
+            used = stats(win)[0] - cpu
+            if sys.platform == "win32":
+                result[f"{name}_cycles"] = (process_cycles(win) - cycles_before) / count
+            result[f"{name}_cpu_us"] = used * 1e6 / count
+            result[f"{name}_late_moves"] = late
+            if app.region(before, *box) == app.region(app.frame(), *box):
+                raise RuntimeError(f"The {name} did not follow the drag")
+        finally:
+            win.drag(*spots[-1], "release")
+        app.click(1178, 639)  # Release all & reset
+    return result
+
+
+def run(win, seconds, resize=None, sweeps=0, scale=1, motion=False):
     start = time.perf_counter()
     win.start(settle=0)
     visible = time.perf_counter()
@@ -130,6 +186,8 @@ def run(win, seconds, resize=None, sweeps=0, scale=1):
             highlight_cpu_us=(after - before) * 1e6 / (len(points) * sweeps),
             highlight_peak_mib=peak / 2**20,
         )
+    if motion:
+        result.update(measure_motion(win, scale))
     win.stop()
     return result
 
@@ -153,6 +211,11 @@ def main():
         default=0,
         help="Move over every callout this many times and measure process CPU per target",
     )
+    parser.add_argument(
+        "--motion",
+        action="store_true",
+        help="Measure stick and trigger drags paced at 60 pointer movements per second",
+    )
     options = parser.parse_args()
     if options.sweeps < 0:
         parser.error("Choose a nonnegative number of sweeps")
@@ -162,7 +225,14 @@ def main():
         win = Window(options.exe, home, options.scale)
         try:
             samples = [
-                run(win, options.idle, options.resize, options.sweeps, options.scale)
+                run(
+                    win,
+                    options.idle,
+                    options.resize,
+                    options.sweeps,
+                    options.scale,
+                    options.motion,
+                )
                 for _ in range(options.runs)
             ]
         finally:
@@ -175,6 +245,7 @@ def main():
                 idle_seconds=options.idle,
                 resize=options.resize,
                 sweeps=options.sweeps,
+                motion=options.motion,
                 median={
                     k: round(statistics.median(row[k] for row in samples), 3)
                     for k in samples[0]
