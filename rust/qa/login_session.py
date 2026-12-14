@@ -12,7 +12,7 @@ import dbus
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from desktop_linux import Window
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 from Xlib import X
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -66,7 +66,7 @@ def configure(home, binary):
         <allow own="*"/></policy></busconfig>""",
         encoding="utf-8",
     )
-    executable = home / "padrelay"
+    executable = home / "PadRelay Next 100%"
     shutil.copyfile(binary, executable)
     executable.chmod(0o700)
     fixture = Path(__file__).resolve().parents[1] / "tests/fixtures/fake_sdl.rs"
@@ -88,6 +88,49 @@ def configure(home, binary):
     # Zero devices in all scenarios. Play cannot create a pad or send input.
     (home / "empty").write_text("poll 1000000000\nend\n", encoding="utf-8")
     return Window(executable, home, 1), config
+
+
+def startup_toggle(app, proc, menu):
+    entry = app.home / "autostart/padrelay-next.desktop"
+
+    def enabled():
+        return int(menu.GetProperty(10, "toggle-state", timeout=2)) == 1
+
+    def toggle():
+        menu.Event(10, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=2)
+
+    if enabled() or entry.exists():
+        raise AssertionError("Sign-in was enabled by default")
+    toggle()
+    until(proc, "opt-in sign-in command", lambda: enabled() and entry.is_file())
+    subprocess.run(["desktop-file-validate", entry], check=True, timeout=5)
+    data = GLib.KeyFile.new()
+    data.load_from_file(str(entry), GLib.KeyFileFlags.NONE)
+    command = data.get_string("Desktop Entry", "Exec")
+    if GLib.shell_parse_argv(command.replace("%%", "%"))[1] != [
+        "/usr/bin/env",
+        "--",
+        str(app.exe),
+        "--play",
+    ]:
+        raise AssertionError("The login command changed the path or options")
+    if data.get_string("Desktop Entry", "TryExec") != str(app.exe):
+        raise AssertionError("The desktop cannot detect an uninstalled copy")
+    if not Gio.DesktopAppInfo.new_from_filename(str(entry)):
+        raise AssertionError("The desktop rejected the saved command")
+    # Ask GIO to evaluate a copy with a missing TryExec. No app is launched.
+    data.set_string("Desktop Entry", "TryExec", str(app.home / "removed"))
+    missing = app.home / "missing.desktop"
+    data.save_to_file(str(missing))
+    try:
+        available = Gio.DesktopAppInfo.new_from_filename(str(missing))
+    except TypeError:  # Some PyGObject versions throw when a constructor returns null.
+        available = None
+    if available:
+        raise AssertionError("The desktop still offers the uninstalled app")
+    toggle()
+    until(proc, "disabled sign-in", lambda: not enabled() and not entry.exists())
+    print("Sign-in toggle and desktop lookup passed")
 
 
 def run(app, bus, action):
@@ -131,6 +174,7 @@ def run(app, bus, action):
                 f"Play started without a visible window. Editor RSS {int(rss) / 1024:.1f} MiB."
             )
             if action == "tray":
+                startup_toggle(app, proc, menu)
                 item = dbus.Interface(
                     bus.get_object(name, "/StatusNotifierItem"),
                     "org.kde.StatusNotifierItem",

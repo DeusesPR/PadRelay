@@ -466,6 +466,19 @@ assert_contains "$(cat "${FAKE_HOME}/.config/padrelay/profile.conf")" "stable-pr
 assert_contains "$(cat "${FAKE_HOME}/.local/bin/padrelay")" "stable" "stable launcher"
 
 assert_contains "$(cat "$FAKE_HOME/.local/share/applications/padrelay-next.desktop")" "80%%"
+if python3 -B -c 'from gi.repository import Gio' 2>/dev/null; then
+    # GIO resolves the executable as well as validating the desktop file.
+    run_as_user "$FAKE_HOME" python3 -B - <<'PYTEST'
+from pathlib import Path
+from gi.repository import Gio, GLib
+entry = Path.home() / ".local/share/applications/padrelay-next.desktop"
+app = Gio.DesktopAppInfo.new_from_filename(str(entry))
+_, argv = GLib.shell_parse_argv(app.get_commandline().replace("%%", "%"))
+assert argv == ["/usr/bin/env", "--", str(Path.home() / ".local/bin/padrelay-next")], argv
+PYTEST
+fi
+# Reinstall over the old form of this launch command too.
+sed -i 's|^Exec=/usr/bin/env -- |Exec=|' "$FAKE_HOME/.local/share/applications/padrelay-next.desktop"
 run_as_user "$FAKE_HOME" bash "$PORTABLE/install.sh"
 printf 'private notes' > "$USER_APP/player.txt"
 for action in "" "--uninstall"; do
@@ -482,7 +495,7 @@ printf '[Desktop Entry]\nX-PadRelay-Next=true\nExec=/usr/lib/padrelay-next/padre
 run_as_user "$FAKE_HOME" bash "$PORTABLE/install.sh" --uninstall
 assert_file "$start"
 run_as_user "$FAKE_HOME" bash "$PORTABLE/install.sh"
-printf '[Desktop Entry]\nX-PadRelay-Next=true\nExec="%s/lib/padrelay-next" --play\n' "${USER_APP//%/%%}" > "$start"
+printf '[Desktop Entry]\nX-PadRelay-Next=true\nExec=/usr/bin/env -- "%s/lib/padrelay-next" --play\n' "${USER_APP//%/%%}" > "$start"
 run_as_user "${FAKE_HOME}" bash "${PORTABLE}/install.sh" --uninstall
 assert_not_exists "${USER_APP}"
 assert_not_exists "$start"

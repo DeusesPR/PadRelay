@@ -91,6 +91,14 @@ desktop_exec() {
         echo "The install path must fit on one line." >&2
         return 1
     fi
+    # Some desktops validate argv[0] before expanding %% field codes.
+    if [[ "$arg" == *%* ]]; then
+        if [[ "$arg" == *=* ]]; then
+            echo "Choose an install path without a combination of % and =." >&2
+            return 1
+        fi
+        printf '%s' '/usr/bin/env -- '
+    fi
     if [[ ! "$arg" =~ [[:space:]\"\'\\\`\$\<\>\~\|\&\;\*\?\#\(\)] ]]; then
         printf '%s' "${arg//%/%%}"
         return
@@ -135,10 +143,16 @@ if [[ -e "$APP_DIR" || -L "$APP_DIR" ]]; then
     OLD=true
 fi
 
+# Also recognize entries from the first preview, without the env prefix.
+matches_exec() {
+    local command="$1"
+    grep -Fxq -e "Exec=$command" -e "Exec=${command#/usr/bin/env -- }" "$2"
+}
+
 owned_desktop() {
     [[ -f "$DESKTOP" && ! -L "$DESKTOP" ]] &&
         grep -Fxq 'X-PadRelay-Next-Preview=true' "$DESKTOP" &&
-        grep -Fxq "Exec=$EXEC_LINE" "$DESKTOP"
+        matches_exec "$EXEC_LINE" "$DESKTOP"
 }
 
 owned_link() {
@@ -157,7 +171,7 @@ if ((UNINSTALL)); then
     if owned_desktop; then rm -f -- "$DESKTOP"; fi
     if [[ -f "$AUTOSTART" && ! -L "$AUTOSTART" ]] &&
         grep -Fxq 'X-PadRelay-Next=true' "$AUTOSTART" &&
-        grep -Fxq "Exec=$(desktop_exec "$APP_DIR/lib/padrelay-next") --play" "$AUTOSTART"; then
+        matches_exec "$(desktop_exec "$APP_DIR/lib/padrelay-next") --play" "$AUTOSTART"; then
         rm -f -- "$AUTOSTART"
     fi
     for size in "${icon_sizes[@]}"; do

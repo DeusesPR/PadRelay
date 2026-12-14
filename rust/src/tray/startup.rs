@@ -7,7 +7,7 @@
 //!   Desktop Entry quoting for spaces/special characters and an explicit
 //!   `X-PadRelay-Next=true` ownership marker.
 //!
-//! Neither platform invokes external commands or overwrites unrelated entries.
+//! Entries are written directly and unrelated sign-in commands are preserved.
 
 use std::path::Path;
 #[cfg(any(target_os = "linux", test))]
@@ -78,50 +78,32 @@ pub(crate) fn format_windows_command(exe: &Path) -> Result<String, String> {
     Ok(format!("\"{trimmed}\" {LOGIN_FLAG}"))
 }
 
-/// Checks whether a Windows `Run` value under `"PadRelay Next"` belongs to
-/// PadRelay Next (so we never overwrite or remove an unrelated command).
+// Treat a moved install as inactive. An explicit opt-in can retarget an
+// older Next shortcut, but disabling this copy must never remove another.
 #[cfg(any(windows, test))]
-pub(crate) fn is_owned_windows_command(value: &str, current_exe: Option<&Path>) -> bool {
-    let trimmed = value.trim();
-    let Some(prefix) = trimmed.strip_suffix(LOGIN_FLAG) else {
-        return false;
-    };
-    // Must have whitespace separating executable and `--play`.
+fn registered_windows_path(value: &str) -> Option<&str> {
+    let prefix = value.trim().strip_suffix(LOGIN_FLAG)?;
     if !prefix.ends_with(|c: char| c.is_ascii_whitespace()) {
-        return false;
+        return None;
     }
-    let exe_part = prefix.trim();
-    if exe_part.is_empty() {
-        return false;
-    }
-    let unquoted = if exe_part.starts_with('"') && exe_part.ends_with('"') && exe_part.len() >= 2 {
-        &exe_part[1..exe_part.len() - 1]
-    } else if !exe_part.contains('"') {
-        exe_part
+    let raw = prefix.trim();
+    let path = if let Some(quoted) = raw.strip_prefix('"') {
+        quoted.strip_suffix('"')?
+    } else if !raw.chars().any(char::is_whitespace) {
+        raw
     } else {
-        return false;
+        return None;
     };
+    (!path.is_empty() && !path.contains('"')).then_some(path)
+}
 
-    if let Some(cur) = current_exe
-        && let Some(cur_str) = cur.to_str()
-    {
-        let cur_clean = cur_str.strip_prefix(r"\\?\").unwrap_or(cur_str);
-        if unquoted.eq_ignore_ascii_case(cur_clean) {
-            return true;
-        }
-    }
-
-    // Extract basename across either `\` or `/` separators.
-    let base = unquoted
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    base == "padrelay.exe"
-        || base == "padrelay"
-        || base == "padrelay-next.exe"
-        || base == "padrelay-next"
-        || base.starts_with("padrelay-")
+#[cfg(any(windows, test))]
+fn same_windows_exe(value: &str, exe: &Path) -> bool {
+    registered_windows_path(value)
+        .zip(exe.to_str())
+        .is_some_and(|(path, exe)| {
+            path.eq_ignore_ascii_case(exe.strip_prefix(r"\\?\").unwrap_or(exe))
+        })
 }
 
 /// Quotes an executable path for a Freedesktop `.desktop` `Exec=` key.
@@ -139,7 +121,7 @@ pub(crate) fn quote_desktop_exec_arg(exe: &Path) -> Result<String, String> {
     if !s.starts_with('/') {
         return Err("executable path must be absolute".to_string());
     }
-    if s.chars().any(|c| c == '\0' || c == '\r' || c == '\n') {
+    if s.chars().any(char::is_control) {
         return Err("executable path contains control characters".to_string());
     }
 
@@ -172,15 +154,33 @@ pub(crate) fn quote_desktop_exec_arg(exe: &Path) -> Result<String, String> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn format_desktop_entry(exe: &Path) -> Result<String, String> {
+fn format_desktop_entry(exe: &Path) -> Result<String, String> {
     let quoted = quote_desktop_exec_arg(exe)?;
+    // GIO checks argv[0] before expanding %% field codes. In a portable
+    // folder such as "100% Games", keep the path in a literal argument.
+    let prefix = if quoted.contains('%') {
+        // env interprets any argument containing '=' as an assignment.
+        if quoted.contains('=') {
+            return Err(
+                "To start at sign-in, choose an app path without a combination of % and =."
+                    .to_string(),
+            );
+        }
+        ENV_PREFIX
+    } else {
+        ""
+    };
+    // TryExec is a desktop string, not a command. Its spaces and percent
+    // signs are literal. Desktops skip login after the app is uninstalled.
+    let installed = exe.to_string_lossy().replace('\\', r"\\");
     Ok(format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Version=1.0\n\
          Name={APP_NAME}\n\
          Comment=Steam Controller standalone remapper\n\
-         Exec={quoted} {LOGIN_FLAG}\n\
+         TryExec={installed}\n\
+         Exec={prefix}{quoted} {LOGIN_FLAG}\n\
          Icon=padrelay-next\n\
          Terminal=false\n\
          StartupNotify=false\n\
@@ -190,60 +190,59 @@ pub(crate) fn format_desktop_entry(exe: &Path) -> Result<String, String> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn is_owned_desktop_entry(contents: &str) -> bool {
-    let mut in_desktop_entry = false;
-    let mut has_marker = false;
-    let mut has_name = false;
-    let mut has_play_exec = false;
+const ENV_PREFIX: &str = "/usr/bin/env -- ";
 
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_desktop_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_desktop_entry {
-            continue;
-        }
-        if line == LINUX_OWNER_MARKER {
-            has_marker = true;
-        } else if line == format!("Name={APP_NAME}") {
-            has_name = true;
-        } else if let Some(exec_val) = line.strip_prefix("Exec=")
-            && exec_val.trim().ends_with(LOGIN_FLAG)
-        {
-            has_play_exec = true;
-        }
-    }
-
-    has_marker || (has_name && has_play_exec)
+#[cfg(any(target_os = "linux", test))]
+struct DesktopLogin<'a> {
+    program: &'a str,
+    enabled: bool,
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn is_desktop_entry_active(contents: &str) -> bool {
-    if !is_owned_desktop_entry(contents) {
-        return false;
+impl<'a> DesktopLogin<'a> {
+    fn parse(contents: &'a str) -> Option<Self> {
+        let mut active = false;
+        let mut marker = false;
+        let mut name = false;
+        let mut program = None;
+        let mut enabled = true;
+        for line in contents.lines().map(str::trim) {
+            if line.starts_with('[') && line.ends_with(']') {
+                active = line == "[Desktop Entry]";
+                continue;
+            }
+            if !active {
+                continue;
+            }
+            if line == LINUX_OWNER_MARKER {
+                marker = true;
+            } else if let Some(value) = line.strip_prefix("Name=") {
+                name = value == APP_NAME;
+            } else if let Some(value) = line.strip_prefix("Exec=") {
+                if program.is_some() {
+                    return None;
+                }
+                let command = value.strip_prefix(ENV_PREFIX).unwrap_or(value);
+                let path = command.strip_suffix(LOGIN_FLAG)?.strip_suffix(' ')?;
+                if !path.trim_matches('"').starts_with('/') {
+                    return None;
+                }
+                program = Some(path);
+            } else if line.eq_ignore_ascii_case("Hidden=true")
+                || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+            {
+                enabled = false;
+            }
+        }
+        (name && marker).then_some(Self {
+            program: program?,
+            enabled,
+        })
     }
-    let mut in_desktop_entry = false;
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            in_desktop_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_desktop_entry {
-            continue;
-        }
-        if line.eq_ignore_ascii_case("Hidden=true")
-            || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
-        {
-            return false;
-        }
+
+    fn points_to(&self, exe: &Path) -> bool {
+        quote_desktop_exec_arg(exe).is_ok_and(|exe| self.program == exe)
     }
-    true
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -264,15 +263,15 @@ pub(crate) fn resolve_xdg_autostart_path(
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn linux_startup_enabled_at(path: &Path) -> bool {
+pub(crate) fn linux_startup_enabled_at(path: &Path, exe: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.file_type().is_file() {
+    if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
         return false;
     }
     std::fs::read_to_string(path)
-        .map(|s| is_desktop_entry_active(&s))
+        .map(|s| DesktopLogin::parse(&s).is_some_and(|entry| entry.enabled && entry.points_to(exe)))
         .unwrap_or(false)
 }
 
@@ -280,14 +279,16 @@ pub(crate) fn linux_startup_enabled_at(path: &Path) -> bool {
 pub(crate) fn linux_set_startup_at(path: &Path, exe: &Path, enabled: bool) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
-            if !meta.file_type().is_file() {
-                return Err("refusing to modify non-regular autostart entry".to_string());
+            if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
+                return Err("Expected a small, regular sign-in file.".to_string());
             }
             let existing = std::fs::read_to_string(path)
                 .map_err(|e| format!("failed to read existing autostart entry: {e}"))?;
-            if !is_owned_desktop_entry(&existing) {
+            if !DesktopLogin::parse(&existing).is_some_and(|entry| enabled || entry.points_to(exe))
+            {
                 return Err(
-                    "refusing to modify autostart entry not owned by PadRelay Next".to_string(),
+                    "The sign-in entry belongs to another app or copy. It was left unchanged."
+                        .to_string(),
                 );
             }
         }
@@ -314,14 +315,14 @@ pub(crate) fn linux_set_startup_at(path: &Path, exe: &Path, enabled: bool) -> Re
     std::fs::create_dir_all(parent)
         .map_err(|e| format!("failed to create autostart directory: {e}"))?;
 
-    let tmp_name = format!(".{LINUX_DESKTOP_FILENAME}.tmp.{}", std::process::id());
-    let tmp_path = parent.join(tmp_name);
-    std::fs::write(&tmp_path, content.as_bytes())
-        .map_err(|e| format!("failed to write autostart entry: {e}"))?;
-    if let Err(e) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("failed to install autostart entry: {e}"));
-    }
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Could not prepare the sign-in file. {e}"))?;
+    file.write_all(content.as_bytes())
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|e| format!("Could not save the sign-in file. {e}"))?;
+    file.persist(path)
+        .map_err(|e| format!("Could not update the sign-in file. {e}"))?;
     Ok(())
 }
 
@@ -342,7 +343,7 @@ pub(crate) fn windows_startup_enabled_with<R: RunRegistry>(
     current_exe: Option<&Path>,
 ) -> bool {
     match reg.get_string(WINDOWS_VALUE_NAME) {
-        Ok(Some(val)) => is_owned_windows_command(&val, current_exe),
+        Ok(Some(val)) => current_exe.is_some_and(|exe| same_windows_exe(&val, exe)),
         _ => false,
     }
 }
@@ -354,9 +355,16 @@ pub(crate) fn windows_set_startup_with<R: RunRegistry>(
     enabled: bool,
 ) -> Result<(), String> {
     if let Some(existing) = reg.get_string(WINDOWS_VALUE_NAME)?
-        && !is_owned_windows_command(&existing, Some(exe))
+        && !same_windows_exe(&existing, exe)
     {
-        return Err("refusing to modify Windows Run entry not owned by PadRelay Next".to_string());
+        let other_copy = registered_windows_path(&existing)
+            .and_then(|path| path.rsplit(['\\', '/']).next())
+            .is_some_and(|name| name.eq_ignore_ascii_case("PadRelay-Next.exe"));
+        if !enabled || !other_copy {
+            return Err(
+                "The sign-in entry belongs to another app or copy. It was left unchanged.".into(),
+            );
+        }
     }
     if !enabled {
         return reg.delete_value(WINDOWS_VALUE_NAME);
@@ -584,9 +592,9 @@ mod linux_impl {
     }
 
     pub(super) fn startup_enabled() -> bool {
-        match autostart_path() {
-            Ok(path) => linux_startup_enabled_at(&path),
-            Err(_) => false,
+        match (autostart_path(), std::env::current_exe()) {
+            (Ok(path), Ok(exe)) => linux_startup_enabled_at(&path, &exe),
+            _ => false,
         }
     }
 
@@ -640,6 +648,76 @@ mod tests {
 
         assert!(format_windows_command(Path::new(r#"C:\bad"path\padrelay.exe"#)).is_err());
         assert!(format_windows_command(Path::new("C:\\bad\npath\\padrelay.exe")).is_err());
+    }
+
+    #[test]
+    fn windows_sign_in_points_to_this_copy_only() {
+        let mut reg = FakeRegistry::default();
+        let installed = Path::new(r"C:\Apps\PadRelay Next\PadRelay-Next.exe");
+        let portable = Path::new(r"C:\Arcade\PadRelay-Next.exe");
+        windows_set_startup_with(&mut reg, installed, true).unwrap();
+        assert!(!windows_startup_enabled_with(&reg, Some(portable)));
+        assert!(windows_set_startup_with(&mut reg, portable, false).is_err());
+        assert!(windows_startup_enabled_with(&reg, Some(installed)));
+
+        // Opting in again deliberately moves login to the portable build.
+        windows_set_startup_with(&mut reg, portable, true).unwrap();
+        assert!(windows_startup_enabled_with(&reg, Some(portable)));
+        assert!(!windows_startup_enabled_with(&reg, Some(installed)));
+        for other in [
+            r#""C:\Apps\padrelay-helper.exe" --play"#,
+            r#""C:\Apps\PadRelay-Next.exe" --data "C:\Other\PadRelay-Next.exe" --play"#,
+            r#"C:\Windows\notepad.exe C:\Apps\PadRelay-Next.exe --play"#,
+        ] {
+            reg.values.insert(WINDOWS_VALUE_NAME.into(), other.into());
+            assert!(!windows_startup_enabled_with(&reg, Some(installed)));
+            assert!(windows_set_startup_with(&mut reg, installed, true).is_err());
+            assert_eq!(reg.values[WINDOWS_VALUE_NAME], other);
+        }
+    }
+
+    #[test]
+    fn linux_sign_in_tracks_moved_copies_and_retains_desktop_overrides() {
+        let temp = tempfile::tempdir().unwrap();
+        let entry = temp.path().join("padrelay-next.desktop");
+        let installed = Path::new("/usr/lib/padrelay-next/padrelay-next");
+        let portable = Path::new(r"/opt/100% fun/dev\test/padrelay-next");
+        linux_set_startup_at(&entry, installed, true).unwrap();
+        assert!(!linux_startup_enabled_at(&entry, portable));
+        assert!(linux_set_startup_at(&entry, portable, false).is_err());
+        assert!(linux_startup_enabled_at(&entry, installed));
+
+        linux_set_startup_at(&entry, portable, true).unwrap();
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert!(text.contains(r"TryExec=/opt/100% fun/dev\\test/padrelay-next"));
+        assert!(
+            text.contains(
+                r#"Exec=/usr/bin/env -- "/opt/100%% fun/dev\\\\test/padrelay-next" --play"#
+            )
+        );
+        assert!(linux_startup_enabled_at(&entry, portable));
+        assert!(!linux_startup_enabled_at(&entry, installed));
+        for disabled in ["Hidden=true", "X-GNOME-Autostart-enabled=false"] {
+            std::fs::write(&entry, format!("{text}{disabled}\n")).unwrap();
+            assert!(!linux_startup_enabled_at(&entry, portable));
+        }
+        // The previous version did not include TryExec.
+        let earlier = text
+            .replace(ENV_PREFIX, "")
+            .lines()
+            .filter(|line| !line.starts_with("TryExec="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&entry, &earlier).unwrap();
+        assert!(linux_startup_enabled_at(&entry, portable));
+        linux_set_startup_at(&entry, portable, false).unwrap();
+
+        // A matching display name alone does not establish ownership.
+        let other = earlier.replace(LINUX_OWNER_MARKER, "");
+        std::fs::write(&entry, &other).unwrap();
+        assert!(linux_set_startup_at(&entry, portable, true).is_err());
+        assert!(linux_set_startup_at(&entry, portable, false).is_err());
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), other);
     }
 
     #[test]
@@ -733,17 +811,17 @@ mod tests {
         )
         .unwrap();
 
-        assert!(!linux_startup_enabled_at(&desktop_path));
+        assert!(!linux_startup_enabled_at(&desktop_path, exe));
 
         linux_set_startup_at(&desktop_path, exe, true).unwrap();
-        assert!(linux_startup_enabled_at(&desktop_path));
+        assert!(linux_startup_enabled_at(&desktop_path, exe));
         let written = std::fs::read_to_string(&desktop_path).unwrap();
         assert!(written.contains(r#"Exec="/opt/PadRelay Next/padrelay" --play"#));
         assert!(written.contains(LINUX_OWNER_MARKER));
 
         // Disable removes only PadRelay Next's file.
         linux_set_startup_at(&desktop_path, exe, false).unwrap();
-        assert!(!linux_startup_enabled_at(&desktop_path));
+        assert!(!linux_startup_enabled_at(&desktop_path, exe));
         assert!(!desktop_path.exists());
         assert!(other_path.exists());
 
@@ -753,7 +831,7 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Something Else\nExec=/usr/bin/other\n",
         )
         .unwrap();
-        assert!(!linux_startup_enabled_at(&desktop_path));
+        assert!(!linux_startup_enabled_at(&desktop_path, exe));
         assert!(linux_set_startup_at(&desktop_path, exe, true).is_err());
         assert!(linux_set_startup_at(&desktop_path, exe, false).is_err());
         assert!(desktop_path.exists());

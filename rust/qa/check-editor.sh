@@ -18,8 +18,9 @@ if ! command -v Xvfb >/dev/null || ! python3 -c 'import Xlib, ctypes; ctypes.CDL
 fi
 
 if [[ $scale == --login ]]; then
-    if ! command -v dbus-daemon >/dev/null || ! python3 -c 'import dbus, gi'; then
-        echo 'Install dbus-daemon, python3-dbus and python3-gi to run the sign-in checks.' >&2
+    if ! command -v dbus-daemon >/dev/null || ! command -v desktop-file-validate >/dev/null ||
+            ! python3 -c 'import dbus; from gi.repository import Gio, GLib'; then
+        echo 'Install dbus-daemon, desktop-file-utils, python3-dbus and python3-gi to run the sign-in checks.' >&2
         exit 1
     fi
     exec python3 -B rust/qa/login_session.py "$exe"
