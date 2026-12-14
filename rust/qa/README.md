@@ -10,7 +10,7 @@ python -B rust/qa/windows_session.py
 
 The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop without a tray. It never switches the user's desktop.
 
-The editor and relay run together. The test checks Xbox button and stick reports, a tap inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
+The editor and relay run together in Direct mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
 
 ## Linux kernel test
 

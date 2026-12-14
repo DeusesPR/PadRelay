@@ -2,6 +2,8 @@
 mod artwork;
 mod display;
 mod editor;
+mod launch;
+use launch::{Access, Launch, Target};
 use padrelay::instance;
 mod popup;
 mod raster;
@@ -12,45 +14,21 @@ use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let arg = std::env::args_os().nth(1);
-    if arg.as_deref() == Some(std::ffi::OsStr::new("--relay")) {
-        padrelay::relay::serve_args();
-        return Ok(());
+    let Launch { target, access } = launch::parse(std::env::args_os().skip(1))?;
+    match target {
+        Target::Relay => {
+            padrelay::relay::serve_args();
+            return Ok(());
+        }
+        Target::Terminal => std::process::exit(padrelay::cli::entry()),
+        _ => {}
     }
-    let action = arg.as_ref().and_then(|a| a.to_str());
-    let handoff = matches!(action, Some("--review-layout" | "--edit-profile"));
-    let mut tail = std::env::args_os().skip(2);
-    let target = handoff
-        .then(|| tail.next().ok_or("Missing editor selection."))
-        .transpose()?;
-    let mode = if handoff { tail.next() } else { arg.clone() };
-    if handoff
-        && (tail.next().is_some()
-            || mode
-                .as_ref()
-                .is_some_and(|m| m != "--steam-input" && m != "--offline"))
-    {
-        return Err("Unexpected editor option.".into());
-    }
-    // Use the same terminal entry point in the Linux desktop launcher.
-    // Windows also ships a console subsystem binary for pipes and scripts.
-    if !handoff
-        && arg.is_some()
-        && !matches!(
-            arg.as_ref().and_then(|a| a.to_str()),
-            Some("--offline" | "--play" | "--steam-input")
-        )
-    {
-        std::process::exit(padrelay::cli::entry());
-    }
-    let offline = mode.as_deref() == Some(std::ffi::OsStr::new("--offline"));
-    let login = arg.as_deref() == Some(std::ffi::OsStr::new("--play"));
-    let source = if offline {
-        Source::Direct
-    } else if mode.as_deref() == Some(std::ffi::OsStr::new("--steam-input")) {
-        Source::Steam
-    } else {
-        Source::launch()
+    let offline = access == Access::Offline;
+    let login = target == Target::Play;
+    let source = match access {
+        Access::Offline => Source::Direct,
+        Access::Steam => Source::Steam,
+        Access::Detect => Source::launch(),
     };
     let owner = match instance::acquire(offline, !login) {
         Ok(Some(lock)) => Rc::new(lock),
@@ -79,14 +57,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .show();
         }
     })?;
-    if action == Some("--edit-profile") {
-        let requested = target
-            .as_ref()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| draft.library.profile(*n).is_some())
-            .ok_or("The requested profile is no longer available.")?;
-        draft.current = requested;
+    if let Target::Profile(index) = target {
+        if draft.library.profile(index).is_none() {
+            return Err("The requested profile is no longer available.".into());
+        }
+        draft.current = index;
     }
     #[cfg(target_os = "linux")]
     {
@@ -146,8 +121,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         CloseRequestResponse::KeepWindowShown
     });
-    if let Some(file) = target.filter(|_| action == Some("--review-layout")) {
-        state.borrow_mut().review_layout(&w, file.into());
+    if let Target::Review(file) = target {
+        state.borrow_mut().review_layout(&w, file);
     } else if login {
         state.borrow_mut().login(&w);
     } else if !offline {

@@ -180,11 +180,18 @@ class Xbox:
 
 
 class Timeline:
-    def __init__(self, home):
+    def __init__(self, home, steam):
         self.home = home
         self.cursor = home / "cursor"
+
+        def add(n):
+            result = [f"add {n} 0x28de 0x1302"]
+            if steam:
+                result.append(f"state {n} steam {9000 + n}")
+            return result
+
         self.stages = [
-            [f"add {n} 0x28de 0x1302" for n in range(11, 15)],
+            [line for n in range(11, 15) for line in add(n)],
             ["button 11 0 1", "button 11 0 0"],  # Within one SDL drain
             ["button 12 0 1", "axis 14 0 16000", "button 14 2 1"],
             ["button 11 0 1"],
@@ -197,7 +204,7 @@ class Timeline:
             ["button 13 5 0"],
             ["button 11 0 1"],
             ["remove 14"],
-            ["add 15 0x28de 0x1302"],
+            add(15),
             ["button 15 0 1"],
             ["button 11 0 0"],
         ]
@@ -231,13 +238,13 @@ class Timeline:
         time.sleep(0.15)
 
 
-def startup(exe, home):
+def startup(exe, home, arguments):
     import desktop_windows as win
 
     class Session(win.Window):
         def _spawn(self, handoff=()):
             return self._launch(
-                ("--play",),
+                arguments,
                 {
                     "PADRELAY_QA_DIR": str(home),
                     "PADRELAY_SDL_SCRIPT": str(home / "script"),
@@ -245,7 +252,7 @@ def startup(exe, home):
                     "PADRELAY_SDL_RUMBLE": str(home / "motors"),
                     "SteamGameId": "0",
                     "SteamAppId": "0",
-                    "SteamVirtualGamepadInfo": "",
+                    "SteamVirtualGamepadInfo": str(home / "virtualgamepadinfo.txt"),
                 },
             )
 
@@ -268,11 +275,13 @@ def startup(exe, home):
     return Session(exe, home, 1)
 
 
-def run(exe, home):
+def run(exe, home, arguments):
     import desktop_windows as win
 
-    controller = Timeline(home)
-    app = startup(exe, home)
+    print("Checking", *arguments, flush=True)
+    home.mkdir()
+    controller = Timeline(home, "--steam-input" in arguments)
+    app = startup(exe, home, arguments)
     step = controller.step
     buttons_b = 0x2000
 
@@ -377,4 +386,7 @@ if __name__ == "__main__":
         raise SystemExit("This test needs Windows.")
     with tempfile.TemporaryDirectory(prefix="padrelay-") as tmp:
         directory = Path(tmp)
-        run(build(directory), directory)
+        executable = build(directory)
+        run(executable, directory / "direct", ("--play",))
+        run(executable, directory / "steam", ("--play", "--steam-input"))
+        run(executable, directory / "shortcut", ("--steam-input", "--play"))
