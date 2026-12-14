@@ -10,12 +10,15 @@
 //! When `executables` is empty, `running` returns `None` immediately without
 //! performing any OS calls or `/proc` reads.
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::collections::HashMap;
+#[cfg(any(windows, target_os = "linux", test))]
 use std::fs;
 #[cfg(any(target_os = "linux", test))]
 use std::path::Component;
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, target_os = "linux", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 use std::io::Read;
@@ -76,30 +79,91 @@ const GAME_WRAPPERS: &[&str] = &[
     "fexinterpreter",
 ];
 
-/// Return the index of the active/running game executable from `executables`,
-/// or `None` if no supplied executable is currently active.
-pub(crate) fn running_game(executables: &[PathBuf]) -> Option<usize> {
-    if executables.is_empty() {
-        return None;
-    }
+/// A match refers to an index in the list passed to [Matcher::new].
+/// Keep the active game while PadRelay's own tray or player picker has focus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Focus {
+    PadRelay,
+    Game(usize),
+    Other,
+}
 
+impl From<Option<usize>> for Focus {
+    fn from(index: Option<usize>) -> Self {
+        index.map_or(Self::Other, Self::Game)
+    }
+}
+
+/// Build one search index when Play starts. File canonicalization for the
+/// user's library must stay off the controller thread and out of every poll.
+pub struct Matcher {
+    empty: bool,
     #[cfg(windows)]
-    {
-        let fg = win_foreground_executable()?;
-        match_windows_foreground(&fg, executables)
-    }
-
+    paths: WindowsIndex,
     #[cfg(target_os = "linux")]
-    {
-        let my_pid = std::process::id();
-        let my_uid = unsafe { libc::geteuid() };
-        running_in_proc(executables, Path::new("/proc"), my_pid, my_uid)
+    paths: ProcIndex,
+    #[cfg(all(target_os = "linux", feature = "editor"))]
+    display: Option<super::x11::Display>,
+    fast: bool,
+}
+
+impl Matcher {
+    pub fn new(executables: &[PathBuf]) -> Self {
+        let empty = executables.is_empty();
+        Self {
+            empty,
+            #[cfg(windows)]
+            paths: WindowsIndex::new(executables),
+            #[cfg(target_os = "linux")]
+            paths: ProcIndex::build(executables),
+            #[cfg(all(target_os = "linux", feature = "editor"))]
+            display: if empty {
+                None
+            } else {
+                super::x11::Display::open()
+            },
+            fast: cfg!(windows),
+        }
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = executables;
-        None
+    /// Only use the shorter interval if the OS supplied a specific process.
+    pub fn interval(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(if self.fast { 180 } else { 1200 })
+    }
+
+    pub fn poll(&mut self) -> Focus {
+        if self.empty {
+            return Focus::Other;
+        }
+        #[cfg(windows)]
+        {
+            let Some(pid) = foreground_pid() else {
+                return Focus::Other;
+            };
+            if pid == std::process::id() {
+                return Focus::PadRelay;
+            }
+            let path = win_executable(pid);
+            self.paths.find(path.as_deref()).into()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            #[cfg(feature = "editor")]
+            let pid = self.display.as_ref().and_then(|d| d.pid());
+            #[cfg(not(feature = "editor"))]
+            let pid = None;
+            self.fast = pid.is_some();
+            self.paths.search(
+                Path::new("/proc"),
+                std::process::id(),
+                unsafe { libc::geteuid() },
+                pid,
+            )
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            Focus::Other
+        }
     }
 }
 
@@ -108,36 +172,64 @@ pub(crate) fn running_game(executables: &[PathBuf]) -> Option<usize> {
 // ---------------------------------------------------------------------------
 
 #[cfg(any(windows, test))]
+struct WindowsIndex {
+    exact: HashMap<String, usize>,
+    canonical: HashMap<String, usize>,
+    last: Option<(PathBuf, Option<usize>)>,
+}
+
+#[cfg(any(windows, test))]
+impl WindowsIndex {
+    fn new(executables: &[PathBuf]) -> Self {
+        let mut exact = HashMap::new();
+        let mut canonical = HashMap::new();
+        for (i, exe) in executables.iter().enumerate() {
+            let key = normalize_windows_path(exe);
+            if key.is_empty() {
+                continue;
+            }
+            exact.entry(key).or_insert(i);
+            if let Ok(p) = fs::canonicalize(exe) {
+                canonical.entry(normalize_windows_path(&p)).or_insert(i);
+            }
+        }
+        Self {
+            exact,
+            canonical,
+            last: None,
+        }
+    }
+
+    fn find(&mut self, path: Option<&Path>) -> Option<usize> {
+        let path = path?;
+        if let Some((last, hit)) = &self.last
+            && last == path
+        {
+            return *hit;
+        }
+        let key = normalize_windows_path(path);
+        let hit = self.exact.get(&key).copied().or_else(|| {
+            if self.canonical.is_empty() {
+                return None;
+            }
+            // Also match an image that was saved under a symlink or 8.3 name.
+            if let Some(&i) = self.canonical.get(&key) {
+                return Some(i);
+            }
+            let real = fs::canonicalize(path).ok()?;
+            self.canonical.get(&normalize_windows_path(&real)).copied()
+        });
+        self.last = Some((path.into(), hit));
+        hit
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn match_windows_foreground(
     foreground: &Path,
     executables: &[PathBuf],
 ) -> Option<usize> {
-    if executables.is_empty() {
-        return None;
-    }
-    let fg_key = normalize_windows_path(foreground);
-    if fg_key.is_empty() {
-        return None;
-    }
-
-    for (idx, exe) in executables.iter().enumerate() {
-        if normalize_windows_path(exe) == fg_key {
-            return Some(idx);
-        }
-    }
-
-    // Fallback to canonical comparison when symlinks or 8.3 short paths differ.
-    let fg_canon = fs::canonicalize(foreground)
-        .ok()
-        .map(|p| normalize_windows_path(&p))?;
-    for (idx, exe) in executables.iter().enumerate() {
-        if let Ok(canon) = fs::canonicalize(exe)
-            && normalize_windows_path(&canon) == fg_canon
-        {
-            return Some(idx);
-        }
-    }
-    None
+    WindowsIndex::new(executables).find(Some(foreground))
 }
 
 #[cfg(any(windows, test))]
@@ -185,21 +277,34 @@ pub(crate) fn normalize_windows_path(path: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn win_foreground_executable() -> Option<PathBuf> {
-    use std::ffi::c_void;
-
-    type Hwnd = *mut c_void;
-    type Handle = *mut c_void;
-
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-    const MAX_PATH_UNITS: usize = 32_768;
-
+fn foreground_pid() -> Option<u32> {
+    type Hwnd = *mut std::ffi::c_void;
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetForegroundWindow() -> Hwnd;
         fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
     }
+
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    (pid != 0).then_some(pid)
+}
+
+#[cfg(windows)]
+fn win_executable(pid: u32) -> Option<PathBuf> {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    const MAX_PATH_UNITS: usize = 32_768;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -223,18 +328,6 @@ fn win_foreground_executable() -> Option<PathBuf> {
                 }
             }
         }
-    }
-
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_null() {
-        return None;
-    }
-    let mut pid: u32 = 0;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, &mut pid);
-    }
-    if pid == 0 || pid == std::process::id() {
-        return None;
     }
 
     let raw_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -364,63 +457,66 @@ impl ProcIndex {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn running_in_proc(
-    executables: &[PathBuf],
-    proc_root: &Path,
-    my_pid: u32,
-    my_uid: u32,
-) -> Option<usize> {
-    use std::os::unix::fs::MetadataExt;
+impl ProcIndex {
+    fn match_dir(&self, dir: &Path, uid: u32) -> Option<(u8, usize)> {
+        use std::os::unix::fs::MetadataExt;
 
-    if executables.is_empty() {
-        return None;
-    }
-    let index = ProcIndex::build(executables);
-    if index.is_empty() {
-        return None;
+        let meta = fs::symlink_metadata(dir).ok()?;
+        if !meta.is_dir() || meta.uid() != uid {
+            return None;
+        }
+        let exe_link = read_proc_exe(&dir.join("exe"));
+        let args = read_proc_cmdline(&dir.join("cmdline"))?;
+        let cwd = fs::read_link(dir.join("cwd")).ok();
+        self.match_process(exe_link.as_deref(), &args, cwd.as_deref())
     }
 
-    let Ok(rd) = fs::read_dir(proc_root) else {
-        return None;
-    };
-
-    let mut best: Option<(u8, usize)> = None;
-    for entry in rd.flatten().take(MAX_PROC_ENTRIES) {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        let Ok(pid) = name_str.parse::<u32>() else {
-            continue;
-        };
-        if pid == my_pid {
-            continue;
+    pub(super) fn search(
+        &self,
+        proc_root: &Path,
+        my_pid: u32,
+        uid: u32,
+        foreground: Option<u32>,
+    ) -> Focus {
+        if self.is_empty() {
+            return Focus::Other;
         }
-        let pid_dir = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&pid_dir) else {
-            continue;
-        };
-        if !meta.is_dir() || meta.uid() != my_uid {
-            continue;
-        }
-
-        let Some(args) = read_proc_cmdline(&pid_dir.join("cmdline")) else {
-            continue;
-        };
-        let exe_link = read_proc_exe(&pid_dir.join("exe"));
-        let cwd = fs::read_link(pid_dir.join("cwd")).ok();
-
-        if let Some(hit) = index.match_process(exe_link.as_deref(), &args, cwd.as_deref()) {
-            if hit == (1, 0) {
-                return Some(0);
+        if let Some(pid) = foreground {
+            if pid == my_pid {
+                return Focus::PadRelay;
             }
-            if best.is_none_or(|b| hit < b) {
-                best = Some(hit);
+            // On X11 the focused application is authoritative. Do not map
+            // desktop apps when a profiled game is running in the background.
+            return self
+                .match_dir(&proc_root.join(pid.to_string()), uid)
+                .map(|(_, i)| i)
+                .into();
+        }
+        // Wayland and window managers without EWMH use the bounded
+        // current-user scan. Match ties deterministically by profile order.
+        let Ok(rd) = fs::read_dir(proc_root) else {
+            return Focus::Other;
+        };
+        let mut best = None;
+        for entry in rd.flatten().take(MAX_PROC_ENTRIES) {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid == my_pid {
+                continue;
+            }
+            if let Some(hit) = self.match_dir(&entry.path(), uid) {
+                if hit == (1, 0) {
+                    return Focus::Game(0);
+                }
+                if best.is_none_or(|b| hit < b) {
+                    best = Some(hit);
+                }
             }
         }
+        best.map(|(_, i)| i).into()
     }
-
-    best.map(|(_, idx)| idx)
 }
 
 #[cfg(target_os = "linux")]

@@ -3053,6 +3053,7 @@ dependencies = [
  "sha2",
  "slint",
  "tempfile",
+ "x11rb",
  "zbus",
 ]
 

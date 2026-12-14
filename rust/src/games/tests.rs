@@ -488,7 +488,7 @@ fn linux_proc_matching_handles_native_wine_proton_and_avoids_false_positives() {
 fn linux_synthetic_proc_tree_scan_respects_uid_and_pid() {
     use std::os::unix::fs::symlink;
 
-    use super::match_proc::running_in_proc;
+    use super::Focus;
 
     let tmp = TempDir::new().expect("tempdir");
     let fake_proc = tmp.path().join("proc");
@@ -497,6 +497,7 @@ fn linux_synthetic_proc_tree_scan_respects_uid_and_pid() {
 
     let my_uid = unsafe { libc::geteuid() };
     let my_pid = 1000u32;
+    let index = ProcIndex::build(std::slice::from_ref(&game_bin));
 
     // Our own PID should be skipped even if it points at the game.
     let self_pid = fake_proc.join("1000");
@@ -511,10 +512,7 @@ fn linux_synthetic_proc_tree_scan_respects_uid_and_pid() {
     );
     symlink("/bin/cat", cat_pid.join("exe")).expect("symlink cat");
 
-    assert_eq!(
-        running_in_proc(std::slice::from_ref(&game_bin), &fake_proc, my_pid, my_uid),
-        None
-    );
+    assert_eq!(index.search(&fake_proc, my_pid, my_uid, None), Focus::Other);
 
     // Actual running game process owned by current user should match index 0.
     let game_pid = fake_proc.join("3000");
@@ -525,7 +523,26 @@ fn linux_synthetic_proc_tree_scan_respects_uid_and_pid() {
     symlink(&game_bin, game_pid.join("exe")).expect("symlink game");
 
     assert_eq!(
-        running_in_proc(std::slice::from_ref(&game_bin), &fake_proc, my_pid, my_uid),
-        Some(0)
+        index.search(&fake_proc, my_pid, my_uid, None),
+        Focus::Game(0)
+    );
+    let game_two = tmp.path().join("Second.exe");
+    let second_pid = fake_proc.join("3001");
+    write_fixture(
+        &second_pid.join("cmdline"),
+        format!("{}\0", game_two.display()).as_bytes(),
+    );
+    symlink("/usr/bin/wine64-preloader", second_pid.join("exe")).unwrap();
+    let index = ProcIndex::build(&[game_bin, game_two]);
+    let current = |pid| index.search(&fake_proc, my_pid, my_uid, pid);
+    assert_eq!(current(Some(3001)), Focus::Game(1));
+    assert_eq!(current(Some(3000)), Focus::Game(0));
+    assert_eq!(current(Some(my_pid)), Focus::PadRelay);
+    assert_eq!(current(Some(2000)), Focus::Other);
+    assert_eq!(current(None), Focus::Game(0));
+    assert_eq!(current(Some(4123)), Focus::Other);
+    assert_eq!(
+        index.search(&fake_proc, my_pid, my_uid.wrapping_add(1), Some(3001)),
+        Focus::Other
     );
 }

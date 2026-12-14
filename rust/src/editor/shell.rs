@@ -108,12 +108,13 @@ impl Editor {
     }
 
     fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
-        self.players.automatic = 0;
+        // Keep the game's current profile until focus returns from the
+        // editor. A transient switch to Default would reset held inputs.
         self.send(Request::Play(
             self.players.resolve(),
             self.book.store.revision(),
         ))?;
-        self.players.matcher = Matching::start(&self.book.library);
+        self.players.matcher = Matching::start(&self.book.library, self.players.automatic);
         self.close_panel(w);
         self.opening = true;
         self.after_pause = super::AfterPause::Edit;

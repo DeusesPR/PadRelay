@@ -12,7 +12,8 @@
 //!   - Windows: matches the exact foreground window executable path via native
 //!     Win32 FFI (`GetForegroundWindow`, `GetWindowThreadProcessId`,
 //!     `OpenProcess`, `QueryFullProcessImageNameW`).
-//!   - Linux: falls back to scanning the current user's processes in `/proc`,
+//!   - Linux: looks up the active X11 window when available. Otherwise it
+//!     falls back to scanning the current user's processes in `/proc`,
 //!     matching native binaries and Wine/Proton targets while ignoring desktop,
 //!     Steam, and Wine background helpers and avoiding arbitrary command-line
 //!     argument false positives.
@@ -21,8 +22,11 @@ mod discover;
 pub(crate) use discover::{steam_libraries, steam_roots};
 pub(crate) use select::local_directory;
 mod match_proc;
+pub use match_proc::{Focus, Matcher};
 mod select;
 pub(crate) mod vdf;
+#[cfg(all(target_os = "linux", feature = "editor"))]
+mod x11;
 
 #[cfg(test)]
 mod tests;
@@ -58,10 +62,16 @@ pub fn discover() -> Vec<GameCandidate> {
 /// `executables` is empty.
 ///
 /// - On Windows, matches the exact foreground window's executable path.
-/// - On Linux, matches a running process owned by the current user in `/proc`,
+/// - On Linux, matches the focused X11 process or a running process in `/proc`,
 ///   handling both native binaries and Wine/Proton processes.
 pub fn running(executables: &[PathBuf]) -> Option<usize> {
-    match_proc::running_game(executables)
+    if executables.is_empty() {
+        return None;
+    }
+    match Matcher::new(executables).poll() {
+        Focus::Game(index) => Some(index),
+        Focus::PadRelay | Focus::Other => None,
+    }
 }
 
 /// Return `true` if `path` is a valid existing local executable suitable for

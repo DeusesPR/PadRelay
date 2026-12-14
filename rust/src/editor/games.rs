@@ -1,9 +1,14 @@
 //! Scanning and foreground matching stay off both the UI and the controller loop.
 use padrelay::{games, profiles::Library, relay::Choices};
-use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
-    time::Duration,
-};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+
+fn profile_for(focus: games::Focus, profiles: &[usize], last: usize) -> usize {
+    match focus {
+        games::Focus::Game(i) => profiles[i],
+        games::Focus::PadRelay => last,
+        games::Focus::Other => 0,
+    }
+}
 
 pub struct Matching {
     stop: Sender<()>,
@@ -15,7 +20,7 @@ impl Drop for Matching {
     }
 }
 impl Matching {
-    pub fn start(lib: &Library) -> Option<Self> {
+    pub fn start(lib: &Library, initial: usize) -> Option<Self> {
         if lib.games.is_empty() {
             return None;
         }
@@ -23,17 +28,17 @@ impl Matching {
         let (stop, halt) = mpsc::channel();
         let (tx, updates) = mpsc::channel();
         std::thread::spawn(move || {
-            let interval = Duration::from_millis(if cfg!(windows) { 180 } else { 1200 });
-            let mut last = 0;
+            let mut matcher = games::Matcher::new(&paths);
+            let mut last = initial;
             loop {
-                let n = games::running(&paths).map_or(0, |i| indices[i]);
+                let n = profile_for(matcher.poll(), &indices, last);
                 if n != last {
                     if tx.send(n).is_err() {
                         break;
                     }
                     last = n;
                 }
-                if halt.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
+                if halt.recv_timeout(matcher.interval()) != Err(RecvTimeoutError::Timeout) {
                     break;
                 }
             }
@@ -56,27 +61,33 @@ impl Players {
         self.pinned.map(|n| n.unwrap_or(self.automatic))
     }
     pub fn rebind(&mut self, old: &Library, current: &Library) {
-        for profile in self.pinned.iter_mut().flatten() {
-            if *profile > 0 {
-                *profile = old
-                    .games
-                    .get(*profile - 1)
+        let remap = |n: usize| {
+            if n == 0 {
+                Some(0)
+            } else {
+                old.games
+                    .get(n - 1)
                     .and_then(|g| g.executables.iter().find_map(|p| current.find(p)))
-                    .unwrap_or(usize::MAX);
             }
+        };
+        for pin in &mut self.pinned {
+            *pin = pin.and_then(remap);
         }
-        for p in &mut self.pinned {
-            if *p == Some(usize::MAX) {
-                *p = None;
-            }
-        }
-        self.automatic = 0;
+        self.automatic = remap(self.automatic).unwrap_or(0);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_player_profiles_over_a_game_does_not_interrupt_automatic_slots() {
+        let profiles = [1, 1, 2];
+        assert_eq!(profile_for(games::Focus::Game(2), &profiles, 0), 2);
+        assert_eq!(profile_for(games::Focus::PadRelay, &profiles, 2), 2);
+        assert_eq!(profile_for(games::Focus::Game(1), &profiles, 2), 1);
+        assert_eq!(profile_for(games::Focus::Other, &profiles, 2), 0);
+    }
     #[test]
     fn pin_follows_executable_and_other_players_stay_automatic() {
         let temp = tempfile::tempdir().unwrap();
@@ -94,5 +105,8 @@ mod tests {
         shortened.games.remove(0);
         players.rebind(&l, &shortened);
         assert_eq!(players.pinned, [None, None, Some(0), Some(1)]);
+        assert_eq!(players.resolve(), [1, 1, 0, 1]);
+        players.rebind(&shortened, &Library::default());
+        assert_eq!(players.resolve(), [0; 4]);
     }
 }
