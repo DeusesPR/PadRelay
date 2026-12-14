@@ -5,14 +5,15 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 
-def verify(executable: Path, directory: Path) -> None:
+def terminal(executable: Path, directory: Path) -> Callable[..., str]:
     # Only offline commands are allowed here. A real run needs the separate
     # guest test, even if there are no controllers connected to the build PC.
     env = os.environ.copy()
-    for name in ("HOME", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
+    for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
         env[name] = str(directory)
     env.pop("PADRELAY_NEXT_ROOT", None)
 
@@ -31,6 +32,11 @@ def verify(executable: Path, directory: Path) -> None:
             raise RuntimeError(f"Terminal {args[0]} failed. {result.stderr}")
         return result.stdout
 
+    return run
+
+
+def verify(executable: Path, directory: Path) -> None:
+    run = terminal(executable, directory)
     if not run("--version").startswith("PadRelay Next "):
         raise RuntimeError("Unexpected terminal version.")
     name = "Travel layout.json"

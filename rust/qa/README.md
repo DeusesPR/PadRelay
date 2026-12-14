@@ -4,6 +4,10 @@
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --no-default-features --test exchange` from the repository root. The test imports equivalent Windows JSON and Linux configuration files, exports each through the same code as the editor, and reopens both copies. A 60 ms tap and a 190 ms hold exercise 1,372 combinations of output and press behavior. The expected on/off times come from a comparison with the previous Windows and Linux mappers at 10 ms intervals. The test also checks both actions of a dual mapping on all 48 input sources. It uses saved expectations and needs no controller or previous build.
 
+The combined package task also exchanges real files between the staged Windows and Linux apps. To repeat just this check after building both, run `python -B rust/qa/transfer.py` from the repository root on Windows with WSL. Each app uses an empty, temporary profile folder on its own file system.
+
+Windows exports an older-compatible layout. Linux imports it, changes the left stick to radial response, adds a long press and sends the new format back. Both apps must reproduce each file byte for byte under the same name. Simulated presses check the Steam editor action, Rapid timing, a dual keyboard and mouse action, a delayed two-button shortcut, two-stage trigger behavior, stick direction and the new long press. No controller or desktop input is sent.
+
 ## Windows controller shortcut and Xbox reports
 
 Run **Test four Windows players on a private desktop** in the [development workspace](../../tools/PadRelay.code-workspace) or use this command in PowerShell with Python 3.10 or later and Rust MSVC. Run `cargo fetch --locked --manifest-path rust/Cargo.toml` first if the dependencies are missing.

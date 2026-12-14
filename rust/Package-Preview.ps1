@@ -9,6 +9,8 @@ try {
     if (-not $WindowsOnly) {
         wsl.exe --exec bash rust/Package-Preview.sh --from-windows
         if ($LASTEXITCODE) { throw 'Linux package build failed.' }
+        python -B rust/qa/transfer.py
+        if ($LASTEXITCODE) { throw 'Windows and Linux layout transfer failed.' }
         $scale = if ($AllScales) { @('1','1.25','1.5','2') } else { @('1') }
         & .\rust\qa\Compare-Editors.ps1 -Packaged -Scale $scale
         wsl.exe --exec bash rust/packaging/linux/verify.sh dist/editor-qa/windows-1/frames.json
