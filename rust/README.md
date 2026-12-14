@@ -1,58 +1,83 @@
 # PadRelay Next
 
-This development branch builds one Rust and Slint editor for Windows and Linux. For everyday play, use the [current releases](https://github.com/DeusesPR/PadRelay/tree/main). Quit any other controller relay before testing Next.
+One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-## Try the editor without a controller
+**Development preview.** The [current releases](https://github.com/DeusesPR/PadRelay/tree/main) remain available for everyday play. Next uses its own profile folder. Quit other copies of PadRelay before connecting it to your controller.
 
-1. Click **View** under the front of the controller and choose **Switch sets**.
-2. Name the set, keep the instant hold setting and choose **Edit buttons**.
-3. Click **L4**, choose **Xbox X** and select **Rapid**.
-4. Open **Test**. Click **View**, then **L4**. The active set changes and the press count rises. Click **View** again to return to Base while L4 stays down. **Release all & reset** clears the simulation.
-5. Choose **Save changes** to keep the draft. With a controller and the output driver ready, **Save & play** starts the relay and minimizes the window. Restore it and choose **Edit** to pause game input.
+![PadRelay Next with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
 
-Test and gameplay use the same mapper. Test keeps game, keyboard and mouse output paused. Use `--offline` to try the editor without opening any controller.
+## Try a layout in a minute
 
-Use **Add game** to choose a game and its starting controls. Automatic selection follows the foreground executable on Windows and a running game on Linux. **Tools → Player profiles** lets each of four players use a different saved profile for the session. You can also assign **PadRelay → Open PadRelay editor** to a controller button. When the editor has no unsaved changes, press the button again to return to play.
+You can follow these steps without a controller or a virtual controller driver. Launch with `--offline` to leave connected devices alone.
 
-**Layouts & sharing** exchanges compatible Xbox, keyboard and mouse actions and one or two-button set shortcuts in PadRelay JSON. Choose a new filename when exporting. Keep the originals of layouts from the current releases. This version cannot yet represent every analog setting or custom alert.
+1. Open **Edit**, click **View** above the front of the controller and choose **Switch sets**.
+2. Keep **While held** and the instant shortcut. Choose **Edit buttons**.
+3. Click the rear paddle **L4**. Choose **Xbox → X → Rapid**. The slider sets the number of presses per second.
+4. Open **Test**. Check that your new set is selected under **Set to test**, then click **L4**. Watch the mapped action and press count. Click again to release it. Use **Try shortcut** to check how you enter the set.
+5. **Save changes** keeps the editor open. **Save & play** saves and minimizes it for live play.
 
-Next stores profiles separately in `PadRelay-Next/preferences.json` under `%APPDATA%` on Windows or `$XDG_CONFIG_HOME` (normally `~/.config`) on Linux. **Tools → Restore a backup** opens a recent save as an editable draft. The editor keeps up to three local copies.
+Test uses the same mapper as a game. It keeps controller, keyboard and mouse output to other apps paused. **Release all & reset** clears simulated buttons and toggles.
 
-## Build from the repository root
+## Make it yours
 
-Use a current stable Rust toolchain and a checkout of this branch with the pinned SDL submodule.
+- **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
+- **Steam button shortcut**. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. If there are edits, Next asks what to do with them.
+- **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
+- **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
+- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for Next releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update.
+
+## Switch computers or bring over a layout
+
+**Guide → Bring over earlier profiles** lets you review older PadRelay controls before saving them. Keep the originals. Game executables and device calibration belong to the computer where you play.
+
+For a friend or a second computer, use **Layouts & sharing**.
+
+1. Select a layout and choose **Export layout…**. When a layout uses newer options, choose **Export for Next…** to keep them. **Export for older versions…** explains which settings would change for compatibility.
+2. On the other computer, choose **Import…** and select the JSON file. You can also import supported Steam Input VDF layouts. Review any conversion notes.
+3. Compare **Changes** or **All controls**, then choose **Try in Test** or **Use in editor**. Save when ready. You can keep a separate copy in **My layouts**.
+
+Next keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XDG_CONFIG_HOME/PadRelay-Next` (normally `~/.config/PadRelay-Next`) on Linux. **Tools → Restore a backup** opens one of up to three recent saves as a draft. You can test it before saving.
+
+## Connect a controller
+
+Start in **Direct input** for USB-C, a paired puck or Bluetooth. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing. **Tools → Controller input** also lets you use a Steam Input layout or release the controllers for another app.
+
+| Platform | Live Xbox output | Terminal tools |
+| --- | --- | --- |
+| Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
+| Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay Next as your desktop user. [Package guide](packaging/linux/README.md) | `padrelay-next help` |
+
+## Build a local preview
+
+Run commands from the repository root with a current stable Rust toolchain. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 ```sh
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features
 ```
 
-The core tests need neither a controller nor a virtual driver. The desktop builds below also test loading the patched SDL library.
+### Windows
 
-### Windows x64
-
-Use Rust MSVC with Visual Studio C++ build tools, Go, LLVM-MinGW, CMake and Ninja. Put the LLVM-MinGW tools including `x86_64-w64-mingw32-clang` and `llvm-readobj` on PATH.
+Use Rust MSVC, Visual Studio C++ build tools, CMake, Ninja and LLVM-MinGW, including `x86_64-w64-mingw32-clang` and `llvm-readobj` on PATH.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File rust/Build.ps1
-.\dist\rust-next\PadRelay-Next.exe
+.\dist\rust-next\PadRelay-Next.exe --offline
 ```
 
-Use `-RebuildSDL` to refresh the cached SDL DLL. Windows Xbox output uses the [Go bridge](bridge/README.md) and an existing usbip-win2 driver. The script does not install a driver. Keep the DLLs next to the executable.
+Use `-RebuildSDL` to refresh the cached SDL DLL. The build script installs no driver. The optional `-LegacyBridge` comparison build also requires Go and stages the [older adapter](bridge/README.md) separately.
 
-### Linux x86-64
+### Linux
 
-Use a Linux checkout with Bash, Git, CMake, Ninja, a C/C++ toolchain, pkg-config, libudev development headers and a desktop session with the X11 or Wayland libraries. On Ubuntu with X11, include `libxkbcommon-x11-0`. See the [Linux setup guide](../linux/README.md) for controller and uinput permissions. Run the app as your desktop user.
+Use Bash, Git, CMake, Ninja, a C/C++ toolchain, pkg-config and desktop libraries. Ubuntu development packages include `libudev-dev`, `libfontconfig1-dev`, `libasound2-dev`, `libpulse-dev` and `libpipewire-0.3-dev`. Include `libxkbcommon-x11-0` for X11.
 
 ```sh
 bash rust/build-linux.sh
-./dist/rust-next-linux/padrelay-next
+./dist/rust-next-linux/padrelay-next --offline
 ```
 
-## Verification and remaining work
+### Verification
 
-The tests cover simulated mapping, reconnection, short taps, trigger travel, rapid timing, action set changes, layout validation and virtual device report encoding. Windows bridge tests use a loopback USB host. Physical controller input, in-game output, wireless reconnection and real motor feedback still need end-to-end checks on both systems.
+See the [test and packaging guide](qa/README.md) for Windows and Linux package checks, editor screenshot comparisons, scripted four-player sessions, Linux kernel tests and [delivery measurements](qa/results/README.md). These tests exercise simulated controllers. Physical wireless reconnection, in-game input, Windows driver attachment and actual motor feedback still need hardware checks. The portable core can be tested on macOS. There is no macOS controller output backend.
 
-The current releases still provide features missing here, including per-axis tuning, custom alerts, Steam layout conversion, installers and automatic updates. There is no macOS output backend yet.
-
-The Rust package uses GPL-3.0-only. See the [license](../LICENSE.txt), [project notices](../NOTICE.md) and [Windows adapter credits](bridge/README.md). These scripts produce local development builds.
+The Rust package uses GPL-3.0-only. See the [license](../LICENSE.txt), [project notices](../NOTICE.md) and [dependency notices](packaging/notices/README.md).
