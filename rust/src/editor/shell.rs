@@ -128,9 +128,14 @@ impl Editor {
         w.set_hint("Starting game input…".into());
         Ok(())
     }
-    pub fn login(&mut self, w: &App) {
-        if let Err(message) = self.start_play(w) {
-            w.set_hint(message.into());
+    /// Only defer showing the window once a Play request is in flight.
+    pub fn login(&mut self, w: &App) -> bool {
+        match self.start_play(w) {
+            Ok(()) => true,
+            Err(message) => {
+                w.set_hint(message.into());
+                false
+            }
         }
     }
     /// Used by the window manager and the controller return binding. An
@@ -307,5 +312,15 @@ impl Editor {
             }
         }
         self.shell.sync(w);
+        // On desktops without a panel, or when the panel goes away, leave a
+        // taskbar entry. A second shortcut launch can always reach the editor.
+        if w.get_playing()
+            && !w.window().is_visible()
+            && self.shell.initializing.is_none()
+            && !w.get_has_tray()
+            && super::focus::ensure_visible(w)
+        {
+            w.window().set_minimized(true);
+        }
     }
 }

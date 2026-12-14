@@ -2,7 +2,23 @@
 use crate::ui::App;
 use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
 
+pub(super) fn ensure_visible(app: &App) -> bool {
+    if !app.window().is_visible()
+        && let Err(e) = app.show()
+    {
+        // If the desktop disappeared, release the relay and single-instance
+        // lock instead of trapping the user in an unreachable session.
+        eprintln!("Could not show the controller editor. {e}");
+        let _ = slint::quit_event_loop();
+        return false;
+    }
+    true
+}
+
 pub(super) fn show(app: &App) {
+    if !ensure_visible(app) {
+        return;
+    }
     app.window().set_minimized(false);
     // The compositor decides whether a focus request can be honored.
     app.window().with_winit_window(|window| {
@@ -14,6 +30,9 @@ pub(super) fn show(app: &App) {
             window.request_user_attention(Some(UserAttentionType::Informational));
             return;
         }
+        #[cfg(windows)]
+        platform::request_focus(window);
+        #[cfg(not(windows))]
         window.focus_window();
     });
 }
@@ -22,7 +41,16 @@ pub(super) fn active(app: &App) -> bool {
     !app.window().is_minimized()
         && app
             .window()
-            .with_winit_window(|window| window.has_focus())
+            .with_winit_window(|window| {
+                #[cfg(windows)]
+                {
+                    platform::focused(window)
+                }
+                #[cfg(not(windows))]
+                {
+                    window.has_focus()
+                }
+            })
             .unwrap_or(false)
 }
 
@@ -37,14 +65,49 @@ pub(super) struct GameWindow {
 #[cfg(windows)]
 mod platform {
     use super::GameWindow;
+    use slint::winit_030::winit::{
+        raw_window_handle::{HasWindowHandle, RawWindowHandle},
+        window::Window,
+    };
+
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetForegroundWindow() -> isize;
+        fn GetActiveWindow() -> isize;
+        fn GetFocus() -> isize;
         fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
         fn IsIconic(window: isize) -> i32;
         fn ShowWindowAsync(window: isize, command: i32) -> i32;
         fn SetForegroundWindow(window: isize) -> i32;
     }
+    fn handle(window: &Window) -> Option<isize> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        }
+    }
+
+    // Ask Windows to bring the editor forward without simulating a press of
+    // Alt, which can move focus to the game's menu just as gameplay pauses.
+    pub(super) fn request_focus(window: &Window) {
+        if let Some(hwnd) = handle(window) {
+            unsafe { SetForegroundWindow(hwnd) };
+        }
+    }
+
+    pub(super) fn focused(window: &Window) -> bool {
+        // Opening from the tray can activate the first window before winit
+        // records its initial WM_NCACTIVATE and WM_SETFOCUS. Check the live
+        // UI thread instead. A different foreground app always wins.
+        let Some(hwnd) = handle(window) else {
+            return false;
+        };
+        unsafe {
+            let front = GetForegroundWindow();
+            (front == hwnd || front == 0) && GetActiveWindow() == hwnd && GetFocus() == hwnd
+        }
+    }
+
     fn owner(window: isize) -> Option<u32> {
         let mut pid = 0;
         if window != 0

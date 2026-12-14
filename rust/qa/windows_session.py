@@ -51,7 +51,29 @@ def build(directory):
     replace(
         "editor/shell.rs",
         "(Tray::start().ok(), tray::startup_enabled())",
-        "(None, false)",
+        "(Tray::start().ok(), false)",
+    )
+    # Keep the normal Win32 tray thread and taskbar restart handling. Its
+    # only shell-facing function writes to this test's scratch directory.
+    replace(
+        "tray/windows.rs",
+        """#[link(name = "shell32")]
+unsafe extern "system" {
+    fn Shell_NotifyIconW(dw_message: u32, lp_data: *mut NotifyIconDataW) -> i32;
+}""",
+        """#[allow(non_snake_case)]
+unsafe fn Shell_NotifyIconW(action: u32, nid: *mut NotifyIconDataW) -> i32 {
+    if action == NIM_ADD {
+        let home = std::path::PathBuf::from(std::env::var_os("PADRELAY_QA_DIR").unwrap());
+        if !home.join("panel").exists() {
+            std::fs::write(home.join("no-panel"), b"").unwrap();
+            return 0;
+        }
+        let handle = unsafe { (*nid).h_wnd };
+        std::fs::write(home.join("tray"), handle.to_string()).unwrap();
+    }
+    1
+}""",
     )
     for src, dest in (
         ("driver.rs", "windows_xbox/driver.rs"),
@@ -268,8 +290,31 @@ def startup(exe, home, arguments):
                 },
             )
 
+        def sign_in(self):
+            (home / "panel").touch()
+            child = self._spawn()
+            self.proc, self.pid, self.h = child.proc, child.pid, None
+            until("tray registration", lambda: (home / "tray").exists())
+
+        def remove_panel(self):
+            # Simulate Explorer announcing a new taskbar, with the
+            # replacement icon unavailable. Never broadcast to other apps.
+            (home / "panel").unlink()
+            hwnd = int((home / "tray").read_text())
+            pid = win.DWORD()
+            win.require(win.getpid(hwnd, win.c.byref(pid)))
+            assert pid.value == self.pid
+            message = win.func(win.u, "RegisterWindowMessageW", win.UINT, win.LPCWSTR)(
+                "TaskbarCreated"
+            )
+            win.require(message)
+            win.require(win.post(hwnd, message, 0, 0))
+            until("tray loss", lambda: (home / "no-panel").exists())
+
         def minimized(self):
-            return bool(win.func(win.u, "IsIconic", win.BOOL, win.HWND)(self.h))
+            return bool(
+                self.find() and win.func(win.u, "IsIconic", win.BOOL, win.HWND)(self.h)
+            )
 
     env = dict(
         os.environ, APPDATA=str(home), LOCALAPPDATA=str(home), USERPROFILE=str(home)
@@ -292,7 +337,7 @@ def startup(exe, home, arguments):
     return Session(exe, home, 1)
 
 
-def run(exe, home, arguments):
+def run(exe, home, arguments, *, panel=None):
     import desktop_windows as win
 
     print("Checking", *arguments, flush=True)
@@ -311,10 +356,19 @@ def run(exe, home, arguments):
         return [tuple(int(f) for f in row[:3]) for row in rows(home / "motors")]
 
     try:
-        app.start()
+        if panel:
+            app.sign_in()
+        else:
+            app.start()
         with ExitStack() as stack:
             p1, p2, p3, p4 = [Xbox(stack, home, i) for i in [1, 2, 3, 4]]
-            until("Play to minimize the editor", app.minimized)
+            if panel:
+                assert not app.find(), "Sign-in opened an editor window over the game"
+                print("Play started in the tray without mapping a window.")
+                if panel == "loss":
+                    app.remove_panel()
+            if panel != "controller":
+                until("Play to minimize the editor", app.minimized)
             for pad in (p1, p2, p3, p4):
                 pad.expect()
             print("Connected four players with separate USB/IP endpoints.")
@@ -344,7 +398,11 @@ def run(exe, home, arguments):
             p2.expect(buttons_b)
             assert keys() == [0, 2, 0]
             step(5)
-            until("Steam to open the editor", lambda: not app.minimized())
+            until(
+                "Steam to open the editor", lambda: app.find() and not app.minimized()
+            )
+            if panel == "controller":
+                app.remove_panel()
             for pad in (p1, p2, p3, p4):
                 pad.expect()
             assert keys() == [0, 2, 0, 2]
@@ -413,6 +471,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="padrelay-") as tmp:
         directory = Path(tmp)
         executable = build(directory)
-        run(executable, directory / "direct", ("--play",))
-        run(executable, directory / "steam", ("--play", "--steam-input"))
+        run(executable, directory / "direct", ("--play",), panel="controller")
+        run(executable, directory / "steam", ("--play", "--steam-input"), panel="loss")
         run(executable, directory / "shortcut", ("--steam-input", "--play"))

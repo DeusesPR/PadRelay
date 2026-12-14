@@ -76,7 +76,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     display::initialize(&w, &draft.store);
     w.on_locate(editor::locate);
     editor::bind_highlights(&w);
-    let mut art = artwork::Art::new(&w);
+    // Login can run for an entire session without opening the editor. Keep
+    // the two preview images and drawing worker lazy on that path.
+    let mut art = (!login).then(|| artwork::Art::new(&w));
     let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline, source)));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
@@ -118,14 +120,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Ok(mut state) = close_state.try_borrow_mut()
             && state.close_requested(&app)
         {
+            if login {
+                // A background sign-in session has no initial window, so
+                // its event loop requires an explicit exit on a real Quit.
+                let _ = slint::quit_event_loop();
+            }
             return CloseRequestResponse::HideWindow;
         }
         CloseRequestResponse::KeepWindowShown
     });
+    let mut deferred = false;
     if let Target::Review(file) = target {
         state.borrow_mut().review_layout(&w, file);
     } else if login {
-        state.borrow_mut().login(&w);
+        deferred = state.borrow_mut().login(&w);
     } else if !offline {
         state.borrow().welcome(&w);
     }
@@ -143,7 +151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             s.tick(&app);
             s.activate(&app, &requests);
-            art.tick(&app);
+            if art.is_some() || (app.window().is_visible() && !app.window().is_minimized()) {
+                art.get_or_insert_with(|| artwork::Art::new(&app))
+                    .tick(&app);
+            }
             if let Some(timer) = control.upgrade() {
                 let cadence = Duration::from_millis(s.cadence(&app));
                 if timer.interval() != cadence {
@@ -152,6 +163,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    w.run()?;
+    if deferred {
+        slint::run_event_loop_until_quit()?;
+        if w.window().is_visible() {
+            w.hide()?;
+        }
+    } else {
+        w.run()?;
+    }
     Ok(())
 }

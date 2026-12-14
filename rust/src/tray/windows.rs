@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
@@ -316,6 +316,7 @@ fn load_embedded_icon() -> (HIcon, bool) {
 }
 
 struct Shared {
+    icon_added: AtomicBool,
     state: Mutex<TrayState>,
     pending_notify: Mutex<Option<(String, String)>>,
     tx: mpsc::Sender<Command>,
@@ -326,7 +327,6 @@ struct WindowContext {
     hicon: HIcon,
     owns_icon: bool,
     taskbar_created_msg: u32,
-    icon_added: bool,
 }
 
 impl WindowContext {
@@ -346,16 +346,18 @@ impl WindowContext {
         nid.h_icon = self.hicon;
         copy_utf16_fixed(&mut nid.sz_tip, &state.tooltip());
         if unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) } == 0 {
+            // Explorer may have restarted while the editor was hidden.
+            self.shared.icon_added.store(false, Ordering::Release);
             return false;
         }
         nid.u_timeout_or_version = NOTIFYICON_VERSION_4;
         let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &mut nid) };
-        self.icon_added = true;
+        self.shared.icon_added.store(true, Ordering::Release);
         true
     }
 
     fn update_tooltip(&self, hwnd: Hwnd) {
-        if !self.icon_added {
+        if !self.shared.icon_added.load(Ordering::Acquire) {
             return;
         }
         let state = *self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -366,7 +368,7 @@ impl WindowContext {
     }
 
     fn show_pending_notify(&self, hwnd: Hwnd) {
-        if !self.icon_added {
+        if !self.shared.icon_added.load(Ordering::Acquire) {
             return;
         }
         let Some((title, body)) = self
@@ -387,12 +389,12 @@ impl WindowContext {
     }
 
     fn remove_icon(&mut self, hwnd: Hwnd) {
-        if !self.icon_added {
+        if !self.shared.icon_added.load(Ordering::Acquire) {
             return;
         }
         let mut nid = self.base_nid(hwnd);
         let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &mut nid) };
-        self.icon_added = false;
+        self.shared.icon_added.store(false, Ordering::Release);
     }
 
     fn show_menu(&self, hwnd: Hwnd, anchor_wparam: WParam) {
@@ -524,6 +526,7 @@ impl WindowsTray {
     pub(crate) fn start() -> Result<Self, String> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let shared = Arc::new(Shared {
+            icon_added: AtomicBool::new(false),
             state: Mutex::new(TrayState::default()),
             pending_notify: Mutex::new(None),
             tx: cmd_tx,
@@ -600,7 +603,7 @@ impl WindowsTray {
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        self.hwnd != 0
+        self.shared.icon_added.load(Ordering::Acquire)
     }
 }
 
@@ -682,7 +685,6 @@ fn run_tray_thread(shared: Arc<Shared>, ready_tx: mpsc::SyncSender<Result<Hwnd, 
         hicon,
         owns_icon,
         taskbar_created_msg: taskbar_msg,
-        icon_added: false,
     });
 
     unsafe {

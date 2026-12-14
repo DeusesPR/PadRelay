@@ -790,7 +790,9 @@ impl Editor {
                 w.set_hint(
                     "Choose Edit to pause game input. Tools lets you switch profiles.".into(),
                 );
-                w.window().set_minimized(true);
+                if w.window().is_visible() {
+                    w.window().set_minimized(true);
+                }
                 self.game_window.resume();
             }
             Notice::Editing {

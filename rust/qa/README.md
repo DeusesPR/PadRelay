@@ -8,7 +8,7 @@ Run **Test four Windows players on a private desktop** in the [development works
 python -B rust/qa/windows_session.py
 ```
 
-The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop without a tray. It never switches the user's desktop.
+The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop. The tray thread sends icon operations to a file fixture in place of Explorer. It tests sign-in with a panel, with a failed panel restart and with no panel. It never switches the user's desktop.
 
 The editor and relay run together in Direct mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap, a stick flick and two trackpad swipes completed inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit. Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
 
@@ -107,6 +107,8 @@ For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrel
 Add `--resize 3840x2160` for a 4K resize after the idle sample. Choose a release build and repeat on the same machine. `resize_cpu_ms` covers the resize through 1.5 seconds after the request settles, including controller artwork and redraws. `resized_mib` is the process footprint then. `resized_peak_mib` is the highest resident footprint since launch. The requested client dimensions are physical pixels, independent of `--scale`.
 
 ## Linux tray and notifications
+
+Run **Test Linux sign-in on a private desktop** in the workspace or `bash rust/qa/check-editor.sh --login`. Add `--packaged` to test the staged Linux executable. In addition to the screenshot test dependencies, install `dbus-daemon`, `python3-dbus` and `python3-gi`. The test copies the editor and builds a controller library with zero devices in a temporary folder. It starts Xvfb and a private bus with a disposable panel. It checks for any visible window during sign-in, opens the editor from the tray and a shortcut, removes the panel to verify taskbar access and checks recovery when input fails to start. It does not change the system tray, login or input settings.
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test tray_session` on Linux with `dbus-run-session` installed. The test starts a private session bus and supplies its own notification and panel services. It reads the initial contrast preference, verifies a live change, and checks one update notice before the panel appears, menu activation, panel loss, re-registration and replacement of the watcher. It never opens Steam or displays a notification on the host desktop.
 

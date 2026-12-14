@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/PadRelay-Next/target}"
 scale="${1:-1}"
-case "$scale" in 1|1.25|1.5|2) ;; *) echo 'Use 1, 1.25, 1.5 or 2 as the scale.' >&2; exit 1;; esac
+case "$scale" in --login|1|1.25|1.5|2) ;; *) echo 'Use --login or choose 1, 1.25, 1.5 or 2 as the scale.' >&2; exit 1;; esac
 
 if [[ ${2:-} == --packaged ]]; then
     exe=dist/rust-next-linux/padrelay-next
@@ -15,6 +15,14 @@ fi
 if ! command -v Xvfb >/dev/null || ! python3 -c 'import Xlib, ctypes; ctypes.CDLL("libxkbcommon-x11.so.0")'; then
     echo 'Install Xvfb, python3-xlib and libxkbcommon-x11-0 to run the desktop checks.' >&2
     exit 1
+fi
+
+if [[ $scale == --login ]]; then
+    if ! command -v dbus-daemon >/dev/null || ! python3 -c 'import dbus, gi'; then
+        echo 'Install dbus-daemon, python3-dbus and python3-gi to run the sign-in checks.' >&2
+        exit 1
+    fi
+    exec python3 -B rust/qa/login_session.py "$exe"
 fi
 
 args=()

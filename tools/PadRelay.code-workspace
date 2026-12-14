@@ -124,6 +124,19 @@
         "problemMatcher": []
       },
       {
+        "label": "Test Linux sign-in on a private desktop",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/check-editor.sh", "--login"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/check-editor.sh", "--login"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Test Linux package in an isolated Wayland desktop",
         "type": "process",
         "command": "bash",
