@@ -1,4 +1,4 @@
-//! Shared canonical tables, safety bounds, and `padrelay-layout-1` wire types
+//! Shared canonical tables, safety bounds, and portable layout wire types
 //! for isolated legacy profile migration.
 
 use std::collections::BTreeMap;
@@ -339,6 +339,8 @@ pub(crate) struct WireAxis {
     pub(crate) deadzone: u8,
     pub(crate) sensitivity: u16,
     pub(crate) curve: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) radial: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) invert_x: bool,
     #[serde(default, skip_serializing_if = "is_false")]

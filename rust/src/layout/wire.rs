@@ -1,4 +1,4 @@
-//! Translation to and from padrelay-layout-1. Keep private game locations,
+//! Translation to and from shared layouts. Keep private game locations,
 //! local calibration and audio filenames outside this representation.
 use super::*;
 
@@ -93,7 +93,7 @@ impl Exchange {
     }
 
     pub(super) fn from_file(file: LayoutFile) -> Result<Self, String> {
-        if file.format != FORMAT {
+        if file.format != FORMAT && file.format != EXTENDED_FORMAT {
             return Err("Expected a PadRelay layout.".into());
         }
         let title = file.title.unwrap_or_default();
@@ -175,6 +175,9 @@ impl Exchange {
             }
             layout.layers[n - 1].overrides = overrides;
         }
+        if file.format == FORMAT && layout.has_radial() {
+            return Err("Circular response needs the newer PadRelay layout format.".into());
+        }
         let sounds = feedback::decode_sounds(file.sounds)?;
         feedback::validate_sounds(&layout.cues(), &sounds)?;
         Ok(Self {
@@ -197,6 +200,39 @@ fn pad_direction(i: usize) -> Binding {
     Binding {
         output: 12 + (i % 4) as u8,
         ..Binding::default()
+    }
+}
+
+impl Layout {
+    /// Both legacy readers use a strict schema. Keep writing v1 until the
+    /// player actually selects a control that needs the newer format.
+    pub fn has_radial(&self) -> bool {
+        self.axes.iter().any(|a| a.radial)
+            || self
+                .layers
+                .iter()
+                .any(|l| l.axes.iter().flatten().any(|a| a.radial))
+    }
+
+    pub fn for_earlier_versions(&self) -> Self {
+        let mut copy = self.clone();
+        let base = copy.axes.iter_mut().enumerate();
+        let overrides = copy.layers.iter_mut().flat_map(|l| {
+            l.axes
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(i, axis)| Some((i, axis.as_mut()?)))
+        });
+        for (index, axis) in base.chain(overrides) {
+            if axis.radial && matches!(index, 4 | 5) {
+                if axis.target.directional() {
+                    axis.deadzone = axis.deadzone.max(axis.threshold.min(95));
+                }
+                axis.threshold = 0;
+            }
+            axis.radial = false;
+        }
+        copy
     }
 }
 
@@ -249,7 +285,12 @@ impl Layout {
             });
         }
         Ok(LayoutFile {
-            format: FORMAT.to_owned(),
+            format: if self.has_radial() {
+                EXTENDED_FORMAT
+            } else {
+                FORMAT
+            }
+            .to_owned(),
             title: Some(title),
             profile: ProfileFile {
                 title: None,

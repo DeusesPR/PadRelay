@@ -335,6 +335,7 @@ export component App inherits Window {
                                     page(id)=>{if id<0 {root.change("axis",root.axis-index);} else {root.change("digital",id);}}
                                 }
                                 if root.tuning : AxisPanel {
+                                    tight:root.small;
                                     axis-index:root.axis-index;targets:root.targets;target:root.axis-target;
                                     activators:root.activators; active:root.axis-active;base:root.layer==0;
                                     values:root.values;soft-action:root.stage-soft;full-action:root.stage-full;
@@ -368,7 +369,10 @@ export component App inherits Window {
                     Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
-                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
+                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
+                        title:"Export for older versions…";hit=>{root.command("share-older");}
+                    }
+                    if root.page=="sharing" : KeyButton {icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     KeyButton {icon:@image-url("icons/close.svg");title:"Close";hit=>{root.command("close");}}
                 }
                 if root.page=="alerts" : Alerts {

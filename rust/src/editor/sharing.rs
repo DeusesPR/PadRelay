@@ -243,6 +243,7 @@ impl Sharing {
         }
         data.ready = false;
         data.has_audio = false;
+        data.extended = false;
         data.loading = false;
         data.title = "".into();
         data.report = Default::default();
@@ -273,6 +274,7 @@ impl Sharing {
         data.report = model(report::lines(p).into_iter());
         data.title = p.title.as_str().into();
         data.has_audio = p.has_audio();
+        data.extended = p.layout.has_radial();
         data.has_notes = !p.warnings.is_empty();
         data.ready = true;
         data.loading = false;
@@ -329,7 +331,13 @@ impl Editor {
                 self.sharing
                     .load(w, move || transfer::from_file(&path).map(Load::Profiles));
             }
-            "share-export" => export(store, selected()?, w.get_use_audio(), w)?,
+            "share-export" | "share-older" => export(
+                store,
+                selected()?,
+                w.get_use_audio(),
+                cmd == "share-older",
+                w,
+            )?,
             "share-save" if self.sharing.tab == SAVE => {
                 transfer::save_copy(store, &w.get_copy_name(), selected()?)?;
                 self.sharing.tab(w, &self.book, COPIES);
@@ -452,7 +460,22 @@ impl Editor {
     }
 }
 
-fn export(store: &Store, selection: &Proposal, include: bool, w: &App) -> Result<(), String> {
+fn export(
+    store: &Store,
+    selection: &Proposal,
+    include: bool,
+    older: bool,
+    w: &App,
+) -> Result<(), String> {
+    if older
+        && selection.layout.has_radial()
+        && !confirm(
+            "Export for earlier versions?",
+            "Earlier versions handle diagonals and response curves differently. This copy uses separate X and Y deadzones and may feel different on a stick, trackpad, trigger or gyro. Your current layout stays the same.",
+        )
+    {
+        return Ok(());
+    }
     let sounds = selection.has_audio() && include;
     if sounds
         && !confirm(
@@ -473,7 +496,11 @@ fn export(store: &Store, selection: &Proposal, include: bool, w: &App) -> Result
     if dest.extension().is_none() {
         dest.set_extension("json");
     }
-    selection.export(store, &dest, sounds)?;
+    if older {
+        selection.export_for_earlier_versions(store, &dest, sounds)?;
+    } else {
+        selection.export(store, &dest, sounds)?;
+    }
     w.set_hint(
         if sounds {
             "Exported a layout with custom sounds. Game paths and calibration stayed here."

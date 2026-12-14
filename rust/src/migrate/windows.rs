@@ -633,6 +633,7 @@ fn convert_axes(
                 deadzone: a.deadzone as u8,
                 sensitivity: a.sensitivity as u16,
                 curve: a.curve.clone(),
+                radial: false,
                 invert_x: a.invert_x,
                 invert_y: a.invert_y,
                 threshold,

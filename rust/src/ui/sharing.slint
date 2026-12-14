@@ -4,7 +4,7 @@ import { Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.sl
 export struct ShareRow { title:string, detail:string, kind:int, }
 export struct ShareData {
     tab:int, list:[ShareRow], selected:int, report:[ShareRow], title:string,
-    loading:bool, ready:bool, has-audio:bool, has-notes:bool, can-add:bool, message:string,
+    loading:bool, ready:bool, has-audio:bool, has-notes:bool, extended:bool, can-add:bool, message:string,
 }
 
 component LayoutChoice inherits Rectangle {
@@ -152,7 +152,7 @@ export component Sharing inherits VerticalLayout {
                 Muted {text:"Keep a copy of this draft to reuse in another game. It won’t change your active profile.";wrap:word-wrap;}
                 Divider {}
                 Label {text:"Share with another player";font-weight:700;}
-                Muted {text:"Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                Muted {text:root.data.extended ? "Export for Next keeps the exact response on both systems. Use the other export option for an earlier release." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
                 Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
                 Rectangle {vertical-stretch:1;}
             }

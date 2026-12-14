@@ -27,6 +27,9 @@ fn visible_axes(mut a: Axis, i: usize) -> Axis {
             ..Axis::stock(i)
         };
     }
+    if matches!(i, 4 | 5) && !a.target.directional() {
+        a.threshold = 0;
+    }
     a.soft = a.soft_threshold();
     a
 }

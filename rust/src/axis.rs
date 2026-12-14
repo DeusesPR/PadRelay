@@ -95,6 +95,10 @@ pub struct Axis {
     pub deadzone: u8,
     pub sensitivity: u16,
     pub curve: Curve,
+    /// Circular deadzone and angle-preserving response used by Linux profiles.
+    /// A trigger uses the corresponding one-dimensional response curve.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub radial: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub invert_x: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -150,6 +154,7 @@ impl Axis {
             },
             sensitivity: 100,
             curve: Curve::Linear,
+            radial: false,
             invert_x: false,
             invert_y: false,
             threshold: if matches!(index, 2 | 3) { 70 } else { 0 },
@@ -182,6 +187,13 @@ impl Axis {
                     "{name} needs a full pull of 1–100% above its soft pull."
                 ));
             }
+        } else if matches!(index, 4 | 5) && self.radial {
+            if self.threshold > 100 {
+                return Err(format!(
+                    "{name} needs a direction threshold of at most 100%."
+                ));
+            }
+            self.soft = 0;
         } else {
             // Older Windows writers set an unused threshold on every axis.
             self.threshold = 0;
@@ -204,6 +216,8 @@ impl Axis {
         let v = ((value.abs() - dead) / (1.0 - dead)).clamp(0.0, 1.0);
         let scaled = match self.curve {
             Curve::Linear => v,
+            Curve::Precision if self.radial => v.powf(1.8),
+            Curve::Aggressive if self.radial => v.powf(0.65),
             Curve::Precision => v * v,
             Curve::Aggressive => v.sqrt(),
         };
@@ -214,10 +228,27 @@ impl Axis {
 
     #[inline]
     pub(crate) fn vector(self, x: f32, y: f32) -> [f32; 2] {
-        [
-            self.shape(if self.invert_x { -x } else { x }),
-            self.shape(if self.invert_y { -y } else { y }),
-        ]
+        let x = if self.invert_x { -x } else { x };
+        let y = if self.invert_y { -y } else { y };
+        if !self.radial {
+            return [self.shape(x), self.shape(y)];
+        }
+        let magnitude = (x * x + y * y).sqrt();
+        if !magnitude.is_finite() || magnitude < 1e-9 {
+            return [0.0; 2];
+        }
+        if self.target.directional() && self.threshold != 0 {
+            // Trackpad direction selection uses the raw angle and includes
+            // the boundary at the configured minimum radius.
+            let minimum = f32::from(self.deadzone.max(self.threshold)) * 0.01;
+            return if magnitude >= minimum {
+                [x, y]
+            } else {
+                [0.0; 2]
+            };
+        }
+        let scale = self.shape(magnitude) / magnitude;
+        [x * scale, y * scale]
     }
 }
 

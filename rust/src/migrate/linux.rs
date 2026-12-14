@@ -7,12 +7,12 @@ use serde::Deserialize;
 
 use super::Controls;
 use super::schema::{
-    AXIS_NAMES, DEFAULT_RATE, FORMAT, INPUTS, MAX_CONF_BYTES, MAX_CONF_LINES, MAX_DELAY_MS,
-    MAX_GAMES, MAX_GAMES_JSON_CONTAINERS, MAX_HOLD_MS, MAX_LAYERS, MAX_LINUX_GAMES_BYTES,
-    MAX_NAME_CHARS, MAX_PATH_BYTES, MAX_RATE, MIN_DELAY_MS, MIN_RATE, WireActionSet, WireAxis,
-    WireBinding, WireLayout, WireProfile, axis_index, axis_target_allowed, can_activate,
-    check_json_bounds, input_index, is_rapid_mode, is_safe_label, is_timed_mode, is_valid_curve,
-    is_valid_output, push_warning, shortcut_mask, stage_layout_json,
+    AXIS_NAMES, DEFAULT_RATE, INPUTS, MAX_CONF_BYTES, MAX_CONF_LINES, MAX_DELAY_MS, MAX_GAMES,
+    MAX_GAMES_JSON_CONTAINERS, MAX_HOLD_MS, MAX_LAYERS, MAX_LINUX_GAMES_BYTES, MAX_NAME_CHARS,
+    MAX_PATH_BYTES, MAX_RATE, MIN_DELAY_MS, MIN_RATE, WireActionSet, WireAxis, WireBinding,
+    WireLayout, WireProfile, axis_index, axis_target_allowed, can_activate, check_json_bounds,
+    input_index, is_rapid_mode, is_safe_label, is_timed_mode, is_valid_curve, is_valid_output,
+    push_warning, shortcut_mask, stage_layout_json,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +95,7 @@ impl LinuxAxis {
                     ),
                 );
             }
-            if matches!(idx, 0 | 1 | 4 | 5)
+            if matches!(idx, 0 | 1)
                 && matches!(self.target.as_str(), "d-pad" | "click-d-pad")
                 && self.threshold != Self::linux_default(idx).threshold
             {
@@ -107,7 +107,14 @@ impl LinuxAxis {
                     ),
                 );
             }
-            (0, 0)
+            if matches!(idx, 4 | 5) {
+                if !(1..=100).contains(&self.threshold) {
+                    return Err(format!("Invalid {axis_name} direction threshold."));
+                }
+                (self.threshold as u8, 0)
+            } else {
+                (0, 0)
+            }
         };
 
         let activation = if idx == 6 {
@@ -138,6 +145,7 @@ impl LinuxAxis {
             deadzone: self.deadzone as u8,
             sensitivity: self.sensitivity as u16,
             curve: self.curve.clone(),
+            radial: !matches!(idx, 2 | 3) || self.curve != "linear",
             invert_x: self.invert_x,
             invert_y: self.invert_y,
             threshold,
@@ -166,6 +174,7 @@ fn rust_stock_axis(idx: usize) -> WireAxis {
         deadzone,
         sensitivity: 100,
         curve: "linear".to_string(),
+        radial: false,
         invert_x: false,
         invert_y: false,
         threshold,
@@ -570,7 +579,7 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
     };
 
     let json = stage_layout_json(&WireLayout {
-        format: FORMAT.to_string(),
+        format: crate::layout::EXTENDED_FORMAT.to_string(),
         title: Some(name.clone()),
         profile: wire_profile,
     })?;

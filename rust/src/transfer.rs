@@ -93,6 +93,23 @@ impl Proposal {
     /// Export always goes through the portable schema. In particular, an
     /// imported legacy profile's title/paths, comments and raw VDF stay private.
     pub fn export(&self, store: &Store, path: &Path, include: bool) -> Result<(), String> {
+        self.export_layout(store, path, include, &self.layout)
+    }
+    pub fn export_for_earlier_versions(
+        &self,
+        store: &Store,
+        path: &Path,
+        include: bool,
+    ) -> Result<(), String> {
+        self.export_layout(store, path, include, &self.layout.for_earlier_versions())
+    }
+    fn export_layout(
+        &self,
+        store: &Store,
+        path: &Path,
+        include: bool,
+        layout: &Layout,
+    ) -> Result<(), String> {
         feedback::check_export_destination(path, store.directory())?;
         if fs::symlink_metadata(path).is_ok() {
             return Err("Choose a new filename to keep the existing file.".into());
@@ -114,12 +131,12 @@ impl Proposal {
         }
         if include {
             let dir = store.sounds_dir();
-            let audio = feedback::bundle_sounds(&self.layout.cues(), &self.sounds, |id| {
+            let audio = feedback::bundle_sounds(&layout.cues(), &self.sounds, |id| {
                 feedback::read_stored_wav(&dir, id).ok()
             })?;
-            self.layout.save_with_sounds(path, audio)
+            layout.save_with_sounds(path, audio)
         } else {
-            self.layout.save(path)
+            layout.save(path)
         }
     }
 }

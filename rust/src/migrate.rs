@@ -3,7 +3,7 @@
 //! This module performs no file I/O, no network I/O, no UI, and no live device
 //! or personal store access. It decodes in-memory bytes from legacy Windows
 //! (`standalone-profiles.json`) and legacy Linux (`*.conf`, `games.json`)
-//! formats into staged `padrelay-layout-1` JSON plus local association metadata
+//! formats into portable layout JSON plus local association metadata
 //! and explicit migration warnings.
 
 mod linux;
@@ -15,7 +15,7 @@ mod tests;
 
 use std::path::PathBuf;
 
-/// A migrated control layout staged as `padrelay-layout-1` JSON together with
+/// A migrated control layout staged as portable layout JSON together with
 /// local display name, associated game executables, and explicit warnings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Controls {
@@ -36,7 +36,7 @@ pub fn windows(bytes: &[u8]) -> Result<Vec<Controls>, String> {
     windows::decode_windows(bytes)
 }
 
-/// Decode a legacy Linux `*.conf` profile into staged `padrelay-layout-1` JSON.
+/// Decode a legacy Linux `*.conf` profile into portable layout JSON.
 ///
 /// Supports all 48 button sources, all 7 analog axes, all 10 button control
 /// modes, keyboard (`key-*`), mouse, `open-editor`, simultaneous (`also`)

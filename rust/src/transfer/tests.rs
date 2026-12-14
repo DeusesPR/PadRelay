@@ -241,3 +241,70 @@ fn windows_steam_layout_previews_notes_without_reexporting_source() {
         assert!(Layout::decode_exchange(&serde_json::to_vec(&bad_file).unwrap()).is_err());
     }
 }
+
+#[test]
+fn linux_angles_and_curves_survive_migration_and_sharing_with_next() {
+    use crate::{input::Frame, runtime::Mapper};
+    // Reference outputs from the Linux 0.3.0 C++ MappingEngine. Small
+    // differences of one axis count are allowed for signed endpoint rounding.
+    let cases = [
+        ("linear", (12634, 3790), 13058, 109),
+        ("precision", (6101, 1830), 6255, 56),
+        ("aggressive", (17372, 5211), 18019, 147),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let file = dir.path().join("pad.conf");
+    for (curve, (x, y), horizontal, trigger) in cases {
+        fs::write(&file,format!("[axis.left-stick]\ndeadzone=20\ncurve={curve}\n[axis.left-trigger]\ndeadzone=5\ncurve={curve}\n[axis.right-pad]\ntarget=d-pad\nthreshold=42\n")).unwrap();
+        let profile = from_file(&file).unwrap().remove(0);
+        assert!(profile.layout.has_radial());
+        assert_eq!(profile.layout.axis(0, 5).threshold, 42);
+        let shared = dir.path().join(format!("{curve}.json"));
+        let compatible = dir.path().join(format!("{curve}-earlier.json"));
+        profile.export(&store, &shared, false).unwrap();
+        profile
+            .export_for_earlier_versions(&store, &compatible, false)
+            .unwrap();
+        let text = fs::read_to_string(&compatible).unwrap();
+        assert!(text.contains("padrelay-layout-1") && !text.contains("radial"));
+        let earlier = Layout::load(&compatible).unwrap();
+        assert!(!earlier.has_radial());
+        assert_eq!(earlier.axis(0, 5).deadzone, 42);
+        let exact = Layout::load(&shared).unwrap();
+        assert!(exact.has_radial());
+        assert_eq!(exact.axis(0, 5).threshold, 42);
+        let mut mapper = Mapper::from_layout(&exact);
+        let raw = [
+            (16384, 4915),
+            (32767, 32767),
+            (17000, 0),
+            (-16384, -4915),
+            (-32768, -32768),
+            (3710, 3823),
+        ];
+        let expected = [
+            (x, y),
+            (23170, 23170),
+            (horizontal, 0),
+            (-x, -y),
+            (-23170, -23170),
+            (0, 0),
+        ];
+        for (i, ((a, b), (left_x, left_y))) in raw.into_iter().zip(expected).enumerate() {
+            let f = Frame {
+                axes: [a, b, 0, 0, 15000, 0],
+                pads: [None, Some((0.5 + 0.05 * i as f32, 0.5))],
+                ..Default::default()
+            };
+            let r = mapper.update(&f, 0, i as u64 * 10);
+            let [px, py, _, _, travel, _] = r.axes;
+            assert!(
+                (i32::from(px) - left_x).abs() <= 1 && (i32::from(py) - left_y).abs() <= 1,
+                "{curve} {i} {px} {py}"
+            );
+            assert_eq!((i32::from(travel) * 255 + 16383) / 32767, trigger);
+            assert_eq!(r.buttons & (1 << 15) != 0, i == 5);
+        }
+    }
+}

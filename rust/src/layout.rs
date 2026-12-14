@@ -15,6 +15,7 @@ use crate::actions::{EDITOR, MOUSE};
 use crate::engine::{Binding, Engine, Layer, Mode};
 
 pub const FORMAT: &str = "padrelay-layout-1";
+pub const EXTENDED_FORMAT: &str = "padrelay-layout-2";
 
 const MAX_FILE_BYTES: u64 = feedback::MAX_LAYOUT_BYTES as u64;
 const MAX_LAYERS: usize = 32;
@@ -998,6 +999,7 @@ fn check_json_complexity(raw: &[u8]) -> Result<(), String> {
     let mut escaped = false;
     let mut depth = 0usize;
     let mut containers = 0usize;
+    let mut separators = 0usize;
 
     for &byte in raw {
         if in_str {
@@ -1012,6 +1014,13 @@ fn check_json_complexity(raw: &[u8]) -> Result<(), String> {
         }
         match byte {
             b'"' => in_str = true,
+            b',' => {
+                // Bound flat arrays (e.g. notes) before allocating their strings.
+                separators += 1;
+                if separators > MAX_LAYOUT_ROWS * 16 {
+                    return Err("The layout contains too many entries.".into());
+                }
+            }
             b'{' | b'[' => {
                 depth += 1;
                 containers += 1;
@@ -2071,7 +2080,7 @@ mod tests {
             ),
             (
                 "bad-format.json",
-                r#"{"format":"padrelay-layout-2","Profile":{}}"#,
+                r#"{"format":"padrelay-layout-999","Profile":{}}"#,
             ),
             // Legacy incompatible base/layers schema must be rejected
             (

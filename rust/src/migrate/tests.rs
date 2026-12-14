@@ -347,7 +347,7 @@ a = y
     assert!(res.warnings.iter().any(|w| w.contains("Base layer")));
 
     let wire = parse_staged(&res.json);
-    assert_eq!(wire.format, "padrelay-layout-1");
+    assert_eq!(wire.format, "padrelay-layout-2");
     assert_eq!(wire.title.as_deref(), Some("Shooter Preset"));
     assert_eq!(wire.profile.game_rumble_reduction, Some(25));
 

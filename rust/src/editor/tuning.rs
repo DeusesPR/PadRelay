@@ -79,6 +79,8 @@ impl Editor {
                 a.invert_x as i32,
                 a.invert_y as i32,
                 a.activation.map_or(0, |i| i as i32 + 1),
+                a.radial as i32,
+                a.target.directional() as i32,
             ]
             .into_iter(),
         ));
@@ -133,13 +135,18 @@ impl Editor {
                     .get(value as usize)
                     .ok_or("Choose an output.")?
             }
+            9 => a.radial = value != 0,
+            10 if matches!(index, 4 | 5) && a.radial => a.threshold = value.clamp(0, 100) as u8,
             _ => return Ok(()),
+        }
+        if matches!(index, 2 | 3) && a.curve == Curve::Linear {
+            a.radial = false;
         }
         a = a.checked(index)?;
         if a == prev {
             return Ok(());
         }
-        let merge = if key < 4 {
+        let merge = if key < 4 || key == 10 {
             format!("axis-{index}-{key}")
         } else {
             String::new()
@@ -164,7 +171,20 @@ impl Editor {
             }
         }
         self.refresh(w);
-        w.set_hint(format!("{}   →   {}", axis::LABELS[index], a.target.label()).into());
+        let hint = match key {
+            9 if a.radial && !matches!(index, 2 | 3) => {
+                "Circular response keeps your aim angle on diagonals.".into()
+            }
+            9 if a.radial => {
+                "Gentler curves make the difference from linear travel smaller.".into()
+            }
+            10 => format!(
+                "Directions start at {}% travel, outside the deadzone.",
+                a.threshold.max(a.deadzone)
+            ),
+            _ => format!("{}   →   {}", axis::LABELS[index], a.target.label()),
+        };
+        w.set_hint(hint.into());
         Ok(())
     }
 

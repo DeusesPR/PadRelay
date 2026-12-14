@@ -55,6 +55,7 @@ export component AxisTabs inherits VerticalLayout {
 }
 
 export component AxisPanel inherits VerticalLayout {
+    in property <bool> tight;
     in property <int> axis-index;
     in property <[string]> targets;
     in property <[string]> activators;
@@ -67,7 +68,7 @@ export component AxisPanel inherits VerticalLayout {
     private property <bool> trigger:axis-index==2 || axis-index==3;
     callback adjust(int,int);
     callback reset();
-    spacing:12px;
+    spacing:root.tight?7px:12px;
     Field {
         title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
         ComboBox {model:root.targets; current-index:root.target;selected(s)=>{root.adjust(8,self.current-index);}}
@@ -84,10 +85,17 @@ export component AxisPanel inherits VerticalLayout {
         Divider {}
     }
     if root.active : VerticalLayout {
-        spacing:11px;
+        spacing:root.tight?7px:11px;
         StepSlider {title:"Deadzone"; max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}}
         StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
         Field {title:"Response curve";ComboBox {model:["Linear","Precision","Aggressive"];current-index:root.values[4];selected(s)=>{root.adjust(4,self.current-index);}}}
+        if !root.trigger || root.values[4]!=0 : CheckBox {
+            text:root.trigger?"Gentler curve":"Circular response";
+            checked:root.values[8]>0;toggled=>{root.adjust(9,self.checked?1:0);}
+        }
+        if (root.axis-index==4 || root.axis-index==5) && root.values[8]>0 && root.values[9]>0 : StepSlider {
+            title:"Direction threshold";number:root.values[3];adjust(n)=>{root.adjust(10,n);}
+        }
         if !root.trigger : HorizontalLayout {
             spacing:10px;
             CheckBox {text:"Invert X";checked:root.values[5]>0;toggled=>{root.adjust(5,self.checked?1:0);}}
@@ -98,5 +106,5 @@ export component AxisPanel inherits VerticalLayout {
         text:root.trigger ? "Choose Soft pull or Full pull above to assign an action." : root.axis-index==6 ? "Choose a stick or mouse movement to aim by tilting the controller." : "Movement is off. You can still assign separate click and touch actions.";
         wrap:word-wrap;
     }
-    KeyButton {title:root.base ? "Reset movement" : "Use Base movement"; quiet:true;hit=>{root.reset();}}
+    KeyButton {compact:root.tight;title:root.base ? "Reset movement" : "Use Base movement"; quiet:true;hit=>{root.reset();}}
 }

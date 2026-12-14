@@ -20,6 +20,19 @@ fn analog(a: Axis, index: usize) -> String {
         if a.curve != Curve::Linear {
             parts.push(a.curve.label().to_string());
         }
+        if a.radial {
+            parts.push(
+                if matches!(index, 2 | 3) {
+                    "Gentle curve"
+                } else {
+                    "Circular response"
+                }
+                .into(),
+            );
+            if a.threshold != 0 && a.target.directional() {
+                parts.push(format!("Direction at {}%", a.threshold.max(a.deadzone)));
+            }
+        }
         if a.invert_x {
             parts.push("Invert X".into());
         }
