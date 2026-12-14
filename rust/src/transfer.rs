@@ -1,10 +1,12 @@
 //! A player always chooses a source, reviews its controls and applies a draft.
 //! File decoding never writes to either app's saved profiles.
+mod earlier;
 pub mod report;
 mod shelf;
 mod steam;
 #[cfg(test)]
 mod tests;
+pub use earlier::earlier_profiles;
 pub use shelf::{CopyFile, list_copies, save_copy, suggested_name};
 pub use steam::steam_files;
 
@@ -28,6 +30,7 @@ pub struct Proposal {
     pub layout: Layout,
     pub warnings: Vec<String>,
     pub(crate) sounds: BTreeMap<String, Vec<u8>>,
+    earlier_sounds: Option<PathBuf>,
     /// Only for the separate, explicit "Add new games" operation.
     executables: Vec<PathBuf>,
 }
@@ -39,6 +42,7 @@ impl Proposal {
             layout: layout.clone(),
             warnings: vec![],
             sounds: BTreeMap::new(),
+            earlier_sounds: None,
             executables: vec![],
         }
     }
@@ -53,6 +57,7 @@ impl Proposal {
             layout: exchange.layout,
             sounds: exchange.sounds,
             warnings: exchange.warnings,
+            earlier_sounds: None,
             executables: vec![],
         }
     }
@@ -70,6 +75,9 @@ impl Proposal {
     pub fn has_audio(&self) -> bool {
         !feedback::custom_ids(&self.layout.cues()).is_empty()
     }
+    pub fn offers_sound_copy(&self) -> bool {
+        self.earlier_sounds.is_some() || !self.sounds.is_empty()
+    }
     pub fn has_associations(&self) -> bool {
         !self.executables.is_empty()
     }
@@ -80,8 +88,7 @@ impl Proposal {
             for (id, bytes) in &self.sounds {
                 store.install_sound(id, bytes, None)?;
             }
-            let dir = store.sounds_dir();
-            feedback::replace_missing(&mut cues, |id| feedback::read_stored_wav(&dir, id).is_ok());
+            earlier::Sounds::default().resolve(store, self.earlier_sounds.as_deref(), &mut cues)?;
         } else {
             feedback::use_builtin_sounds(&mut cues);
         }
@@ -133,7 +140,9 @@ impl Proposal {
         if include {
             let dir = store.sounds_dir();
             let audio = feedback::bundle_sounds(&layout.cues(), &self.sounds, |id| {
-                feedback::read_stored_wav(&dir, id).ok()
+                feedback::read_stored_wav(&dir, id)
+                    .ok()
+                    .or_else(|| feedback::read_stored_wav(self.earlier_sounds.as_deref()?, id).ok())
             })?;
             layout.save_with_sounds(path, audio)
         } else {
@@ -170,7 +179,7 @@ pub fn from_file(path: &Path) -> Result<Vec<Proposal>, String> {
             .collect();
     }
     if name.eq_ignore_ascii_case("games.json") {
-        return linux_library(path);
+        return linux_library(path, None);
     }
     if ext.eq_ignore_ascii_case("conf") {
         return Ok(vec![Proposal::earlier(migrate::linux(&read(
@@ -194,7 +203,7 @@ pub fn from_file(path: &Path) -> Result<Vec<Proposal>, String> {
     Ok(vec![item])
 }
 
-fn linux_library(path: &Path) -> Result<Vec<Proposal>, String> {
+fn linux_library(path: &Path, signals: Option<&earlier::Signals>) -> Result<Vec<Proposal>, String> {
     let root = path
         .parent()
         .ok_or("Select the games.json file from the earlier app.")?;
@@ -204,6 +213,9 @@ fn linux_library(path: &Path) -> Result<Vec<Proposal>, String> {
     if default.is_file() {
         let mut item = Proposal::earlier(migrate::linux(&read(&default, MIB / 2)?)?)?;
         item.title = "Default profile".into();
+        if let Some(signals) = signals {
+            signals.apply("", &mut item);
+        }
         result.push(item);
     }
     let dir = root.join("games");
@@ -227,6 +239,9 @@ fn linux_library(path: &Path) -> Result<Vec<Proposal>, String> {
         let parsed = migrate::linux(&buf).and_then(Proposal::earlier);
         if let Ok(mut item) = parsed {
             item.title = title;
+            if let Some(signals) = signals {
+                signals.apply(&id, &mut item);
+            }
             item.executables = paths;
             if item.executables.is_empty() {
                 item.warnings.push("Select a local game to reuse these controls. The earlier profile has no exact executable path.".into());
@@ -251,31 +266,13 @@ fn linux_library(path: &Path) -> Result<Vec<Proposal>, String> {
     Ok(result)
 }
 
-/// Look in the stable installation only after the player chooses Earlier profiles.
-pub fn earlier_profiles(config_parent: &Path) -> Result<Vec<Proposal>, String> {
-    let win = config_parent.join("PadRelay/data/standalone-profiles.json");
-    let linux = config_parent.join("padrelay");
-    let index = linux.join("games.json");
-    let default = linux.join("profile.conf");
-    let files = if cfg!(windows) {
-        [win, index, default]
-    } else {
-        [index, default, win]
-    };
-    for path in files {
-        if path.is_file() {
-            return from_file(&path);
-        }
-    }
-    Err("No earlier profiles found. Use Import to choose standalone-profiles.json, games.json or a .conf file.".into())
-}
-
 pub struct Addition {
     pub draft: Library,
     pub added: usize,
     pub skipped: usize,
     pub warnings: Vec<String>,
     pub desktop: bool,
+    earlier_sounds: Vec<(usize, PathBuf)>,
 }
 
 /// Keep existing profiles intact even when one file from a multi-store game
@@ -291,6 +288,7 @@ pub fn plan_games(
         skipped: 0,
         warnings: Vec::new(),
         desktop: false,
+        earlier_sounds: Vec::new(),
     };
     let mut seen = HashSet::new();
     for p in proposals.iter().filter(|p| p.has_associations()) {
@@ -324,14 +322,20 @@ pub fn plan_games(
                 plan.warnings.push(warning);
             }
         }
-        // Legacy decoders do not carry attachments. The confirmation can be
-        // cancelled without installing any audio or changing a saved profile.
+        // A game collection can refer to older local WAVs. Keep planning
+        // read-only. Only resolve those references after the user chooses.
         if p.attachments() != 0 {
             return Err("Use this shared layout in one game at a time.".into());
         }
         plan.desktop |= p.layout.uses_desktop();
+        let layout = if let Some(dir) = &p.earlier_sounds {
+            plan.earlier_sounds.push((n, dir.clone()));
+            p.layout.clone()
+        } else {
+            p.install(store, true)?
+        };
         let profile = Profile {
-            layout: p.install(store, true)?,
+            layout,
             ..Default::default()
         };
         *plan.draft.profile_mut(n).unwrap() = profile;

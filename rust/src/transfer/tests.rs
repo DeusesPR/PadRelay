@@ -375,3 +375,213 @@ fn imported_titles_suggest_a_safe_portable_name_without_rewriting_the_input() {
         assert_eq!(path.parent().unwrap(), store.directory().join("layouts"));
     }
 }
+
+#[test]
+fn earlier_linux_feedback_follows_the_game_and_set_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("padrelay");
+    fs::create_dir_all(old.join("games")).unwrap();
+    let conf = "[buttons]\na=x\n[set.Flight Mode]\ntrigger=l4\n[set.Aim]\ntrigger=r4\n";
+    let default = old.join("profile.conf");
+    fs::write(&default, conf).unwrap();
+    for game in ["alpha", "beta"] {
+        fs::write(old.join("games").join(format!("{game}.conf")), conf).unwrap();
+    }
+    let index = old.join("games.json");
+    fs::write(
+        &index,
+        json!({"version":1,"games":{
+            "alpha":{"name":"Alpha"},"beta":{"name":"Beta"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let feedback = old.join("feedback.json");
+    let data = json!({"version":1, "battery_alert":15, "profiles":{
+        "":{"aim":{"notice":2,"on_sound":"chime"}},
+        "alpha":{
+            " Flight    MODE ":{"notice":4,"vibration":52,"pulse_ms":60,"off_sound":"chime"},
+            "aim":{"vibration":99}
+        },
+        "retired":{"aim":{"vibration":3}}
+    }})
+    .to_string();
+    fs::write(&feedback, &data).unwrap();
+
+    let items = earlier_profiles(tmp.path()).unwrap();
+    assert_eq!(items.len(), 3);
+    let blank = &feedback::Cue::default();
+    assert_eq!(items[0].layout.cue(1).unwrap(), blank);
+    assert_eq!(items[0].layout.cue(2).unwrap().on_sound, "chime");
+    assert!(items[0].warnings.iter().any(|w| w.contains("15%")));
+    let first = items.iter().find(|x| x.title == "Alpha").unwrap();
+    assert_eq!(
+        first.layout.cue(1).unwrap(),
+        &feedback::Cue {
+            notice: 4,
+            vibration: 52,
+            pulse_ms: 60,
+            off_sound: "chime".into(),
+            ..Default::default()
+        }
+    );
+    assert_eq!(first.layout.cue(2).unwrap(), blank);
+    assert!(
+        first
+            .warnings
+            .iter()
+            .any(|w| w.contains("invalid") && w.contains("Aim"))
+    );
+    let other = items.iter().find(|x| x.title == "Beta").unwrap();
+    assert!(other.layout.cues().iter().all(|cue| cue == blank));
+    // Manual import of a file from an arbitrary folder never discovers private cues.
+    for path in [&default, &index] {
+        for entry in from_file(path).unwrap() {
+            assert!(entry.layout.cues().iter().all(|cue| cue == blank));
+        }
+    }
+    assert_eq!(fs::read_to_string(&feedback).unwrap(), data);
+    fs::remove_file(index).unwrap();
+    let single = earlier_profiles(tmp.path()).unwrap().remove(0);
+    assert_eq!(single.layout.cue(2).unwrap().notice, 2);
+    for malformed in ["{", r#"{"version":99,"profiles":{}}"#] {
+        fs::write(&feedback, malformed).unwrap();
+        let recovered = earlier_profiles(tmp.path()).unwrap().remove(0);
+        assert!(
+            recovered
+                .warnings
+                .iter()
+                .any(|w| w.contains("could not be read"))
+        );
+        assert_eq!(recovered.layout.digital(0, 0).output, 3);
+        assert_eq!(fs::read_to_string(&feedback).unwrap(), malformed);
+    }
+}
+
+#[test]
+fn old_sound_libraries_are_read_only_on_opt_in_and_never_export_private_paths() {
+    for windows in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let src = root.join(if windows { "PadRelay/data" } else { "padrelay" });
+        let bank = src.join("sounds");
+        fs::create_dir_all(&bank).unwrap();
+        let store = Store::open(&root.join("Next")).unwrap();
+        let wav = feedback::write_pcm(16000, 1, &[45, -21, 57, 89, 25]);
+        let id = feedback::sound_id(&wav);
+        let original = bank.join(format!("{id}.wav"));
+        let path = if windows {
+            let path = src.join("standalone-profiles.json");
+            fs::write(
+                &path,
+                json!({"default":{"sets":[{"name":"Aim","hold":"l4","onSound":id}]}}).to_string(),
+            )
+            .unwrap();
+            path
+        } else {
+            let path = src.join("profile.conf");
+            fs::write(&path, "[set.Aim]\ntrigger=l4\n").unwrap();
+            fs::write(
+                src.join("feedback.json"),
+                json!({"version":1,"profiles":{"":{"aim":{"on_sound":id}}}}).to_string(),
+            )
+            .unwrap();
+            path
+        };
+        let item = earlier_profiles(root).unwrap().remove(0);
+        assert!(item.offers_sound_copy());
+        assert_eq!(item.attachments(), 0);
+        let alone = from_file(&path).unwrap().remove(0);
+        assert!(!alone.offers_sound_copy());
+        assert_eq!(
+            item.install(&store, false)
+                .unwrap()
+                .cue(1)
+                .unwrap()
+                .on_sound,
+            "chime"
+        );
+        assert!(!store.sounds_dir().exists());
+        // The file may have changed after preview. A digest mismatch must
+        // leave both stores untouched, even if its name is a valid id.
+        fs::write(&original, feedback::write_pcm(8000, 1, &[2, 3])).unwrap();
+        assert_eq!(
+            item.install(&store, true).unwrap().cue(1).unwrap().on_sound,
+            "chime"
+        );
+        assert!(!store.sounds_dir().exists());
+        fs::write(&original, &wav).unwrap();
+        fs::write(bank.join(format!("{id}.txt")), "private-audio.wav").unwrap();
+        let export = root.join("Portable.json");
+        item.export(&store, &export, true).unwrap();
+        let text = fs::read_to_string(&export).unwrap();
+        assert!(!text.contains("private-audio") && !text.contains("PadRelay/data"));
+        assert_eq!(from_file(&export).unwrap()[0].attachments(), 1);
+        assert!(!store.sounds_dir().exists());
+        assert_eq!(
+            item.install(&store, true).unwrap().cue(1).unwrap().on_sound,
+            id
+        );
+        assert_eq!(
+            feedback::read_stored_wav(&store.sounds_dir(), &id).unwrap(),
+            wav
+        );
+        assert_eq!(fs::read(&original).unwrap(), wav);
+        assert_eq!(fs::read_dir(store.sounds_dir()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn game_collection_defers_sounds_and_never_copies_an_unselected_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let old = root.join("sounds");
+    fs::create_dir(&old).unwrap();
+    let store = Store::open(&root.join("Next")).unwrap();
+    let mut current = Library::default();
+    current.add("Keep", root.join("one.exe"), None).unwrap();
+    let mut items = Vec::new();
+    for (name, sample) in [("one", 1), ("two", 2), ("three", 2)] {
+        let path = root.join(format!("{name}.exe"));
+        fs::write(&path, []).unwrap();
+        let wave = feedback::write_pcm(16000, 1, &[sample, -1, 1]);
+        let id = feedback::sound_id(&wave);
+        fs::write(old.join(format!("{id}.wav")), &wave).unwrap();
+        let mut layout = Layout::default();
+        let n = layout.add_layer("Aim", 5, false, 0).unwrap();
+        layout
+            .set_cue(
+                n,
+                feedback::Cue {
+                    on_sound: id,
+                    vibration: 2,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut p = Proposal::copy(name, &layout);
+        p.executables.push(path);
+        p.earlier_sounds = Some(old.clone());
+        items.push(p);
+    }
+    let mut skip = plan_games(&current, &items, &store).unwrap();
+    assert_eq!(skip.added, 2);
+    assert!(skip.offers_sound_copy());
+    skip.choose_sounds(&store, false).unwrap();
+    let mut take = plan_games(&current, &items, &store).unwrap();
+    assert!(!store.sounds_dir().exists());
+    take.choose_sounds(&store, true).unwrap();
+    for game in [2, 3] {
+        let silent = skip.draft.profile(game).unwrap().layout.cue(1).unwrap();
+        assert_eq!(silent.on_sound, "chime");
+        assert_eq!(silent.vibration, 2);
+        assert_eq!(
+            take.draft.profile(game).unwrap().layout,
+            items[game - 1].layout
+        );
+    }
+    assert_eq!(take.draft.games[0], current.games[0]);
+    assert_eq!(fs::read_dir(store.sounds_dir()).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(old).unwrap().count(), 2);
+    assert_eq!(current.games.len(), 1);
+}

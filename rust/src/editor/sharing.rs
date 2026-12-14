@@ -469,8 +469,8 @@ impl Editor {
         if !item.warnings.is_empty() {
             notes.push("Some controls may work differently. Review the notes in the preview before you continue.");
         }
-        if item.has_audio() && w.get_use_audio() && item.attachments() > 0 {
-            notes.push("This will also store the attached sounds on this computer.");
+        if item.has_audio() && w.get_use_audio() && item.offers_sound_copy() {
+            notes.push("PadRelay Next will copy available custom sounds for this layout. Missing sounds use the built-in chime.");
         }
         if !notes.is_empty()
             && !confirm(
@@ -507,7 +507,7 @@ impl Editor {
     }
 
     fn add_earlier(&mut self, w: &App) -> Result<(), String> {
-        let plan =
+        let mut plan =
             transfer::plan_games(&self.book.library, &self.sharing.profiles, &self.book.store)?;
         if plan.added == 0 {
             return Err(
@@ -531,6 +531,13 @@ impl Editor {
         }
         if !confirm("Add new games from this collection?", &text) {
             return Ok(());
+        }
+        if plan.offers_sound_copy() {
+            let copy = confirm(
+                "Copy custom sounds for these games?",
+                "Yes copies verified WAVs from your earlier PadRelay folder. No uses built-in chimes instead. Missing files also use the chime.",
+            );
+            plan.choose_sounds(&self.book.store, copy)?;
         }
         self.book.remember(self.layer, self.source, true, "");
         self.book.library = plan.draft;

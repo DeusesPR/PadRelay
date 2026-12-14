@@ -28,7 +28,7 @@ Test uses the same mapper as a game. It keeps controller, keyboard and mouse out
 
 ## Switch computers or bring over a layout
 
-**Guide → Bring over earlier profiles** lets you review older PadRelay controls before saving them. Keep the originals. Game executables and device calibration belong to the computer where you play.
+**Guide → Bring over earlier profiles** lets you review older PadRelay controls before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
 
 For a friend or a second computer, use **Layouts & sharing**.
 

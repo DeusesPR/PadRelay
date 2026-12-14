@@ -121,6 +121,8 @@ fn preface(p: &Proposal) -> Vec<ReviewLine> {
                 "{} attached. Leave custom sounds off to use the built-in chime.",
                 p.attachments()
             )
+        } else if p.earlier_sounds.is_some() {
+            "Turn on custom sounds to copy matching WAVs from the earlier app. Otherwise this layout uses the built-in chime.".into()
         } else {
             "Use local sound files where available, or the built-in chime.".into()
         };
