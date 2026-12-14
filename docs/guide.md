@@ -13,7 +13,7 @@ PadRelay makes your controller appear as an Xbox 360 controller. Standalone runs
 3. Connect your controller by USB-C, a paired puck or Bluetooth. Leave **Open PadRelay** checked at Finish or open PadRelay from Start.
 4. Choose **Minimize to play**. Launch a game that supports Xbox controllers. Select **Xbox 360 controller** if asked. The default controls work without any remapping.
 
-At the welcome screen, choose **Customize controls** to start editing or **Open Test** to try the default controls. Choose **Guide** at the top to see these steps again.
+At the welcome screen, choose **Customize controls** to start editing or **Open Test** to try the default controls. Choose **Tools ? Getting started** to see these steps again.
 
 **Paused while editing** means you can edit or test without sending actions to your game or desktop. Minimize or close the editor to resume with your last saved controls.
 
@@ -48,7 +48,7 @@ Use **one, two, three or four 2026 Steam Controllers** in Standalone. Each gets 
 2. Select each pad and press **A** in **Test**. Confirm the matching input, then **Minimize to play**. Editing pauses all players.
 3. Start a game that supports local multiplayer. Use its join screen to assign players. Pad numbers help you identify controllers in PadRelay. Windows and the game choose the player order.
 
-Everyone uses the same game profile. Each pad has independent sticks, buttons, action sets, toggles and vibration. Windows shares one keyboard and mouse, so use Xbox mappings for independent players. **Press to edit**, shortcut recording, **Test** and vibration previews follow the pad you select. Unplugging one pad leaves the others active.
+Players follow the same game by default. Choose **Player profiles** from the tray to override any slot. Each pad has independent sticks, buttons, action sets, toggles and vibration. Windows shares one keyboard and mouse, so use Xbox mappings for independent players. **Press to edit**, shortcut recording, **Test** and vibration previews follow the pad you select. Unplugging one pad leaves the others active.
 
 [XInput has four shared slots](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput#multiple-controllers). If a player is missing, disconnect unused gamepads or close other controller emulators before launching the game. We tested the four-pad path with simulated controllers and a local virtual bus. A physical four-player game is still unverified.
 
@@ -60,7 +60,7 @@ To get a low-battery pop-up while playing, open **Vibration & alerts → Battery
 
 ### Verify your download
 
-PadRelay 1.1.2 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.2.0 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -89,6 +89,22 @@ Use **Expand** or double-click the title bar for a larger editor. Windows displa
 
 Move a real stick or press a button. **Average** and **Peak** cover up to 64 events from the last three seconds. PadRelay times input queuing and mapping only. Wireless, virtual controller, game and display delays are excluded. Simulated presses have no timing. The [performance report](https://deusespr.github.io/PadRelay/performance.html) shows a separate lab test that starts with decoded events. Its numbers will differ from the live meter.
 
+## Tools for each player
+
+Open **Tools → Player profiles** in the editor or **Player profiles** in the tray. Choose a saved profile for each player or leave **Automatic** on to follow the game in front. **All Automatic** clears every override. These choices last for this session. Only the selected player can dismiss the editor with a controller button.
+
+**Tools → Calibration & diagnostics** shows sticks, trigger travel, gyro and input timing. Select the player first. Leave the sticks centered and set the controller on a steady surface for drift and gyro measurements. For trigger calibration, release both triggers and then squeeze them fully. Review the results before applying and saving. Calibration follows the player slot across games. Check it again if controllers change order. Layout exports leave calibration on this PC.
+
+**Tools → Check setup** checks the virtual controller driver, possible conflicts and recent keyboard or mouse output failures. It never closes other programs. Timing gaps reflect events seen by PadRelay. A controller at rest can send fewer events.
+
+## Editing safely
+
+Use **Tools → Undo** or **Ctrl+Z** to step back one change. **Ctrl+Y** redoes it. While typing, the text box handles its own shortcuts. Save to use your changes in a game.
+
+**Tools → Restore a backup** lets you review up to three recent local saves. Restoring brings a copy into the editor. Save after checking it in **Test**. If the profiles file cannot be read, PadRelay can offer recovery when you open the editor.
+
+Reopening the minimized editor from your controller follows the active game. If another profile has unsaved edits, PadRelay keeps your draft open.
+
 ## Game profiles
 
 1. Choose **Add game** and search your local Steam, Epic Games, GOG or Xbox libraries.
@@ -116,6 +132,8 @@ If you change windows while holding a control, release it before trying its new 
 **Import** opens local PadRelay `.json` files up to 8 MiB and Steam `.vdf` files up to 4 MiB. If you received a link or a file in a shared folder, save a copy in **Downloads** first. Select the file itself, avoiding shortcuts and online-only copies.
 
 ## Share a layout
+
+Choose **Layouts & sharing → Community** to [browse shared controls](https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout). To [post your own](https://github.com/DeusesPR/PadRelay/issues/new?template=layout.md), review your export before sharing it publicly. Only import files from sources you trust. Inspect keyboard and mouse actions and try them in **Test** before saving.
 
 **On your PC**
 
@@ -177,7 +195,7 @@ An action set is a group of changes to **Base controls**. For example, you might
 
 ### Sounds and vibration
 
-In **Vibration & alerts**, adjust **Game vibration** separately from action set cues. Pick a set, then choose a pop-up corner, vibration strength, pulse length and sounds for switching on and returning to Base. Turn off any cues you do not need. Preview with **Try switching on** and **Try switching off**. Choose **Use settings**, then save in the editor.
+In **Vibration & alerts**, adjust **Game vibration** separately from action set cues. Pick a set, then choose a pop-up corner, a haptic preset, vibration strength, motor balance, pulse length and sounds for switching on and returning to Base. Turn off any cues you do not need. Preview with **Try switching on** and **Try switching off**. Choose **Use settings**, then save in the editor.
 
 Sounds play through Windows. Choose **Built-in chime** or a local mono or stereo WAV up to **3 seconds** and **3 MB** (PCM or 32-bit float, 8–96 kHz). PadRelay stores a local copy. To carry these sounds to another PC, include them when you [export the layout](#share-a-layout).
 
@@ -196,7 +214,7 @@ Select **Updates** at the bottom of the editor. If a new version is available, t
 - **PadRelay** — Choose **Check for updates** to look for a new version on GitHub. You decide whether to install it. Checking for PadRelay updates never opens Steam.
 - **Controller and puck** — Connect the device, choose **Open Steam Settings**, then **Controller**. Steam shows available firmware updates. Follow [Valve’s instructions](https://help.steampowered.com/en/faqs/view/33E8-5EDF-24E6-4CFB) and leave the device connected until it finishes.
 
-Both actions are also available by right-clicking the tray icon. **Check for PadRelay updates automatically** checks GitHub 30 seconds after startup if due, then once every 24 hours while PadRelay stays open. Restarting keeps the last automatic check time. A failed attempt also counts. You can always check manually. The [latest installer](https://github.com/DeusesPR/PadRelay/releases/latest) is also available directly from GitHub.
+Both actions are also available by right-clicking the tray icon. **Check for PadRelay updates automatically** checks GitHub 30 seconds after startup if due, then once every 24 hours while PadRelay stays open. Restarting keeps the last automatic check time. A failed attempt also counts. Open **Updates** to see the last automatic attempt and when the next one is due. You can always check manually. The [latest installer](https://github.com/DeusesPR/PadRelay/releases/latest) is also available directly from GitHub.
 
 ## Troubleshooting
 

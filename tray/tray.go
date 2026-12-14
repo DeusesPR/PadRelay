@@ -30,7 +30,8 @@ type Options struct {
 	Settings     settings.Settings
 	SettingsPath string
 	// OpenProfiles opens the native editor in Standalone mode.
-	OpenProfiles func()
+	OpenProfiles   func()
+	PlayerProfiles func()
 	// UpdateRequests carries explicit PadRelay app checks from the editor.
 	UpdateRequests <-chan struct{}
 	// UpdateAvailable keeps the editor informed even when Windows silences a balloon.
@@ -125,19 +126,20 @@ type tray struct {
 	confirmBox func(text string, flags uintptr) bool
 	setStatus  func(string)
 
-	aboutItem        *systray.MenuItem
-	statusItem       *systray.MenuItem
-	restartSteamItem *systray.MenuItem
-	configuratorItem *systray.MenuItem
-	standaloneItem   *systray.MenuItem
-	profilesItem     *systray.MenuItem
-	firmwareItem     *systray.MenuItem
-	typeItems        map[string]*systray.MenuItem
-	gyroItem         *systray.MenuItem
-	overlayItem      *systray.MenuItem
-	autostartItem    *systray.MenuItem
-	logItem          *systray.MenuItem
-	quitItem         *systray.MenuItem
+	aboutItem          *systray.MenuItem
+	statusItem         *systray.MenuItem
+	restartSteamItem   *systray.MenuItem
+	configuratorItem   *systray.MenuItem
+	standaloneItem     *systray.MenuItem
+	profilesItem       *systray.MenuItem
+	playerProfilesItem *systray.MenuItem
+	firmwareItem       *systray.MenuItem
+	typeItems          map[string]*systray.MenuItem
+	gyroItem           *systray.MenuItem
+	overlayItem        *systray.MenuItem
+	autostartItem      *systray.MenuItem
+	logItem            *systray.MenuItem
+	quitItem           *systray.MenuItem
 }
 
 func (t *tray) onExit(ctx context.Context) {
@@ -164,6 +166,9 @@ func (t *tray) onReady(ctx context.Context) {
 	t.standaloneItem = systray.AddMenuItemCheckbox("Standalone mode", "Use the Steam Controller directly without Steam", t.Settings.Standalone)
 	if t.OpenProfiles != nil {
 		t.profilesItem = systray.AddMenuItem("Controller profiles...", "Edit Standalone bindings and per-game profiles")
+		if t.PlayerProfiles != nil {
+			t.playerProfilesItem = systray.AddMenuItem("Player profiles…", "Choose saved controls for each player")
+		}
 	} else {
 		t.addSteamItems()
 	}
@@ -247,6 +252,8 @@ func (t *tray) run(ctx context.Context) {
 			t.OpenProfiles()
 		case <-clicks(t.profilesItem):
 			t.OpenProfiles()
+		case <-clicks(t.playerProfilesItem):
+			t.PlayerProfiles()
 		case <-clicks(t.firmwareItem):
 			firmware.Show(0)
 		case <-clicks(t.autostartItem):

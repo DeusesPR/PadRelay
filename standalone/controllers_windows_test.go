@@ -20,6 +20,8 @@ func testGroup(t *testing.T, p profile) (*controllerGroup, []*testPad, func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	snapshot, position, sticks := liveSnapshot.Load(), livePosition.Load(), liveSticks.Load()
 	players, output, selection := livePlayers.Load(), liveOutput.Load(), playerRequest.Swap(0)
+	playerProfiles := livePlayerProfiles.Load()
+	clearPlayerProfileRequests()
 	g := newControllerGroup(ctx, &stalledBridge{}, func() {}, profileSet{Default: p})
 	g.sendKeys = func(report, report) { t.Error("unexpected desktop output") }
 	t.Cleanup(func() {
@@ -27,6 +29,8 @@ func testGroup(t *testing.T, p profile) (*controllerGroup, []*testPad, func()) {
 		g.close()
 		livePlayers.Store(players)
 		playerRequest.Store(selection)
+		livePlayerProfiles.Store(playerProfiles)
+		clearPlayerProfileRequests()
 		liveOutput.Store(output)
 		liveSnapshot.Store(snapshot)
 		livePosition.Store(position)
@@ -284,5 +288,290 @@ func TestFourControllersUnplugIsNotAButtonRelease(t *testing.T) {
 	flush()
 	if g.count != 3 || g.players[1].last.pad.Buttons != xbox360.ButtonX {
 		t.Fatal("unplug disturbed another controller")
+	}
+}
+
+func testGroupWithProfiles(t *testing.T, set profileSet) (*controllerGroup, []*testPad, func()) {
+	t.Helper()
+	pads := openTestPads(t, maxPlayers)
+	ctx, cancel := context.WithCancel(t.Context())
+	snapshot, position, sticks := liveSnapshot.Load(), livePosition.Load(), liveSticks.Load()
+	players, output, selection := livePlayers.Load(), liveOutput.Load(), playerRequest.Swap(0)
+	playerProfiles := livePlayerProfiles.Load()
+	clearPlayerProfileRequests()
+	g := newControllerGroup(ctx, &stalledBridge{}, func() {}, set)
+	g.sendKeys = func(report, report) { t.Error("unexpected desktop output") }
+	g.foregroundApp = func() string { return "" }
+	t.Cleanup(func() {
+		cancel()
+		g.close()
+		livePlayers.Store(players)
+		playerRequest.Store(selection)
+		livePlayerProfiles.Store(playerProfiles)
+		clearPlayerProfileRequests()
+		liveOutput.Store(output)
+		liveSnapshot.Store(snapshot)
+		livePosition.Store(position)
+		liveSticks.Store(sticks)
+	})
+	flush := func() {
+		drainTestPads(t, func(ev sdl.Event) {
+			g.handleEvent(ev)
+			g.advance(ctx, time.Now())
+		})
+		g.advance(ctx, time.Now())
+	}
+	g.findControllers(0)
+	flush()
+	if g.count != maxPlayers {
+		t.Fatalf("got %d players, want %d", g.count, maxPlayers)
+	}
+	return g, pads, flush
+}
+
+func TestFourControllersIndependentProfiles(t *testing.T) {
+	def := newProfile("")
+	def.Bindings["a"] = binding{Output: "a", Mode: modeHeld}
+
+	alpha := newProfile(`C:\Games\Alpha\alpha.exe`)
+	alpha.Title = "Alpha"
+	alpha.Bindings["a"] = binding{Output: "b", Mode: modeHeld}
+
+	beta := newProfile(`C:\Games\Beta\beta.exe`)
+	beta.Title = "Beta"
+	beta.Bindings["a"] = binding{Output: "x", Mode: modeHeld}
+
+	gamma := newProfile(`C:\Games\Gamma\gamma.exe`)
+	gamma.Title = "Gamma"
+	gamma.Bindings["a"] = binding{Output: "y", Mode: modeHeld}
+
+	g, pads, flush := testGroupWithProfiles(t, profileSet{Default: def, Games: []profile{alpha, beta, gamma}})
+	foreground := ""
+	g.foregroundApp = func() string { return foreground }
+
+	// Assign independent session profiles: Auto, Default, Alpha, Beta.
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileDefault})
+	requestSlotProfile(2, playerProfileChoice{mode: playerProfileGame, executable: alpha.Executable})
+	requestSlotProfile(3, playerProfileChoice{mode: playerProfileGame, executable: beta.Executable})
+	flush()
+
+	// Press A on all four pads while Desktop is in foreground.
+	for _, pad := range pads {
+		pad.press(sdl.GamepadButtonSouth, true)
+	}
+	flush()
+	wantDesktop := [4]uint32{xbox360.ButtonA, xbox360.ButtonA, xbox360.ButtonB, xbox360.ButtonX}
+	for i, want := range wantDesktop {
+		if g.players[i].last.pad.Buttons != want {
+			t.Fatalf("desktop slot %d got %x, want %x", i+1, g.players[i].last.pad.Buttons, want)
+		}
+	}
+
+	// Switch foreground to Gamma: only Automatic slot 0 should reset/switch;
+	// pinned slots 1, 2, 3 must stay on their profiles and keep their held buttons.
+	foreground = gamma.Executable
+	g.nextProfile = time.Time{}
+	g.advance(t.Context(), time.Now())
+	if g.players[0].active != 3 || g.players[1].active != 0 || g.players[2].active != 1 || g.players[3].active != 2 {
+		t.Fatalf("unexpected active indices: %d %d %d %d", g.players[0].active, g.players[1].active, g.players[2].active, g.players[3].active)
+	}
+	for i, want := range [4]uint32{0, xbox360.ButtonA, xbox360.ButtonB, xbox360.ButtonX} {
+		if g.players[i].last.pad.Buttons != want {
+			t.Fatalf("after foreground switch slot %d got %x, want %x", i+1, g.players[i].last.pad.Buttons, want)
+		}
+	}
+	// Fresh press on slot 0 uses Gamma (Y).
+	pads[0].press(sdl.GamepadButtonSouth, false)
+	pads[0].press(sdl.GamepadButtonSouth, true)
+	flush()
+	if g.players[0].last.pad.Buttons != xbox360.ButtonY {
+		t.Fatalf("auto slot 1 got %x, want Y", g.players[0].last.pad.Buttons)
+	}
+
+	// Quick-switch slot 2 to Gamma during gameplay without disturbing slots 0, 1, 3.
+	requestSlotProfile(2, playerProfileChoice{mode: playerProfileGame, executable: gamma.Executable})
+	flush()
+	if g.players[2].active != 3 {
+		t.Fatalf("slot 3 active = %d, want 3", g.players[2].active)
+	}
+	if g.players[0].last.pad.Buttons != xbox360.ButtonY || g.players[1].last.pad.Buttons != xbox360.ButtonA || g.players[3].last.pad.Buttons != xbox360.ButtonX {
+		t.Fatal("switching one player's profile disturbed another player")
+	}
+	pads[2].press(sdl.GamepadButtonSouth, false)
+	pads[2].press(sdl.GamepadButtonSouth, true)
+	flush()
+	if g.players[2].last.pad.Buttons != xbox360.ButtonY {
+		t.Fatalf("slot 3 after quick switch got %x, want Y", g.players[2].last.pad.Buttons)
+	}
+
+	// Reset all slots to Automatic -> all follow foreground (Gamma).
+	requestResetSlotProfiles()
+	flush()
+	for i := range maxPlayers {
+		if g.choices[i].mode != playerProfileAuto || g.players[i].active != 3 {
+			t.Fatalf("slot %d after reset: choice=%+v active=%d", i+1, g.choices[i], g.players[i].active)
+		}
+	}
+}
+
+func TestFourControllersProfileOverridesPreserveHotplugAndSavedEdits(t *testing.T) {
+	def := newProfile("")
+	alpha := newProfile(`C:\Games\Alpha\alpha.exe`)
+	alpha.Title = "Alpha"
+	alpha.Bindings["a"] = binding{Output: "b", Mode: modeHeld}
+
+	beta := newProfile(`C:\Games\Beta\beta.exe`)
+	beta.Title = "Beta"
+	beta.Bindings["a"] = binding{Output: "x", Mode: modeHeld}
+
+	initial := profileSet{Default: def, Games: []profile{alpha, beta}}
+	g, pads, flush := testGroupWithProfiles(t, initial.clone())
+
+	// Pin slot 1 to Beta and slot 2 to Alpha.
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileGame, executable: beta.Executable})
+	requestSlotProfile(2, playerProfileChoice{mode: playerProfileGame, executable: alpha.Executable})
+	flush()
+
+	// Unplug slot 1 and reconnect a replacement pad into slot 1: override survives hotplug.
+	pads[1].detach()
+	flush()
+	replacement := attachTestPad(t)
+	flush()
+	if g.slotFor(replacement.id) != 1 || g.players[1].active != 2 {
+		t.Fatalf("hotplug lost slot override: slot=%d active=%d", g.slotFor(replacement.id), g.players[1].active)
+	}
+	replacement.press(sdl.GamepadButtonSouth, true)
+	flush()
+	if g.players[1].last.pad.Buttons != xbox360.ButtonX {
+		t.Fatalf("replacement pad got %x, want X (Beta)", g.players[1].last.pad.Buttons)
+	}
+	replacement.press(sdl.GamepadButtonSouth, false)
+	flush()
+
+	// Edit & save profiles: delete Alpha, keep Beta (now at index 1!) with updated mapping a -> rb.
+	updatedBeta := beta.clone()
+	updatedBeta.Title = "Beta Remastered"
+	updatedBeta.Bindings["a"] = binding{Output: "rb", Mode: modeHeld}
+	saved := profileSet{Default: def.clone(), Games: []profile{updatedBeta}}
+
+	g.setEditing(true, nil)
+	g.setEditing(false, &saved)
+	flush()
+
+	// Slot 1 stayed pinned to Beta at its new index (1) and uses the newly saved binding.
+	if g.choices[1].mode != playerProfileGame || g.players[1].active != 1 {
+		t.Fatalf("slot 2 lost override after save: choice=%+v active=%d", g.choices[1], g.players[1].active)
+	}
+	// Slot 2's deleted game profile cleanly fell back to Automatic.
+	if g.choices[2].mode != playerProfileAuto || g.players[2].active != 0 {
+		t.Fatalf("deleted game override did not fall back to Auto: choice=%+v active=%d", g.choices[2], g.players[2].active)
+	}
+	replacement.press(sdl.GamepadButtonSouth, true)
+	flush()
+	if g.players[1].last.pad.Buttons != xbox360.ButtonRShoulder {
+		t.Fatalf("updated Beta binding not applied: got %x", g.players[1].last.pad.Buttons)
+	}
+	// Saved profile set itself remains uncorrupted.
+	if len(g.profiles.Games) != 1 || g.profiles.Games[0].Title != "Beta Remastered" {
+		t.Fatalf("saved profiles corrupted: %+v", g.profiles.Games)
+	}
+}
+
+func TestOtherPlayerCannotInterruptEditing(t *testing.T) {
+	def := newProfile("")
+	def.Bindings["guide"] = binding{Output: "open-editor", Mode: modeHeld}
+
+	alt := newProfile(`C:\Games\Alt\alt.exe`)
+	alt.Title = "Alt"
+	alt.Bindings["back"] = binding{Output: "open-editor", Mode: modeHeld}
+
+	g, pads, flush := testGroupWithProfiles(t, profileSet{Default: def, Games: []profile{alt}})
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileGame, executable: alt.Executable})
+	flush()
+
+	opens, returns := 0, 0
+	g.openEditor = func() { opens++ }
+	g.minimizeEditor = func() { returns++ }
+
+	// Pad 1 (selected == 0) is editing; Pads 2, 3, 4 pressing their open-editor
+	// buttons must NOT minimize or interrupt Pad 1's editing.
+	g.setEditing(true, nil)
+	flush()
+	pads[1].press(sdl.GamepadButtonBack, true)
+	pads[2].press(sdl.GamepadButtonGuide, true)
+	pads[3].press(sdl.GamepadButtonGuide, true)
+	flush()
+	if returns != 0 || g.selected != 0 {
+		t.Fatalf("unselected player interrupted editing: returns=%d selected=%d", returns, g.selected)
+	}
+
+	// Switch the editor's active player to Pad 2 while Pad 2 is still holding Back.
+	// Releasing Back must not trigger minimize; only a fresh press on Pad 2 may minimize.
+	playerRequest.Store(int32(pads[1].id))
+	flush()
+	if g.selected != 1 {
+		t.Fatalf("selected = %d, want 1", g.selected)
+	}
+	// Now Pad 1 is unselected and cannot interrupt Pad 2.
+	pads[0].press(sdl.GamepadButtonGuide, true)
+	pads[0].press(sdl.GamepadButtonGuide, false)
+	flush()
+	if returns != 0 {
+		t.Fatalf("former editor player interrupted Pad 2: returns=%d", returns)
+	}
+	// Release Pad 2's already-held Back, then do a fresh press.
+	pads[1].press(sdl.GamepadButtonBack, false)
+	flush()
+	if returns != 0 {
+		t.Fatalf("release minimized editor: returns=%d", returns)
+	}
+	pads[1].press(sdl.GamepadButtonBack, true)
+	flush()
+	if returns != 1 {
+		t.Fatalf("selected player could not return to play: returns=%d", returns)
+	}
+	pads[1].press(sdl.GamepadButtonBack, false)
+	pads[2].press(sdl.GamepadButtonGuide, false)
+	pads[3].press(sdl.GamepadButtonGuide, false)
+	g.setEditing(false, nil)
+	flush()
+
+	// During gameplay, Pad 2 pressing its open-editor button selects Pad 2 and
+	// exposes Pad 2's active profile (Alt, index 1) via selectedProfile().
+	pads[1].press(sdl.GamepadButtonBack, true)
+	flush()
+	if opens != 1 || g.selected != 1 || g.selectedProfile() != 1 {
+		t.Fatalf("open from Pad 2: opens=%d selected=%d selectedProfile=%d", opens, g.selected, g.selectedProfile())
+	}
+}
+
+func TestQuickSwitchPreservesOtherPlayerDesktopKey(t *testing.T) {
+	def := newProfile("")
+	def.Bindings["a"] = binding{Output: "key-32", Mode: modeHeld}
+	other := newProfile(`C:\Games\Other\other.exe`)
+	other.Bindings["a"] = binding{Output: "a", Mode: modeHeld}
+
+	g, pads, flush := testGroupWithProfiles(t, profileSet{Default: def, Games: []profile{other}})
+	var sent []report
+	g.sendKeys = func(_, next report) { sent = append(sent, next) }
+
+	pads[0].press(sdl.GamepadButtonSouth, true)
+	pads[1].press(sdl.GamepadButtonSouth, true)
+	flush()
+	if len(sent) != 1 || sent[0].keys == [4]uint64{} {
+		t.Fatalf("expected shared Space press, got %+v", sent)
+	}
+
+	// Quick-switching Pad 2 must not release Space while Pad 1 still holds it.
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileGame, executable: other.Executable})
+	flush()
+	if len(sent) != 1 {
+		t.Fatalf("quick switch released Pad 1's held desktop key: %+v", sent)
+	}
+
+	pads[0].press(sdl.GamepadButtonSouth, false)
+	flush()
+	if len(sent) != 2 || sent[1].keys != [4]uint64{} {
+		t.Fatalf("Pad 1 release did not clear desktop key: %+v", sent)
 	}
 }

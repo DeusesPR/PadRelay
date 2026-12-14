@@ -63,7 +63,7 @@ func (e *editor) resumeTest() {
 			}
 		}
 	}
-	t, err := startTestWithFeedback(*e.profiles.at(e.profile), output)
+	t, err := startCalibratedTest(*e.profiles.at(e.profile), output, e.profiles.Calibration)
 	if err != nil {
 		e.exitTest(false)
 		profileError(e.hwnd.Load(), err)

@@ -73,7 +73,7 @@ func (e *editor) syncDraft() {
 	if e.detail && !e.testing && !e.activating && err == nil {
 		e.refreshMappingLabels()
 	}
-	dirty := err != nil || e.hasChanges()
+	dirty := err != nil || e.recordDraft()
 	if dirty {
 		e.justSaved = false
 	}
@@ -132,7 +132,7 @@ func (e *editor) footer() {
 	case e.players != nil && e.players.needsHelp > 0:
 		hint = fmt.Sprintf("Select Pad %d for connection help.", e.players.needsHelp)
 	case e.players != nil && e.players.count > 1:
-		hint = fmt.Sprintf("All %d pads share this profile.", e.players.count)
+		hint = fmt.Sprintf("%d pads · Tools → Player profiles", e.players.count)
 	case e.profile > 0:
 		hint = "These controls apply while this game is in front."
 	}
@@ -246,6 +246,17 @@ func editorShortcuts(hwnd, msg, w, l, id, ref uintptr) uintptr {
 	switch msg {
 	case 0x100, 0x102: // WM_KEYDOWN, WM_CHAR
 		if down, _, _ := getKeyState.Call(0x11); down&0x8000 != 0 {
+			// Leave native text undo to the active edit control.
+			if (w == 'Z' || w == 'Y' || w == 26 || w == 25) && !isTextField(hwnd) {
+				if msg == 0x100 && l&(1<<30) == 0 {
+					command := undoEdit
+					if w == 'Y' {
+						command = redoEdit
+					}
+					postMessage.Call(s.hwnd, wmCommand, uintptr(command), 0)
+				}
+				return 0
+			}
 			if msg == 0x102 && (w == 6 || w == 19 || w == 20) {
 				return 0
 			}

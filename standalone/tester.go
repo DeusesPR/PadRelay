@@ -38,7 +38,8 @@ func wakeTest() {
 // belongs to the SDL thread, the simulated mapper to the editor thread.
 // Only the small readout and timing window cross between the two.
 type draftTester struct {
-	draft profile
+	draft       profile
+	calibration [maxPlayers]deviceCalibration
 	// Fixed before publishing the snapshot to the input thread.
 	feedback  func(switchFeedback)
 	mu        sync.Mutex
@@ -68,10 +69,14 @@ func startDraftTest(p profile) (*draftTester, error) {
 }
 
 func startTestWithFeedback(p profile, play func(switchFeedback)) (*draftTester, error) {
+	return startCalibratedTest(p, play, [maxPlayers]deviceCalibration{})
+}
+
+func startCalibratedTest(p profile, play func(switchFeedback), calibration [maxPlayers]deviceCalibration) (*draftTester, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	t := &draftTester{draft: p.clone(), feedback: play}
+	t := &draftTester{draft: p.clone(), feedback: play, calibration: calibration}
 	requestedTest.Store(t)
 	wakeTest()
 	return t, nil
@@ -89,6 +94,9 @@ func (t *draftTester) stop() {
 func (s *session) inputMapper(timestamp uint64) *engine {
 	if !s.editing {
 		return &s.engine
+	}
+	if s.selected() {
+		recordInputTimestamp(timestamp)
 	}
 	if s.test == nil {
 		return nil
@@ -128,6 +136,9 @@ func (s *session) previewDraft(now time.Time) time.Time {
 	if s.device == nil {
 		return time.Time{}
 	}
+	if calibrationWantsGyro() != s.calibratingGyro {
+		s.configureGyro()
+	}
 	want := requestedTest.Load()
 	if s.test != nil && s.test.owner != want {
 		s.detachTest()
@@ -139,7 +150,7 @@ func (s *session) previewDraft(now time.Time) time.Time {
 		return time.Time{}
 	}
 	if s.test == nil {
-		s.test = &testRun{engine: newEngine(want.draft), owner: want}
+		s.test = &testRun{engine: newEngineWithCalibration(want.draft, want.calibration[s.slot]), owner: want}
 		s.test.seed(&s.live, now)
 		s.configureGyro()
 	}

@@ -5,8 +5,8 @@
 [Setup]
 AppId={{9D3AF7D3-1AC5-4942-81B8-57FB06A5772C}
 AppName=PadRelay
-AppVersion=1.1.2
-VersionInfoVersion=1.1.2.0
+AppVersion=1.2.0
+VersionInfoVersion=1.2.0.0
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
 AppSupportURL=https://github.com/DeusesPR/PadRelay/issues

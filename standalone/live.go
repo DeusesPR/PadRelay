@@ -70,6 +70,9 @@ const wmLiveInput = 0x8000 + 47
 // Post only on changes. The dialog reads the latest state even if a burst of
 // messages arrived while a photo was being decoded.
 func publishLive(state uint64) {
+	if state == 0 {
+		clearRawTelemetry()
+	}
 	publishSample(state, 0, 0)
 }
 
@@ -110,6 +113,7 @@ type liveState struct {
 }
 
 func (l *liveState) publish() {
+	publishRawAxes(l.axes)
 	mask, position, sticks := l.pose()
 	publishSample(liveConnected|mask, position, sticks)
 }

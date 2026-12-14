@@ -11,7 +11,7 @@ PadRelay for Linux is a lightweight, native C++20 relay built against the reposi
 - **No Steam required** — reads the 2026 Steam Controller directly over USB-C (`28de:1302`), the wireless puck (`28de:1304` / `28de:1305`), or Bluetooth LE (`28de:1303`) via HIDAPI `hidraw`.
 - **Standard Xbox 360 virtual controllers** — exposes each connected controller via `/dev/uinput` as a Linux `xpad`-compatible `Microsoft X-Box 360 pad` (`045e:028e`), including force-feedback rumble forwarded back to the controller.
 - **Hotplug & multiplayer** — plug, unplug, or wake up to 4 controllers dynamically. Virtual Xbox controllers are created and destroyed automatically.
-- **No root at runtime** — a single one-time udev rule grants the active desktop user session (`uaccess`) and `input` group access to `/dev/uinput` and Valve's `hidraw` interfaces.
+- **No root at runtime** — a single one-time udev rule grants the active desktop user session (`uaccess`) access to `/dev/uinput` and Valve's `hidraw` interfaces.
 - **Interactive terminal menu and commands** — remap face buttons, rear paddles (`l4`, `r4`, `l5`, `r5`), Quick Access (`quick`), trackpad clicks/directions, sticks, triggers, gyro-to-stick, Rapid, toggle modes, action sets, and rumble strength. Changes live-reload automatically.
 - **Offline mapping simulator** — verify remappings deterministically with `padrelay simulate` even without hardware connected.
 
@@ -25,6 +25,8 @@ cd PadRelay-linux-x86_64
 ```
 
 ### 1. One-time permission setup (requires `sudo` once)
+
+The package is built on Ubuntu 24.04 x86-64. Run the relay as your regular desktop user. The rules let processes in your active session create virtual input devices. Install them only on a computer where you trust the local applications. You can try `./bin/padrelay simulate` without installing the rules.
 
 ```bash
 sudo ./packaging/setup-udev.sh

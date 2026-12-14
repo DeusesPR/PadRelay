@@ -22,24 +22,34 @@ import (
 )
 
 type harness struct {
-	tr       *tray
-	srv      *httptest.Server
-	hits     atomic.Int32
-	status   int
-	boxes    []string
-	answer   bool
-	balloons []string
-	titles   []string
-	started  []string
-	quits    int
-	asked    []bool
-	allow    bool
-	path     string
-	now      time.Time
+	tr         *tray
+	srv        *httptest.Server
+	hits       atomic.Int32
+	status     int
+	releaseTag string
+	dlStatus   int
+	dlBody     []byte
+	boxes      []string
+	answer     bool
+	balloons   []string
+	titles     []string
+	available  []string
+	started    []string
+	quits      int
+	asked      []bool
+	allow      bool
+	path       string
+	now        time.Time
 }
 
 func newHarness(t *testing.T, current string, withDigest bool) *harness {
-	h := &harness{status: 200, answer: true, allow: true, now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)}
+	h := &harness{
+		status:     200,
+		releaseTag: "padrelay-v0.4.0",
+		answer:     true,
+		allow:      true,
+		now:        time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC),
+	}
 	body := []byte("installer")
 	sum := sha256.Sum256(body)
 	digest := ""
@@ -48,6 +58,14 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 	}
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/dl/") {
+			if h.dlStatus != 0 && h.dlStatus != 200 {
+				http.Error(w, "x", h.dlStatus)
+				return
+			}
+			if h.dlBody != nil {
+				w.Write(h.dlBody)
+				return
+			}
 			w.Write(body)
 			return
 		}
@@ -56,8 +74,12 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 			http.Error(w, "x", h.status)
 			return
 		}
+		if h.releaseTag == "" {
+			json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		}
 		json.NewEncoder(w).Encode([]map[string]any{{
-			"tag_name": "padrelay-v0.4.0", "prerelease": false,
+			"tag_name": h.releaseTag, "prerelease": false,
 			"assets": []map[string]any{{"name": update.AssetName, "browser_download_url": h.srv.URL + "/dl/x", "digest": digest, "size": len(body)}},
 		}})
 	}))
@@ -65,8 +87,9 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 	h.path = filepath.Join(t.TempDir(), "padrelay.json")
 	h.tr = &tray{Options: Options{
 		Settings: settings.Default(), SettingsPath: h.path,
-		Context:       &cmd.Context{QuitFn: func() { h.quits++ }},
-		ReleaseEditor: func(sw bool) bool { h.asked = append(h.asked, sw); return h.allow },
+		Context:         &cmd.Context{QuitFn: func() { h.quits++ }},
+		UpdateAvailable: func(v string) { h.available = append(h.available, v) },
+		ReleaseEditor:   func(sw bool) bool { h.asked = append(h.asked, sw); return h.allow },
 	}}
 	h.tr.client = &update.Client{Current: current, Repo: "o/r", API: h.srv.URL, AllowHTTP: true}
 	h.tr.tempDir = t.TempDir()
@@ -289,17 +312,118 @@ func TestFailedDownloadRefreshesRelease(t *testing.T) {
 	if h.tr.pending == nil {
 		t.Fatal("missing cached update")
 	}
-	// Simulate a replaced release file. The next check will return its
-	// current digest from the test server.
-	h.tr.pending.Digest = strings.Repeat("0", 64)
+	// Simulate a replaced asset whose digest no longer matches the release.
+	h.dlBody = []byte("corrupted")
 	h.tr.checkUpdates(t.Context(), manualCheck)
 	if h.tr.pending != nil || h.titles[len(h.titles)-1] != checkTitle ||
-		len(h.started) != 0 || h.quits != 0 || h.hits.Load() != 1 {
-		t.Fatalf("failed verification left update cached or ran setup: %v", h.titles)
+		len(h.available) != 2 || h.available[1] != "" ||
+		len(h.started) != 0 || h.quits != 0 || h.hits.Load() != 2 {
+		t.Fatalf("failed verification left update cached or badge set: pending=%v titles=%v available=%v hits=%d",
+			h.tr.pending, h.titles, h.available, h.hits.Load())
 	}
+	h.dlBody = nil
 	h.tr.checkUpdates(t.Context(), manualCheck)
-	if h.hits.Load() != 2 || len(h.started) != 1 || h.quits != 1 {
-		t.Fatalf("recheck requests=%d starts=%v quits=%d", h.hits.Load(), h.started, h.quits)
+	if h.hits.Load() != 3 || len(h.started) != 1 || h.quits != 1 || len(h.available) != 3 || h.available[2] != "0.4.0" {
+		t.Fatalf("recheck requests=%d starts=%v quits=%d available=%v", h.hits.Load(), h.started, h.quits, h.available)
+	}
+}
+
+func TestDownload404ClearsCachedReleaseAndBadge(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	h.dlStatus = http.StatusNotFound
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.tr.pending != nil || h.titles[len(h.titles)-1] != checkTitle ||
+		len(h.available) != 2 || h.available[1] != "" ||
+		len(h.started) != 0 || h.quits != 0 {
+		t.Fatalf("download 404 did not clear state: pending=%v titles=%v available=%v", h.tr.pending, h.titles, h.available)
+	}
+	if got := h.boxes[len(h.boxes)-1]; got != "Couldn’t download the PadRelay update. Try again later." {
+		t.Fatalf("unexpected dialog: %q", got)
+	}
+}
+
+func TestWithdrawnReleaseClearedBeforeManualInstall(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	if h.tr.pending == nil || len(h.available) != 1 || h.available[0] != "0.4.0" {
+		t.Fatalf("initial auto check failed: pending=%v available=%v", h.tr.pending, h.available)
+	}
+	// Withdraw the release on the server; manual click must revalidate before offering it.
+	h.releaseTag = ""
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.hits.Load() != 2 {
+		t.Fatalf("manual check did not revalidate: hits=%d", h.hits.Load())
+	}
+	if h.tr.pending != nil {
+		t.Fatalf("withdrawn release still cached: %+v", h.tr.pending)
+	}
+	if h.titles[len(h.titles)-1] != checkTitle {
+		t.Fatalf("tray menu title not reset: %v", h.titles)
+	}
+	if len(h.available) != 2 || h.available[1] != "" {
+		t.Fatalf("editor badge not cleared: %v", h.available)
+	}
+	if len(h.boxes) != 1 || h.boxes[0] != "PadRelay v0.3.0 is up to date." {
+		t.Fatalf("unexpected dialog: %v", h.boxes)
+	}
+	if len(h.started) != 0 || h.quits != 0 || len(h.asked) != 0 {
+		t.Fatalf("withdrawn release proceeded: started=%v quits=%d asked=%v", h.started, h.quits, h.asked)
+	}
+}
+
+func TestWithdrawnReleaseClearedByAutoCheck(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	h.releaseTag = ""
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if h.tr.pending != nil || h.titles[len(h.titles)-1] != checkTitle ||
+		len(h.available) != 2 || h.available[1] != "" ||
+		len(h.balloons) != 1 || len(h.boxes) != 0 {
+		t.Fatalf("auto withdrawal did not clear silently: pending=%v titles=%v available=%v balloons=%v boxes=%v",
+			h.tr.pending, h.titles, h.available, h.balloons, h.boxes)
+	}
+	// Subsequent empty automatic checks should not emit redundant clears.
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if len(h.titles) != 2 || len(h.available) != 2 {
+		t.Fatalf("redundant clear notifications: titles=%v available=%v", h.titles, h.available)
+	}
+	// Republishing announces again.
+	h.releaseTag = "padrelay-v0.4.0"
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if h.tr.pending == nil || len(h.available) != 3 || h.available[2] != "0.4.0" || len(h.balloons) != 2 {
+		t.Fatalf("republished release not announced: pending=%v available=%v balloons=%v", h.tr.pending, h.available, h.balloons)
+	}
+}
+
+func TestTemporaryErrorPreservesCachedRelease(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	if h.tr.pending == nil || len(h.available) != 1 || h.available[0] != "0.4.0" {
+		t.Fatalf("missing initial cached release")
+	}
+	h.status = http.StatusServiceUnavailable
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if h.tr.pending == nil || len(h.titles) != 1 || len(h.available) != 1 || len(h.boxes) != 0 {
+		t.Fatalf("auto temporary error cleared cached release: pending=%v titles=%v available=%v boxes=%v",
+			h.tr.pending, h.titles, h.available, h.boxes)
+	}
+	// Manual check during a temporary error also preserves cached state without installing.
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if h.tr.pending == nil || len(h.titles) != 1 || len(h.available) != 1 ||
+		len(h.boxes) != 1 || h.boxes[0] != failureText || len(h.started) != 0 || h.quits != 0 {
+		t.Fatalf("manual temporary error altered state: pending=%v titles=%v available=%v boxes=%v started=%v",
+			h.tr.pending, h.titles, h.available, h.boxes, h.started)
+	}
+	// Once the server recovers, manual check revalidates and installs.
+	h.status = http.StatusOK
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.started) != 1 || h.quits != 1 {
+		t.Fatalf("recovery install failed: started=%v quits=%d", h.started, h.quits)
 	}
 }
 
@@ -313,7 +437,7 @@ func TestInstallerFailureAllowsRetry(t *testing.T) {
 	}
 	h.tr.startProc = start
 	h.tr.checkUpdates(t.Context(), manualCheck)
-	if len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 1 {
+	if len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 2 {
 		t.Fatalf("starts=%v quits=%d requests=%d", h.started, h.quits, h.hits.Load())
 	}
 }
@@ -419,7 +543,46 @@ func TestOneInstallerAcrossRepeatedRequests(t *testing.T) {
 	h.tr.checkUpdates(t.Context(), manualCheck)
 	// Simulate one more click queued as the installer starts and the app exits.
 	h.tr.checkUpdates(t.Context(), manualCheck)
-	if downloads != 1 || len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 1 || len(h.boxes) != 1 {
+	if downloads != 1 || len(h.started) != 1 || h.quits != 1 || h.hits.Load() != 2 || len(h.boxes) != 1 {
 		t.Fatalf("downloads=%d starts=%v quits=%d hits=%d boxes=%v", downloads, h.started, h.quits, h.hits.Load(), h.boxes)
+	}
+}
+
+func TestManualJoinWithdrawnInFlightAutoCheck(t *testing.T) {
+	h := newHarness(t, "v0.3.0", true)
+	h.autoCheck(t.Context())
+	h.releaseTag = ""
+	started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var count atomic.Int32
+	h.tr.client.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if count.Add(1) == 1 {
+			close(started)
+			select {
+			case <-resume:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	ctx := t.Context()
+	go func() {
+		defer close(done)
+		h.tr.checkUpdates(ctx, automaticCheck)
+	}()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("no request")
+	}
+	h.tr.checkUpdates(ctx, manualCheck)
+	close(resume)
+	<-done
+	if h.tr.pending != nil || h.tr.active != noCheck ||
+		len(h.available) != 2 || h.available[1] != "" ||
+		h.titles[len(h.titles)-1] != checkTitle ||
+		len(h.boxes) != 1 || h.boxes[0] != "PadRelay v0.3.0 is up to date." {
+		t.Fatalf("pending=%v active=%v available=%v titles=%v boxes=%v",
+			h.tr.pending, h.tr.active, h.available, h.titles, h.boxes)
 	}
 }

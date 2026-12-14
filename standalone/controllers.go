@@ -35,12 +35,18 @@ var livePlayers atomic.Pointer[playerList]
 var playerRequest atomic.Int32
 
 type controllerGroup struct {
+	ctx             context.Context
+	wake            func()
 	players         [maxPlayers]session
 	count, selected int
 	editing         bool
+	inAdvance       bool
+	openedEditor    bool
 	active          int
+	choices         [maxPlayers]playerProfileChoice
 	profiles        profileSet
 	foreground      foreground
+	foregroundApp   func() string
 	nextProfile     time.Time
 	notifier        notifier
 	desktop         report
@@ -50,7 +56,8 @@ type controllerGroup struct {
 }
 
 func newControllerGroup(ctx context.Context, bridge input.ViiperBridge, wake func(), profiles profileSet) *controllerGroup {
-	g := &controllerGroup{selected: -1, profiles: profiles, sendKeys: updateKeyboardMouse}
+	g := &controllerGroup{ctx: ctx, wake: wake, selected: -1, profiles: profiles, sendKeys: updateKeyboardMouse}
+	g.foregroundApp = g.foreground.executable
 	for i := range g.players {
 		s := &g.players[i]
 		s.group, s.slot = g, i
@@ -64,6 +71,7 @@ func newControllerGroup(ctx context.Context, bridge input.ViiperBridge, wake fun
 			g.notifier.show(ctx, notice)
 		}
 	}
+	g.publishPlayerProfiles()
 	return g
 }
 
@@ -108,6 +116,9 @@ func (g *controllerGroup) close() {
 	}
 	livePlayers.Store(nil)
 	playerRequest.Store(0)
+	livePlayerProfiles.Store(nil)
+	clearPlayerProfileRequests()
+	closePlayerProfilesDialog()
 }
 
 // Keyboard and mouse buttons are shared Windows inputs. Releasing one
@@ -163,6 +174,7 @@ func (g *controllerGroup) open(id sdl.GamepadID) {
 		if s.device != nil {
 			continue
 		}
+		s.active = g.resolvedProfile(i)
 		if s.openController(id) {
 			g.count++
 			s.startBattery(s.device.RealGamepad)
@@ -171,6 +183,7 @@ func (g *controllerGroup) open(id sdl.GamepadID) {
 			} else {
 				g.publishPlayers()
 			}
+			g.publishPlayerProfiles()
 		}
 		return
 	}
@@ -188,11 +201,13 @@ func (g *controllerGroup) remove(id sdl.GamepadID) {
 		for j := range g.players {
 			if g.players[j].device != nil {
 				g.selectPlayer(j)
+				g.publishPlayerProfiles()
 				return
 			}
 		}
 	}
 	g.publishPlayers()
+	g.publishPlayerProfiles()
 }
 
 func (g *controllerGroup) publishPlayers() {
@@ -261,11 +276,13 @@ func (g *controllerGroup) setEditing(editing bool, saved *profileSet) {
 	g.editing = editing
 	if saved != nil {
 		g.profiles, g.active = *saved, 0
+		g.pruneChoices()
 	}
 	g.nextProfile = time.Time{}
 	for i := range g.players {
 		s := &g.players[i]
-		s.profiles, s.editing, s.active = g.profiles, editing, g.active
+		target := g.resolvedProfile(i)
+		s.profiles, s.editing, s.active = g.profiles, editing, target
 		if s.device == nil {
 			continue
 		}
@@ -276,7 +293,7 @@ func (g *controllerGroup) setEditing(editing bool, saved *profileSet) {
 		// Remember the active set's buttons before resetting the gameplay
 		// engine. The set may only have been active while holding a shortcut.
 		buttons := s.engine.buttons
-		s.resetProfile(g.active)
+		s.resetProfile(target)
 		if editing {
 			s.armEditorReturn(buttons)
 		}
@@ -291,6 +308,9 @@ func (g *controllerGroup) setEditing(editing bool, saved *profileSet) {
 		playerRequest.Store(0)
 		publishLive(0)
 	}
+	if saved != nil {
+		g.publishPlayerProfiles()
+	}
 }
 
 func (g *controllerGroup) pollProfile(now time.Time) {
@@ -301,17 +321,19 @@ func (g *controllerGroup) pollProfile(now time.Time) {
 	if now.Before(g.nextProfile) {
 		return
 	}
-	next := g.profiles.profileIndex(g.foreground.executable())
+	if isPlayerProfilesForeground() {
+		g.nextProfile = now.Add(profilePoll)
+		return
+	}
+	app := g.foreground.executable
+	if g.foregroundApp != nil {
+		app = g.foregroundApp
+	}
+	next := g.profiles.profileIndex(app())
 	if next != g.active {
 		g.active = next
-		for i := range g.players {
-			s := &g.players[i]
-			if s.device != nil {
-				s.resetProfile(next)
-			} else {
-				s.active = next
-			}
-		}
+		g.applySlotProfiles(false)
+		g.publishPlayerProfiles()
 	}
 	g.nextProfile = now.Add(profilePoll)
 }
@@ -319,6 +341,9 @@ func (g *controllerGroup) pollProfile(now time.Time) {
 // Map only the controller that changed and any timed actions now due.
 // All players share the SDL wait and one foreground application check.
 func (g *controllerGroup) advance(ctx context.Context, now time.Time) time.Time {
+	g.inAdvance, g.openedEditor = true, false
+	defer func() { g.inAdvance, g.openedEditor = false, false }()
+	g.drainPlayerProfileRequests()
 	if g.editing {
 		if id := playerRequest.Load(); id != 0 {
 			g.selectPlayer(g.slotFor(sdl.GamepadID(playerRequest.Swap(0))))
@@ -352,6 +377,17 @@ func (g *controllerGroup) advance(ctx context.Context, now time.Time) time.Time 
 	return next
 }
 
+func (g *controllerGroup) requestEditor(slot int) {
+	if g.openEditor == nil || g.openedEditor {
+		return
+	}
+	if g.inAdvance {
+		g.openedEditor = true
+	}
+	g.selectPlayer(slot)
+	g.openEditor()
+}
+
 func (s *session) play(ctx context.Context, now time.Time) {
 	// SDL recenters a disconnected controller before its removal event.
 	// Never turn those synthetic releases into taps or desktop actions.
@@ -366,8 +402,8 @@ func (s *session) play(ctx context.Context, now time.Time) {
 	// Only the gameplay engine may open a window. Test uses its own mapper.
 	if s.engine.editorRequested {
 		s.engine.editorRequested = false
-		if !s.editing && s.group != nil && s.group.openEditor != nil {
-			s.group.openEditor()
+		if !s.editing && s.group != nil {
+			s.group.requestEditor(s.slot)
 		}
 	}
 	if current := s.engine.activeSet; current != s.lastSet {

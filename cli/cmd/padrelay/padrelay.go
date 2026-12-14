@@ -123,7 +123,7 @@ func (s *PadRelay) runStandalone(ctx context.Context, st settings.Settings, app 
 					app.stop()
 				},
 			},
-			Settings: st, SettingsPath: mustSettingsPath(), LogDir: logDir, OpenProfiles: edit,
+			Settings: st, SettingsPath: mustSettingsPath(), LogDir: logDir, OpenProfiles: edit, PlayerProfiles: standalone.ShowPlayerProfiles,
 			UpdateRequests:  updates,
 			UpdateAvailable: standalone.NotifyUpdate,
 			SetupQuit:       app.instance.setupQuit,

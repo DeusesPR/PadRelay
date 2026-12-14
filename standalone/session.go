@@ -102,6 +102,7 @@ type session struct {
 	sent                      xbox360.InputState
 	haveSent                  bool
 	editing                   bool
+	calibratingGyro           bool
 	returnButtons, returnHeld uint64
 	live                      liveState
 	test                      *testRun
@@ -164,13 +165,16 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 	setTestWake(wake)
 	defer setTestWake(nil)
 	updates := make(chan struct{}, 1)
-	showEditor := func(game string) {
+	showEditor := func(game string, fromPad bool) {
 		if ctx.Err() != nil || trayClosed.Load() {
 			return
 		}
 		if !open.CompareAndSwap(false, true) {
 			if hwnd := liveEditor.Load(); hwnd != 0 {
 				if iconic, _, _ := user32.NewProc("IsIconic").Call(hwnd); iconic != 0 {
+					if fromPad {
+						restoreGame.Store(&game)
+					}
 					user32.NewProc("ShowWindowAsync").Call(hwnd, 9)
 				}
 				if popup, _, _ := user32.NewProc("GetLastActivePopup").Call(hwnd); popup != 0 {
@@ -187,7 +191,13 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 				open.Store(false)
 				wake()
 			}()
-			current, err := loadProfiles(path)
+			current, err := loadEditorProfiles(path, func(recovered profileSet) {
+				snapshot := recovered.clone()
+				edited.Store(&snapshot)
+			})
+			if err == errBackupRecoveryCancelled {
+				return
+			}
 			if err != nil {
 				profileError(0, err)
 				return
@@ -214,14 +224,14 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 	controllers.openEditor = func() {
 		// Capture the active game's identity before focus moves to PadRelay.
 		rememberPlayWindow()
-		go showEditor(controllers.profiles.at(controllers.active).Executable)
+		go showEditor(controllers.profiles.at(controllers.selectedProfile()).Executable, true)
 	}
 	controllers.minimizeEditor = func() {
 		if hwnd := liveEditor.Load(); hwnd != 0 {
 			postMessage.Call(hwnd, wmReturnToPlay, 0, 0)
 		}
 	}
-	startTray(func() { showEditor("") }, func(switching bool) bool {
+	startTray(func() { showEditor("", false) }, func(switching bool) bool {
 		// Runs on the tray goroutine. The prompt itself runs on the editor's
 		// UI thread, so the input loop keeps relaying while it is open.
 		if !open.Load() {
@@ -244,6 +254,7 @@ func Run(parent context.Context, cfg *config.Viiper, startTray func(edit func(),
 	})
 
 	slog.Info("Standalone mode started; waiting for Steam Controller")
+	checkStartupHealth()
 	controllers.findControllers(0)
 	for ctx.Err() == nil {
 		if trayClosed.Load() && !open.Load() {
@@ -341,6 +352,9 @@ func (s *session) handleEvent(ev sdl.Event) bool {
 		}
 	case *sdl.GamepadSensorEvent:
 		if s.accepts(e.Which) && sdl.SensorType(e.Sensor) == sdl.SensorTypeGyroscope {
+			if s.editing && s.selected() {
+				publishLiveGyro(e.Data0, e.Data1, e.Data2, e.SensorTimestamp)
+			}
 			if m := s.inputMapper(e.Timestamp); m != nil {
 				m.setGyro(vector{-float64(e.Data1), -float64(e.Data0)}, e.SensorTimestamp, time.Now())
 			}
@@ -500,7 +514,7 @@ func (s *session) resetProfile(index int) {
 	s.publish(report{})
 	s.lastSet = 0
 	s.active = index
-	s.engine = newEngine(*s.profiles.at(index))
+	s.engine = newEngineWithCalibration(*s.profiles.at(index), s.profiles.Calibration[s.slot])
 	if s.device == nil {
 		return
 	}
@@ -562,9 +576,10 @@ func (e *engine) restoreModifiers(pad modifierReader, capsense uint64, now time.
 }
 
 func (s *session) configureGyro() {
+	s.calibratingGyro = s.editing && s.selected() && calibrationWantsGyro()
 	pad := s.device.RealGamepad
 	if pad != nil && pad.HasSensor(sdl.SensorTypeGyroscope) {
-		want := !s.editing && s.engine.usesGyro() || s.editing && s.test != nil && s.test.usesGyro()
+		want := s.calibratingGyro || !s.editing && s.engine.usesGyro() || s.editing && s.test != nil && s.test.usesGyro()
 		if pad.SensorEnabled(sdl.SensorTypeGyroscope) != want && !pad.SetSensorEnabled(sdl.SensorTypeGyroscope, want) {
 			slog.Warn("Could not change Steam Controller gyro reporting", "enabled", want)
 		}

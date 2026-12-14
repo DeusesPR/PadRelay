@@ -490,6 +490,9 @@ func (e *editor) buttonCommand(id int) bool {
 		if actions[c.choice].kind == outputEditor {
 			return true
 		}
+		if id == buttonLess && c.more && !e.apply() {
+			return true
+		}
 		e.stopCapture()
 		c.more = id == buttonMore
 		e.displayActions()

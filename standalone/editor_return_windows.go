@@ -28,8 +28,9 @@ func (s *session) returnButton(i int, down bool) {
 		return
 	}
 	s.returnHeld = setLiveBit(s.returnHeld, bit, down)
+	// Only the controller currently selected in the editor may dismiss it.
 	// Queue before live input so Press to edit can consume the press first.
-	if down && s.test == nil && requestedTest.Load() == nil && s.group != nil && s.group.minimizeEditor != nil {
+	if down && s.selected() && s.test == nil && requestedTest.Load() == nil && s.group != nil && s.group.minimizeEditor != nil {
 		s.group.minimizeEditor()
 	}
 }

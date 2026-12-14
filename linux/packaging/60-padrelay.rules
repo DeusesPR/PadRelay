@@ -1,20 +1,20 @@
 # PadRelay for Linux — udev rules for non-root 2026 Steam Controller relay
 #
-# Grants the active desktop user session (TAG+="uaccess") and the 'input' group
+# Grants the active desktop user session (TAG+="uaccess")
 # read/write access to:
 #   1. /dev/uinput (to create Xbox 360 virtual controllers without root)
 #   2. Valve 2026 Steam Controller (Triton) over USB-C, Wireless Puck, and BLE hidraw
 
 # Kernel uinput virtual input device
-KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
 
 # Valve 2026 Steam Controller (Triton) — USB-C wired (28de:1302)
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1302", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1302", TAG+="uaccess"
 
 # Valve 2026 Steam Controller Wireless Puck — Proteus (28de:1304) & Nereid (28de:1305)
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", MODE="0660", GROUP="input", TAG+="uaccess"
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1305", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1305", TAG+="uaccess"
 
 # Valve 2026 Steam Controller (Triton) — Bluetooth LE (28de:1303)
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28DE:1303*", MODE="0660", GROUP="input", TAG+="uaccess"
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28de:1303*", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28DE:1303*", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28de:1303*", TAG+="uaccess"

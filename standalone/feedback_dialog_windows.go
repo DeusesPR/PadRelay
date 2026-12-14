@@ -35,6 +35,10 @@ const (
 	feedbackBatteryLabel
 	feedbackBattery
 	feedbackTryBattery
+	feedbackPresetLabel
+	feedbackPreset
+	feedbackBalanceLabel
+	feedbackBalance
 )
 
 var feedbackProc = windows.NewCallback(feedbackDialog)
@@ -68,21 +72,25 @@ func feedbackLayout(hasSets bool) dialogLayout {
 	if hasSets {
 		controls = append(controls,
 			dialogControl{feedbackSets, 0x85, combo, 182, 113, 200, 145, ""},
-			dialogControl{feedbackPopupLabel, 0x82, 0, 18, 145, 126, 13, "Screen pop-up"},
-			dialogControl{feedbackVibrationLabel, 0x82, 0, 155, 145, 105, 13, "Vibration"},
-			dialogControl{feedbackLengthLabel, 0x82, 0, 277, 145, 105, 13, "Length"},
-			dialogControl{feedbackPopup, 0x85, combo, 18, 159, 127, 145, ""},
-			dialogControl{feedbackPulse, 0x85, combo, 155, 159, 112, 121, ""},
-			dialogControl{feedbackLength, 0x85, combo, 277, 159, 105, 90, ""},
-			dialogControl{feedbackOnLabel, 0x82, 0, 18, 193, 173, 13, "Sound when enabled"},
-			dialogControl{feedbackOffLabel, 0x82, 0, 206, 193, 176, 13, "Sound on return to Base"},
-			dialogControl{feedbackSoundOn, 0x85, combo, 18, 207, 176, 160, ""},
-			dialogControl{feedbackSoundOff, 0x85, combo, 206, 207, 176, 160, ""},
-			dialogControl{feedbackHelp, 0x82, 0x80, 18, 234, 364, 30, "Sounds play through Windows. Choose a WAV up to 3 seconds long or use the built-in chime."},
-			dialogControl{feedbackTryOn, 0x80, button, 18, 268, 176, 23, "Try switching on"},
-			dialogControl{feedbackTryOff, 0x80, button, 206, 268, 176, 23, "Try switching off"},
+			dialogControl{feedbackPopupLabel, 0x82, 0, 18, 143, 176, 13, "Screen pop-up"},
+			dialogControl{feedbackPresetLabel, 0x82, 0, 206, 143, 176, 13, "Haptic preset"},
+			dialogControl{feedbackPopup, 0x85, combo, 18, 157, 176, 145, ""},
+			dialogControl{feedbackPreset, 0x85, combo, 206, 157, 176, 160, ""},
+			dialogControl{feedbackVibrationLabel, 0x82, 0, 18, 189, 104, 13, "Vibration"},
+			dialogControl{feedbackLengthLabel, 0x82, 0, 132, 189, 104, 13, "Length"},
+			dialogControl{feedbackBalanceLabel, 0x82, 0, 246, 189, 136, 13, "Motor balance"},
+			dialogControl{feedbackPulse, 0x85, combo, 18, 203, 104, 121, ""},
+			dialogControl{feedbackLength, 0x85, combo, 132, 203, 104, 90, ""},
+			dialogControl{feedbackBalance, 0x85, combo, 246, 203, 136, 160, ""},
+			dialogControl{feedbackOnLabel, 0x82, 0, 18, 235, 176, 13, "Sound when enabled"},
+			dialogControl{feedbackOffLabel, 0x82, 0, 206, 235, 176, 13, "Sound on return to Base"},
+			dialogControl{feedbackSoundOn, 0x85, combo, 18, 249, 176, 160, ""},
+			dialogControl{feedbackSoundOff, 0x85, combo, 206, 249, 176, 160, ""},
+			dialogControl{feedbackHelp, 0x82, 0x80, 18, 276, 364, 30, "Sounds play through Windows. Choose a WAV up to 3 seconds long or use the built-in chime."},
+			dialogControl{feedbackTryOn, 0x80, button, 18, 310, 176, 23, "Try switching on"},
+			dialogControl{feedbackTryOff, 0x80, button, 206, 310, 176, 23, "Try switching off"},
 		)
-		foot = 307
+		foot = 349
 	} else {
 		controls = append(controls, dialogControl{feedbackHelp, 0x82, 0x80, 18, 140, 364, 45, "Choose New set in the editor to switch controls with a shortcut. Then come here to add a sound, a vibration or a pop-up."})
 	}
@@ -98,7 +106,11 @@ func (e *editor) openFeedback() {
 	e.stopPick()
 	e.stopCapture()
 	p := e.profiles.at(e.profile)
-	f := &feedbackForm{draft: p.clone(), index: max(0, e.set-1), batteryAlert: e.profiles.BatteryAlert}
+	index := max(0, e.set-1)
+	if e.testing && e.tester != nil && e.tester.exampleSet > 0 && e.tester.exampleSet <= len(p.Sets) {
+		index = e.tester.exampleSet - 1
+	}
+	f := &feedbackForm{draft: p.clone(), index: index, batteryAlert: e.profiles.BatteryAlert}
 	if e.activating {
 		// Feedback is available while recording a new shortcut, even
 		// before the player has assigned the shortcut button.
@@ -123,19 +135,49 @@ func (e *editor) openFeedback() {
 		profileError(e.hwnd.Load(), err)
 	}
 	if result == 1 && e.ctx.Err() == nil {
-		p.GameRumbleReduction = f.draft.GameRumbleReduction
-		e.profiles.BatteryAlert = f.batteryAlert
-		for i := range p.Sets {
-			to, from := &p.Sets[i], f.draft.Sets[i]
-			to.Notice, to.OnSound, to.OffSound = from.Notice, from.OnSound, from.OffSound
-			to.Vibration, to.PulseMS = from.Vibration, from.PulseMS
-		}
-		if e.set > 0 {
-			e.text(setFeedback, p.Sets[e.set-1].feedbackButtonText())
-		}
-		e.syncDraft()
+		e.applyFeedback(f.draft, f.batteryAlert)
 	}
 	e.refresh(true)
+}
+
+func (e *editor) applyFeedback(draft profile, batteryAlert int) {
+	p := e.profiles.at(e.profile)
+	changed := p.GameRumbleReduction != draft.GameRumbleReduction || e.profiles.BatteryAlert != batteryAlert
+	p.GameRumbleReduction = draft.GameRumbleReduction
+	e.profiles.BatteryAlert = batteryAlert
+	for i := 0; i < len(p.Sets) && i < len(draft.Sets); i++ {
+		to, from := &p.Sets[i], draft.Sets[i]
+		if to.Notice != from.Notice || to.OnSound != from.OnSound || to.OffSound != from.OffSound ||
+			to.Vibration != from.Vibration || to.PulseMS != from.PulseMS {
+			changed = true
+		}
+		to.Notice, to.OnSound, to.OffSound = from.Notice, from.OnSound, from.OffSound
+		to.Vibration, to.PulseMS = from.Vibration, from.PulseMS
+	}
+	if e.set > 0 && e.set <= len(p.Sets) {
+		e.text(setFeedback, p.Sets[e.set-1].feedbackButtonText())
+	}
+	e.syncDraft()
+	if changed {
+		e.refreshActiveTest()
+	}
+}
+
+func (e *editor) refreshActiveTest() {
+	if !e.testing || e.tester == nil {
+		return
+	}
+	example := e.tester.exampleSet
+	e.pauseTest()
+	e.resumeTest()
+	if e.tester != nil && example != e.tester.exampleSet && example >= 0 && example <= len(e.tester.draft.Sets) {
+		e.send(testSetList, cbSetCurSel, uintptr(example), 0)
+		e.tester.chooseExample(example)
+		e.updateShortcutButton()
+		e.sample = e.tester.sample()
+		e.text(testPanel, e.sample.accessibleText())
+		e.syncTestTimer()
+	}
 }
 
 func (f *feedbackForm) init() {
@@ -169,21 +211,51 @@ func (f *feedbackForm) init() {
 		}
 	}
 	combo(feedbackPopup, "Top right", "Top left", "Bottom right", "Bottom left", "Off")
+	for _, preset := range hapticPresets {
+		f.add(feedbackPreset, preset.name)
+	}
 	combo(feedbackPulse, "Off", "Light", "Medium", "Strong")
 	combo(feedbackLength, "Standard", "Short", "Long")
+	for _, balance := range hapticBalances {
+		f.add(feedbackBalance, balance.name)
+	}
 	combo(feedbackSoundOn)
 	combo(feedbackSoundOff)
 	f.fillSounds()
 	f.loadSet()
 }
 
+func (f *feedbackForm) syncPreset(set actionSet) {
+	const cbGetCount, cbDeleteString = 0x0146, 0x0144
+	count := int(f.send(feedbackPreset, cbGetCount, 0, 0))
+	index := matchHapticPreset(set.Vibration, set.PulseMS)
+	if index < 0 {
+		if count == len(hapticPresets) {
+			f.add(feedbackPreset, "Custom")
+		}
+		f.send(feedbackPreset, cbSetCurSel, uintptr(len(hapticPresets)), 0)
+		return
+	}
+	if count > len(hapticPresets) {
+		f.send(feedbackPreset, cbDeleteString, uintptr(len(hapticPresets)), 0)
+	}
+	f.send(feedbackPreset, cbSetCurSel, uintptr(index), 0)
+}
+
 func (f *feedbackForm) loadSet() {
 	set := f.draft.Sets[f.index]
+	strength, balance, ok := decodeVibration(set.Vibration)
+	if !ok {
+		strength, balance = 0, 0
+	}
 	f.send(feedbackSets, cbSetCurSel, uintptr(f.index), 0)
-	f.send(feedbackPulse, cbSetCurSel, uintptr(set.Vibration), 0)
-	f.send(feedbackLength, cbSetCurSel, uintptr(slices.Index(pulseLengths, set.PulseMS)), 0)
-	f.enable(feedbackLength, set.Vibration > 0)
 	f.send(feedbackPopup, cbSetCurSel, uintptr(set.Notice), 0)
+	f.send(feedbackPulse, cbSetCurSel, uintptr(strength), 0)
+	f.send(feedbackLength, cbSetCurSel, uintptr(slices.Index(pulseLengths, set.PulseMS)), 0)
+	f.send(feedbackBalance, cbSetCurSel, uintptr(balance), 0)
+	f.enable(feedbackLength, strength > 0)
+	f.enable(feedbackBalance, strength > 0)
+	f.syncPreset(set)
 	f.send(feedbackSoundOn, cbSetCurSel, uintptr(slices.Index(f.sounds, set.OnSound)), 0)
 	f.send(feedbackSoundOff, cbSetCurSel, uintptr(slices.Index(f.sounds, set.OffSound)), 0)
 }
@@ -256,11 +328,32 @@ func (f *feedbackForm) selectOption(id int) {
 		f.loadSet()
 	case feedbackPopup:
 		set.Notice = n
+	case feedbackPreset:
+		if n < len(hapticPresets) {
+			preset := hapticPresets[n]
+			set.Vibration = encodeVibration(preset.strength, preset.balance)
+			set.PulseMS = preset.pulseMS
+			f.loadSet()
+		}
 	case feedbackPulse:
-		set.Vibration = n
+		_, balance, _ := decodeVibration(set.Vibration)
+		set.Vibration = encodeVibration(n, balance)
+		if n == 0 {
+			f.send(feedbackBalance, cbSetCurSel, 0, 0)
+		}
 		f.enable(feedbackLength, n > 0)
+		f.enable(feedbackBalance, n > 0)
+		f.syncPreset(*set)
 	case feedbackLength:
-		set.PulseMS = pulseLengths[n]
+		if n < len(pulseLengths) {
+			set.PulseMS = pulseLengths[n]
+			f.syncPreset(*set)
+		}
+	case feedbackBalance:
+		if strength, _, ok := decodeVibration(set.Vibration); ok && strength > 0 && n < len(hapticBalances) {
+			set.Vibration = encodeVibration(strength, n)
+			f.syncPreset(*set)
+		}
 	case feedbackSoundOn, feedbackSoundOff:
 		f.changeSound(id, n)
 	}

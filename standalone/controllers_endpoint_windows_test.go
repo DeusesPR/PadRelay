@@ -87,6 +87,8 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 	groupCtx, cancelGroup := context.WithCancel(timedCtx)
 	snapshot, position, sticks := liveSnapshot.Load(), livePosition.Load(), liveSticks.Load()
 	players, output, selection := livePlayers.Load(), liveOutput.Load(), playerRequest.Swap(0)
+	playerProfiles := livePlayerProfiles.Load()
+	clearPlayerProfileRequests()
 	wake := make(chan struct{}, maxPlayers*2)
 	g := newControllerGroup(groupCtx, &localXboxBridge{host: host, busID: busID}, func() {
 		select {
@@ -100,6 +102,8 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 		g.close()
 		livePlayers.Store(players)
 		playerRequest.Store(selection)
+		livePlayerProfiles.Store(playerProfiles)
+		clearPlayerProfileRequests()
 		liveOutput.Store(output)
 		liveSnapshot.Store(snapshot)
 		livePosition.Store(position)
@@ -367,6 +371,131 @@ func checkLocalXboxEndpoints(t *testing.T, count int) {
 	readReport(host.Bus(busID).Devices()[count-1], xbox360.InputState{}, "replacement release")
 
 	for i := range count {
+		if overflows := g.players[i].device.ViiperDevice.XboxOverflows(); overflows != 0 {
+			t.Fatalf("player %d dropped %d Xbox reports", i+1, overflows)
+		}
+	}
+}
+
+func TestLocalXboxIndependentPlayerProfiles(t *testing.T) {
+	pads := openTestPads(t, 2)
+
+	timedCtx, cancelTimed := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelTimed()
+
+	client, _, host, stopHost, err := viiperembed.StartHost(slog.New(slog.DiscardHandler), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopHost)
+
+	busInfo, err := client.BusCreateCtx(timedCtx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busID := busInfo.BusID
+
+	def := newProfile("")
+	gameB := newProfile(`C:\Games\Beta\beta.exe`)
+	gameB.Title = "Beta"
+	gameB.Bindings["a"] = binding{Output: "x", Mode: modeHeld}
+	gameC := newProfile(`C:\Games\Gamma\gamma.exe`)
+	gameC.Title = "Gamma"
+	gameC.Bindings["a"] = binding{Output: "y", Mode: modeHeld}
+
+	groupCtx, cancelGroup := context.WithCancel(timedCtx)
+	snapshot, position, sticks := liveSnapshot.Load(), livePosition.Load(), liveSticks.Load()
+	players, output, selection := livePlayers.Load(), liveOutput.Load(), playerRequest.Swap(0)
+	playerProfiles := livePlayerProfiles.Load()
+	clearPlayerProfileRequests()
+	wake := make(chan struct{}, maxPlayers*2)
+	g := newControllerGroup(groupCtx, &localXboxBridge{host: host, busID: busID}, func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}, profileSet{Default: def, Games: []profile{gameB, gameC}})
+	g.foregroundApp = func() string { return "" }
+	g.sendKeys = func(report, report) { t.Error("unexpected desktop output") }
+	t.Cleanup(func() {
+		cancelGroup()
+		g.close()
+		livePlayers.Store(players)
+		playerRequest.Store(selection)
+		livePlayerProfiles.Store(playerProfiles)
+		clearPlayerProfileRequests()
+		liveOutput.Store(output)
+		liveSnapshot.Store(snapshot)
+		livePosition.Store(position)
+		liveSticks.Store(sticks)
+	})
+
+	flush := func() {
+		t.Helper()
+		drainTestPads(t, func(ev sdl.Event) {
+			g.handleEvent(ev)
+			g.advance(groupCtx, time.Now())
+		})
+		g.advance(groupCtx, time.Now())
+	}
+	awaitAttached := func(slot int) {
+		t.Helper()
+		s := &g.players[slot]
+		for {
+			g.advance(groupCtx, time.Now())
+			if s.device != nil && s.device.ViiperDevice != nil && s.haveSent {
+				return
+			}
+			select {
+			case <-wake:
+			case <-timedCtx.Done():
+				t.Fatalf("player %d virtual Xbox did not attach", slot+1)
+			}
+		}
+	}
+	readReport := func(endpoint usb.Device, want xbox360.InputState, label string) {
+		t.Helper()
+		raw := endpoint.HandleTransfer(timedCtx, 1, usbip.DirIn, nil)
+		if expected := want.BuildReport(); !bytes.Equal(raw, expected) {
+			t.Fatalf("%s: got %x, want %x", label, raw, expected)
+		}
+	}
+
+	g.findControllers(0)
+	flush()
+	for i := range 2 {
+		awaitAttached(i)
+		readReport(host.Bus(busID).Devices()[i], xbox360.InputState{}, fmt.Sprintf("player %d neutral", i+1))
+	}
+
+	// Quick-switch player 2 to Beta while player 1 remains on Default.
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileGame, executable: gameB.Executable})
+	flush()
+
+	pads[0].press(sdl.GamepadButtonSouth, true)
+	pads[1].press(sdl.GamepadButtonSouth, true)
+	flush()
+	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{Buttons: xbox360.ButtonA}, "player 1 default A")
+	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonX}, "player 2 Beta A->X")
+
+	// Quick-switch player 2 to Gamma mid-gameplay: player 2 neutralizes cleanly
+	// and next press sends Y, while player 1 stays held on A.
+	requestSlotProfile(1, playerProfileChoice{mode: playerProfileGame, executable: gameC.Executable})
+	flush()
+	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{}, "player 2 neutral on quick switch")
+
+	pads[1].press(sdl.GamepadButtonSouth, false)
+	pads[1].press(sdl.GamepadButtonSouth, true)
+	flush()
+	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{Buttons: xbox360.ButtonY}, "player 2 Gamma A->Y")
+
+	pads[0].press(sdl.GamepadButtonSouth, false)
+	pads[1].press(sdl.GamepadButtonSouth, false)
+	flush()
+	readReport(host.Bus(busID).Devices()[0], xbox360.InputState{}, "player 1 release")
+	readReport(host.Bus(busID).Devices()[1], xbox360.InputState{}, "player 2 release")
+
+	for i := range 2 {
 		if overflows := g.players[i].device.ViiperDevice.XboxOverflows(); overflows != 0 {
 			t.Fatalf("player %d dropped %d Xbox reports", i+1, overflows)
 		}

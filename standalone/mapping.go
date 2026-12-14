@@ -58,6 +58,7 @@ type engine struct {
 	gyroStamp              uint64
 	mouseDelta             vector
 	stickTime              time.Time
+	cal                    deviceCalibration
 }
 
 type report struct {
@@ -68,7 +69,11 @@ type report struct {
 }
 
 func newEngine(p profile) engine {
-	e := engine{layouts: make([]layout, len(p.Sets)+1), switches: make([]setSwitch, len(p.Sets))}
+	return newEngineWithCalibration(p, deviceCalibration{})
+}
+
+func newEngineWithCalibration(p profile, cal deviceCalibration) engine {
+	e := engine{layouts: make([]layout, len(p.Sets)+1), switches: make([]setSwitch, len(p.Sets)), cal: cal}
 	for i := range e.layouts {
 		e.layouts[i] = compileLayout(p.effective(i))
 		if i > 0 {
@@ -80,6 +85,19 @@ func newEngine(p profile) engine {
 	e.buttons = make([]buttonState, len(sources))
 	e.switchTo(0, time.Time{})
 	return e
+}
+
+func (e *engine) calibratedStick(side int) vector {
+	x, y := normalize(e.raw[side*2]), normalize(e.raw[side*2+1])
+	if c := e.cal.Sticks[side]; c.X != 0 || c.Y != 0 {
+		x = recalibrateStickAxis(x, c.X)
+		y = recalibrateStickAxis(y, c.Y)
+	}
+	return vector{x, y}
+}
+
+func (e *engine) calibratedTrigger(side int) int16 {
+	return calibrateTriggerRaw(e.raw[4+side], e.cal.Triggers[side])
 }
 func compileLayout(p profile) layout {
 	e := layout{buttons: make([]buttonState, len(sources))}
@@ -186,7 +204,7 @@ func (e *engine) heldStickDirections(next *layout) uint64 {
 		if e.axis[i].Target != targetDPad || next.axis[i].Target != targetDPad {
 			continue
 		}
-		v := shape(vector{normalize(e.raw[i*2]), normalize(e.raw[i*2+1])}, next.axis[i])
+		v := shape(e.calibratedStick(i), next.axis[i])
 		for j, down := range stickDirections(v) {
 			id := stickInputs[i][j]
 			if down && e.buttons[id].down {
@@ -303,6 +321,7 @@ func (e *engine) setAxis(axis sdl.GamepadAxis, value int16, now time.Time) {
 		return
 	}
 	side := i - 4
+	calibrated := calibrateTriggerRaw(value, e.cal.Triggers[side])
 	a := e.axis[leftTrigger+side]
 	soft, full := triggerInputs[side][0], triggerInputs[side][1]
 	crossed := func(percent int, wasDown bool) bool {
@@ -312,7 +331,7 @@ func (e *engine) setAxis(axis sdl.GamepadAxis, value int16, now time.Time) {
 		if wasDown {
 			percent = max(1, percent-3)
 		}
-		return int(value)*100 >= percent*math.MaxInt16
+		return int(calibrated)*100 >= percent*math.MaxInt16
 	}
 	if !e.restoring && e.modifierMask != 0 {
 		// Activation uses the base thresholds even if a set changes its own
@@ -432,6 +451,8 @@ func (e *engine) setGyro(rate vector, timestamp uint64, now time.Time) {
 		return
 	}
 	a := e.axis[gyro]
+	rate.x -= e.cal.Gyro.X
+	rate.y -= e.cal.Gyro.Y
 	motion := shape(vector{rate.x / 3.5, rate.y / 3.5}, a)
 	if a.Target == targetMouse {
 		if timestamp > e.gyroStamp && e.gyroStamp != 0 {
@@ -457,8 +478,7 @@ func (e *engine) takeMotion() (x, y int32) {
 }
 
 func (e *engine) centered(stick int) bool {
-	v := vector{normalize(e.raw[stick*2]), normalize(e.raw[stick*2+1])}
-	return shape(v, e.axis[stick]) == (vector{})
+	return shape(e.calibratedStick(stick), e.axis[stick]) == (vector{})
 }
 
 func (e *engine) output(now time.Time) (report, time.Time) {
@@ -483,10 +503,10 @@ func (e *engine) output(now time.Time) (report, time.Time) {
 		a := &e.axis[i]
 		x, y := e.raw[i*2], e.raw[i*2+1]
 		// A centered stick mapped to a D-pad still has to release directions.
-		if a.Target == targetOff || x == 0 && y == 0 && a.Target != targetDPad || e.waitForNeutral[i] && (a.Target == targetDPad || a.Target == targetMouse) {
+		if a.Target == targetOff || x == 0 && y == 0 && e.cal.Sticks[i].isZero() && a.Target != targetDPad || e.waitForNeutral[i] && (a.Target == targetDPad || a.Target == targetMouse) {
 			continue
 		}
-		v := shape(vector{normalize(x), normalize(y)}, *a)
+		v := shape(e.calibratedStick(i), *a)
 		switch a.Target {
 		case targetDPad:
 			for j, down := range stickDirections(v) {
@@ -579,7 +599,8 @@ func (e *engine) output(now time.Time) (report, time.Time) {
 		state.pad.RX, state.pad.RY = stickValue(sticks[1].x), stickValue(-sticks[1].y)
 	}
 	for i := leftTrigger; i <= rightTrigger; i++ {
-		if e.raw[i+2] <= 0 || e.axis[i].Target == targetOff {
+		rawTrig := e.calibratedTrigger(i - leftTrigger)
+		if rawTrig <= 0 || e.axis[i].Target == targetOff {
 			continue
 		}
 		soft, full := triggerInputs[i-leftTrigger][0], triggerInputs[i-leftTrigger][1]
@@ -589,7 +610,7 @@ func (e *engine) output(now time.Time) (report, time.Time) {
 			continue
 		}
 		a := e.axis[i]
-		v := uint8(math.Round(255 * shapeAxis(float64(e.raw[i+2])/math.MaxInt16, a)))
+		v := uint8(math.Round(255 * shapeAxis(float64(rawTrig)/math.MaxInt16, a)))
 		switch a.Target {
 		case targetLeftTrig:
 			state.pad.LT = max(state.pad.LT, v)

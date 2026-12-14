@@ -1,17 +1,22 @@
 # PadRelay
 
-**Use your 2026 Steam Controller in Windows games without installing or running Steam.**
+**Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
-[**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
+[**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [**Linux x86-64 preview**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-linux-x86_64.tar.gz) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
 
 PadRelay makes your controller appear as an Xbox 360 controller. Play games with Xbox controller support without adding them to Steam. Your games can still require their own launchers.
 
+**Linux preview** · [Get started](linux/README.md) with the native terminal menu, Xbox controller output and offline simulator. The graphical editor, per-game profiles and JSON layouts below are Windows features. Linux hardware testing is still needed.
+
+## Windows features
+
+- **Edit with confidence.** Undo or redo a change, restore recent saves, calibrate each player slot and [check your setup](docs/guide.md#tools-for-each-player).
 - **Plug in and play.** Connect over USB-C, a paired puck or Bluetooth. Standalone is the default. [Steam Input](docs/guide.md#steam-input) is optional.
 - **Remap buttons and set actions.** Click a control on the front or back, or press it on the controller. Add **Rapid** repeats or choose **Switch sets** on any button to hold or toggle another set. [Test your changes](docs/guide.md#test-a-button) and simulated shortcuts before saving, even with the controller disconnected.
-- **Play together.** Use [one to four controllers](docs/guide.md#play-together) in Standalone. Each player gets a separate Xbox controller in games that support local multiplayer.
+- **Play together.** Use [one to four controllers](docs/guide.md#play-together) in Standalone. Each player gets a separate Xbox controller in games that support local multiplayer. Use **Player profiles** in the tray to pick different controls for each person.
 - **Keep controls for each game.** Find installed Steam, Epic, GOG and Xbox games. PadRelay [switches profiles](docs/guide.md#game-profiles) when you bring a game to the front.
 - **Use the whole controller.** Aim with gyro, turn a trackpad into a mouse or put jump on a rear paddle. Switch between [action sets](docs/guide.md#switch-controls-during-play) with a held button, a two-button shortcut, vibration, a pop-up or a custom sound.
-- **Save and share layouts.** Open **Layouts & sharing** to save reusable copies in **My layouts** or export one JSON file with optional sounds. A friend can [import and test it](docs/guide.md#share-a-layout) on their own PC.
+- **Save and share layouts.** Open **Layouts & sharing** to save reusable copies in **My layouts** or export one JSON file with optional sounds. A friend can [import and test it](docs/guide.md#share-a-layout) on their own PC. [Browse community layouts](https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout) or [share your own](https://github.com/DeusesPR/PadRelay/issues/new?template=layout.md).
 
 [![PadRelay’s native Windows editor showing B mapped to Xbox X](docs/media/PadRelay-4K.png)](https://deusespr.github.io/PadRelay/editor.html)
 
@@ -21,7 +26,7 @@ PadRelay makes your controller appear as an Xbox 360 controller. Play games with
 2. [Connect your controller](docs/guide.md#connect-your-controller) and open PadRelay. Use the default controls or edit them, then try **Test**. Choose **Save & play** to save and minimize, or **Save** (**Save changes** while offline) to keep editing.
 3. With default controls, choose **Minimize to play** and start your game. Click the PadRelay icon near the clock to return. Game input pauses while the editor is open.
 
-**The 1.1.2 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
+**The 1.2.0 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 
 ## Performance
 
@@ -43,7 +48,7 @@ Set-Location PadRelay
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
 ```
 
-The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.1.2/PadRelay-v1.1.2-source.zip) includes SDL and the Go dependencies.
+The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.0/PadRelay-v1.2.0-source.zip) includes SDL and the Go dependencies.
 
 ## License
 

@@ -48,7 +48,7 @@ func (s *editorStyle) keyboardFocus() bool {
 }
 
 var buttonIcons = map[int]string{
-	guideButton:  "\ue897",
+	guideButton:  "\ue713",
 	guideTryTest: "\ue9d9",
 	layoutExport: "\ue898",
 	testButton:   "\ue9d9", updatesButton: "\ue895", returnToEdit: "\ue70f", doneButton: "\ue72b", revertButton: "\ue7a7",

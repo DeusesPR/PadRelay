@@ -1,6 +1,6 @@
 # Code signing policy
 
-**PadRelay 1.1.2 is unsigned.** Windows may show “Unknown publisher.” Download the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check its SHA-256 hash](guide.md#verify-your-download). A matching hash tells you that the file matches the published download. It does not establish who signed a file.
+**PadRelay 1.2.0 is unsigned.** Windows may show “Unknown publisher.” Download the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check its SHA-256 hash](guide.md#verify-your-download). A matching hash tells you that the file matches the published download. It does not establish who signed a file.
 
 [DeusesPR](https://github.com/DeusesPR) is the sole maintainer, committer, reviewer and release approver. The maintainer reviews contributions and build changes, checks the release commit and approves each signing request individually. The [Windows build](https://github.com/DeusesPR/PadRelay/actions/workflows/windows.yml) runs on a GitHub-hosted machine and produces unsigned builds. It cannot publish a release.
 
@@ -14,6 +14,7 @@ Only PadRelay’s own application and installer are candidates for signing. Thir
 
 **PadRelay keeps controller activity, game detection, profiles and logs on your PC by default.** The app has no usage analytics or automatic crash uploads.
 
+- **Local checks.** At startup and when you choose **Check setup**, PadRelay checks for the virtual controller driver and compares running program names with a list of possible controller conflicts. It does not save or upload the process list. Profile backups and calibration stay on this PC.
 - **Game matching.** Add game reads local game libraries. With game profiles configured, PadRelay checks which application is in front to choose the active controls. It does not send your game list to a server.
 - **Updates.** A new installation offers automatic checks by default. When enabled, PadRelay checks GitHub daily while running, at most once every 24 hours. GitHub receives your IP address and the PadRelay version. Clear the option during setup or right-click PadRelay near the clock and turn off **Check for PadRelay updates automatically**. You can still check manually. PadRelay asks before downloading an app update.
 - **Setup and drivers.** Setup can download the USB/IP driver from GitHub if it is missing or out of date. It verifies the installer before asking Windows to run it. The driver setup can also install the Microsoft Visual C++ runtime. [Offline setup](guide.md#verify-your-download) is available.

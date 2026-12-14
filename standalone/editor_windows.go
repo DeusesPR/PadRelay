@@ -199,6 +199,7 @@ var (
 
 type editor struct {
 	testView
+	history    editHistory
 	onMinimize func(bool)
 	fullThumb  bool
 	picking    bool
@@ -340,6 +341,8 @@ func profileDialog(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmUpdateAvailable:
 		if availableVersion.Load() != nil {
 			e.text(updatesButton, "Update")
+		} else {
+			e.text(updatesButton, "Updates")
 		}
 		return 1
 	case wmLiveInput:
@@ -347,6 +350,7 @@ func profileDialog(hwnd, msg, wParam, lParam uintptr) uintptr {
 		e.refresh(false)
 		return 1
 	case 0x82: // WM_NCDESTROY
+		restoreGame.Store(nil)
 		playWindow.Store(nil)
 		e.shortcutPicker.stop()
 		e.pauseTest()
@@ -481,6 +485,9 @@ func (e *editor) setMinimized(down bool) {
 		e.onMinimize(down)
 	}
 	if !down {
+		if game := restoreGame.Swap(nil); game != nil {
+			e.followGame(*game)
+		}
 		for _, m := range e.views() {
 			if m != nil {
 				m.invalidate()
@@ -1103,7 +1110,10 @@ func (e *editor) command(id, notification int) uintptr {
 		}
 		switch id {
 		case guideButton:
-			e.openGuide(false)
+			e.toolsMenu()
+			return 1
+		case undoEdit, redoEdit:
+			e.stepHistory(id == redoEdit)
 			return 1
 		case bothButton, frontButton, rearButton:
 			e.switchView(id)
@@ -1398,7 +1408,7 @@ func profileLayout() dialogLayout {
 		{editorHome, button, push, 122, 0, 50, 36, "Edit"},
 		{testButton, button, push, 172, 0, 46, 36, "Test"},
 		{layoutsButton, button, push, 218, 0, 99, 36, "Layouts & sharing"},
-		{guideButton, button, push, 317, 0, 49, 36, "Guide"},
+		{guideButton, button, push, 317, 0, 49, 36, "Tools"},
 		{playerPicker, combo, dropdown, 379, 8, 76, 105, ""},
 		{statusLabel, label, 0x4282, 368, 0, 97, 36, ""},
 		{signalLabel, button, 0xb, 468, 6, 130, 24, "Connection, signal and controller battery"},

@@ -248,6 +248,7 @@ const (
 	layoutNameLabel
 	layoutSaveHelp
 	layoutExport
+	layoutCommunity
 	wmLayoutsReady = 0x8000 + 74
 )
 
@@ -302,7 +303,8 @@ func libraryLayout() dialogLayout {
 	const push = 0x1000b
 	const list = 0x00210141 // list box, strings, vertical scroll, notifications
 	return dialogLayout{"PadRelay  •  Layouts & sharing", 632, 376, 235, 76, 330, []dialogControl{
-		{brandLabel, 0x82, 0x280, 48, 0, 236, 36, "Layouts & sharing"},
+		{brandLabel, 0x82, 0x280, 48, 0, 199, 36, "Layouts & sharing"},
+		{layoutCommunity, 0x80, push, 250, 8, 113, 21, "Community…"},
 		{layoutFolder, 0x80, push, 373, 8, 100, 21, "Open folder"},
 		{layoutBrowse, 0x80, push, 483, 8, 92, 21, "Import…"},
 		{windowClose, 0x80, push, 599, 4, 27, 27, "Close"},
@@ -724,6 +726,11 @@ func layoutDialog(hwnd, msg, w, p uintptr) uintptr {
 		}
 	case layoutExport:
 		l.exportLayout()
+	case layoutCommunity:
+		url, _ := windows.UTF16PtrFromString("https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout")
+		if err := windows.ShellExecute(windows.Handle(hwnd), nil, url, nil, nil, 1); err != nil {
+			profileError(hwnd, err)
+		}
 	case layoutFolder:
 		if err := os.MkdirAll(l.dir, 0700); err != nil {
 			profileError(hwnd, err)

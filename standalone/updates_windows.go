@@ -4,12 +4,15 @@ import (
 	"runtime"
 	"runtime/cgo"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"padrelay.local/padrelay/internal/about"
 	"padrelay.local/padrelay/internal/firmware"
 	"padrelay.local/padrelay/meta"
+	"padrelay.local/padrelay/settings"
+	"padrelay.local/padrelay/update"
 )
 
 const (
@@ -22,29 +25,74 @@ const (
 	updateAboutButton
 )
 
-var updatesProc = windows.NewCallback(updatesDialog)
+// Reuse helpLabel's secondary small-text style for the persisted check summary.
+const (
+	updateScheduleLabel = helpLabel
+	updateTimeLayout    = "Jan 2, 2006, 3:04 PM"
+)
+
+var (
+	updatesProc        = windows.NewCallback(updatesDialog)
+	updateSettingsPath = settings.Path
+	updateClock        = time.Now
+)
 
 var availableVersion atomic.Pointer[string]
 
 // NotifyUpdate runs on the tray's check worker. The UI owns its controls.
 func NotifyUpdate(version string) {
-	availableVersion.Store(&version)
+	if version == "" {
+		availableVersion.Store(nil)
+	} else {
+		availableVersion.Store(&version)
+	}
 	if hwnd := liveEditor.Load(); hwnd != 0 {
 		postMessage.Call(hwnd, wmUpdateAvailable, 0, 0)
 	}
 }
 
+func formatAutoUpdateStatus(st settings.Settings, now time.Time) string {
+	lastText := "Never"
+	var last time.Time
+	if st.LastUpdateCheck > 0 {
+		last = time.Unix(st.LastUpdateCheck, 0).In(now.Location())
+		lastText = last.Format(updateTimeLayout)
+	}
+	nextText := "Disabled"
+	if st.AutoUpdate {
+		if update.Due(last, now) {
+			nextText = "Due now"
+		} else {
+			nextText = last.Add(update.CheckInterval).Format(updateTimeLayout)
+		}
+	}
+	return "Last automatic check: " + lastText + "\nNext automatic check: " + nextText
+}
+
+func autoUpdateStatusText(now time.Time) string {
+	path, err := updateSettingsPath()
+	if err != nil {
+		return "Automatic check status unavailable."
+	}
+	st, _, err := settings.Load(path)
+	if err != nil {
+		return "Automatic check status unavailable."
+	}
+	return formatAutoUpdateStatus(st, now)
+}
+
 func updatesLayout(version string) dialogLayout {
 	const push = 0x1000b
-	return dialogLayout{"PadRelay  •  Updates", 394, 184, 394, 37, 106, []dialogControl{
+	return dialogLayout{"PadRelay  •  Updates", 394, 218, 394, 37, 140, []dialogControl{
 		{brandLabel, 0x82, 0x280, 48, 0, 190, 36, "Updates"},
 		{windowClose, 0x80, 0xb, 361, 4, 27, 27, "Close"},
 		{updateAppTitle, 0x82, 0x280, 18, 51, 212, 18, "PadRelay " + version},
 		{updateAppHint, 0x82, 0x80, 18, 74, 212, 28, "Check GitHub for a new version of the app."},
+		{updateScheduleLabel, 0x82, 0x80, 18, 105, 358, 28, ""},
 		{checkAppButton, 0x80, push, 244, 59, 132, 25, "Check for updates"},
-		{updateDeviceTitle, 0x82, 0x280, 18, 121, 214, 18, "Controller and puck"},
-		{updateDeviceHint, 0x82, 0x80, 18, 144, 212, 34, "In Steam Settings, choose Controller to see available firmware updates."},
-		{openSteamButton, 0x80, push, 244, 132, 132, 25, "Open Steam Settings"},
+		{updateDeviceTitle, 0x82, 0x280, 18, 155, 214, 18, "Controller and puck"},
+		{updateDeviceHint, 0x82, 0x80, 18, 178, 212, 34, "In Steam Settings, choose Controller to see available firmware updates."},
+		{openSteamButton, 0x80, push, 244, 166, 132, 25, "Open Steam Settings"},
 		{updateAboutButton, 0x80, push, 252, 6, 102, 24, "About PadRelay"},
 	}}
 }
@@ -94,10 +142,11 @@ func updatesDialog(hwnd, msg, w, l uintptr) uintptr {
 		d := cgo.Handle(l).Value().(*editor)
 		d.hwnd.Store(hwnd)
 		d.style = newEditorStyle(hwnd, updatesLayout(meta.Version))
-		if v := availableVersion.Load(); v != nil {
+		if v := availableVersion.Load(); v != nil && *v != "" {
 			d.text(updateAppHint, "PadRelay v"+*v+" is available.")
 			d.text(checkAppButton, "Review update")
 		}
+		d.text(updateScheduleLabel, autoUpdateStatusText(updateClock()))
 		return 1
 	}
 	h, _, _ := getWindowLong.Call(hwnd, dialogUserData)

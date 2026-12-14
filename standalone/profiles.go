@@ -137,9 +137,10 @@ type profile struct {
 
 type profileSet struct {
 	// Local preference across all games, excluded from shared layouts.
-	BatteryAlert int       `json:"batteryAlert,omitempty"`
-	Default      profile   `json:"default"`
-	Games        []profile `json:"games,omitempty"`
+	BatteryAlert int                           `json:"batteryAlert,omitempty"`
+	Calibration  [maxPlayers]deviceCalibration `json:"calibration,omitzero"`
+	Default      profile                       `json:"default"`
+	Games        []profile                     `json:"games,omitempty"`
 }
 
 func newProfile(executable string) profile {
@@ -240,15 +241,20 @@ func loadProfiles(path string) (profileSet, error) {
 	if err != nil {
 		return profileSet{}, err
 	}
-	if err = checkProfileSize(data); err != nil {
+	return parseProfiles(data)
+}
+
+func parseProfiles(data []byte) (profileSet, error) {
+	if err := checkProfileSize(data); err != nil {
 		return profileSet{}, err
 	}
 	// Every saved database has a default profile, even when its controls
 	// are empty. A shared layout or settings file must never load as a reset.
 	var saved struct {
-		BatteryAlert int       `json:"batteryAlert"`
-		Default      *profile  `json:"default"`
-		Games        []profile `json:"games"`
+		BatteryAlert int                           `json:"batteryAlert"`
+		Calibration  [maxPlayers]deviceCalibration `json:"calibration,omitzero"`
+		Default      *profile                      `json:"default"`
+		Games        []profile                     `json:"games"`
 	}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return profileSet{}, err
@@ -256,7 +262,7 @@ func loadProfiles(path string) (profileSet, error) {
 	if saved.Default == nil {
 		return profileSet{}, errors.New("PadRelay’s profiles file is missing the default profile. Restore a backup of " + profilesFile)
 	}
-	set := profileSet{Default: *saved.Default, Games: saved.Games, BatteryAlert: saved.BatteryAlert}
+	set := profileSet{Default: *saved.Default, Games: saved.Games, BatteryAlert: saved.BatteryAlert, Calibration: saved.Calibration}
 	if err := set.validate(); err != nil {
 		return profileSet{}, err
 	}
@@ -264,6 +270,11 @@ func loadProfiles(path string) (profileSet, error) {
 }
 
 func (s profileSet) validate() error {
+	for _, cal := range s.Calibration {
+		if err := cal.validate(); err != nil {
+			return err
+		}
+	}
 	if s.BatteryAlert < 0 || s.BatteryAlert > 50 || s.BatteryAlert%5 != 0 {
 		return errors.New("choose a battery alert in 5% steps from 5% to 50%, or turn it off")
 	}
@@ -376,7 +387,14 @@ func (s profileSet) save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return writeAtomic(path, data)
+	if err := prepareBackupBeforeSave(path); err != nil {
+		return err
+	}
+	if err := writeAtomic(path, data); err != nil {
+		return err
+	}
+	recordProfileBackup(path, data)
+	return nil
 }
 
 func writeAtomic(path string, data []byte) error {

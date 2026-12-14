@@ -94,6 +94,17 @@ func (t *tray) setCheckTitle(s string) {
 	}
 }
 
+func (t *tray) notifyAvailable(version string) {
+	if t.UpdateAvailable != nil {
+		t.UpdateAvailable(version)
+	}
+	if version == "" {
+		t.setCheckTitle(checkTitle)
+		return
+	}
+	t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", version))
+}
+
 // The tray waits for one deadline, even if PadRelay runs for weeks.
 // Returning nil disables the select case until the user opts back in.
 func (t *tray) autoCheckTimer(firstCheck time.Time) <-chan time.Time {
@@ -145,34 +156,36 @@ func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
 		return
 	}
 	t.active = mode
-	var info *update.Info
-	if mode == manualCheck {
-		info = t.pending
-	}
 	t.mtx.Unlock()
 
-	var err error
-	if info == nil {
-		info, err = t.client.Check(ctx)
-	}
+	// Always revalidate against the release feed so a withdrawn release is
+	// never offered or installed from stale state.
+	info, err := t.client.Check(ctx)
 
 	// Publish a result and release a silent check in the same lock. A late
 	// click either receives this result or starts its own interactive check.
 	t.mtx.Lock()
-	first := info != nil && (t.pending == nil || t.pending.Version != info.Version)
-	if info != nil {
-		t.pending = info
+	first := err == nil && info != nil && (t.pending == nil || t.pending.Version != info.Version)
+	cleared := false
+	if err == nil {
+		if info != nil {
+			t.pending = info
+		} else if t.pending != nil {
+			t.pending = nil
+			cleared = true
+		}
 	}
 	mode = t.active
 	if mode == automaticCheck {
 		t.active = noCheck
 	}
 	t.mtx.Unlock()
-	if first && ctx.Err() == nil {
-		if t.UpdateAvailable != nil {
-			t.UpdateAvailable(info.Version)
+	if ctx.Err() == nil {
+		if first {
+			t.notifyAvailable(info.Version)
+		} else if cleared {
+			t.notifyAvailable("")
 		}
-		t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", info.Version))
 	}
 	if mode == automaticCheck {
 		if err != nil {
@@ -223,13 +236,13 @@ func (t *tray) installUpdate(ctx context.Context, info *update.Info) bool {
 	path, err := download(ctx, info)
 	if err != nil {
 		// A removed or replaced asset can leave a stale URL or digest.
-		// Let the next click check GitHub again before offering a download.
+		// Clear the cached release and badge so the next click rechecks cleanly.
 		t.mtx.Lock()
 		t.pending = nil
 		t.mtx.Unlock()
 		slog.Error("Update download failed", "version", info.Version, "error", err)
 		if ctx.Err() == nil {
-			t.setCheckTitle(checkTitle)
+			t.notifyAvailable("")
 			t.say("Couldn’t download the PadRelay update. Try again later.")
 		}
 		return false

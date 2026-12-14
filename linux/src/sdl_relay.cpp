@@ -140,6 +140,7 @@ struct ControllerSlot {
     SDL_Gamepad* gamepad = nullptr;
     UInputXboxPad uinput;
     MappingEngine engine;
+    RawControllerFrame last_frame{};
     float gyro[3] = {0.0f, 0.0f, 0.0f};
     bool gyro_enabled = false;
     uint16_t vendor = 0;
@@ -217,6 +218,7 @@ struct ControllerSlot {
         product = 0;
         gyro[0] = gyro[1] = gyro[2] = 0.0f;
         last_reported_set = 0;
+        last_frame = {};
         engine.reset_state();
     }
 };
@@ -403,16 +405,14 @@ int run_relay(const RelayOptions& opts) {
             }
         }
 
-        int active_count = 0;
         int wait_ms = 100;
         for (const auto& slot : slots) {
             if (!slot->active()) continue;
-            ++active_count;
             if (const auto wake = slot->engine.next_wakeup_ms()) {
                 if (*wake <= now) {
                     wait_ms = 1;
                 } else {
-                    const int delta = static_cast<int>(std::min<uint64_t>(*wake - now, 16));
+                    const int delta = static_cast<int>(std::min<uint64_t>(*wake - now, 4));
                     wait_ms = std::min(wait_ms, std::max(1, delta));
                 }
             } else {
@@ -431,6 +431,21 @@ int run_relay(const RelayOptions& opts) {
                 case SDL_EVENT_GAMEPAD_REMOVED:
                     close_controller(ev.gdevice.which);
                     break;
+                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                    // Preserve quick taps when SDL queues both edges in one pump.
+                    const int idx = find_slot_by_id(ev.gbutton.which);
+                    if (idx < 0) break;
+                    auto& slot = *slots[static_cast<std::size_t>(idx)];
+                    for (const auto& entry : kSdlButtonMap) {
+                        if (entry.sdl_btn != ev.gbutton.button) continue;
+                        slot.last_frame.buttons[static_cast<std::size_t>(entry.src)] = ev.gbutton.down;
+                        const auto report = slot.engine.update(slot.last_frame, monotonic_ms());
+                        slot.uinput.submit(report, nullptr);
+                        break;
+                    }
+                    break;
+                }
                 case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
                     if (ev.gsensor.sensor == SDL_SENSOR_GYRO) {
                         const int idx = find_slot_by_id(ev.gsensor.which);
@@ -456,8 +471,8 @@ int run_relay(const RelayOptions& opts) {
             auto& slot = *slots[static_cast<std::size_t>(i)];
             if (!slot.active()) continue;
 
-            const RawControllerFrame raw = slot.sample_frame();
-            const XboxReport report = slot.engine.update(raw, frame_ms);
+            slot.last_frame = slot.sample_frame();
+            const XboxReport report = slot.engine.update(slot.last_frame, frame_ms);
 
             if (opts.verbose && slot.engine.active_set() != slot.last_reported_set) {
                 slot.last_reported_set = slot.engine.active_set();

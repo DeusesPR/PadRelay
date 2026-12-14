@@ -43,6 +43,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -70,12 +71,91 @@ func puckCollection(path string) bool {
 const wmSignal = 0x8000 + 53
 
 type signalMeter struct {
-	product   uint16
-	threshold int
-	battery   atomic.Pointer[batteryReading]
-	dbm       atomic.Int32
-	stop      windows.Handle
-	done      chan struct{}
+	product     uint16
+	threshold   int
+	deviceName  string
+	hasGyro     bool
+	gyroRateHz  float32
+	battery     atomic.Pointer[batteryReading]
+	dbm         atomic.Int32
+	minDBM      atomic.Int32
+	maxDBM      atomic.Int32
+	rssiSamples atomic.Uint32
+	rssiDrops   atomic.Uint32
+	lastRSSINS  atomic.Int64
+	stop        windows.Handle
+	done        chan struct{}
+}
+
+func (m *signalMeter) resetDiagStats() {
+	cur := m.dbm.Load()
+	if cur < 0 && cur > -128 {
+		m.minDBM.Store(cur)
+		m.maxDBM.Store(cur)
+	} else {
+		m.minDBM.Store(0)
+		m.maxDBM.Store(0)
+	}
+	m.rssiSamples.Store(0)
+	m.rssiDrops.Store(0)
+}
+
+func (m *signalMeter) recordRSSI(dbm int32, timedOut bool) {
+	if timedOut {
+		if m.rssiSamples.Load() > 0 {
+			m.rssiDrops.Add(1)
+		}
+		return
+	}
+	if dbm >= 0 || dbm <= -128 {
+		return
+	}
+	m.rssiSamples.Add(1)
+	m.lastRSSINS.Store(time.Now().UnixNano())
+	for {
+		lo := m.minDBM.Load()
+		if lo < 0 && dbm >= lo {
+			break
+		}
+		if m.minDBM.CompareAndSwap(lo, dbm) {
+			break
+		}
+	}
+	for {
+		hi := m.maxDBM.Load()
+		if hi < 0 && dbm <= hi {
+			break
+		}
+		if m.maxDBM.CompareAndSwap(hi, dbm) {
+			break
+		}
+	}
+}
+
+func readLinkSnapshot() linkSnapshot {
+	_, connected := liveInputs()
+	m := editorMeter.Load()
+	if m == nil {
+		return linkSnapshot{Connected: connected, OutputStatus: liveOutput.Load()}
+	}
+	snap := linkSnapshot{
+		Connected:    true,
+		Product:      m.product,
+		DeviceName:   m.deviceName,
+		OutputStatus: liveOutput.Load(),
+		BatteryAlert: m.threshold,
+		DBM:          m.dbm.Load(),
+		MinDBM:       m.minDBM.Load(),
+		MaxDBM:       m.maxDBM.Load(),
+		RSSISamples:  m.rssiSamples.Load(),
+		RSSIDrops:    m.rssiDrops.Load(),
+		HasGyro:      m.hasGyro,
+		GyroRateHz:   m.gyroRateHz,
+	}
+	if b := m.battery.Load(); b != nil {
+		snap.Battery = *b
+	}
+	return snap
 }
 
 // Publish one immutable snapshot, so a paint cannot combine the percentage
@@ -92,7 +172,13 @@ func updateSignal() {
 func (s *session) startLive(pad *sdl.Gamepad) {
 	s.stopMeter()
 	editorDevice.Store(s.device)
-	m := &signalMeter{product: pad.Product(), threshold: s.profiles.BatteryAlert}
+	m := &signalMeter{
+		product:    pad.Product(),
+		threshold:  s.profiles.BatteryAlert,
+		deviceName: pad.Name(),
+		hasGyro:    pad.HasSensor(sdl.SensorTypeGyroscope),
+		gyroRateHz: pad.SensorDataRate(sdl.SensorTypeGyroscope),
+	}
 	m.setBattery(s.battery.reading)
 	editorMeter.Store(m)
 	s.meter = m
@@ -153,7 +239,10 @@ func (m *signalMeter) read(path string) {
 		}
 		dbm, valid := puckRSSI(packet[:])
 		if status == 0 || !valid {
+			m.recordRSSI(0, status == 0)
 			dbm = 0
+		} else {
+			m.recordRSSI(int32(dbm), false)
 		}
 		if m.dbm.Swap(int32(dbm)) != int32(dbm) {
 			updateSignal()

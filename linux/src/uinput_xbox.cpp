@@ -248,24 +248,27 @@ bool UInputXboxPad::submit(const XboxReport& report, std::string* error_out) {
         return true;
     }
 
-    std::vector<struct input_event> batch;
-    batch.reserve(scratch_events_.size());
+    // At most one change per button/axis followed by SYN_REPORT.
+    std::array<input_event, kXboxEvdevButtons.size() + kXboxEvdevAxes.size() + 1> batch;
+    std::size_t count = 0;
     for (const auto& ev : scratch_events_) {
         struct input_event ie{};
         ie.type = ev.type;
         ie.code = ev.code;
         ie.value = ev.value;
-        batch.push_back(ie);
+        batch.at(count++) = ie;
     }
 
-    const std::size_t total_bytes = batch.size() * sizeof(struct input_event);
+    const std::size_t total_bytes = count * sizeof(struct input_event);
     const char* ptr = reinterpret_cast<const char*>(batch.data());
     std::size_t written = 0;
     while (written < total_bytes) {
         const ssize_t rc = ::write(fd_, ptr + written, total_bytes - written);
-        if (rc < 0) {
-            if (errno == EINTR) continue;
-            if (error_out) *error_out = errno_message("write(/dev/uinput)");
+        if (rc <= 0) {
+            if (rc < 0 && errno == EINTR) continue;
+            // The encoder advanced before the write. Resend a complete state next time.
+            encoder_.reset();
+            if (error_out) *error_out = rc ? errno_message("write(/dev/uinput)") : "uinput write returned zero";
             return false;
         }
         written += static_cast<std::size_t>(rc);
