@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artwork;
 mod editor;
-mod instance;
+use padrelay::instance;
 mod popup;
 mod raster;
 mod ui;
@@ -13,16 +13,40 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = std::env::args_os().nth(1);
     if arg.as_deref() == Some(std::ffi::OsStr::new("--relay")) {
-        let steam =
-            std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--steam-input"));
-        padrelay::relay::serve(if steam { Source::Steam } else { Source::Direct });
+        padrelay::relay::serve_args();
         return Ok(());
     }
-    let offline = arg.as_deref() == Some(std::ffi::OsStr::new("--offline"));
+    let action = arg.as_ref().and_then(|a| a.to_str());
+    let handoff = matches!(action, Some("--review-layout" | "--edit-profile"));
+    let mut tail = std::env::args_os().skip(2);
+    let target = handoff
+        .then(|| tail.next().ok_or("Missing editor selection."))
+        .transpose()?;
+    let mode = if handoff { tail.next() } else { arg.clone() };
+    if handoff
+        && (tail.next().is_some()
+            || mode
+                .as_ref()
+                .is_some_and(|m| m != "--steam-input" && m != "--offline"))
+    {
+        return Err("Unexpected editor option.".into());
+    }
+    // Use the same terminal entry point in the Linux desktop launcher.
+    // Windows also ships a console subsystem binary for pipes and scripts.
+    if !handoff
+        && arg.is_some()
+        && !matches!(
+            arg.as_ref().and_then(|a| a.to_str()),
+            Some("--offline" | "--play" | "--steam-input")
+        )
+    {
+        std::process::exit(padrelay::cli::entry());
+    }
+    let offline = mode.as_deref() == Some(std::ffi::OsStr::new("--offline"));
     let login = arg.as_deref() == Some(std::ffi::OsStr::new("--play"));
     let source = if offline {
         Source::Direct
-    } else if arg.as_deref() == Some(std::ffi::OsStr::new("--steam-input")) {
+    } else if mode.as_deref() == Some(std::ffi::OsStr::new("--steam-input")) {
         Source::Steam
     } else {
         Source::launch()
@@ -46,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     };
-    let draft = Workspace::load().inspect_err(|e| {
+    let mut draft = Workspace::load().inspect_err(|e| {
         if !offline {
             rfd::MessageDialog::new()
                 .set_title("Could not open PadRelay Next")
@@ -54,6 +78,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .show();
         }
     })?;
+    if action == Some("--edit-profile") {
+        let requested = target
+            .as_ref()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| draft.library.profile(*n).is_some())
+            .ok_or("The requested profile is no longer available.")?;
+        draft.current = requested;
+    }
     #[cfg(target_os = "linux")]
     {
         // winit uses this application name for both the Wayland app_id and
@@ -111,7 +144,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         CloseRequestResponse::KeepWindowShown
     });
-    if login {
+    if let Some(file) = target.filter(|_| action == Some("--review-layout")) {
+        state.borrow_mut().review_layout(&w, file.into());
+    } else if login {
         state.borrow_mut().login(&w);
     } else if !offline {
         state.borrow().welcome(&w);

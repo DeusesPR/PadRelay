@@ -1,0 +1,152 @@
+//! Console configuration, file exchange and scriptable checks. The GUI and
+//! console both use the same library, assignment rules and runtime mapper.
+mod conf;
+mod document;
+mod edit;
+mod interrupt;
+mod options;
+mod play;
+mod preview;
+mod simulate;
+mod terminal;
+use crate::{
+    actions, axis,
+    health::Health,
+    layout::INPUTS,
+    profiles::{self, Store},
+};
+use document::Document;
+use options::Args;
+use std::io::{self, Write};
+
+const HELP: &str = r#"PadRelay Next · controller tools
+
+  padrelay-next help | version | controls | profiles
+  padrelay-next doctor | devices
+  padrelay-next run [--max-players 1..4] [--no-watch] [--verbose] [--steam-input] [--stdio]
+  padrelay-next preview [--offline | --steam-input]
+  padrelay-next configure
+  padrelay-next simulate [--script FILE|-]
+  padrelay-next show | reset
+  padrelay-next map INPUT ACTION [--also ACTION] [--mode MODE] [--rate HZ] [--delay MS]
+  padrelay-next switch NAME INPUT [--second INPUT] [--hold-ms MS] [--toggle]
+  padrelay-next axis SOURCE [--target OUTPUT] [--deadzone %] [--sensitivity %]
+                [--curve linear|precision|aggressive] [--response axial|radial]
+                [--invert-x on|off] [--invert-y on|off] [--activation INPUT|always]
+                [--soft %] [--threshold %]
+  padrelay-next rumble PERCENT
+  padrelay-next validate FILE
+  padrelay-next export NEW.json [--sounds] [--earlier]
+  padrelay-next import FILE [--apply] [--index N] [--sounds] [--accept-warnings]
+
+The Windows terminal command is PadRelay-Next-CLI.exe. Opening the desktop app
+without arguments starts the shared editor. The earlier padrelay configure
+command is now padrelay-next configure.
+
+Edit Default or select a saved game with --game NAME. Use --set NAME on map
+or axis to edit a set. Use --profile FILE.json or FILE.conf to work on a
+separate file instead. Import reviews a layout until you add --apply.
+
+Modes   held, toggle, rapid, rapid-toggle, tap, long, double, press, release,
+        press-release. Use 1..25 Hz for rapid modes or 50..3000 ms for timing.
+
+Examples
+  padrelay-next map l4 a
+  padrelay-next map steam open-editor
+  padrelay-next switch Alternate l5 --hold-ms 250
+  padrelay-next map r4 x --set Alternate --mode rapid --rate 12
+  padrelay-next axis left-stick --deadzone 10 --curve precision
+  padrelay-next export MyLayout.json
+"#;
+
+fn controls() -> String {
+    let mut text = format!(
+        "Buttons\n{}\n\nAxes\n{}\n\nActions\nnone\tUnassigned\n",
+        INPUTS.join(" "),
+        axis::NAMES.join(" ")
+    );
+    for (name, label) in actions::IDS.iter().zip(actions::LABELS).skip(1) {
+        text.push_str(&format!("{name}\t{label}\n"));
+    }
+    text
+}
+
+fn execute(args: Args) -> Result<String, String> {
+    match args.verb.as_str() {
+        "version" => Ok(format!("PadRelay Next {}\n", env!("CARGO_PKG_VERSION"))),
+        "help" => Ok(HELP.to_owned()),
+        "controls" => Ok(controls()),
+        "profiles" => Ok(Store::open(&profiles::root()?)?
+            .load()?
+            .names()
+            .map(|name| format!("{name}\n"))
+            .collect()),
+        "run" => play::run(&args),
+        "preview" => preview::run(&args),
+        "devices" => preview::devices(&args),
+        "doctor" => {
+            let health = Health::scan();
+            let doc = Document::open(&args, false)?;
+            Ok(format!(
+                "{}\nLayout ready · {} sets\n",
+                health.summary(),
+                doc.layout.layer_count()
+            ))
+        }
+        "import" | "validate" => {
+            document::import(&args)?;
+            Ok(String::new())
+        }
+        "export" => {
+            let doc = Document::open(&args, false)?;
+            let dest = std::path::absolute(&args.words[0]).map_err(|e| e.to_string())?;
+            let proposal = doc.proposal();
+            if args.has("earlier") {
+                for note in doc.layout.earlier_changes() {
+                    eprintln!("Note: {note}")
+                }
+                proposal.export_for_earlier_versions(&doc.store, &dest, args.has("sounds"))?;
+            } else {
+                proposal.export(&doc.store, &dest, args.has("sounds"))?;
+            }
+            Ok("Layout exported.\n".into())
+        }
+        "configure" => terminal::configure(Document::open(&args, true)?),
+        "simulate" => simulate::run(&args),
+        "show" => Document::open(&args, false)?.show(),
+        "map" | "axis" | "switch" | "reset" | "rumble" => {
+            let mut doc = Document::open(&args, true)?;
+            edit::apply(&mut doc, &args)?;
+            doc.save()?;
+            Ok(format!("Saved {}.\n", doc.title))
+        }
+        _ => Err("Use help to list commands.".into()),
+    }
+}
+
+pub fn entry() -> i32 {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| "Use Unicode arguments.".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>();
+    let result = args
+        .and_then(|v| Args::parse(v.into_iter()))
+        .and_then(execute);
+    match result {
+        Ok(text) => match io::stdout().lock().write_all(text.as_bytes()) {
+            Ok(()) => 0,
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 0,
+            Err(e) => {
+                eprintln!("PadRelay: {e}");
+                1
+            }
+        },
+        Err(e) => {
+            eprintln!("PadRelay: {e}");
+            1
+        }
+    }
+}

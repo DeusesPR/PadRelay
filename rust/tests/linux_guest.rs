@@ -25,6 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "fixtures/console_guest.rs"]
+mod console_guest;
+
 #[path = "fixtures/steam_guest.rs"]
 mod steam_guest;
 const PAD: &str = "Microsoft X-Box 360 pad";
@@ -437,6 +440,7 @@ fn non_root_relay_in_kernel() {
     assert!(relay.child.wait().unwrap().success());
     assert!(devices(PAD, 0).is_empty());
     assert!(devices(DESKTOP, 0).is_empty());
+    console_guest::verify();
     steam_guest::verify(revision);
     println!("PadRelay kernel relay checks passed");
 }

@@ -3,12 +3,14 @@ pub mod actions;
 pub mod analog;
 pub mod axis;
 pub mod calibration;
+pub mod cli;
 pub mod desktop;
 pub mod engine;
 pub mod feedback;
 pub mod games;
 pub mod health;
 pub mod input;
+pub mod instance;
 pub mod layout;
 #[cfg(target_os = "linux")]
 mod linux_output;

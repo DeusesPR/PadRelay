@@ -22,7 +22,9 @@ mod discover;
 pub(crate) use discover::{steam_libraries, steam_roots};
 pub(crate) use select::local_directory;
 mod match_proc;
+mod watch;
 pub use match_proc::{Focus, Matcher};
+pub use watch::{Matching, Players};
 mod select;
 pub(crate) mod vdf;
 #[cfg(all(target_os = "linux", feature = "editor"))]

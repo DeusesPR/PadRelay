@@ -91,7 +91,7 @@ fn mock_lib() -> Library {
 fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
     let (mut play, mut d, library) = (Play::default(), Mock::default(), mock_lib());
     let mut frames = [Some(frame(0)); 4];
-    play.select(&mut d, &library, [0; 4], &frames, true)
+    play.select(&mut d, &library, [0; 4], &frames, [true; 4])
         .unwrap();
     let steam = 1 << 10;
     for i in 0..4 {
@@ -115,7 +115,7 @@ fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
     );
     assert_eq!(d.counters, [1; 4]);
     frames[2] = Some(frame(steam));
-    play.select(&mut d, &library, [0; 4], &frames, true)
+    play.select(&mut d, &library, [0; 4], &frames, [true; 4])
         .unwrap();
     assert!(
         play.sample(&mut d, &library, 2, frame(steam), 4)
@@ -134,7 +134,7 @@ fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
 fn shared_keys_survive_one_players_release_and_another_players_disconnect() {
     let (mut play, mut d, library) = (Play::default(), Mock::default(), mock_lib());
     let frames = [Some(frame(0)); 4];
-    play.select(&mut d, &library, [0; 4], &frames, true)
+    play.select(&mut d, &library, [0; 4], &frames, [true; 4])
         .unwrap();
     for i in [3, 1, 2, 0] {
         play.sample(&mut d, &library, i, frame(1), 0).unwrap();
@@ -193,14 +193,14 @@ fn automatic_game_change_only_resets_the_changing_player() {
         },
     );
     let mut frames = [Some(frame(0)); 4];
-    p.select(&mut d, &lib, [0; 4], &frames, true).unwrap();
+    p.select(&mut d, &lib, [0; 4], &frames, [true; 4]).unwrap();
     p.sample(&mut d, &lib, 1, frame(1), 0).unwrap();
     p.sample(&mut d, &lib, 1, frame(0), 10).unwrap();
     let mut held = frame(1);
     held.axes = [0, -31000, 0, 0, 32000, 0];
     held.pads[0] = Some((0.5, 0.5));
     frames[0] = Some(held);
-    p.select(&mut d, &lib, [1, 0, 0, 0], &frames, false)
+    p.select(&mut d, &lib, [1, 0, 0, 0], &frames, [false; 4])
         .unwrap();
     held.axes[4] = 15000;
     p.sample(&mut d, &lib, 0, held, 20).unwrap();
@@ -245,7 +245,7 @@ fn slot_calibration_precedes_trigger_stages_and_never_affects_other_players() {
     );
     let mut d = Mock::default();
     let mut play = Play::default();
-    play.select(&mut d, &lib, [0; 4], &[Some(frame(0)); 4], true)
+    play.select(&mut d, &lib, [0; 4], &[Some(frame(0)); 4], [true; 4])
         .unwrap();
     let mut raw = frame(0);
     raw.axes[0] = 3277;
@@ -315,7 +315,7 @@ fn resume_passes_stick_motion_and_restores_only_momentary_shortcuts() {
     let (mut p, mut d) = (Play::default(), Mock::default());
     let mut held = frame((1 << 18) | (1 << 5) | (1 << 8));
     held.axes = [20000, -3000, -7171, 8000, 0, 0];
-    p.select(&mut d, &lib, [0; 4], &[Some(held); 4], true)
+    p.select(&mut d, &lib, [0; 4], &[Some(held); 4], [true; 4])
         .unwrap();
     p.sample(&mut d, &lib, 0, held, 1000).unwrap();
     assert_eq!(d.axes[0], held.axes);
@@ -388,7 +388,8 @@ fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_action
     f.pads = [Some((0.7, 0.5)), Some((0.1, 0.1))];
     f.axes = [30000, 0, 0, 0, 31000, 0];
     let (mut p, mut d) = (Play::default(), Mock::default());
-    p.select(&mut d, &lib, [0; 4], &[Some(f); 4], true).unwrap();
+    p.select(&mut d, &lib, [0; 4], &[Some(f); 4], [true; 4])
+        .unwrap();
     p.sample(&mut d, &lib, 0, f, 30).unwrap();
     assert_eq!(p.players[0].layer, 1);
     assert_eq!(d.axes[0], [0; 6]);
@@ -408,4 +409,33 @@ fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_action
     assert_eq!(d.axes[0][4], 0);
     assert_eq!(d.keys.last(), Some(&DesktopState::default()));
     assert!(p.sample(&mut d, &lib, 0, frame(0), 58).unwrap().is_none());
+}
+
+#[test]
+fn hot_reload_resets_only_the_players_affected_by_a_saved_edit() {
+    let play = Play::default();
+    let mut old = Library::default();
+    let temp = tempfile::tempdir().unwrap();
+    old.add("Game", temp.path().join("Game.exe"), None).unwrap();
+    let choices = [1, 0, 0, 1];
+    assert_eq!(play.changed_slots(&old, &old, choices), [true; 4]);
+    let mut play = Play {
+        running: true,
+        ..play
+    };
+    for (player, index) in play.players.iter_mut().zip(choices) {
+        player.profile = index;
+    }
+    let mut next = old.clone();
+    next.battery_alert = 20;
+    assert_eq!(play.changed_slots(&old, &next, choices), [false; 4]);
+    next.default.layout.set_reduction(76).unwrap();
+    assert_eq!(
+        play.changed_slots(&old, &next, choices),
+        [false, true, true, false]
+    );
+    assert_eq!(
+        play.changed_slots(&old, &next, [0, 0, 0, 1]),
+        [true, true, true, false]
+    );
 }

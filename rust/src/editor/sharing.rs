@@ -285,6 +285,15 @@ impl Sharing {
 }
 
 impl Editor {
+    /// Opening a file from a running terminal relay goes through the same
+    /// preview and consent steps as clicking Import in the editor.
+    pub fn review_layout(&mut self, w: &App, path: std::path::PathBuf) {
+        w.set_page("sharing".into());
+        self.sharing.begin(w, IMPORT);
+        self.sharing
+            .load(w, move || transfer::from_file(&path).map(Load::Profiles));
+    }
+
     pub fn layout_search(&mut self, w: &App, q: &str) {
         self.sharing.search(w, q);
     }
@@ -331,9 +340,7 @@ impl Editor {
                 else {
                     return Ok(());
                 };
-                self.sharing.begin(w, IMPORT);
-                self.sharing
-                    .load(w, move || transfer::from_file(&path).map(Load::Profiles));
+                self.review_layout(w, path);
             }
             "share-export" | "share-older" => export(
                 store,

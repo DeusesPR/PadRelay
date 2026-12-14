@@ -1,9 +1,7 @@
 mod alerts;
-mod client;
 mod diagnostics;
 mod find;
 mod focus;
-mod games;
 mod input;
 mod library;
 mod live;
@@ -18,8 +16,8 @@ mod tuning;
 mod version;
 pub mod workspace;
 use crate::ui::{App, Point};
-use client::Client;
-use games::{Matching, Players};
+use padrelay::games::{Matching, Players};
+use padrelay::relay::client::Client;
 use padrelay::{
     actions::{self, EDITOR, LABELS as OUTPUT, Outputs},
     engine::{Binding, Mode},
@@ -667,12 +665,12 @@ impl Editor {
                     ""
                 },
             );
-            if Self::assign_stage(
-                &mut self.book.profile_mut().layout,
-                self.layer,
-                self.source,
-                b,
-            ) {
+            if self
+                .book
+                .profile_mut()
+                .layout
+                .assign_action(self.layer, self.source, b)
+            {
                 self.refresh(w);
                 w.set_hint("Analog travel turned off to avoid double input. Use Analog to turn it back on.".into());
                 return Ok(());

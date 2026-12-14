@@ -219,18 +219,13 @@ impl Layout {
         Exchange::from_file(parsed)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        self.save_with_sounds(path, BTreeMap::new())
-    }
-    pub fn save_with_sounds(
+    /// The same portable encoding is used for GUI exports, terminal output
+    /// and reviewed edits to a supplied layout file.
+    pub fn portable_json(
         &self,
-        path: &Path,
+        title: String,
         sounds: BTreeMap<String, Vec<u8>>,
-    ) -> Result<(), String> {
-        validate_portable_path(path)?;
-        check_protected_path_for_write(path)?;
-
-        let title = title_from_path(path);
+    ) -> Result<String, String> {
         let file_repr = self.to_file(title, sounds)?;
         let mut json = serde_json::to_string_pretty(&file_repr)
             .map_err(|e| format!("failed to serialize layout: {e}"))?;
@@ -242,6 +237,22 @@ impl Layout {
                 MAX_FILE_BYTES
             ));
         }
+
+        Ok(json)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.save_with_sounds(path, BTreeMap::new())
+    }
+    pub fn save_with_sounds(
+        &self,
+        path: &Path,
+        sounds: BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        validate_portable_path(path)?;
+        check_protected_path_for_write(path)?;
+
+        let json = self.portable_json(title_from_path(path), sounds)?;
 
         let parent = path
             .parent()
@@ -375,6 +386,59 @@ impl Layout {
         }
         Ok(())
     }
+    /// A new D-pad starts with all four directions assigned. Returning to
+    /// an existing one keeps its custom directions.
+    pub fn change_axis(&mut self, layer: usize, index: usize, a: Axis) -> Result<(), String> {
+        let prev = self.axis(layer, index);
+        self.set_axis(layer, index, a)?;
+        if !prev.target.directional()
+            && a.target.directional()
+            && let Some(first) = axis::directions(index)
+            && (first..first + 4).all(|id| self.digital(layer, id).output == 0)
+        {
+            for i in 0..4 {
+                self.set_digital(
+                    layer,
+                    first + i,
+                    Binding {
+                        output: 12 + i as u8,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Explicit assignments start digital trigger actions without also
+    /// sending stock analog travel. An explicit analog mix is preserved.
+    pub fn assign_action(&mut self, layer: usize, source: usize, b: Binding) -> bool {
+        if source >= INPUTS.len() || layer >= self.layer_count() || self.is_instant_switch(source) {
+            return false;
+        }
+        let mut disabled = false;
+        if (22..26).contains(&source) && b.output != 0 {
+            let side = source % 2;
+            let a = self.axis(layer, 2 + side);
+            if a.target == Axis::stock(2 + side).target
+                && self.digital(layer, 22 + side).output == 0
+                && self.digital(layer, 24 + side).output == 0
+            {
+                let _ = self.set_axis(
+                    layer,
+                    2 + side,
+                    Axis {
+                        target: Target::Off,
+                        ..a
+                    },
+                );
+                disabled = true;
+            }
+        }
+        self.set_digital(layer, source, b);
+        disabled
+    }
+
     pub fn reset_axis(&mut self, layer: usize, index: usize) {
         if index >= axis::N {
             return;
@@ -806,7 +870,7 @@ fn sanitize_binding(mut binding: Binding) -> Binding {
     binding
 }
 
-fn mode_to_str(mode: Mode) -> &'static str {
+pub(crate) fn mode_to_str(mode: Mode) -> &'static str {
     match mode {
         Mode::Held => "held",
         Mode::Toggle => "toggle",
@@ -821,7 +885,7 @@ fn mode_to_str(mode: Mode) -> &'static str {
     }
 }
 
-fn str_to_mode(s: &str) -> Option<Mode> {
+pub(crate) fn str_to_mode(s: &str) -> Option<Mode> {
     match s {
         "held" => Some(Mode::Held),
         "toggle" => Some(Mode::Toggle),
@@ -1043,7 +1107,7 @@ fn is_protected_live_filename(name: &str) -> bool {
         .any(|&reserved| name.eq_ignore_ascii_case(reserved))
 }
 
-fn validate_portable_path(path: &Path) -> Result<(), String> {
+pub(crate) fn validate_portable_path(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err("layout path cannot be empty".to_string());
     }
@@ -1211,7 +1275,7 @@ fn check_protected_path_for_read(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn check_protected_path_for_write(path: &Path) -> Result<(), String> {
+pub(crate) fn check_protected_path_for_write(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(lmeta) => {
             if lmeta.file_type().is_symlink() {

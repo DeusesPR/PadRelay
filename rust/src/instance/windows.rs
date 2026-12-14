@@ -43,7 +43,7 @@ pub fn acquire(offline: bool, activate: bool) -> io::Result<Option<Instance>> {
     // Previews never open hardware. A sandbox with its own profile directory
     // should neither block nor raise an offline editor on another desktop.
     use sha2::{Digest, Sha256};
-    let root = padrelay::profiles::root().map_err(io::Error::other)?;
+    let root = crate::profiles::root().map_err(io::Error::other)?;
     let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
     claim(&format!("{OFFLINE}.{hash:x}"), activate)
 }

@@ -62,7 +62,7 @@ impl Drop for Wake {
 }
 
 pub fn acquire(offline: bool, activate: bool) -> io::Result<Option<Instance>> {
-    let dir = padrelay::profiles::root().map_err(io::Error::other)?;
+    let dir = crate::profiles::root().map_err(io::Error::other)?;
     claim(&dir, offline, activate)
 }
 

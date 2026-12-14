@@ -312,9 +312,9 @@ impl Input {
 
     /// Normal play enables only the gyros used by the chosen profiles.
     /// Avoid briefly switching every controller into sensor mode at launch.
-    pub(crate) fn open_idle(path: &Path, source: Source) -> Result<Input, String> {
+    pub(crate) fn open_idle(path: &Path, source: Source, limit: usize) -> Result<Input, String> {
         Ok(Input {
-            core: InputCore::from_source(SdlBackend::open(path, source)?, 0, source),
+            core: InputCore::with_limit(SdlBackend::open(path, source)?, 0, source, limit),
         })
     }
 
@@ -1053,6 +1053,7 @@ impl<H: Copy> Slot<H> {
 }
 
 struct InputCore<B: Backend> {
+    limit: usize,
     source: Source,
     steam_scan_ns: u64,
     gyro_mask: u8,
@@ -1070,9 +1071,14 @@ impl<B: Backend> InputCore<B> {
         Self::from_source(backend, gyro_mask, Source::Direct)
     }
 
-    fn from_source(mut backend: B, gyro_mask: u8, source: Source) -> Self {
+    fn from_source(backend: B, gyro_mask: u8, source: Source) -> Self {
+        Self::with_limit(backend, gyro_mask, source, MAX_SLOTS)
+    }
+
+    fn with_limit(mut backend: B, gyro_mask: u8, source: Source, limit: usize) -> Self {
         backend.update_gamepads();
         let mut core = Self {
+            limit: limit.clamp(1, MAX_SLOTS),
             source,
             steam_scan_ns: backend.clock_ns().saturating_add(1_000_000_000),
             gyro_mask,
@@ -1114,7 +1120,7 @@ impl<B: Backend> InputCore<B> {
     }
 
     fn first_free_slot(&self) -> Option<usize> {
-        self.slots.iter().position(Option::is_none)
+        self.slots[..self.limit].iter().position(Option::is_none)
     }
 
     fn attach(&mut self, id: u32) {
@@ -2060,6 +2066,37 @@ mod tests {
             st.event_stamps.extend([80_000_000, 81_000_000]);
         }
         assert_eq!(core.poll()[0].unwrap().gyro_ns, Some(80_000_000));
+    }
+
+    #[test]
+    fn player_limit_is_applied_before_opening_devices_and_during_hotplug() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            for id in 1..=4 {
+                st.devices
+                    .insert(id, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+                st.enumerated_ids.push(id);
+            }
+        }
+        let mut core = InputCore::with_limit(backend, 0, Source::Direct, 2);
+        state
+            .borrow_mut()
+            .events
+            .push_back(BackendEvent::GamepadAdded(3));
+        assert_eq!(core.poll().iter().flatten().count(), 2);
+        assert_eq!(state.borrow().devices[&3].open_count, 0);
+        {
+            let mut st = state.borrow_mut();
+            st.enumerated_ids.remove(0);
+            st.events.push_back(BackendEvent::GamepadRemoved(1));
+        }
+        let _ = core.poll();
+        assert_eq!(
+            core.slots.each_ref().map(|s| s.as_ref().map(|s| s.id)),
+            [Some(3), Some(2), None, None]
+        );
+        assert_eq!(state.borrow().devices[&4].open_count, 0);
     }
 
     #[test]

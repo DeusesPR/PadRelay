@@ -1,6 +1,7 @@
 //! The relay owns SDL on its main thread. Editing pauses input while keeping
 //! existing Xbox endpoints connected to the game. The editor gets snapshots,
 //! never raw handles. Its closed control pipe stops all input.
+pub mod client;
 mod delivery;
 mod timing;
 use crate::{
@@ -233,20 +234,32 @@ enum Event {
 }
 
 impl Play {
+    /// A saved edit to one profile must not release held controls, restart
+    /// repeat timers or unlatch toggles for players using other profiles.
+    fn changed_slots(&self, old: &Library, next: &Library, choices: Choices) -> [bool; SLOTS] {
+        std::array::from_fn(|slot| {
+            let profile = self.players[slot].profile;
+            !self.running
+                || choices[slot] != profile
+                || next.calibration[slot] != old.calibration[slot]
+                || next.profile(profile) != old.profile(profile)
+        })
+    }
+
     fn select(
         &mut self,
         devices: &mut impl Devices,
         lib: &Library,
         profiles: Choices,
         frames: &Frames,
-        force: bool,
+        reset: [bool; SLOTS],
     ) -> Result<(), String> {
         if profiles.iter().any(|&n| lib.profile(n).is_none()) {
             return Err("That game profile no longer exists. Reopen PadRelay.".into());
         }
         for (slot, &profile) in profiles.iter().enumerate() {
             let p = &mut self.players[slot];
-            if !force && p.profile == profile {
+            if !reset[slot] && p.profile == profile {
                 continue;
             }
             if self.running {
@@ -614,12 +627,20 @@ impl Session {
                 if input.source() == Source::Steam {
                     lib.calibration = Default::default();
                 }
-                self.play
-                    .select(&mut self.devices, &lib, choices, &self.current.frames, true)?;
+                let reset = self.play.changed_slots(&self.library, &lib, choices);
+                self.play.select(
+                    &mut self.devices,
+                    &lib,
+                    choices,
+                    &self.current.frames,
+                    reset,
+                )?;
                 self.library = *lib;
-                for h in &mut self.haptics {
-                    h.until = 0;
-                    h.game = (0, 0);
+                for (h, changed) in self.haptics.iter_mut().zip(reset) {
+                    if changed {
+                        h.until = 0;
+                        h.game = (0, 0);
+                    }
                 }
                 self.rescale(choices);
                 input.monitor(None);
@@ -650,7 +671,7 @@ impl Session {
                     &self.library,
                     choices,
                     &self.current.frames,
-                    false,
+                    [false; SLOTS],
                 )?;
                 for i in 0..SLOTS {
                     if prev[i] != choices[i] {
@@ -852,9 +873,9 @@ fn wait_for_poll(commands: &Receiver<Control>, ids: Ids, playing: bool) -> Optio
 
 /// This process never handles a simulated input command. Mock input is entirely
 /// local to the editor, where it cannot reach any native output device.
-pub fn run(source: Source) -> Result<(), String> {
+fn run(source: Source, limit: usize) -> Result<(), String> {
     let commands = listen();
-    let mut input = Input::open_idle(&sdl_path()?, source)?;
+    let mut input = Input::open_idle(&sdl_path()?, source, limit)?;
     #[cfg(windows)]
     let _bridge = crate::windows_output::RelaySession;
     let mut session = Session::default();
@@ -917,8 +938,32 @@ pub fn run(source: Source) -> Result<(), String> {
     }
 }
 
-pub fn serve(source: Source) {
-    if let Err(e) = run(source) {
+fn serve_options(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(Source, usize), String> {
+    let mut source = Source::Direct;
+    let mut limit = None;
+    while let Some(arg) = args.next() {
+        if arg == "--steam-input" && source == Source::Direct {
+            source = Source::Steam;
+        } else if arg == "--max-players" && limit.is_none() {
+            let n = args
+                .next()
+                .and_then(|s| s.to_str()?.parse().ok())
+                .filter(|n| (1..=SLOTS).contains(n))
+                .ok_or("Choose 1 to 4 players.")?;
+            limit = Some(n);
+        } else {
+            return Err("Unexpected controller service option.".into());
+        }
+    }
+    Ok((source, limit.unwrap_or(SLOTS)))
+}
+
+pub fn serve_args() {
+    if let Err(e) =
+        serve_options(std::env::args_os().skip(2)).and_then(|(source, limit)| run(source, limit))
+    {
         let _ = notify(Notice::Error(e));
     }
 }

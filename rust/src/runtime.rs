@@ -45,7 +45,7 @@ pub struct Mapper {
     router: axes::Router,
     pub(crate) gyro_samples: bool,
 }
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
     pub pressed: u64,
     pub buttons: u64,

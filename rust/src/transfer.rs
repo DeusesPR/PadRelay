@@ -26,7 +26,7 @@ pub struct Proposal {
     pub title: String,
     pub layout: Layout,
     pub warnings: Vec<String>,
-    sounds: BTreeMap<String, Vec<u8>>,
+    pub(crate) sounds: BTreeMap<String, Vec<u8>>,
     /// Only for the separate, explicit "Add new games" operation.
     executables: Vec<PathBuf>,
 }

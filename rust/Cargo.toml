@@ -3,6 +3,7 @@ name = "padrelay"
 version = "0.1.0-dev"
 edition = "2024"
 publish = false
+default-run = "padrelay"
 license = "GPL-3.0-only"
 
 [dependencies]
@@ -38,6 +39,10 @@ editor = ["dep:semver", "dep:slint", "dep:rfd", "dep:png", "dep:zbus", "dep:x11r
 name = "padrelay"
 path = "src/main.rs"
 required-features = ["editor"]
+
+[[bin]]
+name = "padrelay-cli"
+path = "src/terminal.rs"
 
 [profile.dev]
 debug = 0

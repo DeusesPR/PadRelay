@@ -1,5 +1,5 @@
 use super::*;
-use padrelay::axis::{self, Axis, Curve, Target};
+use padrelay::axis::{self, Curve, Target};
 
 /// Physical button ID of the click (or full pull) for each analog control.
 const MAIN: [usize; 6] = [6, 7, 22, 23, 21, 20];
@@ -158,23 +158,7 @@ impl Editor {
         };
         self.book.remember(self.layer, self.source, false, &merge);
         let l = &mut self.book.profile_mut().layout;
-        l.set_axis(self.layer, index, a)?;
-        if !prev.target.directional()
-            && a.target.directional()
-            && let Some(first) = axis::directions(index)
-            && (first..first + 4).all(|id| l.digital(self.layer, id).output == 0)
-        {
-            for i in 0..4 {
-                l.set_digital(
-                    self.layer,
-                    first + i,
-                    Binding {
-                        output: 12 + i as u8,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
+        l.change_axis(self.layer, index, a)?;
         self.refresh(w);
         let hint = match key {
             9 if a.radial && !matches!(index, 2 | 3) => {
@@ -201,35 +185,6 @@ impl Editor {
             self.open_axis(w, index);
         }
     }
-
-    pub(super) fn assign_stage(
-        layout: &mut Layout,
-        layer: usize,
-        source: usize,
-        b: Binding,
-    ) -> bool {
-        let mut disabled = false;
-        if (22..26).contains(&source) && b.output != 0 {
-            let side = source % 2;
-            let a = layout.axis(layer, 2 + side);
-            if a.target == Axis::stock(2 + side).target
-                && layout.digital(layer, 22 + side).output == 0
-                && layout.digital(layer, 24 + side).output == 0
-            {
-                let _ = layout.set_axis(
-                    layer,
-                    2 + side,
-                    Axis {
-                        target: Target::Off,
-                        ..a
-                    },
-                );
-                disabled = true;
-            }
-        }
-        layout.set_digital(layer, source, b);
-        disabled
-    }
 }
 
 #[cfg(test)]
@@ -243,11 +198,11 @@ mod tests {
             output: 1,
             ..Default::default()
         };
-        assert!(Editor::assign_stage(&mut l, s, 25, action));
+        assert!(l.assign_action(s, 25, action));
         assert_eq!(l.axis(s, 3).target, Target::Off);
         assert_eq!(l.axis(0, 3).target, Target::RightTrigger);
-        l.set_axis(s, 3, Axis::stock(3)).unwrap();
-        assert!(!Editor::assign_stage(&mut l, s, 23, action));
+        l.set_axis(s, 3, axis::Axis::stock(3)).unwrap();
+        assert!(!l.assign_action(s, 23, action));
         assert_eq!(l.axis(s, 3).target, Target::RightTrigger);
     }
 }

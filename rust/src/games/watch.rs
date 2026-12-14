@@ -1,5 +1,5 @@
 //! Scanning and foreground matching stay off both the UI and the controller loop.
-use padrelay::{games, profiles::Library, relay::Choices};
+use crate::{games, profiles::Library, relay::Choices};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 
 fn profile_for(focus: games::Focus, profiles: &[usize], last: usize) -> usize {
