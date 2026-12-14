@@ -1,5 +1,6 @@
 //! A player always chooses a source, reviews its controls and applies a draft.
 //! File decoding never writes to either app's saved profiles.
+pub mod report;
 mod shelf;
 mod steam;
 #[cfg(test)]

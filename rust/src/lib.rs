@@ -11,6 +11,7 @@ pub mod games;
 pub mod health;
 pub mod input;
 pub mod instance;
+pub mod labels;
 pub mod layout;
 #[cfg(target_os = "linux")]
 mod linux_output;

@@ -263,7 +263,7 @@ impl Document {
     }
 }
 
-fn review(index: usize, item: &Proposal) {
+fn review(index: usize, item: &Proposal, detail: bool) {
     eprintln!(
         "{}. {} · {} sets · {}% game vibration · {} attached sounds",
         index + 1,
@@ -275,8 +275,16 @@ fn review(index: usize, item: &Proposal) {
     if item.layout.uses_desktop() {
         eprintln!("   This layout includes keyboard or mouse actions.");
     }
-    for warning in &item.warnings {
-        eprintln!("   {warning}");
+    if detail {
+        for line in transfer::report::lines(item) {
+            if line.detail.is_empty() {
+                eprintln!("   {}", line.title);
+            } else {
+                eprintln!("     {}  ·  {}", line.title, line.detail);
+            }
+        }
+    } else if !item.warnings.is_empty() {
+        eprintln!("   {} import notes", item.warnings.len());
     }
 }
 
@@ -285,11 +293,22 @@ pub(super) fn import(args: &Args) -> Result<(), String> {
     if proposals.is_empty() {
         return Err("No layouts found.".into());
     }
+    let requested = args.number("index", 1usize)?;
+    let index = requested
+        .checked_sub(1)
+        .filter(|i| *i < proposals.len())
+        .ok_or("No layout at that index.")?;
     if args.verb == "validate" || !args.has("apply") {
         for (i, p) in proposals.iter().enumerate() {
-            review(i, p);
+            if args.has("index") && index != i {
+                continue;
+            }
+            review(i, p, proposals.len() == 1 || args.has("index"));
         }
         if args.verb == "import" {
+            if proposals.len() > 1 && !args.has("index") {
+                eprintln!("Use --index N to review a single layout.");
+            }
             eprintln!("Nothing saved. Review the file before using --apply.");
         }
         return Ok(());
@@ -297,12 +316,11 @@ pub(super) fn import(args: &Args) -> Result<(), String> {
     if proposals.len() > 1 && !args.has("index") {
         return Err("Use --index N to choose one of the listed layouts.".into());
     }
-    let index = args.number("index", 1usize)?;
-    let item = index
-        .checked_sub(1)
-        .and_then(|i| proposals.get(i))
-        .ok_or("No layout at that index.")?;
-    review(index - 1, item);
+    let item = &proposals[index];
+    review(index, item, false);
+    for warning in &item.warnings {
+        eprintln!("   {warning}");
+    }
     if !item.warnings.is_empty() && !args.has("accept-warnings") {
         return Err("Review the warnings before using --accept-warnings.".into());
     }

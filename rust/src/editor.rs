@@ -17,6 +17,7 @@ mod version;
 pub mod workspace;
 use crate::ui::{App, Point};
 use padrelay::games::{Matching, Players};
+use padrelay::labels::{MODE_NAMES, MODES, NAMES, binding_text, shortcut_buttons, switch_text};
 use padrelay::relay::client::Client;
 use padrelay::{
     actions::{self, EDITOR, LABELS as OUTPUT, Outputs},
@@ -30,68 +31,6 @@ use picker::Picker;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::{rc::Rc, time::Instant};
 use workspace::{Workspace, confirm};
-const NAMES: [&str; 48] = [
-    "A",
-    "B",
-    "X",
-    "Y",
-    "L1",
-    "R1",
-    "LS",
-    "RS",
-    "View",
-    "Menu",
-    "Steam",
-    "↑",
-    "↓",
-    "←",
-    "→",
-    "R4",
-    "L4",
-    "R5",
-    "L5",
-    "Quick",
-    "R pad",
-    "L pad",
-    "L2",
-    "R2",
-    "L2 soft",
-    "R2 soft",
-    "LS touch",
-    "RS touch",
-    "Left grip",
-    "Right grip",
-    "L pad touch",
-    "R pad touch",
-    "L pad up",
-    "L pad down",
-    "L pad left",
-    "L pad right",
-    "R pad up",
-    "R pad down",
-    "R pad left",
-    "R pad right",
-    "LS up",
-    "LS down",
-    "LS left",
-    "LS right",
-    "RS up",
-    "RS down",
-    "RS left",
-    "RS right",
-];
-const MODES: [Mode; 10] = [
-    Mode::Held,
-    Mode::Toggle,
-    Mode::Rapid,
-    Mode::RapidToggle,
-    Mode::Tap,
-    Mode::Long,
-    Mode::Double,
-    Mode::Press,
-    Mode::Release,
-    Mode::PressRelease,
-];
 const FRONT: [(usize, i32, i32); 18] = [
     (4, 239, 46),
     (8, 304, 75),
@@ -190,78 +129,6 @@ fn family(id: u8) -> i32 {
         0
     }
 }
-fn binding_text(b: Binding) -> String {
-    let mut s = OUTPUT[b.output as usize].to_string();
-    if b.also != 0 {
-        s.push_str(" + ");
-        s.push_str(OUTPUT[b.also as usize]);
-    }
-    match b.mode {
-        Mode::Held => {}
-        Mode::Toggle => s.push_str(" · Toggle"),
-        Mode::Rapid | Mode::RapidToggle => {
-            let label = if b.mode == Mode::RapidToggle {
-                "Rapid toggle"
-            } else {
-                "Rapid"
-            };
-            s.push_str(&format!(
-                " · {label} {}/s",
-                if b.rate == 0 { 10 } else { b.rate }
-            ));
-        }
-        Mode::Tap | Mode::Long | Mode::Double => {
-            let delay = if b.delay_ms == 0 { 250 } else { b.delay_ms };
-            s.push_str(&format!(
-                " · {} {delay} ms",
-                MODE_NAMES[MODES.iter().position(|m| *m == b.mode).unwrap()]
-            ));
-        }
-        _ => s.push_str(&format!(
-            " · {}",
-            MODE_NAMES[MODES.iter().position(|m| *m == b.mode).unwrap()]
-        )),
-    }
-    s
-}
-
-const MODE_NAMES: [&str; 10] = [
-    "Normal press",
-    "Toggle",
-    "Rapid",
-    "Rapid toggle",
-    "Tap",
-    "Long press",
-    "Double press",
-    "On press",
-    "On release",
-    "On press and release",
-];
-
-fn shortcut_buttons(s: Shortcut) -> String {
-    match s.second {
-        Some(n) => format!("{} + {}", NAMES[s.source], NAMES[n]),
-        None => NAMES[s.source].to_owned(),
-    }
-}
-
-fn switch_text(s: Shortcut, name: &str) -> String {
-    let buttons = shortcut_buttons(s);
-    let delay = if s.hold_ms > 0 {
-        format!(" for {} ms", s.hold_ms)
-    } else {
-        String::new()
-    };
-    if s.toggle {
-        format!(
-            "{} {buttons}{delay} to toggle {name}",
-            if s.hold_ms > 0 { "Hold" } else { "Press" }
-        )
-    } else {
-        format!("Hold {buttons}{delay} for {name}")
-    }
-}
-
 impl Editor {
     pub fn new(w: &App, book: Workspace, offline: bool, input: padrelay::input::Source) -> Self {
         live::Live::initialize(w);

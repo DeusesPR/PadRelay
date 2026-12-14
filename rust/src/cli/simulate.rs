@@ -299,7 +299,9 @@ impl Simulation {
             ["expect_set", name @ ..] => {
                 let want = name.join(" ");
                 let actual = &self.sets[self.last.layer];
-                if !actual.eq_ignore_ascii_case(&want) {
+                if !(actual.eq_ignore_ascii_case(&want)
+                    || self.last.layer == 0 && want == "base controls")
+                {
                     return Err(format!("Expected set {want}, got {actual}."));
                 }
                 self.checks += 1;

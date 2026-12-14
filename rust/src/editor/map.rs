@@ -65,29 +65,7 @@ fn changed(l: &Layout, layer: usize, id: usize, reference: &Layout, mut mask: u6
     false
 }
 
-pub(super) fn control_name(id: usize) -> &'static str {
-    match id {
-        4 => "Left bumper",
-        5 => "Right bumper",
-        6 => "Left stick",
-        7 => "Right stick",
-        11 => "D-pad up",
-        12 => "D-pad down",
-        13 => "D-pad left",
-        14 => "D-pad right",
-        15 => "Right paddle R4",
-        16 => "Left paddle L4",
-        17 => "Right paddle R5",
-        18 => "Left paddle L5",
-        20 => "Right trackpad",
-        21 => "Left trackpad",
-        22 => "Left trigger",
-        23 => "Right trigger",
-        24 => "L2 soft pull",
-        25 => "R2 soft pull",
-        _ => NAMES[id],
-    }
-}
+pub(super) use padrelay::labels::control_name;
 
 fn summary(l: &Layout, layer: usize, id: usize, mask: u64) -> String {
     if let Some(i) = axis::source_axis(id).filter(|_| id < 24) {

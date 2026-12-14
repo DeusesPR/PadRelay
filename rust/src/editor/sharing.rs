@@ -1,8 +1,8 @@
 //! Browsing is read-only. Applying a selection changes the undoable draft,
 //! while saving a copy and exporting never change which profile is active.
-mod report;
 use super::*;
 use crate::ui::{ShareData, ShareRow};
+use padrelay::transfer::report::{self, LineKind};
 use padrelay::{
     profiles::{Library, Profile, Store},
     transfer::{self, CopyFile, Proposal},
@@ -271,7 +271,17 @@ impl Sharing {
             return;
         };
         let mut data = w.get_share_data();
-        data.report = model(report::lines(p).into_iter());
+        data.report = model(report::lines(p).into_iter().map(|line| {
+            item(
+                &line.title,
+                &line.detail,
+                match line.kind {
+                    LineKind::Control => 0,
+                    LineKind::Heading => 1,
+                    LineKind::Note => 2,
+                },
+            )
+        }));
         data.title = p.title.as_str().into();
         data.has_audio = p.has_audio();
         data.extended = p.layout.needs_v2();

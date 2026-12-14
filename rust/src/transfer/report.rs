@@ -1,5 +1,30 @@
-use super::*;
-use padrelay::axis::{self, Axis, Curve, Target};
+use super::Proposal;
+use crate::{
+    axis::{self, Axis, Curve, Target},
+    labels::{NAMES, binding_text, control_name, switch_text},
+    layout::Layout,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Control,
+    Heading,
+    Note,
+}
+
+pub struct ReviewLine {
+    pub title: String,
+    pub detail: String,
+    pub kind: LineKind,
+}
+
+fn item(title: &str, detail: &str, kind: LineKind) -> ReviewLine {
+    ReviewLine {
+        title: title.into(),
+        detail: detail.into(),
+        kind,
+    }
+}
 
 fn analog(a: Axis, index: usize) -> String {
     let mut parts = vec![a.target.label().to_string()];
@@ -54,18 +79,19 @@ fn visible(layout: &Layout, layer: usize, id: usize) -> bool {
 
 /// Changes come first. Report only effective controls in each set, then show
 /// the base mapping once, including deliberate removals of default actions.
-pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
+pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
+    use LineKind::*;
     let l = &p.layout;
     let mut rows = Vec::new();
     if l.uses_desktop() {
         rows.push(item(
             "Desktop input",
             "Sends keys or mouse input during Play.",
-            2,
+            Note,
         ));
     }
     for note in &p.warnings {
-        rows.push(item("Review", note, 2));
+        rows.push(item("Review", note, Note));
     }
     if p.has_audio() {
         let detail = if p.attachments() > 0 {
@@ -76,24 +102,24 @@ pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
         } else {
             "Use local sound files where available, or the built-in chime.".into()
         };
-        rows.push(item("Custom sounds", &detail, 0));
+        rows.push(item("Custom sounds", &detail, Control));
     }
     if l.reduction() != 0 {
         rows.push(item(
             "Game vibration",
             &format!("{}%", 100 - l.reduction()),
-            0,
+            Control,
         ));
     }
     let names = l.names();
     for layer in (1..l.layer_count()).chain([0]) {
         if let Some(shortcut) = l.switch(layer) {
-            rows.push(item(&switch_text(shortcut, &names[layer]), "", 1));
+            rows.push(item(&switch_text(shortcut, &names[layer]), "", Heading));
             if let Some(cue) = l.cue(layer) {
-                rows.push(item("Feedback", &cue.summary(), 0));
+                rows.push(item("Feedback", &cue.summary(), Control));
             }
         } else {
-            rows.push(item("Base controls", "", 1));
+            rows.push(item("Base controls", "", Heading));
         }
         let start = rows.len();
         for (i, axis) in l.axes(layer).into_iter().enumerate() {
@@ -103,7 +129,7 @@ pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
             if layer == 0 && i > 3 && axis.target == Target::Off {
                 continue;
             }
-            rows.push(item(axis::LABELS[i], &analog(axis, i), 0));
+            rows.push(item(axis::LABELS[i], &analog(axis, i), Control));
         }
         for id in 0..NAMES.len() {
             let b = l.digital(layer, id);
@@ -123,16 +149,16 @@ pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
                 21 => "Left pad click",
                 22 => "L2 full pull",
                 23 => "R2 full pull",
-                _ => map::control_name(id),
+                _ => control_name(id),
             };
             let mut text = binding_text(b);
             if l.switch_for(id).is_some() {
                 text.push_str("  ·  Short tap");
             }
-            rows.push(item(label, &text, 0));
+            rows.push(item(label, &text, Control));
         }
         if start == rows.len() {
-            rows.push(item("Controls", "Same as Base", 0));
+            rows.push(item("Controls", "Same as Base", Control));
         }
     }
     rows
@@ -141,6 +167,10 @@ pub(super) fn lines(p: &Proposal) -> Vec<ShareRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        actions::EDITOR,
+        engine::{Binding, Mode},
+    };
     #[test]
     fn preview_distinguishes_rapid_toggle_and_does_not_count_dormant_controls() {
         let mut l = Layout::default();

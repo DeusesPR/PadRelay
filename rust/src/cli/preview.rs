@@ -77,6 +77,7 @@ pub(super) fn devices(a: &Args) -> Result<String, String> {
 struct Pad {
     mapper: Mapper,
     controls: Controls,
+    cursor: u64,
     pulse_base: u64,
     last_layer: usize,
 }
@@ -85,13 +86,16 @@ impl Pad {
         Self {
             mapper: Mapper::from_layout(&doc.layout),
             controls: Controls::default(),
+            cursor: 0,
             pulse_base: 0,
             last_layer: 0,
         }
     }
     fn step(&mut self, raw: Option<Frame>, ms: u64) -> (Frame, Sample, u64) {
         let frame = self.controls.combine(raw);
-        let sample = self.mapper.update(&frame, self.controls.held, ms);
+        // A late batch of hardware edges must not wind timers backwards.
+        self.cursor = self.cursor.max(ms);
+        let sample = self.mapper.update(&frame, self.controls.held, self.cursor);
         if sample.rates == 0 {
             self.pulse_base = sample.pulses;
         } else if sample.layer != self.last_layer {
@@ -123,6 +127,7 @@ struct Preview {
     state: Snapshot,
     last: Option<([i16; 6], i32, usize, Sample)>,
     last_ms: u64,
+    closed: bool,
 }
 impl Preview {
     fn new(doc: Document) -> Self {
@@ -134,6 +139,7 @@ impl Preview {
             state: Snapshot::default(),
             last: None,
             last_ms: 0,
+            closed: false,
         }
     }
     fn command(&mut self, a: &Args, text: &str) -> Result<(), String> {
@@ -149,7 +155,7 @@ impl Preview {
                 self.selected = next - 1;
             }
             ["reload"] => {
-                let doc = Document::open(a, false)?;
+                let doc = preview_document(a)?;
                 for pad in &mut self.pads {
                     *pad = Pad {
                         controls: pad.controls,
@@ -166,14 +172,17 @@ impl Preview {
     }
     fn show(
         &mut self,
+        index: usize,
         raw: Option<Frame>,
         ms: u64,
         force: bool,
         out: &mut impl Write,
     ) -> Result<(), String> {
-        let index = self.selected;
         let calibrated = raw.map(|f| self.doc.library.calibration[index].apply(&f));
         let (frame, s, count) = self.pads[index].step(calibrated, ms);
+        if index != self.selected {
+            return Ok(());
+        }
         let players = self.state.ids.iter().flatten().count();
         let battery = raw.map_or(-1, |f| f.battery.clamp(-1, 100));
         let fingerprint = (frame.axes, battery, players, s);
@@ -238,10 +247,17 @@ impl Preview {
             count,
         };
         let bytes = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
-        out.write_all(&bytes)
+        if let Err(error) = out
+            .write_all(&bytes)
             .and_then(|_| out.write_all(b"\n"))
             .and_then(|_| out.flush())
-            .map_err(|e| e.to_string())?;
+        {
+            if error.kind() == io::ErrorKind::BrokenPipe {
+                self.closed = true;
+                return Ok(());
+            }
+            return Err(error.to_string());
+        }
         self.last_ms = ms;
         self.last = Some(fingerprint);
         Ok(())
@@ -273,20 +289,42 @@ impl Preview {
                     }
                 }
                 self.state = s;
+                // Keep every physical player's state in sync while printing
+                // just the selected pad. A toggle can begin and end between
+                // two snapshots while another player is under inspection.
                 for e in inbox.edges {
-                    if e.slot == self.selected && Some(e.id) == s.ids[e.slot] {
+                    if Some(e.id) == s.ids[e.slot] {
                         let time = ms.saturating_sub(s.time_ms.saturating_sub(e.time_ms));
-                        self.show(Some(e.frame), time, false, out)?;
+                        self.show(e.slot, Some(e.frame), time, false, out)?;
+                    }
+                }
+                for (i, frame) in s.frames.into_iter().enumerate() {
+                    if i != self.selected && frame.is_some() {
+                        self.show(i, frame, ms, false, out)?;
                     }
                 }
             }
         }
-        self.show(self.state.frames[self.selected], ms, force, out)
+        self.show(
+            self.selected,
+            self.state.frames[self.selected],
+            ms,
+            force,
+            out,
+        )
     }
 }
 
+fn preview_document(a: &Args) -> Result<Document, String> {
+    let mut doc = Document::open(a, false)?;
+    if a.has("offline") || source(a) == Source::Steam {
+        doc.library.calibration = Default::default();
+    }
+    Ok(doc)
+}
+
 pub(super) fn run(a: &Args) -> Result<String, String> {
-    let mut preview = Preview::new(Document::open(a, false)?);
+    let mut preview = Preview::new(preview_document(a)?);
     let live = !a.has("offline") && crate::runtime::sdl_path()?.is_file();
     if !live && !a.has("offline") {
         eprintln!("No bundled controller reader. Previewing simulated controls only.");
@@ -311,7 +349,7 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
     });
     let mut monitoring = None;
     let mut awake_until = 0;
-    loop {
+    while !preview.closed {
         let slot = preview.selected;
         let next = (0..preview.doc.layout.layer_count())
             .any(|i| preview.doc.layout.axis(i, 6).target != crate::axis::Target::Off)
@@ -326,12 +364,18 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
         // bindings still need a clock even when the button has gone up.
         let clock = start.elapsed().as_millis() as u64;
         let repeating = preview.last.is_some_and(|(_, _, _, s)| s.rates != 0);
-        let interval = if client.is_none() && clock >= awake_until && !repeating {
-            preview
+        let idle = clock >= awake_until && !repeating && preview.state.frames[slot].is_none();
+        let interval = if idle {
+            let heartbeat = preview
                 .last_ms
                 .saturating_add(1000)
                 .saturating_sub(clock)
-                .max(1)
+                .max(1);
+            if client.is_some() {
+                heartbeat.min(40)
+            } else {
+                heartbeat
+            }
         } else {
             8
         };
