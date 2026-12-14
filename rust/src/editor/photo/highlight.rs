@@ -8,6 +8,7 @@ use zeno::{Join, Mask, Stroke, Transform};
 
 pub(crate) fn bind_highlights(app: &App) {
     let drawing = app.global::<Highlight>();
+    drawing.set_spotlight(spotlight());
     drawing.on_outline(|front, index, pen| {
         SHAPES.with(|sides| {
             sides[front as usize]
@@ -18,6 +19,35 @@ pub(crate) fn bind_highlights(app: &App) {
     });
     drawing.on_stick(stick::render);
     drawing.on_connector(wire::render);
+}
+
+// The software renderer otherwise recomputes the gradient underneath every
+// hover and stick sample. Share one small, opaque texture across both views.
+// A sub-level dither keeps the 17-step falloff smooth on wide displays.
+fn spotlight() -> Image {
+    use slint::Rgb8Pixel;
+    const SIDE: u32 = 384;
+    let mut image = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE);
+    let mut state = 0x5bd1_e995u32;
+    for (row, line) in image
+        .make_mut_slice()
+        .chunks_exact_mut(SIDE as usize)
+        .enumerate()
+    {
+        let y = (2 * row + 1) as f32 / SIDE as f32 - 1.;
+        for (col, pixel) in line.iter_mut().enumerate() {
+            let x = (2 * col + 1) as f32 / SIDE as f32 - 1.;
+            let a = (1. - (x * x + y * y).sqrt()).max(0.);
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let dither = (state >> 24) as f32 / 256.;
+            *pixel = Rgb8Pixel {
+                r: 16 + (17. * a + dither) as u8,
+                g: 17 + (19. * a + dither) as u8,
+                b: 22 + (22. * a + dither) as u8,
+            };
+        }
+    }
+    Image::from_rgb8(image)
 }
 
 impl Region {
@@ -128,6 +158,26 @@ mod tests {
     use super::super::FRONT;
     use super::*;
     use slint::Color;
+
+    #[test]
+    fn shared_spotlight_matches_the_dark_surface_and_soft_center() {
+        let light = spotlight().to_rgb8().unwrap();
+        let side = light.width() as usize;
+        assert_eq!(side, light.height() as usize);
+        assert!(light.as_bytes().len() < 512 * 1024);
+        for (i, pixel) in light.as_slice().iter().enumerate() {
+            let dx = ((i % side) as f64 + 0.5) * 2. / side as f64 - 1.;
+            let dy = ((i / side) as f64 + 0.5) * 2. / side as f64 - 1.;
+            let strength = (1. - dx.hypot(dy)).max(0.);
+            for (channel, start, end) in [
+                (pixel.r, 16., 33.),
+                (pixel.g, 17., 36.),
+                (pixel.b, 22., 44.),
+            ] {
+                assert!((channel as f64 - (start + (end - start) * strength)).abs() <= 1.);
+            }
+        }
+    }
 
     #[test]
     fn sparse_strokes_expand_exactly_for_odd_sizes_and_empty_blocks() {

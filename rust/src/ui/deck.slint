@@ -11,6 +11,7 @@ export struct Trace {
 }
 export struct Wire { graphic:image, left:float, top:float }
 export global Highlight {
+    in property <image> spotlight;
     pure callback outline(bool, int, Pen) -> image;
     pure callback connector(bool, int, Trace, Position) -> Wire;
     pure callback stick(int, Position, image, Pen) -> image;
@@ -53,7 +54,20 @@ export component Deck inherits Rectangle {
     init => { root.measured(stage.pixels); }
     private property <int> cap-hover: -1;
     private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
-    background: @radial-gradient(circle, Ink.surface(#21242c) 0%, Ink.base 76%);
+    background: Ink.base;
+    // The soft falloff ends at 76% of the distance to the farthest
+    // corner. Keep it circular for narrow panes and wide single views.
+    if !Ink.high : Image {
+        property <float> w: root.width / 1px;
+        property <float> h: root.height / 1px;
+        width: 0.76px * Math.sqrt(self.w * self.w + self.h * self.h);
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: Highlight.spotlight;
+        image-fit: fill;
+        accessible-role: none;
+    }
     min-width: 228px;
     min-height: 224px;
     horizontal-stretch: 1;

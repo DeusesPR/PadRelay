@@ -58,3 +58,16 @@ The [polling test](../README.md#polling-and-delivery-during-play) uses the relea
 python3 -B rust/qa/polling.py --runs 3 --seconds 10 > polling.csv
 python3 -B rust/qa/polling.py --summary polling.csv
 ```
+
+## Drawing the controller map
+
+[Editor samples](editor-highlights.csv) measure the work of lighting a control and clearing it again at 150% scaling. One sweep visits all 28 labels on the two photographs at a logical window size of 1360 × 810. Each release build ran five times per system, alternating the order between pairs. Both builds use the same single-buffer stroke renderer. The earlier build draws the radial gradient during repaints. The newer build shares a 384 × 384 RGB backdrop and keeps the controller photographs at the requested display resolution.
+
+| Median per highlight and clear | Gradient | Shared backdrop |
+| --- | ---: | ---: |
+| Windows process cycles | 135.84 million | 70.23 million |
+| Linux editor CPU time | 11.79 ms | 5.00 ms |
+
+These are local offline editor measurements. They include repainting and handling pointer messages. Windows uses four messages on a private desktop. Linux uses two under Xvfb. Compare builds within each system. Windows process time varies with accounting ticks, so the Windows comparison uses cycle counts directly. The interval excludes the screenshot reader. No game, virtual gamepad or input relay participates in this test.
+
+Run `python -B rust/qa/editor_cost.py /path/to/editor --scale 1.5 --sweeps 1 --runs 1 --idle 1` for each sample. The reported peak covers the process lifetime up to the end of the sweep.
