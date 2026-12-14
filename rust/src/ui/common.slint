@@ -145,7 +145,7 @@ export component Slider inherits Rectangle {
     Rectangle {
         x:11px;y:(parent.height - self.height)/2;width:root.slider-width;height:5px;
         background:#454954; border-radius:2.5px;
-        Rectangle { width:parent.width*root.progress; border-radius:2.5px; background:Ink.coral; }
+        Rectangle { x:0px; width:parent.width*root.progress; border-radius:2.5px; background:Ink.coral; }
     }
     Rectangle {
         x:root.slider-width * root.progress; y:(parent.height - self.height) / 2;

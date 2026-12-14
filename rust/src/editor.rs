@@ -110,8 +110,8 @@ const FRONT: [(usize, i32, i32); 18] = [
 const REAR: [(usize, i32, i32); 12] = [
     (5, 233, 36),
     (23, 231, 62),
-    (25, -100, -100),
-    (24, -100, -100),
+    (25, 265, 55),
+    (24, 535, 55),
     (22, 569, 62),
     (4, 567, 36),
     (29, 158, 289),
@@ -245,7 +245,7 @@ fn switch_text(s: Shortcut, name: &str) -> String {
 
 impl Editor {
     pub fn new(w: &App, book: Workspace, offline: bool) -> Self {
-        w.set_sources(strings(NAMES));
+        w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
         w.set_activators(strings(std::iter::once("Always on").chain(NAMES)));
         w.set_outputs(strings(OUTPUT));
         w.set_other_outputs(strings(
@@ -368,6 +368,8 @@ impl Editor {
     fn restart(&mut self, w: &App) {
         self.preview = preview::Preview::new(self.book.profile());
         w.set_listening(false);
+        self.preview.update_movement_ui(w);
+        w.set_delay_reading("".into());
         w.set_meters("".into());
         w.set_example(if self.layer > 0 {
             self.layer as i32
@@ -1019,7 +1021,7 @@ impl Editor {
                 combo = pair;
             }
             if w.get_testing() {
-                self.preview_frame(w, &edge.frame);
+                self.preview_frame(w, &edge.frame, Some(edge.time_ms));
             }
         }
         let frame = self.snapshot.frames[self.slot].unwrap_or_default();

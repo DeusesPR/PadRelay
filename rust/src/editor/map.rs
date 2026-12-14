@@ -115,6 +115,29 @@ fn summary(l: &Layout, layer: usize, id: usize, mask: u64) -> String {
     binding_text(l.digital(layer, id))
 }
 
+/// Sign chooses the column, magnitude gives the one-based row in zoomed
+/// views. Keep the physical left/right reversal of the rear photograph.
+fn column_row(front: bool, stages: bool, id: usize) -> i32 {
+    let (left, right): (&[usize], &[usize]) = if front {
+        (
+            &[4, 8, 11, 13, 14, 12, 6, 21, 19],
+            &[5, 9, 10, 3, 2, 1, 0, 7, 20],
+        )
+    } else if stages {
+        (&[5, 23, 25, 15, 29, 17], &[4, 22, 24, 16, 28, 18])
+    } else {
+        (&[5, 23, 15, 29, 17], &[4, 22, 16, 28, 18])
+    };
+    if let Some(n) = left.iter().position(|i| *i == id) {
+        -(n as i32) - 1
+    } else {
+        right
+            .iter()
+            .position(|i| *i == id)
+            .map_or(0, |n| n as i32 + 1)
+    }
+}
+
 fn point(
     l: &Layout,
     reference: &Layout,
@@ -150,7 +173,32 @@ fn point(
             _ => NAMES[id],
         }
         .into(),
-        label: label.into(),
+        label: if matches!(id, 6 | 7)
+            && switch.is_none()
+            && l.axis(layer, id - 6).target == Axis::stock(id - 6).target
+            && l.digital(layer, id)
+                == (Binding {
+                    output: id as u8 + 1,
+                    ..Binding::default()
+                })
+            && l.digital(layer, id + 20).output == 0
+        {
+            format!("Xbox {} + click", NAMES[id]).into()
+        } else {
+            label.into()
+        },
+        long_name: match id {
+            0 => "A button",
+            1 => "B button",
+            2 => "X button",
+            3 => "Y button",
+            8 => "View button",
+            9 => "Menu button",
+            10 => "Steam button",
+            19 => "Quick access",
+            _ => control_name(id),
+        }
+        .into(),
         lit: mask & pressed != 0,
         changed: different,
         switcher: switch.is_some(),
@@ -185,8 +233,9 @@ impl Editor {
                 layer,
                 id,
                 separated,
-                self.preview.last,
+                self.preview.lights(),
             );
+            p.rank = column_row(items == FRONT, separated, id);
             p.cx = x as f32;
             p.cy = y as f32;
             if !matches!(id, 24 | 25) || separated {
@@ -263,7 +312,7 @@ impl Editor {
                 let Some(mut p) = display.row_data(i) else {
                     continue;
                 };
-                let lit = self.preview.last & group != 0;
+                let lit = self.preview.lights() & group != 0;
                 if p.lit != lit {
                     p.lit = lit;
                     display.set_row_data(i, p);
@@ -276,6 +325,23 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detailed_rows_each_occupy_one_visible_slot() {
+        for (items, stages, rows) in [
+            (FRONT.as_slice(), false, 9),
+            (REAR.as_slice(), false, 5),
+            (REAR.as_slice(), true, 6),
+        ] {
+            let mut slots = items
+                .iter()
+                .filter(|(i, _, _)| stages || !matches!(i, 24 | 25))
+                .map(|(i, _, _)| column_row(items == FRONT, stages, *i))
+                .collect::<Vec<_>>();
+            slots.sort_unstable();
+            assert_eq!(slots, (-rows..=-1).chain(1..=rows).collect::<Vec<_>>());
+        }
+    }
+
     fn inspect(l: &Layout, layer: usize, id: usize) -> Point {
         let stock = Layout::default();
         point(

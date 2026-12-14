@@ -1,0 +1,164 @@
+import { ComboBox } from "std-widgets.slint";
+import { Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+
+export struct Position { dx:int, dy:int, active:bool }
+
+// Position commands are handled solely by the Test mapper in the editor.
+component VectorPad inherits Rectangle {
+    in property <Position> point;
+    callback move(int,int,bool);
+    width:112px;
+    height:112px;
+    border-width:1px;
+    border-color: keys.has-focus ? Ink.main : drag.has-hover ? Ink.coral : Ink.hairline;
+    border-radius:14px;
+    background:Ink.base;
+    forward-focus:keys;
+    Rectangle {
+        width:parent.width - 16px; height:self.width;
+        x:8px;y:8px;
+        border-radius:self.width / 2;
+        border-width:1px; border-color:#3b414e;
+    }
+    Rectangle {x:8px; y:(parent.height - 1px) / 2; width:parent.width - 16px; height:1px; background:Ink.hairline;}
+    Rectangle {x:(parent.width - 1px) / 2;y:8px;width:1px;height:parent.height - 16px;background:Ink.hairline;}
+    Rectangle {
+        width:14px;height:14px;
+        x:1px + (parent.width - 16px) * (root.point.dx + 100) / 200;
+        y:1px + (parent.height - 16px) * (root.point.dy + 100) / 200;
+        border-radius:7px;
+        background:root.point.active ? Ink.mint : Ink.muted;
+        border-width:3px;border-color:root.point.active ? #266456 : #3a3d47;
+    }
+    function send() {
+        root.move(
+            clamp(round((drag.mouse-x - 8px) * 200 / (self.width - 16px)) - 100,-100,100),
+            clamp(round((drag.mouse-y - 8px) * 200 / (self.height - 16px)) - 100,-100,100),true
+        );
+    }
+    drag := TouchArea {
+        mouse-cursor:crosshair;
+        pointer-event(e) => {
+            if e.button==PointerEventButton.left && e.kind==PointerEventKind.down {
+                keys.focus();
+                root.send();
+            }
+        }
+        moved => {if self.pressed {root.send();}}
+    }
+    keys:=FocusScope {
+        width:0px;
+        key-pressed(e)=>{
+            if e.text==Key.LeftArrow { root.move(root.point.dx - 5,root.point.dy,true);return accept; }
+            if e.text==Key.RightArrow { root.move(root.point.dx + 5,root.point.dy,true);return accept; }
+            if e.text==Key.UpArrow { root.move(root.point.dx,root.point.dy - 5,true);return accept; }
+            if e.text==Key.DownArrow { root.move(root.point.dx,root.point.dy + 5,true);return accept; }
+            if e.text==Key.Space || e.text==Key.Return { root.move(0,0,false);return accept; }
+            return reject;
+        }
+    }
+    accessible-role:button;
+    accessible-label:"Drag or use arrow keys to position. Space releases.";
+    accessible-value:"X " + point.dx + ", Y " + point.dy;
+    accessible-action-default=>{root.move(0,0,false);}
+}
+
+component MovementPanel inherits VerticalLayout {
+    in property <[Position]> points;
+    in property <int> left-pull;
+    in property <int> right-pull;
+    private property <int> current:0;
+    private property <Position> point:points[current];
+    callback gesture(int,int,int,bool);
+    spacing:8px;
+    HorizontalLayout {
+        spacing:12px;
+        VectorPad {
+            point:root.point;
+            move(x,y,active)=>{root.gesture(root.current,x,y,active);}
+        }
+        VerticalLayout {
+            spacing:7px;
+            ComboBox {
+                model:["Left stick", "Right stick", "Left trackpad","Right trackpad","Gyro"];
+                current-index:root.current;
+                selected(s)=>{root.current=self.current-index;}
+                accessible-label:"Simulate movement";
+            }
+            Muted {text:root.point.active ? "X  "+root.point.dx+"    Y  "+root.point.dy : "Drag or use arrows";horizontal-alignment:center;}
+            KeyButton {title:"Release";compact:true;enabled:root.point.active;hit=>{root.gesture(root.current,0,0,false);}}
+        }
+    }
+    for p[i] in [root.left-pull, root.right-pull] : HorizontalLayout {
+        spacing:8px;
+        Label {width:23px;text:i==0 ? "L2" : "R2";}
+        Slider {value:p;accessible-label:i==0?"Left trigger travel":"Right trigger travel";changed(v)=>{root.gesture(i + 5,v,0,true);}}
+        Label {width:45px;text:p+"%";horizontal-alignment:right;color:p==0?Ink.muted:Ink.mint;}
+    }
+}
+
+export component TestPanel inherits VerticalLayout {
+    in property <bool> connected;
+    in property <[string]> sets;
+    in property <int> example;
+    in property <bool> trying;
+    in property <string> shortcut;
+    in property <string> held;
+    in property <string> output;
+    in property <string> count;
+    in property <string> meters;
+    in property <string> timing;
+    in property <string> diagnostic;
+    in property <[Position]> points;
+    in property <int> left-pull;
+    in property <int> right-pull;
+    private property <int> tab:0;
+    callback gesture(int,int,int,bool);
+    callback choose(int);
+    callback command(string);
+    spacing:10px;
+    HorizontalLayout {
+        Heading {text:root.connected?"Test controls":"Offline test";horizontal-stretch:1;}
+        KeyButton {title:"Back to editing";width:139px;compact:true;hit=>{root.command("edit");}}
+    }
+    HorizontalLayout {
+        spacing:5px;
+        for title[i] in ["Buttons", "Movement", "Timing"] : KeyButton {
+            title:title;compact:true;selected:root.tab==i;horizontal-stretch:1;
+            hit=>{root.tab=i;}
+        }
+    }
+    if root.tab==0 : Muted {text:"Click a button to hold or release it. Nothing goes to the game.";wrap:word-wrap;}
+    if root.tab==0 && root.sets.length>1 : VerticalLayout {
+        spacing:8px;
+        Field {
+            title:"Set to test";
+            ComboBox {model:root.sets; current-index:root.example; selected(s)=>{root.choose(self.current-index);}}
+        }
+        if root.example>0 : KeyButton {
+            title:root.trying ? "Release shortcut" : "Try shortcut"; selected:root.trying;
+            hit=>{root.command("example");}
+        }
+        Label {text:root.shortcut;wrap:word-wrap;color:Ink.mint;}
+    }
+    if root.tab==1 : MovementPanel {
+        points:root.points;left-pull:root.left-pull;right-pull:root.right-pull;
+        gesture(i,x,y,active)=>{root.gesture(i,x,y,active);}
+    }
+    if root.tab==2 : VerticalLayout {
+        spacing:8px;
+        Label {text:"Controller to preview";font-weight:600;}
+        Label {
+            text:!root.connected?"Connect a controller to measure timing.":root.timing==""?"Waiting for controller input…":root.timing;
+            wrap:word-wrap;color:root.connected ? Ink.mint : Ink.main;
+        }
+        if root.connected && root.diagnostic!="" : Muted {text:root.diagnostic;wrap:word-wrap;}
+        Muted {text:"Includes the editor’s wait for each input and mapping. Excludes wireless, game and display delay. Simulated inputs are skipped.";wrap:word-wrap;}
+    }
+    Divider {}
+    Field {title:"Input";Label {text:root.held;wrap:word-wrap;}}
+    Field {title:"Mapped action";Heading {text:root.output;wrap:word-wrap;}}
+    if root.count!="" : Label {text:root.count;color:Ink.mint;wrap:word-wrap;font-weight:600;}
+    if root.meters!="" : Muted {text:root.meters;wrap:word-wrap;}
+    KeyButton {icon:@image-url("icons/backup.svg");title:"Release all & reset";hit=>{root.command("test");}}
+}

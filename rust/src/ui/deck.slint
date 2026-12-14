@@ -1,7 +1,7 @@
 import { Ink, Label, Muted, KeyButton } from "common.slint";
 export struct Point {
     id: int, name: string, cx: float, cy: float, lit: bool,
-    changed: bool, switcher: bool, description: string, label:string,
+    changed: bool, switcher: bool, description: string, label:string, long-name:string, rank:int,
 }
 export component Deck inherits Rectangle {
     in property <image> photo;
@@ -9,6 +9,11 @@ export component Deck inherits Rectangle {
     in property <[Point]> points;
     in property <int> chosen;
     in property <bool> front;
+    in property <bool> single;
+    private property <bool> detail: single && self.width >= 920px;
+    private property <length> rail: clamp(self.width * 0.22,225px,300px);
+    private property <int> rows: front ? 9 : stages ? 6 : 5;
+    private property <length> pitch: min((self.height - 30px) / self.rows,front ? 76px : 96px);
     in property <bool> stages;
     in property <string> summary;
     in property <int> secondary: -1;
@@ -26,8 +31,10 @@ export component Deck inherits Rectangle {
     private property <length> row-height: self.height > 545px ? 39px : 32px;
     Label { text: root.title; y: 10px; height: 28px; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
     artwork := Rectangle {
-        y: 50px + root.row-height * 2;
-        height: parent.height - self.y - root.row-height - 56px;
+        x:root.detail ? root.rail : 0px;
+        y:root.detail ? 44px : 50px + root.row-height * 2;
+        width:parent.width - self.x * 2;
+        height: parent.height - self.y - (root.detail ? 42px : root.row-height + 56px);
         clip: true;
         stage := Rectangle {
             width: min(parent.width * 1.26, parent.height * 800 / 408);
@@ -38,6 +45,7 @@ export component Deck inherits Rectangle {
             changed pixels => {root.measured(self.pixels);}
             Image { source: root.photo; width: 100%; height: 100%; image-fit: contain; }
             for p[i] in root.points : Rectangle {
+                visible:(p.id!=24 && p.id!=25) || root.stages;
                 x: parent.width * p.cx / 800 - self.width / 2;
                 y: parent.height * p.cy / 450 - self.height / 2;
                 width: max(16px, parent.width * (p.id == 20 || p.id == 21 ? 0.128 : p.id == 6 || p.id == 7 ? 0.069 : 0.041));
@@ -47,6 +55,7 @@ export component Deck inherits Rectangle {
                 border-color: p.lit ? Ink.mint : root.chosen == p.id || root.secondary == p.id || root.hover == i ? Ink.coral : transparent;
                 background: p.lit ? #6ce7bf22 : transparent;
                 hotspot := TouchArea {
+                    enabled:p.id!=24 && p.id!=25;
                     mouse-cursor: pointer; clicked => {root.pick(p.id);}
                     changed has-hover => {
                         if self.has-hover { root.hover = i; }
@@ -73,12 +82,15 @@ export component Deck inherits Rectangle {
         property <int> chip-row: root.front ? (i < 5 ? 0 : i < 13 ? 1 : 2) : (i < 6 ? 0 : 2);
         property <int> chip-column: root.front ? (i < 5 ? i : i < 13 ? i - 5 : i - 13) : mod(i,6);
         property <int> count: root.front ? (self.chip-row == 1 ? 8 : 5) : 6;
-        width: self.face ? min(root.row-height, (self.area - 7 * self.inner-gap) / 8) :
+        property <bool> on-left:p.rank<0;
+        property <length> inset:root.rail>240px ? 21px : 13px;
+        property <length> row-center: (root.height - root.rows * root.pitch) / 2 + (abs(p.rank) - 0.5) * root.pitch;
+        width: root.detail ? (self.face ? min(40px,root.pitch - 8px) : 59px) : self.face ? min(root.row-height, (self.area - 7 * self.inner-gap) / 8) :
             min(self.triggers ? 52px : 77px,self.typical);
-        height: self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
-        x: self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
+        height: root.detail ? min(40px,root.pitch - 8px) : self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
+        x: root.detail ? (self.on-left ? self.inset + (59px - self.width) / 2 : root.width - self.width - self.inset - (59px - self.width) / 2) : self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
            (parent.width - self.width * self.shown - self.inner-gap * (self.shown - 1) - self.mid-gap) / 2 + self.column * self.stride + (self.column >= 2 ? self.mid-gap : 0px);
-        y: self.chip-row == 2 ? parent.height - self.height - 41px : 44px + self.chip-row * (root.row-height + 3px);
+        y: root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ? parent.height - self.height - 41px : 44px + self.chip-row * (root.row-height + 3px);
         title: self.arrow ? "" : p.name;
         accessible-label: p.description;
         icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
@@ -89,32 +101,66 @@ export component Deck inherits Rectangle {
         type-size: self.face ? 16px : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
         selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
         active: p.lit;
+        if root.detail : Rectangle {
+            x: chip.on-left ? (59px + chip.width) / 2 + 10px : -self.width - 10px - (59px - chip.width) / 2;
+            y: (chip.height - self.height) / 2;
+            height: min(54px, root.pitch - 2px);
+            width: root.rail - chip.inset - 77px;
+            Label {
+                y:(parent.height - 36px) / 2; height:18px;
+                width:100%; x:0px; horizontal-alignment:chip.on-left ? left : right;
+                text:p.long-name; font-size:root.rail<250px ? 14px : 15px; font-weight:600;
+                color: p.lit ? Ink.mint : chip.selected ? Ink.coral : Ink.main;
+            }
+            Muted {
+                y:parent.height / 2 + 1px; height:18px;
+                width:100%; x:0px; horizontal-alignment:chip.on-left ? left : right;
+                text:p.label; font-size:root.rail<250px?13px:14px;
+            }
+            TouchArea {
+                mouse-cursor:pointer;
+                clicked=>{root.pick(p.id);}
+                changed has-hover=>{
+                    if self.has-hover {root.hover=i;}
+                    else if root.hover==i {root.hover= -1;}
+                }
+            }
+        }
         hit => {root.pick(p.id);}
         changed hovered => {
             if self.hovered { root.hover = i; }
             else if root.hover == i {root.hover = -1;}
         }
         if (chip.selected || p.lit) && p.cx > 0 : Rectangle {
-            property <length> start-y: chip.chip-row==2 ? 0px :
-                root.front && chip.chip-row==0 && chip.column!=2 && root.width<610px ?
-                    chip.height + root.row-height + 6px : chip.height - 1px;
+            // Thread the upper wires through gaps between the face buttons.
+            property <bool> upper: !root.detail && root.front && chip.chip-row==0 && chip.column!=2;
+            property <length> face-gap:min(root.gap,10px);
+            property <length> area:min(570px,root.chip-area);
+            property <length> pitch:min(root.row-height - 1px,(area - 7 * face-gap) / 8) + face-gap;
+            property <length> lane:(root.width - area) / 2 + (chip.column==0 || chip.column==4 ? 2 : 4) * pitch - face-gap / 2;
+            property <length> path-x: root.detail ? (chip.on-left ? root.rail : root.width - root.rail) - chip.x : upper ? (chip.column<2 ? lane : root.width - lane) - chip.x : chip.width / 2;
+            property <length> start-x:root.detail ? path-x : clamp(path-x,6px,chip.width - 6px);
+            property <length> start-y:root.detail ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
             property <length> target-x: artwork.x + stage.x + stage.width * p.cx / 800 - chip.x;
             property <length> target-y: artwork.y + stage.y + stage.height * p.cy / 450 - chip.y;
             property <color> tint: p.lit ? Ink.mint : Ink.coral;
             // Only paint a tight rectangle around the connector.
-            x:min(chip.width / 2,self.target-x) - 2px; y:min(self.start-y,self.target-y) - 2px;
-            width:abs(chip.width / 2 - self.target-x)+4px;height:abs(self.start-y - self.target-y)+4px;
+            x:min(self.start-x,self.target-x,self.path-x) - 2px; y:min(self.start-y,self.target-y) - 2px;
+            width:max(self.start-x,self.target-x,self.path-x) - self.x + 2px;height:abs(self.start-y - self.target-y)+4px;
             Path {
                 width:parent.width; height:parent.height;
-                property <float> sx:(chip.width / 2 - parent.x) / 1px;
+                property <float> sx:(parent.start-x - parent.x) / 1px;
+                property <float> turn:parent.upper ? 4 : 0;
+                property <float> lane-x:(parent.path-x - parent.x) / 1px;
                 property <float> sy:(parent.start-y - parent.y) / 1px;
                 property <float> tx:(parent.target-x - parent.x) / 1px;
                 property <float> ty:(parent.target-y - parent.y) / 1px;
-                property <float> elbow:self.sy + (self.ty - self.sy) * 0.35;
+                property <float> elbow:root.detail ? self.sy : parent.upper ? self.sy + (root.row-height + 9px) / 1px : self.sy + (self.ty - self.sy) * 0.35;
                 viewbox-width:self.width / 1px;viewbox-height:self.height / 1px;
                 stroke:parent.tint; stroke-width:1.5px;
                 MoveTo { x:parent.sx; y:parent.sy; }
-                LineTo { x:parent.sx; y:parent.elbow; }
+                LineTo { x:parent.lane-x; y:parent.sy + parent.turn; }
+                LineTo { x:root.detail ? parent.lane-x + (parent.tx - parent.lane-x) * 0.22 : parent.lane-x; y:parent.elbow; }
                 LineTo { x:parent.tx; y:parent.ty; }
             }
             Rectangle {
@@ -132,7 +178,7 @@ export component Deck inherits Rectangle {
         }
     }
     Muted {
-        x: 12px; width: parent.width - 24px; y: parent.height - 37px; height: 31px;
+        x: root.detail ? root.rail : 12px; width: parent.width - 2 * self.x; y: parent.height - 37px; height: 31px;
         text: root.hover >= 0 && root.hover < root.points.length ? root.points[root.hover].description : root.summary;
         color: root.hover >= 0 ? Ink.main : Ink.muted; horizontal-alignment: center;
     }

@@ -2,6 +2,7 @@
 //! existing Xbox endpoints connected to the game. The editor gets snapshots,
 //! never raw handles. Its closed control pipe stops all input.
 mod delivery;
+mod timing;
 use crate::{
     actions::{EDITOR, Outputs},
     calibration::DiagSnapshot,
@@ -16,8 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, Read, Write},
     sync::mpsc::{self, Receiver, TryRecvError},
-    time::{Duration, Instant},
+    time::Duration,
 };
+pub use timing::Observation;
 
 #[cfg(target_os = "linux")]
 use crate::linux_output::Output;
@@ -49,6 +51,7 @@ pub struct Snapshot {
     pub ids: Ids,
     pub frames: Frames,
     pub devices: [DeviceInfo; SLOTS],
+    pub observation: Option<Observation>,
     pub time_ms: u64,
 }
 
@@ -653,18 +656,31 @@ impl Session {
         self.devices.now = ms;
         edges.clear();
         let ids = self.current.ids;
-        let frames = input.poll_with_edges(|slot, frame| {
+        let mut latest = [self.current.time_ms; SLOTS];
+        let frames = input.poll_timed_edges(|slot, frame, stamp_ns| {
             if let Some(id) = ids[slot] {
+                latest[slot] = timing::edge_ms(stamp_ns, latest[slot], ms);
                 edges.push(Edge {
                     slot,
                     id,
                     frame,
-                    time_ms: ms,
+                    time_ms: latest[slot],
                 });
             }
         });
+        let observation = input.latest_report().and_then(|(slot, stamp)| {
+            if let Some(prev) = self.current.observation
+                && prev.slot == slot
+                && prev.stamp == stamp
+                && ids[slot] == input.slot_id(slot)
+            {
+                return Some(prev);
+            }
+            Observation::capture(slot, stamp, input.ticks_ns())
+        });
         self.current = Snapshot {
             frames,
+            observation,
             ids: std::array::from_fn(|i| input.slot_id(i)),
             devices: std::array::from_fn(|i| input.info(i)),
             time_ms: ms,
@@ -703,7 +719,7 @@ impl Session {
         edges.retain(|e| self.current.ids[e.slot] == Some(e.id));
         if self.play.running {
             for e in edges.iter() {
-                self.step(e.slot, e.frame, ms)?;
+                self.step(e.slot, e.frame, e.time_ms)?;
             }
             for (slot, frame) in frames.iter().enumerate() {
                 if let Some(f) = frame {
@@ -754,11 +770,10 @@ pub fn run() -> Result<(), String> {
     #[cfg(windows)]
     let _bridge = crate::windows_output::RelaySession;
     let mut session = Session::default();
-    let start = Instant::now();
     let mut last: Option<Snapshot> = None;
     let mut edges = Vec::with_capacity(64);
     loop {
-        let ms = start.elapsed().as_millis() as u64;
+        let ms = input.ticks_ns() / 1_000_000;
         loop {
             match commands.try_recv() {
                 Ok(cmd) => {
@@ -780,6 +795,9 @@ pub fn run() -> Result<(), String> {
                 }
             }
         }
+        // Loading profiles and opening an endpoint can take several polls.
+        // Sample the same clock used by SDL just before draining its events.
+        let ms = input.ticks_ns() / 1_000_000;
         if let Err(e) = session.poll(&mut input, &mut edges, ms) {
             if !session.play.running {
                 return Err(e);

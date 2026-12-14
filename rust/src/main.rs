@@ -58,6 +58,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layout_search(&app, &text));
     wire!(on_search, |s, app, text| s.search(&app, &text));
     wire!(on_capture, |s, app, text| s.capture(&app, &text));
+    wire!(on_gesture, |s, app, kind, x, y, active| s
+        .move_input(&app, kind, x, y, active));
     wire!(on_pick, |s, app, i| s.pick(&app, i as usize));
     wire!(on_change, |s, app, k, n| s.change(
         &app,

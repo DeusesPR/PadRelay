@@ -1,3 +1,5 @@
+mod movement;
+mod timing;
 use super::*;
 use padrelay::{input::Frame, profiles::Profile, runtime::Sample};
 
@@ -5,9 +7,17 @@ pub(super) struct Preview {
     mapper: Mapper,
     pub sim: u64,
     pub assisted: u64,
-    pub last: u64,
+    last: u64,
+    motion: u64,
     pub layer: usize,
     started: Instant,
+    cursor: u64,
+    shown: u64,
+    last_input: u64,
+    recent_motion: Option<u64>,
+    timing: timing::Timing,
+    movement: movement::Movement,
+    travel: [u8; 2],
     release_at: Option<u64>,
     visible: Outputs,
     recent: u64,
@@ -25,8 +35,16 @@ impl Preview {
             sim: 0,
             assisted: 0,
             last: 0,
+            motion: 0,
             layer: 0,
             started: Instant::now(),
+            cursor: 0,
+            shown: 0,
+            last_input: 0,
+            recent_motion: None,
+            timing: Default::default(),
+            movement: Default::default(),
+            travel: [0; 2],
             release_at: None,
             visible: Outputs::default(),
             recent: 0,
@@ -39,7 +57,14 @@ impl Preview {
     }
     pub(super) fn toggle_input(&mut self, id: usize) {
         let bit = 1u64 << id;
-        if self.assisted & bit != 0 {
+        if (22..=25).contains(&id) {
+            let side = id % 2;
+            let held = (self.sim | self.assisted) & bit != 0;
+            self.clear_trigger(side);
+            if !held {
+                self.sim |= bit;
+            }
+        } else if self.assisted & bit != 0 {
             self.assisted = 0;
             self.release_at = None;
         } else {
@@ -56,13 +81,22 @@ impl Preview {
             self.release_at = None;
         } else {
             self.sim &= !s.mask();
+            for side in 0..2 {
+                if s.mask() & (5 << (22 + side)) != 0 {
+                    self.clear_trigger(side);
+                }
+            }
             self.assisted = s.mask();
             self.release_at = s.toggle.then(|| self.now() + s.hold_ms as u64 + 50);
         }
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.sim != 0
+        self.movement.active()
+            || self.last != 0
+            || self.shown != 0
+            || self.recent_motion.is_some()
+            || self.sim != 0
             || self.assisted != 0
             || self.release_at.is_some()
             || !self.held_repeats.is_empty()
@@ -70,6 +104,14 @@ impl Preview {
     }
     fn now(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    pub(super) fn timing(&self) -> String {
+        self.timing.status(self.now())
+    }
+    fn edge_time(&mut self, elapsed: u64, age_ms: u64) -> u64 {
+        self.cursor = self.cursor.max(elapsed.saturating_sub(age_ms));
+        self.cursor
     }
 
     fn view(&mut self, s: Sample, now: u64) -> bool {
@@ -103,7 +145,36 @@ impl Preview {
             self.visible = out;
             update = true;
         }
-        let percent = s.axes.map(|v| (v as i32 * 100 / 32767) as i16);
+        // Give a tap that began and ended inside one display frame time to be
+        // read. Live lights and the mapper still release immediately.
+        if s.pressed != 0 {
+            self.last_input = now;
+        }
+        if self.shown != s.pressed
+            && (layer_changed || s.pressed != 0 || now.saturating_sub(self.last_input) > 180)
+        {
+            self.shown = s.pressed;
+            update = true;
+        }
+        let moving = self.recent_motion.is_some();
+        if s.motion != [0, 0] {
+            self.recent_motion = Some(now);
+        } else if layer_changed
+            || self
+                .recent_motion
+                .is_some_and(|t| now.saturating_sub(t) > 180)
+        {
+            self.recent_motion = None;
+        }
+        update |= moving != self.recent_motion.is_some();
+        let mut percent = s
+            .axes
+            .map(|v| ((v as f32 * 100.0 / 32767.0).round()) as i16);
+        for side in 0..2 {
+            if s.repeats.contains(16 + side as u8) {
+                percent[4 + side] = -1;
+            }
+        }
         if percent != self.axes {
             self.axes = percent;
             update = true;
@@ -111,6 +182,21 @@ impl Preview {
         update
     }
 
+    fn meters(&self) -> String {
+        let [lx, ly, rx, ry, lt, rt] = self.axes;
+        let pull = |v: i16| {
+            if v < 0 {
+                "Rapid".to_owned()
+            } else {
+                format!("{v}%")
+            }
+        };
+        format!(
+            "L2 {}   ·   R2 {}\nLS {lx}, {ly}   ·   RS {rx}, {ry}",
+            pull(lt),
+            pull(rt)
+        )
+    }
     fn rapid(&self) -> String {
         if self.held_repeats.is_empty() {
             return String::new();
@@ -125,6 +211,14 @@ impl Preview {
             self.count.saturating_sub(self.first_count)
         )
     }
+    fn action_key(&self) -> (Outputs, bool, bool, bool) {
+        (
+            self.visible,
+            self.axes[..2] != [0, 0],
+            self.axes[2..4] != [0, 0],
+            self.recent_motion.is_some(),
+        )
+    }
     fn action(&self) -> String {
         let mut names = self
             .visible
@@ -136,6 +230,9 @@ impl Preview {
         }
         if self.axes[2] != 0 || self.axes[3] != 0 {
             names.push("Xbox right stick");
+        }
+        if self.recent_motion.is_some() {
+            names.push("Mouse movement");
         }
         if names.is_empty() {
             "—".into()
@@ -155,11 +252,16 @@ impl Editor {
         self.simulate(w);
     }
     pub(super) fn simulate(&mut self, w: &App) {
-        self.preview_frame(w, &self.snapshot.frames[self.slot].unwrap_or_default());
+        self.preview_frame(
+            w,
+            &self.snapshot.frames[self.slot].unwrap_or_default(),
+            None,
+        );
     }
-    pub(super) fn preview_frame(&mut self, w: &App, frame: &Frame) {
+    pub(super) fn preview_frame(&mut self, w: &App, frame: &Frame, edge_ms: Option<u64>) {
         let p = &mut self.preview;
-        let now = p.now();
+        let age = edge_ms.map_or(0, |ms| self.snapshot.time_ms.saturating_sub(ms));
+        let now = p.edge_time(p.now(), age);
         if p.release_at.is_some_and(|end| now >= end) {
             p.release_at = None;
             p.assisted = 0;
@@ -174,20 +276,39 @@ impl Editor {
         if w.get_simulating_switch() != held {
             w.set_simulating_switch(held);
         }
-        let before = (p.layer, p.last);
+        let layer_before = p.layer;
+        let lights = p.lights();
+        let labels = (p.shown, p.motion, p.travel);
+        let readout = p.action_key();
+        let repeats = (p.count, p.rate_mask, p.held_repeats);
+        let axes = p.axes;
         let corrected = self.book.library.calibration[self.slot].apply(frame);
-        let sample = p.mapper.update(&corrected, p.sim | p.assisted, now);
-        if !p.view(sample, now) {
+        let (frame, digital) = p.merge(&self.book.profile().layout, corrected);
+        let sample = p.mapper.update(&frame, digital, now);
+        if edge_ms.is_none() {
+            p.timing.mapped(self.snapshot.observation, self.slot, now);
+        }
+        let changed = p.view(sample, now);
+        p.sense_motion(&frame);
+        if labels.2 != p.travel {
+            p.update_movement_ui(w);
+        }
+        if !changed && labels == (p.shown, p.motion, p.travel) {
             return;
         }
-        let [lx, ly, rx, ry, lt, rt] = p.axes;
-        w.set_meters(format!("L2 {lt}%   ·   R2 {rt}%\nLS {lx}, {ly}   ·   RS {rx}, {ry}").into());
-        w.set_result(p.action().into());
-        w.set_count(p.rapid().into());
-        if before.1 != p.last {
-            w.set_input(describe(p.last, &NAMES));
+        if axes != p.axes || w.get_meters().is_empty() {
+            w.set_meters(p.meters().into());
         }
-        if before.0 != p.layer {
+        if readout != p.action_key() {
+            w.set_result(p.action().into());
+        }
+        if repeats != (p.count, p.rate_mask, p.held_repeats) || layer_before != p.layer {
+            w.set_count(p.rapid().into());
+        }
+        if labels != (p.shown, p.motion, p.travel) {
+            w.set_input(p.describe_input());
+        }
+        if layer_before != p.layer {
             let layer = p.layer;
             let title = if layer == 0 {
                 "Base controls".to_owned()
@@ -196,12 +317,12 @@ impl Editor {
             };
             w.set_live_set(title.into());
             self.shortcut_hint(w);
-            self.on_switch(w, self.slot, self.book.current, before.0, layer, true);
+            self.on_switch(w, self.slot, self.book.current, layer_before, layer, true);
         }
-        if before.0 != self.preview.layer {
+        if layer_before != self.preview.layer {
             self.map(w);
-        } else if before.1 != self.preview.last {
-            self.light(w, before.1 ^ self.preview.last);
+        } else if lights != self.preview.lights() {
+            self.light(w, lights ^ self.preview.lights());
         }
     }
 }
@@ -269,5 +390,80 @@ mod tests {
         assert_eq!(p.layer, 0);
         assert!(p.rapid().is_empty());
         assert_eq!(p.action(), "—");
+    }
+
+    #[test]
+    fn visible_taps_do_not_keep_game_input_active() {
+        let mut p = Preview::new(&Profile::default());
+        let down = p.mapper.update(&Frame::default(), 1, 90);
+        p.view(down, 90);
+        let up = p.mapper.update(&Frame::default(), 0, 91);
+        p.view(up, 91);
+        assert!(up.actions.is_empty());
+        assert_eq!(p.last, 0);
+        assert_eq!(p.describe_input(), "A");
+        assert_eq!(p.action(), "Xbox A");
+        p.view(up, 300);
+        assert_eq!(p.describe_input(), "—");
+        assert_eq!(p.action(), "—");
+        p.view(
+            Sample {
+                motion: [1, 0],
+                ..Default::default()
+            },
+            400,
+        );
+        assert_eq!(p.action(), "Mouse movement");
+        p.view(Sample::default(), 610);
+        assert_eq!(p.action(), "—");
+    }
+
+    #[test]
+    fn queued_timestamps_keep_a_short_tap_and_a_latched_hold_distinct() {
+        let mut draft = Profile::default();
+        draft.layout.add_layer("Orbit", 8, true, 250).unwrap();
+        for (held, layer) in [(245, 0), (250, 1), (320, 1)] {
+            let mut p = Preview::new(&draft);
+            let press = p.edge_time(490, held + 10);
+            p.mapper.update(&Frame::default(), 1 << 8, press);
+            let release = p.edge_time(490, 10);
+            let s = p.mapper.update(&Frame::default(), 0, release);
+            assert_eq!(s.layer, layer);
+            assert_eq!(s.actions.contains(9), layer == 0);
+            assert_eq!(p.edge_time(490, 500), release);
+        }
+    }
+
+    #[test]
+    fn rapid_trigger_readout_holds_through_off_phases() {
+        let mut draft = Profile::default();
+        draft.layout.set_digital(
+            0,
+            22,
+            Binding {
+                output: 16,
+                mode: Mode::Rapid,
+                rate: 1,
+                ..Default::default()
+            },
+        );
+        let mut p = Preview::new(&draft);
+        p.toggle_input(22);
+        for ms in [0, 650, 980, 1010, 1810] {
+            let (f, digital) = p.merge(&draft.layout, Frame::default());
+            let s = p.mapper.update(&f, digital, ms);
+            assert_eq!(s.axes[4] != 0, ms % 1000 < 500);
+            p.view(s, ms);
+            assert!(p.action().contains("LT"), "{}", p.action());
+            assert!(p.meters().contains("L2 Rapid"));
+            assert!(p.rapid().ends_with(if ms < 1000 { "1" } else { "2" }));
+        }
+        p.toggle_input(22);
+        let (f, digital) = p.merge(&draft.layout, Frame::default());
+        let s = p.mapper.update(&f, digital, 1840);
+        p.view(s, 1840);
+        assert!(p.rapid().is_empty());
+        assert!(p.meters().contains("L2 0%"));
+        assert!(p.action() == "—");
     }
 }

@@ -294,6 +294,7 @@ impl Editor {
         self.tools.new_stats = w.get_cal_tab() == 3;
         self.tools.stats = stats;
         if w.get_testing() {
+            w.set_delay_reading(self.preview.timing().into());
             w.set_diagnostic(if stats.streaming && stats.rate_hz > 0.0 {
                 format!(
                     "Input events   {:.0} Hz  ·  {} average interval",

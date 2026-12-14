@@ -346,6 +346,22 @@ impl Input {
             .map(|i| Box::new(Monitor::new(i)));
     }
 
+    /// Time base for both SDL event timestamps and mapped deadlines.
+    pub(crate) fn ticks_ns(&self) -> u64 {
+        // SAFETY: the SDL library stays loaded throughout the session.
+        unsafe { (self.core.backend.fns.get_ticks_ns)() }
+    }
+    pub(crate) fn latest_report(&self) -> Option<(usize, u64)> {
+        let meter = self.core.monitor.as_ref()?;
+        Some((meter.slot, meter.last?.0))
+    }
+    pub(crate) fn poll_timed_edges(
+        &mut self,
+        on_edge: impl FnMut(usize, Frame, u64),
+    ) -> [Option<Frame>; MAX_SLOTS] {
+        self.core.poll_timed_edges(on_edge)
+    }
+
     pub fn monitoring(&self) -> bool {
         self.core.monitor.is_some()
     }
@@ -534,6 +550,7 @@ struct SdlFns {
     gamepad_connected: unsafe extern "C" fn(*mut SdlGamepad) -> bool,
     get_gamepad_button: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
     get_gamepad_axis: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> i16,
+    get_ticks_ns: unsafe extern "C" fn() -> u64,
     get_gamepad_path: unsafe extern "C" fn(*mut SdlGamepad) -> *const c_char,
     get_gamepad_power_info: unsafe extern "C" fn(*mut SdlGamepad, *mut c_int) -> c_int,
     get_num_gamepad_touchpads: unsafe extern "C" fn(*mut SdlGamepad) -> c_int,
@@ -593,6 +610,7 @@ impl SdlFns {
                 gamepad_connected: load_symbol(lib, b"SDL_GamepadConnected\0")?,
                 get_gamepad_button: load_symbol(lib, b"SDL_GetGamepadButton\0")?,
                 get_gamepad_axis: load_symbol(lib, b"SDL_GetGamepadAxis\0")?,
+                get_ticks_ns: load_symbol(lib, b"SDL_GetTicksNS\0")?,
                 get_gamepad_path: load_symbol(lib, b"SDL_GetGamepadPath\0")?,
                 get_gamepad_power_info: load_symbol(lib, b"SDL_GetGamepadPowerInfo\0")?,
                 get_num_gamepad_touchpads: load_symbol(lib, b"SDL_GetNumGamepadTouchpads\0")?,
@@ -1132,6 +1150,13 @@ impl<B: Backend> InputCore<B> {
         &mut self,
         mut on_edge: impl FnMut(usize, Frame),
     ) -> [Option<Frame>; MAX_SLOTS] {
+        self.poll_timed_edges(|slot, frame, _| on_edge(slot, frame))
+    }
+
+    fn poll_timed_edges(
+        &mut self,
+        mut on_edge: impl FnMut(usize, Frame, u64),
+    ) -> [Option<Frame>; MAX_SLOTS] {
         let mut detached_ids = [0u32; 16];
         let mut detached_len = 0usize;
 
@@ -1177,7 +1202,7 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if slot.state.buttons != prev {
-                            on_edge(slot_idx, slot.state);
+                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
                         }
                     }
                 }
@@ -1193,7 +1218,7 @@ impl<B: Backend> InputCore<B> {
                             && old != value
                             && self.backend.gamepad_connected(slot.handle)
                         {
-                            on_edge(slot_idx, slot.state);
+                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
                         }
                     }
                 }
@@ -1221,7 +1246,7 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if was_down != down && self.backend.gamepad_connected(slot.handle) {
-                            on_edge(slot_idx, slot.state);
+                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
                         }
                     }
                 }
@@ -1238,7 +1263,7 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if was_down != down && self.backend.gamepad_connected(slot.handle) {
-                            on_edge(slot_idx, slot.state);
+                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
                         }
                     }
                 }
@@ -1368,6 +1393,8 @@ mod tests {
 
     #[derive(Default)]
     struct MockState {
+        event_stamps: VecDeque<u64>,
+        current_stamp: u64,
         devices: HashMap<u32, FakeDevice>,
         enumerated_ids: Vec<u32>,
         events: VecDeque<BackendEvent>,
@@ -1403,7 +1430,12 @@ mod tests {
         }
 
         fn poll_event(&mut self) -> Option<BackendEvent> {
-            self.state.borrow_mut().events.pop_front()
+            let mut st = self.state.borrow_mut();
+            st.current_stamp = st.event_stamps.pop_front().unwrap_or_default();
+            st.events.pop_front()
+        }
+        fn last_event_ns(&self) -> u64 {
+            self.state.borrow().current_stamp
         }
 
         fn list_gamepad_ids(&mut self) -> Vec<u32> {
@@ -1812,6 +1844,34 @@ mod tests {
             frames.map(|f| f.map(|v| v.battery)),
             [Some(22), Some(55), Some(33), Some(44)]
         );
+    }
+
+    #[test]
+    fn timestamps_make_it_through_one_queued_press_and_release() {
+        let (backend, state) = MockBackend::new();
+        {
+            let mut st = state.borrow_mut();
+            st.devices
+                .insert(1, FakeDevice::triton(TRITON_PRODUCT_WIRED));
+            st.enumerated_ids = vec![1];
+        }
+        let mut core = InputCore::new(backend);
+        core.monitor = Some(Box::new(Monitor::new(0)));
+        {
+            let mut st = state.borrow_mut();
+            st.event_stamps.extend([12_000_100, 322_000_400]);
+            for down in [true, false] {
+                st.events.push_back(BackendEvent::Button {
+                    id: 1,
+                    button: SDL_GAMEPAD_BUTTON_SOUTH,
+                    down,
+                });
+            }
+        }
+        let mut edges = Vec::new();
+        core.poll_timed_edges(|slot, frame, ts| edges.push((slot, frame.buttons, ts)));
+        assert_eq!(edges, [(0, 1 << BIT_A, 12_000_100), (0, 0, 322_000_400)]);
+        assert_eq!(core.monitor.as_ref().unwrap().last.unwrap().0, 322_000_400);
     }
 
     #[test]
