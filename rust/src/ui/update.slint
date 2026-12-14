@@ -61,7 +61,7 @@ export component ReleasePanel inherits VerticalLayout {
                 spacing: 14px;
                 if root.info.formats.length > 1 : Choice {
                     width: 212px; height: 38px;
-                    model: root.info.formats;
+                    field-label: "Package format"; model: root.info.formats;
                     enabled: !root.active;
                     selection: root.info.selected;
                     chosen(i) => { root.choose(i); }

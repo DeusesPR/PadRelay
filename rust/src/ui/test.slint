@@ -17,7 +17,7 @@ component VectorPad inherits Rectangle {
         width:parent.width - 16px; height:self.width;
         x:8px;y:8px;
         border-radius:self.width / 2;
-        border-width:1px; border-color:#3b414e;
+        border-width:1px; border-color:Ink.stroke(#3b414e);
     }
     Rectangle {x:8px; y:(parent.height - 1px) / 2; width:parent.width - 16px; height:1px; background:Ink.hairline;}
     Rectangle {x:(parent.width - 1px) / 2;y:8px;width:1px;height:parent.height - 16px;background:Ink.hairline;}
@@ -27,7 +27,7 @@ component VectorPad inherits Rectangle {
         y:1px + (parent.height - 16px) * (root.point.dy + 100) / 200;
         border-radius:7px;
         background:root.point.active ? Ink.mint : Ink.muted;
-        border-width:3px;border-color:root.point.active ? #266456 : #3a3d47;
+        border-width:3px;border-color:root.point.active ? Ink.shortcut(#266456) : Ink.stroke(#3a3d47);
     }
     function send() {
         root.move(
@@ -82,7 +82,7 @@ component MovementPanel inherits VerticalLayout {
                 model:["Left stick", "Right stick", "Left trackpad","Right trackpad","Gyro"];
                 selection:root.current;
                 chosen(index)=>{root.current=index;}
-                accessible-label:"Simulate movement";
+                field-label:"Simulate movement";
             }
             Muted {text:root.point.active ? "X  "+root.point.dx+"    Y  "+root.point.dy : "Drag or use arrows";horizontal-alignment:center;}
             KeyButton {title:"Release";compact:true;enabled:root.point.active;hit=>{root.gesture(root.current,0,0,false);}}
@@ -148,7 +148,7 @@ export component TestPanel inherits VerticalLayout {
         spacing:8px;
         Field {
             title:"Set to test";
-            Choice {model:root.sets; selection:root.example; chosen(index)=>{root.choose(index);}}
+            Choice {field-label: "Set to test"; model:root.sets; selection:root.example; chosen(index)=>{root.choose(index);}}
         }
         if root.example>0 : KeyButton {
             title:root.trying ? "Release shortcut" : "Try shortcut"; selected:root.trying;

@@ -11,7 +11,7 @@ use super::{Command, TrayState};
 mod impl_sni {
     use std::collections::HashMap;
     use std::io::Cursor;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread::{self, JoinHandle};
 
@@ -519,12 +519,73 @@ mod impl_sni {
         drop(conn);
     }
 
+    const APPEARANCE: &str = "org.freedesktop.appearance";
+    const CONTRAST: &str = "contrast";
+
+    // Watch the desktop preference on the existing bus. Avoid waking the
+    // editor or adding a second connection while nothing changes.
+    struct Contrast {
+        pending: Arc<AtomicU8>,
+        _watcher: zbus::Task<()>,
+    }
+    impl Contrast {
+        fn record(pending: &AtomicU8, group: &str, key: &str, value: OwnedValue) {
+            if group == APPEARANCE
+                && key == CONTRAST
+                && let Ok(level @ 0..=1) = u32::try_from(value)
+            {
+                pending.store(level as u8 + 1, Ordering::Release);
+            }
+        }
+
+        fn subscribe(bus: &zbus::Connection) -> Self {
+            let pending = Arc::new(AtomicU8::new(0));
+            let event = pending.clone();
+            let connection = bus.clone();
+            let task = bus.executor().spawn(
+                async move {
+                    let Ok(settings) = zbus::Proxy::new(
+                        &connection,
+                        "org.freedesktop.portal.Desktop",
+                        "/org/freedesktop/portal/desktop",
+                        "org.freedesktop.portal.Settings",
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    // Subscribe first so an accessibility change during ReadOne
+                    // cannot leave us on a stale palette.
+                    let signals = settings.receive_signal("SettingChanged").await;
+                    if let Ok(value) = settings.call("ReadOne", &(APPEARANCE, CONTRAST)).await {
+                        Self::record(&event, APPEARANCE, CONTRAST, value);
+                    }
+                    let Ok(mut signals) = signals else { return };
+                    while let Some(message) = signals.next().await {
+                        let body = message.body();
+                        if let Ok((group, key, value)) =
+                            body.deserialize::<(&str, &str, OwnedValue)>()
+                        {
+                            Self::record(&event, group, key, value);
+                        }
+                    }
+                },
+                "padrelay-contrast",
+            );
+            Self {
+                pending,
+                _watcher: task,
+            }
+        }
+    }
+
     pub(crate) struct LinuxTray {
         rx: mpsc::Receiver<Command>,
         shared: Arc<Shared>,
         action_tx: Option<mpsc::Sender<Action>>,
         thread: Option<JoinHandle<()>>,
         watcher: Option<zbus::Task<()>>,
+        contrast: Option<Contrast>,
     }
 
     impl LinuxTray {
@@ -544,10 +605,12 @@ mod impl_sni {
                     action_tx: None,
                     thread: None,
                     watcher: None,
+                    contrast: None,
                 });
             };
 
             let (action_tx, action_rx) = mpsc::channel();
+            let contrast = Some(Contrast::subscribe(conn.inner()));
             let watcher = zbus::block_on(watch_panel(conn.inner(), action_tx.clone())).ok();
             let mut panel = None;
             register(&conn, &name, &mut panel, &shared);
@@ -563,7 +626,13 @@ mod impl_sni {
                 action_tx: Some(action_tx),
                 thread: Some(handle),
                 watcher,
+                contrast,
             })
+        }
+
+        pub(crate) fn take_contrast(&self) -> Option<bool> {
+            let event = &self.contrast.as_ref()?.pending;
+            (event.load(Ordering::Acquire) != 0).then(|| event.swap(0, Ordering::AcqRel) == 2)
         }
 
         pub(crate) fn poll(&mut self) -> Option<Command> {
@@ -608,6 +677,7 @@ mod impl_sni {
 
     impl Drop for LinuxTray {
         fn drop(&mut self) {
+            self.contrast.take();
             self.watcher.take();
             if let Some(tx) = self.action_tx.take() {
                 let _ = tx.send(Action::Quit);
@@ -621,6 +691,23 @@ mod impl_sni {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn ignore_unrelated_or_invalid_appearance_updates() {
+            let pending = AtomicU8::new(0);
+            Contrast::record(&pending, APPEARANCE, CONTRAST, 1u32.into());
+            for (group, key, value) in [
+                ("other", CONTRAST, 0u32.into()),
+                (APPEARANCE, "color-scheme", 0u32.into()),
+                (APPEARANCE, CONTRAST, 5u32.into()),
+                (APPEARANCE, CONTRAST, false.into()),
+            ] {
+                Contrast::record(&pending, group, key, value);
+                assert_eq!(pending.load(Ordering::Relaxed), 2);
+            }
+            Contrast::record(&pending, APPEARANCE, CONTRAST, 0u32.into());
+            assert_eq!(pending.load(Ordering::Relaxed), 1);
+        }
 
         #[test]
         fn embedded_png_icons_decode_to_argb32() {

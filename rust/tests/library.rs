@@ -333,3 +333,40 @@ fn first_run_is_private_and_dismissal_does_not_touch_profiles() {
     assert!(!Store::open(&active).unwrap().needs_welcome());
     assert!(!active.join("welcome.seen").exists());
 }
+
+#[test]
+fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
+    use padrelay::profiles::DisplayOptions;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("new");
+    let mut store = Store::open(&dir).unwrap();
+    assert_eq!(store.display_options().unwrap(), DisplayOptions::default());
+    assert!(!dir.exists());
+    let next = DisplayOptions {
+        contrast: Some(true),
+        open_maximized: true,
+    };
+    store.save_display_options(&next).unwrap();
+    assert!(store.needs_welcome());
+    let settings = dir.join("padrelay-next-display.json");
+    assert!(settings.is_file());
+    assert!(!dir.join("preferences.json").exists());
+    assert!(store.list().is_empty());
+    let library = Library::default();
+    store.save(&library).unwrap();
+    let count = store.list().len();
+    let revision = store.revision();
+    let restored = Store::open(&dir).unwrap();
+    assert_eq!(restored.display_options().unwrap(), next);
+    restored
+        .save_display_options(&DisplayOptions::default())
+        .unwrap();
+    assert_eq!(restored.load_reviewed(revision).unwrap(), library);
+    assert_eq!(restored.list().len(), count);
+    assert!(Layout::default().save(&settings).is_err());
+    assert!(Layout::load(&settings).is_err());
+    let future = br#"{"contrast":true,"custom":7}"#;
+    fs::write(&settings, future).unwrap();
+    assert!(store.save_display_options(&next).is_err());
+    assert_eq!(fs::read(settings).unwrap(), future);
+}

@@ -275,6 +275,17 @@ pub struct Backup {
     pub games: usize,
 }
 
+pub(crate) const DISPLAY_FILE: &str = "padrelay-next-display.json";
+
+/// Display choices apply immediately and are never part of a controller layout.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DisplayOptions {
+    /// None follows the desktop contrast preference.
+    pub contrast: Option<bool>,
+    pub open_maximized: bool,
+}
+
 pub struct Store {
     path: PathBuf,
     original: Option<Vec<u8>>,
@@ -343,6 +354,26 @@ impl Store {
             return Err("Your saved profiles changed outside this window. Reopen PadRelay Next to review them before playing.".into());
         }
         self.load()
+    }
+
+    pub fn display_options(&self) -> Result<DisplayOptions, String> {
+        let path = self.directory().join(DISPLAY_FILE);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+            Ok(m) if m.len() <= 4096 => (),
+            _ => return Err("Could not read the display settings.".into()),
+        }
+        let bytes = read_bytes(&path)?;
+        serde_json::from_slice(&bytes).map_err(|_| "Unrecognized display settings.".into())
+    }
+
+    pub fn save_display_options(&self, next: &DisplayOptions) -> Result<(), String> {
+        // Leave settings from a newer version or a linked file in place.
+        if &self.display_options()? != next {
+            let data = serde_json::to_vec(next).map_err(|e| e.to_string())?;
+            write_bytes(&self.directory().join(DISPLAY_FILE), &data, true)?;
+        }
+        Ok(())
     }
 
     pub fn directory(&self) -> &Path {

@@ -6,7 +6,7 @@ use padrelay::{
     actions,
     engine::Binding,
     layout::INPUTS,
-    profiles::{Library, Store, root},
+    profiles::{DisplayOptions, Library, Store, root},
 };
 use std::{
     fs,
@@ -204,17 +204,34 @@ impl Game {
         })
     }
 
-    fn minimize(&self) {
-        let atom = |name: &[u8]| {
-            self.server
-                .intern_atom(false, name)
-                .unwrap()
+    fn atom(&self, name: &[u8]) -> Atom {
+        self.server
+            .intern_atom(false, name)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    }
+
+    fn expect_maximized(&self, window: Window) {
+        let property = self.atom(b"_NET_WM_STATE");
+        let vertical = self.atom(b"_NET_WM_STATE_MAXIMIZED_VERT");
+        let horizontal = self.atom(b"_NET_WM_STATE_MAXIMIZED_HORZ");
+        wait("the restored editor to open maximized", || {
+            let reply = self
+                .server
+                .get_property(false, window, property, AtomEnum::ATOM, 0, 64)
+                .ok()?
                 .reply()
-                .unwrap()
-                .atom
-        };
+                .ok()?;
+            let state: Vec<_> = reply.value32()?.collect();
+            (state.contains(&vertical) && state.contains(&horizontal)).then_some(())
+        });
+    }
+
+    fn minimize(&self) {
         let message =
-            ClientMessageEvent::new(32, self.id, atom(b"WM_CHANGE_STATE"), [3, 0, 0, 0, 0]);
+            ClientMessageEvent::new(32, self.id, self.atom(b"WM_CHANGE_STATE"), [3, 0, 0, 0, 0]);
         self.server
             .send_event(
                 false,
@@ -225,7 +242,7 @@ impl Game {
             .unwrap()
             .check()
             .unwrap();
-        let state = atom(b"WM_STATE");
+        let state = self.atom(b"WM_STATE");
         wait("fullscreen game to minimize", || {
             (self.property(self.id, state, state)? == 3).then_some(())
         });
@@ -261,6 +278,12 @@ fn controls() {
     }
     let mut store = Store::open(&root().unwrap()).unwrap();
     store.save(&library).unwrap();
+    store
+        .save_display_options(&DisplayOptions {
+            open_maximized: true,
+            ..Default::default()
+        })
+        .unwrap();
 }
 
 fn script() {
@@ -352,6 +375,7 @@ fn controller_round_trip() {
     for n in [3, 9] {
         step(n);
         let editor_id = game.expect_editor(&editor);
+        game.expect_maximized(editor_id);
         step(n + 1);
         if n == 9 {
             // Some exclusive-fullscreen games minimize themselves as soon
@@ -359,7 +383,7 @@ fn controller_round_trip() {
             game.minimize();
         }
         assert_eq!(game.foreground(), Some(editor_id));
-        println!("Steam opened the editor. Returning with the same button.");
+        println!("Steam opened the maximized editor. Returning with the same button.");
         step(n + 2);
         step(n + 3);
         game.expect_game();

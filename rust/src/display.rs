@@ -1,6 +1,78 @@
 //! Fit the first editor window to its monitor once. The window manager owns
 //! all subsequent resizing, including user-selected tiling and snapping.
-use slint::{PhysicalSize, Window, winit_030::WinitWindowAccessor};
+#[cfg(any(target_os = "linux", windows))]
+use crate::ui::ContrastStyle;
+use crate::ui::{App, Ink};
+use padrelay::profiles::{DisplayOptions, Store};
+use slint::{ComponentHandle, PhysicalSize, Window, winit_030::WinitWindowAccessor};
+
+#[cfg(windows)]
+mod windows;
+
+fn apply(app: &App, settings: DisplayOptions) {
+    let pref = match settings.contrast {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    app.global::<Ink>().set_preference(pref);
+    app.set_open_maximized(settings.open_maximized);
+}
+
+pub fn initialize(app: &App, store: &Store) {
+    #[cfg(windows)]
+    windows::follow(app);
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GTK_THEME").is_some_and(|name| {
+        name.to_string_lossy().split(':').next().is_some_and(|x| {
+            x.eq_ignore_ascii_case("HighContrast") || x.eq_ignore_ascii_case("HighContrastInverse")
+        })
+    }) {
+        desktop_contrast(app, true);
+    }
+    apply(app, store.display_options().unwrap_or_default());
+}
+
+#[cfg(target_os = "linux")]
+pub fn desktop_contrast(app: &App, enabled: bool) {
+    use slint::Color;
+    app.global::<Ink>().set_system(ContrastStyle {
+        enabled,
+        light: false,
+        surface: Color::from_rgb_u8(0, 0, 0),
+        text: Color::from_rgb_u8(255, 255, 255),
+        accent: Color::from_rgb_u8(255, 237, 101),
+        on_accent: Color::from_rgb_u8(0, 0, 0),
+        link: Color::from_rgb_u8(99, 255, 237),
+    });
+}
+
+pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), String> {
+    let mut next = store.display_options()?;
+    let message = match (key, value) {
+        ("contrast", 0..=2) => {
+            next.contrast = match value {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            };
+            "Editor contrast updated."
+        }
+        ("maximize", 0..=1) => {
+            next.open_maximized = value != 0;
+            if next.open_maximized {
+                "The editor will open maximized next time."
+            } else {
+                "The editor will use its usual size next time."
+            }
+        }
+        _ => return Err("Choose an available display option.".into()),
+    };
+    store.save_display_options(&next)?;
+    apply(app, next);
+    app.set_hint(message.into());
+    Ok(())
+}
 
 fn fit(available: PhysicalSize, outer: PhysicalSize, client: PhysicalSize) -> Option<PhysicalSize> {
     if available.width == 0 || available.height == 0 || client.width == 0 || client.height == 0 {
@@ -18,7 +90,7 @@ fn fit(available: PhysicalSize, outer: PhysicalSize, client: PhysicalSize) -> Op
 
 // Return false until the editor is actually visible. In particular a
 // sign-in launch must not unminimize itself to determine the screen size.
-pub fn first_show(window: &Window) -> bool {
+pub fn first_show(window: &Window, maximized: bool) -> bool {
     if !window.is_visible() || window.is_minimized() {
         return false;
     }
@@ -56,6 +128,8 @@ pub fn first_show(window: &Window) -> bool {
         // Set the restore size too. On displays with no window manager,
         // maximizing alone has no effect.
         window.set_size(size);
+    }
+    if maximized || target.is_some() {
         window.set_maximized(true);
     }
     true

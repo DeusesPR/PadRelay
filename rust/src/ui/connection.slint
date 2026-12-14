@@ -57,7 +57,7 @@ export component Connection inherits HorizontalLayout {
                 height: 6px + i * 5px; width: 4px;
                 y: parent.height / 2 + 10px - self.height;
                 border-radius: 2px;
-                background: i < root.bars ? (root.bars < 2 ? Ink.coral : Ink.mint) : #40444d;
+                background: i < root.bars ? (root.bars < 2 ? Ink.coral : Ink.mint) : Ink.high ? Ink.base : #40444d;
             }
         }
         MeterLabel {

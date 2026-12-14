@@ -50,7 +50,7 @@ export component Deck inherits Rectangle {
     init => { root.measured(stage.pixels); }
     private property <int> cap-hover: -1;
     private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
-    background: @radial-gradient(circle, #21242c 0%, Ink.base 76%);
+    background: @radial-gradient(circle, Ink.surface(#21242c) 0%, Ink.base 76%);
     min-width: 228px;
     min-height: 224px;
     horizontal-stretch: 1;
@@ -105,14 +105,14 @@ export component Deck inherits Rectangle {
                     width: clamp(parent.width * 0.17,8px,13px); height: self.width;
                     x: (parent.width - self.width) / 2 + self.ax * self.radius / 100;
                     y: (parent.height - self.height) / 2 + self.ay * self.radius / 100;
-                    border-width: 1.5px; border-color: #121b23; border-radius: self.width / 2;
+                    border-width: 1.5px; border-color: Ink.surface(#121b23); border-radius: self.width / 2;
                     background: Ink.mint;
                     accessible-role: none;
                 }
                 if pad.control >= 4 && pad.pos.active : Rectangle {
                     width: max(26px, parent.width * 0.7); height: 6px;
                     x: (parent.width - self.width) / 2; y: parent.height + 3px;
-                    border-width: 1px; border-color: #101116; border-radius: 3px;
+                    border-width: 1px; border-color: Ink.surface(#101116); border-radius: 3px;
                     background: Ink.field;
                     Rectangle {x:1px; y:1px; width:(parent.width - 2px) * pad.pos.dx / 100;
                         height:4px; border-radius:2px; background:Ink.mint;}
@@ -170,7 +170,7 @@ export component Deck inherits Rectangle {
         icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
         icon-size:self.width>=35px ? 22px : 18px;
         round-key:self.face;
-        tint:p.id==0 ? #7de4bb : p.id==1 ? #ff9588 : p.id==2 ? #89beff : p.id==3 ? #ffd993 : Ink.main;
+        tint:Ink.button(p.id);
         compact: true;
         type-size: self.face ? (self.width<27px ? 14px : 16px) : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
         selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
@@ -262,7 +262,7 @@ export component Deck inherits Rectangle {
             Rectangle {
                 x:parent.target-x - parent.x - 4px; y:parent.target-y - parent.y - 4px;
                 width:8px;height:8px;border-radius:4px;background:parent.tint;
-                border-width:1.5px;border-color:#18191b;
+                border-width:1.5px;border-color:Ink.surface(#18191b);
             }
         }
         if p.changed : Rectangle {
@@ -270,7 +270,7 @@ export component Deck inherits Rectangle {
             background: Ink.coral; border-width: 1px; border-color: Ink.base;
         }
         if p.switcher : Label {
-            x:-4px; y:-6px; width:14px; height:14px; text:"◆"; color:#83b9ff; font-size:12px;
+            x:-4px; y:-6px; width:14px; height:14px; text:"◆"; color:Ink.shortcut(#83b9ff); font-size:12px;
         }
     }
     Muted {

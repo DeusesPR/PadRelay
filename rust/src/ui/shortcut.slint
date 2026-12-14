@@ -1,5 +1,5 @@
-import { LineEdit, SpinBox } from "std-widgets.slint";
-import { Choice, Ink, Slider, Muted, Heading, KeyButton, Field } from "common.slint";
+import { SpinBox } from "std-widgets.slint";
+import { TextField, Choice, Ink, Slider, Muted, Heading, KeyButton, Field } from "common.slint";
 
 // Selecting an existing set only changes this proposal. The saved layout and
 // the previously chosen shortcut stay intact until Edit buttons is pressed.
@@ -25,7 +25,7 @@ export component ShortcutPanel inherits VerticalLayout {
     if root.choose : Field {
         title: "Switch to";
         Choice {
-            model: root.targets; selection: root.selection;
+            field-label: "Switch to"; model: root.targets; selection: root.selection;
             chosen(i) => { root.change("switch-target", i); }
         }
     }
@@ -38,7 +38,7 @@ export component ShortcutPanel inherits VerticalLayout {
         wrap: word-wrap;
     }
     if !root.replacing : Field {
-        title: "Set name"; LineEdit { text <=> root.name; }
+        title: "Set name"; TextField { field-label: "Set name"; text <=> root.name; }
     }
     HorizontalLayout {
         spacing: 6px;
@@ -48,11 +48,11 @@ export component ShortcutPanel inherits VerticalLayout {
     HorizontalLayout {
         spacing: 6px;
         Choice {
-            min-width: 90px; model: root.buttons; selection: root.first + 1;
+            field-label: "First button"; min-width: 90px; model: root.buttons; selection: root.first + 1;
             chosen(i) => { root.change("first", i); }
         }
         Choice {
-            min-width: 90px; model: root.buttons; selection: root.second + 1;
+            field-label: "Second button"; min-width: 90px; model: root.buttons; selection: root.second + 1;
             chosen(i) => { root.change("second", i); }
         }
     }

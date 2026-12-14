@@ -75,7 +75,7 @@ export component BindingPanel inherits VerticalLayout {
         if root.family==1 : VerticalLayout {
             spacing:6px;
             Choice {
-                model:root.key-list;
+                field-label: "Keyboard output"; model:root.key-list;
                 selection:root.output>=26 ? root.output - 25 : 0;
                 chosen(index)=>{if index>0 {root.change("output",index+25);}}
             }
@@ -119,7 +119,7 @@ export component BindingPanel inherits VerticalLayout {
             }
             if root.advanced || root.mode>2 : Field {
                 title:"Press style";
-                Choice {model:root.modes;selection:root.mode;chosen(index)=>{root.change("mode",index);}}
+                Choice {field-label: "Press behavior"; model:root.modes;selection:root.mode;chosen(index)=>{root.change("mode",index);}}
             }
             if root.mode==2 || root.mode==3 : Field {
                 title:"Rapid  ·  "+root.rate+" presses per second";
@@ -132,7 +132,7 @@ export component BindingPanel inherits VerticalLayout {
             if root.advanced || root.also!=0 : Field {
                 title:"Also press";
                 Choice {
-                    model:root.other-outputs;selection:root.also>18 ? root.also - 1 : root.also;
+                    field-label: "Also press"; model:root.other-outputs;selection:root.also>18 ? root.also - 1 : root.also;
                     chosen(index)=>{root.change("also",index>=18?index+1:index);}
                 }
             }

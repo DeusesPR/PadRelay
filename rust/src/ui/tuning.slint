@@ -70,11 +70,11 @@ export component AxisPanel inherits VerticalLayout {
     spacing:root.tight?7px:12px;
     Field {
         title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
-        Choice {model:root.targets; selection:root.target;chosen(index)=>{root.adjust(8,index);}}
+        Choice {field-label:parent.title; model:root.targets; selection:root.target;chosen(index)=>{root.adjust(8,index);}}
     }
     if root.axis-index==6 && root.active : Field {
         title:"Activate gyro";
-        Choice {model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
+        Choice {field-label: "Activate gyro"; model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
     }
     if root.trigger : VerticalLayout {
         spacing:9px;
@@ -87,7 +87,7 @@ export component AxisPanel inherits VerticalLayout {
         spacing:root.tight?7px:11px;
         StepSlider {title:"Deadzone"; max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}}
         StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
-        Field {title:"Response curve";Choice {model:["Linear","Precision","Aggressive"];selection:root.values[4];chosen(index)=>{root.adjust(4,index);}}}
+        Field {title:"Response curve";Choice {field-label: "Response curve"; model:["Linear","Precision","Aggressive"];selection:root.values[4];chosen(index)=>{root.adjust(4,index);}}}
         if !root.trigger || root.values[4]!=0 : Check {
             text:root.trigger?"Gentler curve":"Circular response";
             value:root.values[8]>0;changed-to(v)=>{root.adjust(9,v?1:0);}

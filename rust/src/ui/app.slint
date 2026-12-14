@@ -4,7 +4,7 @@ import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { ShortcutPanel } from "shortcut.slint";
 import { Palette, ScrollView } from "std-widgets.slint";
-import { Choice, Ink, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
+import { Choice, Check, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
 import { Cap, Point, Deck, Highlight, Pen, Trace } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
@@ -17,7 +17,7 @@ import { ControllerInput } from "input.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-export { Highlight, Pen, Trace, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { Ink, ContrastStyle, Highlight, Pen, Trace, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -44,7 +44,10 @@ component PageBody inherits ScrollView {
 }
 
 export component App inherits Window {
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    private property <bool> light-contrast: Ink.light;
+    init => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
+    changed light-contrast => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
+    in property <bool> open-maximized;
     title: "PadRelay Next";
     default-font-family: "Inter";
     default-font-size: 15px;
@@ -53,7 +56,7 @@ export component App inherits Window {
     preferred-height: 810px;
     min-width: 800px;
     min-height: 400px;
-    background: #15171d;
+    background: Ink.surface(#15171d);
     in property <ShareData> share-data;
     in-out property <string> copy-name;
     in-out property <string> share-query;
@@ -284,7 +287,7 @@ export component App inherits Window {
                 width:102px;
                 padding-top:root.short?5px:root.small?9px:14px; padding-bottom:self.padding-top;
                 Choice {
-                    width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];selection:root.player;
+                    field-label: "Select controller"; width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];selection:root.player;
                     chosen(index)=>{root.change("player",index);}
                 }
             }
@@ -301,7 +304,7 @@ export component App inherits Window {
                     title:"Game profile"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {accessible-label:"Game profile";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
+                        Choice {field-label:"Game profile";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
                             chosen(index)=>{root.change("profile",index);}}
                         if root.editing : KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
@@ -310,7 +313,7 @@ export component App inherits Window {
                     title:"Editing set"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {accessible-label:"Editing set";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
+                        Choice {field-label:"Editing set";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
                             chosen(index)=>{root.change("set",index);}}
                         KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
                         if root.layer>0 : KeyButton {dense:root.slim;title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
@@ -390,7 +393,7 @@ export component App inherits Window {
                                 HorizontalLayout {
                                     spacing:8px;
                                     if root.axis-index>=0 : Heading {text:root.axis-label; horizontal-stretch:1;}
-                                    if root.axis-index<0 : Choice {model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
+                                    if root.axis-index<0 : Choice {field-label: "Button input"; model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
                                     KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{root.command("map");}}
                                 }
                                 if root.axis-index>=0 && root.axis-index<6 : AxisTabs {
@@ -457,7 +460,8 @@ export component App inherits Window {
                         root.page=="games" && root.game-info.title=="" ? 0px :
                         root.page=="players" ? 320px :
                         root.page=="backups" ? 205px :
-                        root.page=="tools" && root.short ? (root.profile>0 ? 322px : 278px) :
+                        root.page=="tools" ? (root.short ? 322px : root.small ? 425px : 485px)
+                            + (root.profile==0 ? 0px : root.short ? 64px : root.small ? 72px : 108px) :
                         444px;
                     if root.page=="input" : ControllerInput {
                         mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
@@ -576,7 +580,7 @@ export component App inherits Window {
                         for choice[i] in root.pins : HorizontalLayout {
                             height:42px;spacing:18px;
                             Label {text:"Pad "+(i+1)+"   ·   "+root.pad-status[i];width:270px;}
-                            Choice {model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
+                            Choice {field-label:"Pad "+(i+1)+" profile";model:root.pin-choices;selection:choice;chosen(index)=>{root.change("pin",i*1000+index);}}
                         }
                         KeyButton {title:"All automatic";hit=>{root.command("automatic");}}
                         Rectangle {vertical-stretch:1;}
@@ -611,6 +615,22 @@ export component App inherits Window {
                             MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
                         }
                         Divider {}
+                        HorizontalLayout {
+                            spacing: 14px; vertical-stretch: 0;
+                            Label { text: "Contrast"; font-weight: 600; }
+                            Choice {
+                                width: 188px; field-label: "Editor contrast";
+                                model: ["Match desktop", "Standard", "High contrast"];
+                                selection: Ink.preference;
+                                chosen(n) => { root.change("contrast", n); }
+                            }
+                            Check {
+                                text: "Open maximized"; value: root.open-maximized;
+                                changed-to(b) => { root.change("maximize", b ? 1 : 0); }
+                            }
+                            Rectangle { horizontal-stretch:1; }
+                        }
+                        Divider {}
                         Heading {text:root.profiles[root.profile];}
                         Muted {text:root.game-folder;wrap:word-wrap;max-height:root.small?36px:72px;}
                         if root.profile>0 && !root.playing : HorizontalLayout {
@@ -631,7 +651,7 @@ export component App inherits Window {
             KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
             if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
             if root.editing && root.page=="" && !root.creating : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
-            Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
+            Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:Ink.text(#c4cadd);font-size:14px;}
             if !root.playing && root.page=="" && (root.can-undo || !root.slim) : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
             if !root.playing && root.page=="" && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
             if root.page=="sharing" : KeyButton {dense:root.slim;

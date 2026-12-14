@@ -1,5 +1,5 @@
-import { LineEdit, ListView } from "std-widgets.slint";
-import { Ink, Label, Muted, Divider } from "common.slint";
+import { ListView } from "std-widgets.slint";
+import { TextField, Ink, Label, Muted, Divider } from "common.slint";
 
 export struct ControlRow {
     id: int, title: string, code: string, mapping: string, modified: bool, shortcut: bool,
@@ -11,7 +11,7 @@ component Result inherits Rectangle {
     callback choose();
     callback roll(length);
     height: 52px;
-    background: root.current ? #392729 : tap.has-hover ? #232630 : Ink.panel;
+    background: root.current ? Ink.surface(#392729) : tap.has-hover ? Ink.surface(#232630) : Ink.panel;
     border-radius: 7px;
     if current : Rectangle {
         width: 3px; height: parent.height - 18px; x: 1px; y: 9px;
@@ -24,20 +24,20 @@ component Result inherits Rectangle {
             Rectangle {
                 width: 82px; border-radius: 7px;
                 background: Ink.field; border-width: 1px;
-                border-color: root.current ? Ink.coral : #414451;
+                border-color: root.current ? Ink.coral : Ink.stroke(#414451);
                 Label {
                     text: root.item.code; font-weight: 600; horizontal-alignment: center; font-size: 14px;
-                    color:root.item.id==0 ? #7de4bb : root.item.id==1 ? #ff9588 : root.item.id==2 ? #89beff : root.item.id==3 ? #ffd993 : Ink.main;
+                    color:Ink.button(root.item.id);
                 }
             }
         }
         Label { width: 218px; text: root.item.title; font-weight: 600; }
         Rectangle {
             width: 31px;
-            if root.item.shortcut : Label {x: root.item.modified ? 0px : 15px; width: 15px; color:#8fc7ff; text:"◆"; }
+            if root.item.shortcut : Label {x: root.item.modified ? 0px : 15px; width: 15px; color:Ink.shortcut(#8fc7ff); text:"◆"; }
             if root.item.modified : Label { x:15px; width: 15px; color:Ink.coral; text:"●"; }
         }
-        Label { horizontal-stretch:1; color: root.current ? Ink.main : #c3c9d7; text:root.item.mapping; }
+        Label { horizontal-stretch:1; color: root.current ? Ink.main : Ink.text(#c3c9d7); text:root.item.mapping; }
         Image { width: 17px; source: @image-url("icons/right.svg"); colorize: root.current ? Ink.coral : Ink.muted; }
     }
     tap := TouchArea {
@@ -74,10 +74,10 @@ export component FindControl inherits VerticalLayout {
     HorizontalLayout {
         spacing: 12px;
         Image {width: 22px;source:@image-url("icons/search.svg");colorize:Ink.muted;}
-        field:=LineEdit {
+        field:=TextField {
             height:42px;
             placeholder-text: "Search buttons, movement, shortcuts or mapped actions";
-            accessible-label: "Find a controller action";
+            field-label: "Find a controller action";
             edited(text) => {root.selected=0; results.content-y=0px; root.search(text);}
             accepted(text)=>{root.open();}
             key-pressed(e)=>{
@@ -93,8 +93,8 @@ export component FindControl inherits VerticalLayout {
     HorizontalLayout {
         spacing:15px;
         Label {text:root.profile+"   /   "+root.layer;horizontal-stretch:1;}
-        Muted {text:"●  Changed";color:#ffa396;}
-        Muted {text:"◆  Set shortcut";color:#a0cfff;}
+        Muted {text:"●  Changed";color:Ink.emphasis(#ffa396);}
+        Muted {text:"◆  Set shortcut";color:Ink.shortcut(#a0cfff);}
     }
     results:=ListView {
         horizontal-scrollbar-policy:always-off;vertical-stretch:1;

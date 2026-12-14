@@ -206,6 +206,14 @@ class Window:
                 return
         raise TimeoutError("No app window on private desktop")
 
+    def check_maximized(self):
+        zoomed = func(u, "IsZoomed", BOOL, HWND)
+        for _ in range(100):
+            if zoomed(self.h):
+                return
+            time.sleep(0.02)
+        raise AssertionError("Open maximized did not reach the Windows desktop")
+
     def relaunch(self):
         # Minimize only the editor window on this test desktop.
         iconic = func(u, "IsIconic", BOOL, HWND)

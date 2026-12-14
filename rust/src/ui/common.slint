@@ -1,21 +1,58 @@
-import { ComboBox, CheckBox } from "std-widgets.slint";
+import { ComboBox, CheckBox, LineEdit } from "std-widgets.slint";
+
+// Keep the native text and selection widgets (including keyboard and screen
+// reader support) and draw the extra outline outside their built-in style.
+component Outline inherits Rectangle {
+    width: 100%; height: 100%; border-radius: 3px;
+    border-width: 1px; border-color: Ink.main; accessible-role: none;
+}
+
+export component TextField inherits Rectangle {
+    in property <string> field-label;
+    in-out property <string> text <=> field.text;
+    in property <string> placeholder-text <=> field.placeholder-text;
+    callback edited <=> field.edited;
+    callback accepted <=> field.accepted;
+    callback key-pressed <=> field.key-pressed;
+    public function select-all() { field.select-all(); }
+    min-width: field.min-width; min-height: field.min-height;
+    horizontal-stretch: 1; vertical-stretch: 0;
+    forward-focus: field;
+    field := LineEdit {
+        width: 100%; height: 100%;
+        accessible-label: root.field-label;
+    }
+    if Ink.high : Outline {}
+}
 
 // Slint writes current-index on selection AND when the model refreshes.
 // Keep the owner's selection separate so a set rename, undo, or player
 // change can never detach the displayed choice from the draft.
-export component Choice inherits ComboBox {
+export component Choice inherits Rectangle {
+    in property <string> field-label;
     in property <int> selection;
+    in property <[string]> model;
+    in property <bool> enabled: true;
     callback chosen(int);
+    min-width: field.min-width; min-height: field.min-height;
+    horizontal-stretch: 1; vertical-stretch: 0;
+    forward-focus: field;
+    field := ComboBox {
+        width: 100%; height: 100%;
+        enabled: root.enabled; model: root.model;
+        accessible-label: root.field-label;
+        selected(_) => {root.chosen(self.current-index); root.sync();}
+    }
+    if Ink.high : Outline {}
     function sync() {
         if root.selection >= 0 && root.selection < root.model.length {
-            root.current-index = root.selection;
-            root.current-value = root.model[root.selection];
+            field.current-index = root.selection;
+            field.current-value = root.model[root.selection];
         }
     }
     init => {root.sync();}
     changed selection => {root.sync();}
     changed model => {root.sync();}
-    selected(_) => {root.chosen(root.current-index); root.sync();}
 }
 export component Check inherits CheckBox {
     in property <bool> value;
@@ -25,15 +62,39 @@ export component Check inherits CheckBox {
     toggled => {root.changed-to(root.checked);root.checked=root.value;}
 }
 
+export struct ContrastStyle {
+    enabled: bool,
+    light: bool,
+    surface: color,
+    text: color,
+    accent: color,
+    on-accent: color,
+    link: color,
+}
 export global Ink {
-    out property <color> main: #f6f7fb;
-    out property <color> muted: #b2b9ca;
-    out property <color> hairline: #323540;
-    out property <color> field: #242730;
-    out property <color> panel: #191b22;
-    out property <color> base: #101116;
-    out property <color> coral: #ff7767;
-    out property <color> mint: #6ce7bf;
+    // The desktop preference is independent of the explicit editor override.
+    in-out property <ContrastStyle> system;
+    in-out property <int> preference;
+    private property <bool> native: preference == 0 && system.enabled;
+    out property <bool> high: native || preference == 2;
+    out property <bool> light: native && system.light;
+    out property <color> main: native ? system.text : high ? white : #f6f7fb;
+    out property <color> base: native ? system.surface : high ? black : #101116;
+    out property <color> muted: high ? main : #b2b9ca;
+    out property <color> hairline: high ? main : #323540;
+    out property <color> field: high ? base : #242730;
+    out property <color> panel: high ? base : #191b22;
+    out property <color> coral: native ? system.accent : high ? #ffed65 : #ff7767;
+    out property <color> mint: native ? system.link : high ? #63ffed : #6ce7bf;
+    out property <color> on-accent: native ? system.on-accent : high ? black : #210e0b;
+    pure public function text(normal:color) -> color { return high ? main : normal; }
+    pure public function surface(normal:color) -> color { return high ? base : normal; }
+    pure public function stroke(normal:color) -> color { return high ? main : normal; }
+    pure public function shortcut(normal:color) -> color { return high ? mint : normal; }
+    pure public function emphasis(normal:color) -> color { return high ? coral : normal; }
+    pure public function button(id:int) -> color {
+        return high ? main : id==0 ? #7de4bb : id==1 ? #ff9588 : id==2 ? #89beff : id==3 ? #ffd993 : main;
+    }
 }
 export component Label inherits Text {
     color: Ink.main;
@@ -64,16 +125,23 @@ export component KeyButton inherits Rectangle {
     private property <length> icon-space: icon.width > 0 && (!dense || title=="") ? icon-size + (title == "" ? 0px : 8px) : 0px;
     private property <length> group-width: min(self.width - 4px, root.icon-space + (root.title=="" ? 0px : caption.preferred-width));
     in property <color> tint: Ink.main;
-    private property <color> ink: !enabled ? #9398a6 : primary ? #210e0b : active ? Ink.mint : selected ? #ff9a8c : quiet && !hovered ? Ink.muted : tint;
+    private property <bool> filled: enabled && (primary || selected || active);
+    private property <color> ink: Ink.high ? (active && enabled ? Ink.base : filled ? Ink.on-accent : Ink.main)
+        : !enabled ? #9398a6 : primary ? Ink.on-accent : active ? Ink.mint : selected ? #ff9a8c : quiet && !hovered ? Ink.muted : tint;
     min-width: compact ? 20px : caption.preferred-width + icon-space + (dense ? 14px : 24px);
     preferred-height: compact ? 32px : 38px;
     vertical-stretch: 0;
     horizontal-stretch: 0;
     border-radius: round-key ? self.height / 2 : 9px;
-    border-width: 1px;
-    border-color: !enabled ? #323540 : keys.has-focus ? #fff : active ? Ink.mint : selected ? Ink.coral : hovered ? #616878 : quiet || primary ? transparent : #393d48;
-    background: !enabled ? #1d2028 : primary ? (hovered ? #ff9282 : Ink.coral) : active ? #173e36 : selected ? #492c2e : hovered ? #303440 : quiet ? transparent : @linear-gradient(180deg, #2b2e38, #22252e);
-    opacity: enabled && touch.pressed ? 0.84 : 1;
+    border-width: Ink.high && hovered ? 2px : 1px;
+    border-color: Ink.high ? (hovered ? Ink.mint : Ink.main) : !enabled ? #323540 : keys.has-focus ? #fff : active ? Ink.mint : selected ? Ink.coral : hovered ? #616878 : quiet || primary ? transparent : #393d48;
+    background: Ink.high ? (active && enabled ? Ink.mint : filled ? Ink.coral : Ink.base) : !enabled ? #1d2028 : primary ? (hovered ? #ff9282 : Ink.coral) : active ? #173e36 : selected ? #492c2e : hovered ? #303440 : quiet ? transparent : @linear-gradient(180deg, #2b2e38, #22252e);
+    opacity: Ink.high && !enabled ? 0.7 : enabled && touch.pressed ? 0.84 : 1;
+    // Use an inset outline so keyboard focus is visible on filled buttons too.
+    if Ink.high && keys.has-focus : Rectangle {
+        x:3px; y:3px; width:parent.width - 6px; height:parent.height - 6px;
+        border-width: 1px; border-color:root.ink; border-radius: max(0px, root.border-radius - 3px);
+    }
     forward-focus: keys;
     if root.icon-space > 0px : Image {
         x: (parent.width - root.group-width) / 2;
@@ -116,9 +184,11 @@ export component Nav inherits Rectangle {
     private property <color> ink: current || touch.has-hover || keys.has-focus ? Ink.main : Ink.muted;
     min-width: text.preferred-width + (dense ? 41px : 49px);
     horizontal-stretch:0;
-    opacity: enabled ? 1 : 0.5;
+    opacity: enabled ? 1 : Ink.high ? 0.7 : 0.5;
     forward-focus: keys;
-    background: touch.has-hover || keys.has-focus ? #232630 : transparent;
+    background: touch.has-hover || keys.has-focus ? Ink.surface(#232630) : transparent;
+    border-width: Ink.high && (touch.has-hover || keys.has-focus) ? 2px : 0px;
+    border-color: Ink.mint;
     Image {
         x: (parent.width - text.preferred-width - 27px) / 2;
         y: (parent.height - self.height) / 2;
@@ -176,14 +246,14 @@ export component Slider inherits Rectangle {
     }
     Rectangle {
         x:11px;y:(parent.height - self.height)/2;width:root.slider-width;height:5px;
-        background:#454954; border-radius:2.5px;
+        background:Ink.stroke(#454954); border-radius:2.5px;
         Rectangle { x:0px; width:parent.width*root.progress; border-radius:2.5px; background:Ink.coral; }
     }
     Rectangle {
         x:root.slider-width * root.progress; y:(parent.height - self.height) / 2;
         height:22px; width:22px; border-radius:11px;
-        background:keys.has-focus||target.has-hover ? #492c2e : Ink.panel;
-        border-width:1px; border-color:keys.has-focus ? Ink.main : target.has-hover ? Ink.coral : #565964;
+        background:keys.has-focus||target.has-hover ? Ink.surface(#492c2e) : Ink.panel;
+        border-width: Ink.high && keys.has-focus ? 3px : 1px; border-color:keys.has-focus ? Ink.main : target.has-hover ? Ink.coral : Ink.stroke(#565964);
         Rectangle {
             width:target.has-hover ? 14px : 12px;height:self.width;
             x:(parent.width - self.width) / 2;y:self.x;

@@ -52,7 +52,7 @@ export component Guide inherits HorizontalLayout {
         width: 39%;
         border-radius: 18px;
         border-width: 1px; border-color: Ink.hairline;
-        background: @linear-gradient(166deg, #262934, #17191f);
+        background: @linear-gradient(166deg, Ink.surface(#262934), Ink.surface(#17191f));
         VerticalLayout {
             padding-top: root.short ? 10px : 20px; padding-bottom: self.padding-top;
             spacing: root.short ? 4px : 12px;
@@ -139,7 +139,7 @@ export component Guide inherits HorizontalLayout {
                 }
                 Divider {}
                 Step {
-                    title: "Bluetooth"; light: "Blue light"; tint: #92c8ff;
+                    title: "Bluetooth"; light: "Blue light"; tint: Ink.shortcut(#92c8ff);
                     detail: "Hold B + R1 + Steam through two chimes. When the light flashes blue, choose Steam Ctrl in Bluetooth settings.";
                 }
                 Muted { text: "For the second wireless slot, use L1 instead of R1."; wrap: word-wrap; }

@@ -56,6 +56,10 @@ impl Shell {
         self.status = None;
     }
     fn sync(&mut self, w: &App) {
+        #[cfg(target_os = "linux")]
+        if let Some(high) = self.tray.as_ref().and_then(Tray::take_contrast) {
+            crate::display::desktop_contrast(w, high);
+        }
         let attached = self.tray.as_ref().is_some_and(Tray::is_active);
         if w.get_has_tray() != attached {
             w.set_has_tray(attached);

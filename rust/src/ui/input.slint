@@ -11,9 +11,9 @@ component InputOption inherits Rectangle {
     callback choose();
     height: slim ? 102px : small ? 92px : 104px;
     border-radius: 11px;
-    background: selected ? #2b2024 : tap.has-hover && enabled ? #242834 : Ink.panel;
-    border-width: 1px;
-    border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : tap.has-hover && enabled ? #626878 : Ink.hairline;
+    background: selected ? Ink.surface(#2b2024) : tap.has-hover && enabled ? Ink.surface(#242834) : Ink.panel;
+    border-width: Ink.high && (keys.has-focus || tap.has-hover) ? 2px : 1px;
+    border-color: Ink.high && (keys.has-focus || tap.has-hover) ? Ink.mint : keys.has-focus ? Ink.main : selected ? Ink.coral : tap.has-hover && enabled ? Ink.stroke(#626878) : Ink.hairline;
     HorizontalLayout {
         padding: root.slim ? 11px : 16px; spacing: root.slim ? 10px : 14px;
         Rectangle {

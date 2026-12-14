@@ -31,10 +31,10 @@ export component MenuItem inherits Rectangle {
     in property <bool> compact: false;
     in property <bool> short;
     height:short ? 45px : compact ? 64px : 72px; horizontal-stretch:1;
-    background:touch.has-hover || keys.has-focus ? #242834 : Ink.panel;
-    border-width:1px;border-radius:11px;
-    border-color:keys.has-focus ? Ink.main : touch.has-hover ? #5d6272 : Ink.hairline;
-    opacity:enabled?1:0.54;
+    background:touch.has-hover || keys.has-focus ? Ink.surface(#242834) : Ink.panel;
+    border-width:Ink.high && (keys.has-focus || touch.has-hover) ? 2px : 1px;border-radius:11px;
+    border-color:Ink.high && (keys.has-focus || touch.has-hover) ? Ink.mint : keys.has-focus ? Ink.main : touch.has-hover ? Ink.stroke(#5d6272) : Ink.hairline;
+    opacity:enabled?1:Ink.high?0.7:0.54;
     HorizontalLayout {
         padding-left:18px;padding-right:16px;spacing:16px;
         Image {source:root.icon;width:23px;image-fit:contain;colorize:root.alert?Ink.coral:Ink.muted;}
@@ -85,7 +85,7 @@ export component Setup inherits VerticalLayout {
                         spacing:8px;
                         Label {text:row.title;font-size:16px;font-weight:600;horizontal-stretch:1;}
                         Label {
-                            color:row.severity==0 ? Ink.mint : row.severity==2 ? #ffbd83 : Ink.muted;
+                            color:row.severity==0 ? Ink.mint : row.severity==2 ? Ink.emphasis(#ffbd83) : Ink.muted;
                             text:row.severity==0?"Ready":row.severity==2?"Check this":"Note";
                             horizontal-alignment:right;
                         }
@@ -103,18 +103,18 @@ component Scope inherits Rectangle {
     in property <float> x-adjusted;
     in property <float> y-adjusted;
     in property <float> deadzone;
-    background:#11141b; border-radius:self.width / 2; border-width:1px; border-color:#484e5e;
+    background:Ink.surface(#11141b); border-radius:self.width / 2; border-width:1px; border-color:Ink.stroke(#484e5e);
     Rectangle {
         width:parent.width * 0.5;height:self.width;
         border-radius: self.width / 2;
-        border-width:1px;border-color:#303543;
+        border-width:1px;border-color:Ink.stroke(#303543);
         x:(parent.width - self.width) / 2; y:self.x;
     }
-    Rectangle {width:1px;height:parent.height;x:parent.width / 2;background:#353c4b;}
-    Rectangle {height:1px;width:parent.width;y:parent.height / 2;background:#353c4b;}
+    Rectangle {width:1px;height:parent.height;x:parent.width / 2;background:Ink.stroke(#353c4b);}
+    Rectangle {height:1px;width:parent.width;y:parent.height / 2;background:Ink.stroke(#353c4b);}
     if root.deadzone>0 : Rectangle {
         width:parent.width * root.deadzone;height:self.width;x:(parent.width - self.width) / 2;y:self.x;
-        border-radius:self.width / 2; background:#ff77671b;border-width:1px;border-color:#ff77676b;
+        border-radius:self.width / 2; background:Ink.high ? transparent : #ff77671b;border-width:1px;border-color:Ink.emphasis(#ff77676b);
     }
     for i in [0,1] : Rectangle {
         width:i==0 ? 17px : 9px; height:self.width;
@@ -152,14 +152,14 @@ component AxisPlot inherits Rectangle {
             if root.trigger : VerticalLayout {
                 alignment:center;spacing:14px;padding:10px;
                 for i in [0,1] : Rectangle {
-                    height:19px; border-radius:4px;background:#393e4b;
+                    height:19px; border-radius:4px;background:Ink.surface(#393e4b);
                     Rectangle {
                         height:100%;width:parent.width*clamp(root.numbers[root.index+i],0,1);
                         background:i==0?Ink.coral:Ink.mint;border-radius:4px;
                     }
                     for k in [2,3] : Rectangle {
                         x:parent.width*root.numbers[root.index+k] - 1px;
-                        y:-5px; height:parent.height+10px; width:2px;background:#ebebf7;
+                        y:-5px; height:parent.height+10px; width:2px;background:Ink.text(#ebebf7);
                     }
                 }
             }
@@ -263,7 +263,7 @@ export component Calibrate inherits VerticalLayout {
                 for dt in root.intervals : Rectangle {
                     Rectangle {
                         height: max(2px,parent.height*clamp(dt / 32,0.0,1.0));
-                        y:parent.height - self.height;background:dt > 25 ? #ffbc81 : Ink.mint;
+                        y:parent.height - self.height;background:dt > 25 ? Ink.emphasis(#ffbc81) : Ink.mint;
                         border-radius:3px;
                     }
                 }

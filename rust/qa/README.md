@@ -58,7 +58,7 @@ Run **Test the controller return shortcut on X11** in the development workspace 
 bash rust/qa/ubuntu-guest.sh --x11
 ```
 
-This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. Pressing the simulated Steam button must open the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses.
+This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. With **Open maximized** enabled, pressing the simulated Steam button must open the editor maximized in both directions. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses.
 
 The test uses the kernel prerequisites plus `xvfb`, `x11-xkb-utils`, `xkb-data`, `util-linux`, `fonts-dejavu-core`, `libxkbcommon-x11-0` and the editor runtime libraries. It extracts Openbox into the private build cache. Look for **PadRelay X11 controller and focus checks passed**.
 
@@ -99,13 +99,14 @@ On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scalin
 - Both use a disposable profile folder and `--offline`. They create a View shortcut, map L4 to Rapid Xbox X, open Test, shrink the window, undo all edits, undo that operation, save, reopen and verify the selected set. Linux also checks keyboard search. They move the shortcut to R4, check Cancel, minimize the editor with a new draft and launch a second process. They check that the original window restores and that a 251 ms delay and all existing mappings survive Save.
 - The test checks that moving the pointer keeps a selected paddle's outline intact. It exercises the terminal handoff to the correct game, compares Changes with All controls, then saves an imported copy and reopens it. It checks Cancel, duplicate names, the source file and the active profile before and after Save.
 - The 800 × 400 laptop check opens a rear paddle and a face button, verifies the front and back views, switches back to Both and checks that every Xbox tile fits. It exercises Test, Guide, Tools and Save, checks that only the intended profile changed and compares the restored full-size photo with its original pixels.
+- Display checks toggle **Open maximized** in Tools and verify it on a private Windows desktop. Linux also selects **High contrast** with the keyboard. Both restart the editor in high contrast and check that display changes leave the profile file byte-for-byte intact.
 - The comparison uses 1360 × 810, 1020 × 640 and 800 × 400 logical pixels. Captures and RGB digests go to `dist/editor-qa`. Compare the same scale, build and UI state. A difference is a reason to inspect the two images. A different system fallback glyph or a slow asynchronous paint can change the digest.
 
 For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrelay-next --runs 5 --idle 10`. The output covers only the offline editor process. Window time ends when its window becomes visible, before all the artwork necessarily finishes. Startup CPU covers launch and the first 1.5 seconds after the window appears. Idle CPU is a percentage of one logical core. Short intervals may fall under the OS accounting resolution. Resident memory is the Windows working set or Linux VmRSS. No measurements here include gameplay, controller latency or the compositor.
 
 ## Linux tray and notifications
 
-Run `cargo test --manifest-path rust/Cargo.toml --locked --test tray_session` on Linux with `dbus-run-session` installed. The test starts a private session bus and supplies its own notification and panel services. It checks one update notice before the panel appears, menu activation, panel loss, re-registration and replacement of the watcher. It never opens Steam or displays a notification on the host desktop.
+Run `cargo test --manifest-path rust/Cargo.toml --locked --test tray_session` on Linux with `dbus-run-session` installed. The test starts a private session bus and supplies its own notification and panel services. It reads the initial contrast preference, verifies a live change, and checks one update notice before the panel appears, menu activation, panel loss, re-registration and replacement of the watcher. It never opens Steam or displays a notification on the host desktop.
 
 ## Build and verify desktop packages
 

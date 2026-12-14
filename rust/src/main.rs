@@ -73,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .select()?;
     }
     let w = ui::App::new()?;
+    display::initialize(&w, &draft.store);
     w.on_locate(editor::locate);
     editor::bind_highlights(&w);
     let mut art = artwork::Art::new(&w);
@@ -138,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Ok(mut s) = state.try_borrow_mut()
         {
             if !placed {
-                placed = display::first_show(app.window());
+                placed = display::first_show(app.window(), app.get_open_maximized());
             }
             s.tick(&app);
             s.activate(&app, &requests);

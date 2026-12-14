@@ -18,7 +18,7 @@ component Option inherits Field {
     Choice {
         height:36px;
         enabled:root.available;
-        accessible-label:root.title;
+        field-label:root.title;
         model:root.choices;
         selection:root.value;
         chosen(index)=>{root.choose(index);}

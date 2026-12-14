@@ -221,6 +221,11 @@ impl Tray {
         let _ = (title, body);
     }
 
+    #[cfg(all(target_os = "linux", feature = "editor"))]
+    pub fn take_contrast(&self) -> Option<bool> {
+        self.inner.take_contrast()
+    }
+
     /// Returns `true` if a native system tray icon is currently active.
     pub fn is_active(&self) -> bool {
         #[cfg(any(windows, target_os = "linux"))]

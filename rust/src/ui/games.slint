@@ -1,5 +1,5 @@
-import { LineEdit, ListView } from "std-widgets.slint";
-import { Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
+import { ListView } from "std-widgets.slint";
+import { TextField, Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct GameInfo {
@@ -26,15 +26,15 @@ export component GamePicker inherits VerticalLayout {
     vertical-stretch:1;
     HorizontalLayout {
         spacing:12px;height:38px;
-        LineEdit {
+        TextField {
             horizontal-stretch:1;
             placeholder-text:"Search installed games";text <=> root.query;
-            accessible-label:"Search installed games";
+            field-label:"Search installed games";
             edited(s)=>{root.search(s);}
         }
         Choice {
             width:165px;model:root.stores;selection:root.store;
-            accessible-label:"Game store";enabled:root.stores.length>1;
+            field-label:"Game store";enabled:root.stores.length>1;
             chosen(index)=>{root.change("game-store",index);}
         }
         KeyButton {dense:root.slim;title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
@@ -75,7 +75,7 @@ export component GamePicker inherits VerticalLayout {
                 Heading {text:root.info.title;height:25px;}
                 Label {text:root.info.explain;wrap:word-wrap;}
                 if root.info.options.length>1 : Choice {
-                    model:root.info.options; selection:root.info.file; accessible-label:"Game files to use";
+                    model:root.info.options; selection:root.info.file; field-label:"Game files to use";
                     chosen(index)=>{root.change("game-file",index);}
                 }
                 ListView {
@@ -93,11 +93,11 @@ export component GamePicker inherits VerticalLayout {
                     spacing:12px;
                     Field {
                         title:"Profile name";
-                        LineEdit {min-width:140px;text <=> root.name;}
+                        TextField {field-label: "Profile name"; min-width:140px;text <=> root.name;}
                     }
                     Field {
                         title:"Start with";
-                        Choice {min-width:155px;model:root.choices;selection:root.source;chosen(index)=>{root.source=index;}}
+                        Choice {field-label: "Start with"; min-width:155px;model:root.choices;selection:root.source;chosen(index)=>{root.source=index;}}
                     }
                 }
                 Divider {}

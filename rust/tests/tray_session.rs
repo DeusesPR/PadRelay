@@ -20,6 +20,19 @@ const HOST: &str = "/StatusNotifierWatcher";
 const NOTIFIER: &str = "org.freedesktop.Notifications";
 const TIMEOUT: Duration = Duration::from_secs(4);
 
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const SETTINGS: &str = "org.freedesktop.portal.Settings";
+const OBJECT: &str = "/org/freedesktop/portal/desktop";
+const GROUP: &str = "org.freedesktop.appearance";
+struct Settings;
+#[zbus::interface(name = "org.freedesktop.portal.Settings")]
+impl Settings {
+    fn read_one(&self, group: &str, key: &str) -> OwnedValue {
+        assert_eq!((group, key), (GROUP, "contrast"));
+        OwnedValue::from(1u32)
+    }
+}
+
 struct Panel {
     visible: Arc<AtomicBool>,
     registrations: mpsc::Sender<String>,
@@ -93,12 +106,31 @@ fn session() {
         .method_timeout(TIMEOUT)
         .name(NOTIFIER)
         .unwrap()
+        .name(PORTAL)
+        .unwrap()
+        .serve_at(OBJECT, Settings)
+        .unwrap()
         .serve_at("/org/freedesktop/Notifications", Notifications(tx))
         .unwrap()
         .build()
         .unwrap();
     let mut tray = Tray::start().unwrap();
     assert!(!tray.is_active());
+    eventually(|| tray.take_contrast() == Some(true));
+    assert_eq!(tray.take_contrast(), None);
+    for (key, value) in [("color-scheme", 1u32), ("contrast", 5), ("contrast", 0)] {
+        client
+            .emit_signal(
+                None::<&str>,
+                OBJECT,
+                SETTINGS,
+                "SettingChanged",
+                &(GROUP, key, OwnedValue::from(value)),
+            )
+            .unwrap();
+    }
+    eventually(|| tray.take_contrast() == Some(false));
+    assert_eq!(tray.take_contrast(), None);
     tray.status(true, false, true);
     let (title, text) = notices
         .recv_timeout(TIMEOUT)

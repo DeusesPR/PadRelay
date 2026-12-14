@@ -88,6 +88,7 @@ class Editor:
             "laptop-guide",
             "laptop-edit",
             "resized",
+            "contrast",
         ):
             time.sleep(1.4)
         # The controller back is unchanged between these full-width views.
@@ -240,10 +241,57 @@ class Editor:
             self.region(self.frame("resized"), *rear_photo) == rear_detail,
             "The rear photo did not return to full resolution",
         )
+        self.display_options()
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
             )
+
+    def display_options(self):
+        before = self.file.read_bytes()
+        path = self.file.with_name("padrelay-next-display.json")
+        self.click(57, 773)
+        self.click(445, 510)
+        self.frame()
+        require(path.is_file(), "Open maximized did not save a display preference")
+        value = json.loads(path.read_bytes())
+        require(value["open_maximized"] is True, "Open maximized did not turn on")
+        if sys.platform == "win32":
+            self.app.stop()
+            self.app.start()
+            self.app.check_maximized()
+            self.app.stop()
+            # Keep keyboard and popup interaction off the user's desktop.
+            path.write_text(
+                '{"contrast":true,"open_maximized":false}', encoding="utf-8"
+            )
+        else:
+            # The private Xvfb server has no window manager to maximize with.
+            self.click(445, 510)
+            self.click(404, 514)
+            for key in ("Down", "Down", "Return"):
+                self.app.key(key)
+            self.frame()
+            value = json.loads(path.read_bytes())
+            require(
+                value["contrast"] is True and value["open_maximized"] is False,
+                "Contrast and Open maximized are not independent",
+            )
+            self.app.stop()
+        self.app.start()
+        self.size(1360, 810)
+        # X11 retains the pointer position from the popup across a restart.
+        self.app.hover(self.px(12), self.px(5))
+        contrast = self.frame("contrast")
+        require(
+            self.region(contrast, 1034, 100, 62, 40).count(bytes.fromhex("ffed65"))
+            > 200,
+            "High contrast selection was lost after restarting",
+        )
+        require(
+            self.file.read_bytes() == before,
+            "Display options changed a saved player profile",
+        )
 
     def check_setup(self):
         self.click(629, 224)
