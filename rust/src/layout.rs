@@ -339,7 +339,7 @@ impl Layout {
     }
     pub fn set_reduction(&mut self, value: u8) -> Result<(), String> {
         if !feedback::valid_reduction(value) {
-            return Err("Game vibration changes in steps of 25%.".into());
+            return Err("Choose a game vibration strength from 0% to 100%.".into());
         }
         self.reduction = value;
         Ok(())

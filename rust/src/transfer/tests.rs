@@ -308,3 +308,33 @@ fn linux_angles_and_curves_survive_migration_and_sharing_with_next() {
         }
     }
 }
+
+#[test]
+fn preserve_every_game_vibration_level_except_explicit_earlier_export() {
+    let mut layout = Layout::default();
+    for strength in 0..=100 {
+        layout.set_reduction(100 - strength).unwrap();
+        let earlier = layout.for_earlier_versions();
+        let needs = !strength.is_multiple_of(25);
+        assert_eq!(layout.needs_v2(), needs);
+        assert_eq!(layout.earlier_changes().len(), usize::from(needs));
+        assert_eq!(100 - earlier.reduction(), (strength + 12) / 25 * 25);
+        assert!(!earlier.needs_v2());
+        assert_eq!(
+            crate::feedback::scale_game(1000, 2000, layout.reduction()),
+            (u16::from(strength) * 10, u16::from(strength) * 20)
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("quiet.json");
+    layout.set_reduction(23).unwrap();
+    layout.save(&file).unwrap();
+    let exact = Layout::load(&file).unwrap();
+    assert_eq!(exact.reduction(), 23);
+    assert!(exact.earlier_changes()[0].contains("77% to 75%"));
+    let compatible = dir.path().join("legacy.json");
+    exact.for_earlier_versions().save(&compatible).unwrap();
+    assert_eq!(Layout::load(&compatible).unwrap().reduction(), 25);
+    assert_eq!(exact.reduction(), 23);
+    assert!(layout.set_reduction(101).is_err());
+}

@@ -1,3 +1,4 @@
+import { StepSlider } from "tuning.slint";
 import { Choice, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
 
 export struct AlertForm {
@@ -36,15 +37,14 @@ export component Alerts inherits HorizontalLayout {
         width:35%;
         spacing:16px;
         Heading {text:root.profile;font-size:18px;height:28px;}
-        Option {
+        StepSlider {
             title:"Game vibration";
-            choices:["100%  ·  Full","75%","50%","25%","Off"];
-            value:root.data.game;
-            choose(n)=>{root.change("alert-game",n);}
+            number:root.data.game;
+            adjust(n)=>{root.change("alert-game",n);}
         }
         KeyButton {
             icon:@image-url("icons/vibrate.svg");title:"Try on Pad \{root.player+1}";
-            enabled:root.data.game!=4 && root.data.connected;
+            enabled:root.data.game>0 && root.data.connected;
             hit=>{root.command("alert-game-sample");}
         }
         Muted {

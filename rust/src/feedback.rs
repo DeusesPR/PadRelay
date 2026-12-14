@@ -362,10 +362,10 @@ pub fn mapper_hot(cues: &[Cue], reduction: u8, battery_threshold: u8) -> bool {
 }
 
 pub fn valid_reduction(percent: u8) -> bool {
-    percent <= 100 && percent.is_multiple_of(25)
+    percent <= 100
 }
 
-/// Percent of game rumble to remove, in steps of 25. Zero leaves the motors unchanged.
+/// Percent of game rumble to remove. Zero leaves the motors unchanged.
 #[inline]
 pub fn scale_game(low: u16, high: u16, reduction: u8) -> (u16, u16) {
     if reduction == 0 {

@@ -405,18 +405,7 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
 
     let mut warnings = Vec::new();
 
-    // Convert rumble_scale (0..=100) to gameRumbleReduction (0..=100 in steps of 25).
-    let raw_reduction = 100 - rumble_scale;
-    let rounded_reduction = ((raw_reduction + 12) / 25) * 25;
-    if raw_reduction != rounded_reduction {
-        push_warning(
-            &mut warnings,
-            format!(
-                "Rumble strength ({rumble_scale}%) was rounded to {}% (PadRelay uses 25% steps).",
-                100 - rounded_reduction
-            ),
-        );
-    }
+    let reduction = 100 - rumble_scale;
 
     // Convert base axes and check which directional sources are active.
     let mut wire_axes = BTreeMap::new();
@@ -572,7 +561,7 @@ pub(crate) fn decode_linux(bytes: &[u8]) -> Result<Controls, String> {
     }
 
     let wire_profile = WireProfile {
-        game_rumble_reduction: (rounded_reduction != 0).then_some(rounded_reduction),
+        game_rumble_reduction: (reduction != 0).then_some(reduction),
         sets: (!wire_sets.is_empty()).then_some(wire_sets),
         bindings: (!wire_bindings.is_empty()).then_some(wire_bindings),
         axes: (!wire_axes.is_empty()).then_some(wire_axes),

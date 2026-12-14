@@ -274,7 +274,7 @@ impl Sharing {
         data.report = model(report::lines(p).into_iter());
         data.title = p.title.as_str().into();
         data.has_audio = p.has_audio();
-        data.extended = p.layout.has_radial();
+        data.extended = p.layout.needs_v2();
         data.has_notes = !p.warnings.is_empty();
         data.ready = true;
         data.loading = false;
@@ -472,10 +472,13 @@ fn export(
     w: &App,
 ) -> Result<(), String> {
     if older
-        && selection.layout.has_radial()
+        && selection.layout.needs_v2()
         && !confirm(
             "Export for earlier versions?",
-            "Earlier versions handle diagonals and response curves differently. This copy uses separate X and Y deadzones and may feel different on a stick, trackpad, trigger or gyro. Your current layout stays the same.",
+            &format!(
+                "{}\n\nYour current layout stays the same.",
+                selection.layout.earlier_changes().join("\n\n")
+            ),
         )
     {
         return Ok(());

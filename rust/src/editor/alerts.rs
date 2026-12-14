@@ -256,10 +256,10 @@ impl Editor {
         let layout = &self.book.profile().layout;
         match key {
             "alert-set" if n + 1 < layout.layer_count() => self.alerts.selected = n + 1,
-            "alert-game" if n <= 4 => {
-                let reduction = (n * 25) as u8;
+            "alert-game" if n <= 100 => {
+                let reduction = 100 - n as u8;
                 if layout.reduction() != reduction {
-                    self.record();
+                    self.book.remember(self.layer, self.source, false, key);
                     self.book.profile_mut().layout.set_reduction(reduction)?;
                 }
             }
@@ -319,7 +319,7 @@ impl Editor {
         w.set_alert_form(AlertForm {
             names: strings(layout.names().into_iter().skip(1)),
             layer: set as i32 - 1,
-            game: i32::from(layout.reduction() / 25),
+            game: i32::from(100 - layout.reduction()),
             battery: i32::from(self.book.library.battery_alert / 5),
             presets: strings(presets),
             preset: preset_index,

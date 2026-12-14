@@ -335,21 +335,21 @@ a = y
     assert!(!json_text.contains("Profile path"));
 
     // Warnings for non-silent adjustments:
-    // 1) rumble_scale 85% rounded to 75% (25% reduction)
-    assert!(res.warnings.iter().any(|w| w.contains("Rumble strength")));
-    // 2) directional threshold on left-stick
+    // Linux rumble_scale survives exactly in the Next format.
+    assert!(!res.warnings.iter().any(|w| w.contains("Rumble strength")));
+    // Directional threshold on left-stick
     assert!(
         res.warnings
             .iter()
             .any(|w| w.contains("directional threshold"))
     );
-    // 3) [set.base] renamed to Base layer
+    // [set.base] renamed to Base layer
     assert!(res.warnings.iter().any(|w| w.contains("Base layer")));
 
     let wire = parse_staged(&res.json);
     assert_eq!(wire.format, "padrelay-layout-2");
     assert_eq!(wire.title.as_deref(), Some("Shooter Preset"));
-    assert_eq!(wire.profile.game_rumble_reduction, Some(25));
+    assert_eq!(wire.profile.game_rumble_reduction, Some(15));
 
     let bindings = wire.profile.bindings.as_ref().unwrap();
     assert_eq!(bindings["a"].output, "b");
