@@ -74,14 +74,14 @@ fn exercise(
         *destination = Some(out);
         peers.push(receive);
     }
-    let mut poll = || {
+    let mut poll = |input: &mut Input| {
         let ms = input.ticks_ns() / 1_000_000;
         session.poll(input, &mut edges, ms).unwrap();
         assert_eq!(session.current.ids, ids);
         assert!(session.play.running);
     };
     for _ in 0..64 {
-        poll();
+        poll(input);
     }
 
     let n = if moving { seconds as usize * 250 } else { 0 };
@@ -145,7 +145,7 @@ fn exercise(
         let mut previous = None;
         loop {
             let begin = Instant::now();
-            poll();
+            poll(input);
             work.push(begin.elapsed());
             if let Some(prev) = previous {
                 intervals.push(begin - prev);
@@ -154,13 +154,13 @@ fn exercise(
             if begin >= until && producer.is_finished() {
                 break;
             }
-            assert!(wait_for_poll(&rx, ids, true).is_none());
+            assert!(wait_for_poll(&rx, ids, true, || input.play_wait()).is_none());
         }
         let wall = start.elapsed();
         let cost = poller_cost() - cost;
         let cpu = process_cpu() - cpu;
         // A deadline can race a final producer batch.
-        poll();
+        poll(input);
         done.store(true, Ordering::Release);
         let (sent, slip) = producer.join().unwrap();
         (cpu, wall, sent, slip, cost)

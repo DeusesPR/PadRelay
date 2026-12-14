@@ -873,12 +873,21 @@ impl Session {
 // With no controller, only SDL hotplug detection needs polling. Wait on the
 // command pipe so pause, resume and shutdown don't inherit the hotplug delay.
 // A connected pad still gets a short, high resolution sleep during play.
-fn wait_for_poll(commands: &Receiver<Control>, ids: Ids, playing: bool) -> Option<Control> {
+fn wait_for_poll(
+    commands: &Receiver<Control>,
+    ids: Ids,
+    playing: bool,
+    play_wait: impl FnOnce(),
+) -> Option<Control> {
     if ids.iter().all(Option::is_none) {
         // A disconnected pipe is handled by try_recv on the next pass.
         return commands.recv_timeout(Duration::from_millis(40)).ok();
     }
-    std::thread::sleep(Duration::from_millis(if playing { 1 } else { 8 }));
+    if playing {
+        play_wait();
+    } else {
+        std::thread::sleep(Duration::from_millis(8));
+    }
     None
 }
 
@@ -945,7 +954,9 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
             }
             last = Some(snapshot);
         }
-        pending = wait_for_poll(&commands, snapshot.ids, session.play.running);
+        pending = wait_for_poll(&commands, snapshot.ids, session.play.running, || {
+            input.play_wait()
+        });
     }
 }
 

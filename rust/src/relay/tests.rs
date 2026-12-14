@@ -11,18 +11,20 @@ fn disconnected_players_wake_for_commands_without_reordering() {
     tx.send(Control::Switch([1, 2, 3, 4])).unwrap();
     tx.send(Control::Monitor(Some(2))).unwrap();
     assert!(matches!(
-        wait_for_poll(&rx, [None; 4], true),
+        wait_for_poll(&rx, [None; 4], true, || unreachable!()),
         Some(Control::Pause)
     ));
     assert!(matches!(
-        wait_for_poll(&rx, [None; 4], false),
+        wait_for_poll(&rx, [None; 4], false, || unreachable!()),
         Some(Control::Switch([1, 2, 3, 4]))
     ));
     // Polling a connected pad never takes a command out of the queue.
-    assert!(wait_for_poll(&rx, [None, None, None, Some(7)], true).is_none());
+    let mut waited = false;
+    assert!(wait_for_poll(&rx, [None, None, None, Some(7)], true, || waited = true).is_none());
+    assert!(waited);
     assert!(matches!(rx.try_recv(), Ok(Control::Monitor(Some(2)))));
     drop(tx);
-    assert!(wait_for_poll(&rx, [None; 4], true).is_none());
+    assert!(wait_for_poll(&rx, [None; 4], true, || unreachable!()).is_none());
     assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
 }
 

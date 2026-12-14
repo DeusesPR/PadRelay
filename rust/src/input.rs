@@ -308,6 +308,25 @@ impl Monitor {
     }
 }
 
+// Target a 1 ms wait even if the OS rounds every deadline up. Bound the
+// correction to half a period so a stall cannot trigger a catch-up loop.
+#[cfg(any(windows, test))]
+fn next_wait_ns(previous: u64, elapsed: u64) -> u64 {
+    (previous + 1_000_000)
+        .saturating_sub(elapsed)
+        .clamp(500_000, 1_000_000)
+}
+
+#[test]
+fn play_wait_compensates_rounding_without_spinning() {
+    assert_eq!(next_wait_ns(1_000_000, 1_000_000), 1_000_000);
+    assert_eq!(next_wait_ns(1_000_000, 1_500_000), 500_000);
+    assert_eq!(next_wait_ns(500_000, 1_000_000), 500_000);
+    assert_eq!(next_wait_ns(500_000, 500_000), 1_000_000);
+    assert_eq!(next_wait_ns(750_000, u64::MAX), 500_000);
+    assert_eq!(next_wait_ns(750_000, 0), 1_000_000);
+}
+
 /// Real Steam Controller input session backed by a dynamically loaded SDL3 library.
 pub struct Input {
     core: InputCore<SdlBackend>,
@@ -385,6 +404,28 @@ impl Input {
     pub(crate) fn ticks_ns(&self) -> u64 {
         self.core.backend.clock_ns()
     }
+    /// Sleep without spinning between active polls. The pinned Windows
+    /// backend caches a high-resolution timer on the calling thread.
+    pub(crate) fn play_wait(&mut self) {
+        #[cfg(windows)]
+        if let Some(delay) = self.core.backend.fns.delay_ns {
+            let requested = self.core.backend.poll_wait_ns;
+            let start = std::time::Instant::now();
+            // SAFETY: SDL_DelayNS takes a Uint64. The owning Input keeps
+            // its library loaded and the timer is local to this thread.
+            unsafe { delay(requested) };
+            let elapsed = start.elapsed();
+            if elapsed.as_micros() >= 400 {
+                self.core.backend.poll_wait_ns = next_wait_ns(requested, elapsed.as_nanos() as u64);
+                return;
+            }
+            // On a fallback SDL timer, fractional milliseconds may truncate
+            // to zero. Disable it permanently for this relay session.
+            self.core.backend.fns.delay_ns = None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
     pub(crate) fn latest_report(&self) -> Option<(usize, u64)> {
         let meter = self.core.monitor.as_ref()?;
         Some((meter.slot, meter.last?.0))
@@ -600,6 +641,8 @@ struct SdlFns {
     get_gamepad_button: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
     get_gamepad_axis: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> i16,
     get_ticks_ns: unsafe extern "C" fn() -> u64,
+    #[cfg(windows)]
+    delay_ns: Option<unsafe extern "C" fn(u64)>,
     get_gamepad_path: unsafe extern "C" fn(*mut SdlGamepad) -> *const c_char,
     get_gamepad_power_info: unsafe extern "C" fn(*mut SdlGamepad, *mut c_int) -> c_int,
     get_num_gamepad_touchpads: unsafe extern "C" fn(*mut SdlGamepad) -> c_int,
@@ -660,6 +703,8 @@ impl SdlFns {
                 get_gamepad_button: load_symbol(lib, b"SDL_GetGamepadButton\0")?,
                 get_gamepad_axis: load_symbol(lib, b"SDL_GetGamepadAxis\0")?,
                 get_ticks_ns: load_symbol(lib, b"SDL_GetTicksNS\0")?,
+                #[cfg(windows)]
+                delay_ns: load_symbol(lib, b"SDL_DelayNS\0").ok(),
                 get_gamepad_path: load_symbol(lib, b"SDL_GetGamepadPath\0")?,
                 get_gamepad_power_info: load_symbol(lib, b"SDL_GetGamepadPowerInfo\0")?,
                 get_num_gamepad_touchpads: load_symbol(lib, b"SDL_GetNumGamepadTouchpads\0")?,
@@ -759,6 +804,8 @@ trait Backend {
 }
 
 struct SdlBackend {
+    #[cfg(windows)]
+    poll_wait_ns: u64,
     timestamp: u64,
     fns: SdlFns,
     // Field drop order is significant:
@@ -781,6 +828,8 @@ impl SdlBackend {
         // Pack into SdlBackend before calling into SDL so even early error drops unload `_lib`
         // before releasing `_session`.
         let backend = Self {
+            #[cfg(windows)]
+            poll_wait_ns: 1_000_000,
             timestamp: 0,
             fns,
             _lib: lib,
