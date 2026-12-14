@@ -610,6 +610,10 @@ impl Editor {
         if w.get_ask_resume() {
             return self.resume_choice(w, cmd);
         }
+        if cmd == "guide-help" && w.get_page() == "guide" {
+            version::Community::Help.open(self.shell.offline);
+            return Ok(());
+        }
         if w.get_playing()
             && !cmd.starts_with("update-")
             && !matches!(

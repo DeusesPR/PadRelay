@@ -280,6 +280,36 @@ fn valid_page(url: &str) -> bool {
             .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Only open built-in destinations. No profile information, attachments
+/// or other player-supplied text becomes part of an outgoing URL.
+#[derive(Clone, Copy)]
+pub(super) enum Community {
+    Layouts,
+    Share,
+    Help,
+}
+
+impl Community {
+    fn url(self) -> &'static str {
+        match self {
+            Self::Layouts => {
+                "https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout"
+            }
+            Self::Share => "https://github.com/DeusesPR/PadRelay/issues/new?template=layout.md",
+            Self::Help => "https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md",
+        }
+    }
+
+    pub fn open(self, offline: bool) {
+        if !offline && !open_with_system(std::ffi::OsStr::new(self.url())) {
+            rfd::MessageDialog::new()
+                .set_title("Open GitHub")
+                .set_description(format!("Open this address in a browser.\n\n{}", self.url()))
+                .show();
+        }
+    }
+}
+
 pub(super) fn steam_library() -> Result<(), String> {
     open_with_system(std::ffi::OsStr::new("steam://open/games"))
         .then_some(())
@@ -361,7 +391,25 @@ fn open_with_system(item: &std::ffi::OsStr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_page;
+    use super::{Community, valid_page};
+    #[test]
+    fn community_links_only_browse_layouts_or_open_blank_forms() {
+        let issues = "https://github.com/DeusesPR/PadRelay/issues";
+        for (link, path) in [
+            (Community::Layouts, "?q=is%3Aissue%20label%3Alayout"),
+            (Community::Share, "/new?template=layout.md"),
+            (Community::Help, "/new?template=controls.md"),
+        ] {
+            assert_eq!(link.url().strip_prefix(issues), Some(path));
+            assert!(!valid_page(link.url()));
+            link.open(true);
+        }
+        assert!(
+            include_str!("../../../.github/ISSUE_TEMPLATE/layout.md").contains("labels: layout")
+        );
+        assert!(include_str!("../../../.github/ISSUE_TEMPLATE/controls.md").contains("control"));
+    }
+
     #[test]
     fn only_canonical_next_tags_can_open_the_browser() {
         let repo = "https://github.com/DeusesPR/PadRelay/releases/tag/";

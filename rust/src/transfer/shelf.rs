@@ -88,19 +88,56 @@ pub fn list_copies(dir: &Path) -> Result<Vec<CopyFile>, String> {
     Ok(copies)
 }
 
-pub fn save_copy(store: &Store, name: &str, item: &Proposal) -> Result<PathBuf, String> {
-    let name = name.trim();
+const FILE_SYMBOLS: [char; 9] = ['\\', '/', ':', '?', '*', '"', '<', '>', '|'];
+
+/// A title comes from a game, imported file or public layout. It is a
+/// suggestion for the name field only. Never interpret it as a path.
+pub fn suggested_name(title: &str, duplicate: bool) -> String {
+    let suffix = if duplicate { " copy" } else { "" };
+    let clean = display(title).replace(FILE_SYMBOLS, " ");
+    let root = clean.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let mut stem = String::new();
+    for c in root.chars().take(96 - suffix.len()) {
+        if stem.len() + c.len_utf8() + suffix.len() > 250 {
+            break;
+        }
+        stem.push(c);
+    }
+    let stem = stem.trim_end_matches([' ', '.']);
+    let suggestion = format!("{stem}{suffix}");
+    if !stem.is_empty() && copy_filename(&suggestion).is_ok() {
+        suggestion
+    } else {
+        format!("Controller layout{suffix}")
+    }
+}
+
+fn copy_filename(name: &str) -> Result<String, String> {
     if name.is_empty()
         || name.ends_with('.')
         || name.starts_with('.')
         || name.chars().count() > 96
-        || name.contains(['\\', '/', ':', '?', '*', '"', '<', '>', '|'])
+        || name.contains(FILE_SYMBOLS)
         || display(name) != name
     {
         return Err(
             "Use a layout name of up to 96 characters without path or filename symbols.".into(),
         );
     }
+    let filename = format!("{name}.json");
+    crate::layout::validate_portable_path(Path::new(&filename))?;
+    Ok(filename)
+}
+
+/// Write a separate portable layout. Even if the user chooses to keep
+/// incoming audio in the file, this does not install it into the sound bank.
+pub fn save_copy(
+    store: &Store,
+    name: &str,
+    item: &Proposal,
+    include_sounds: bool,
+) -> Result<PathBuf, String> {
+    let filename = copy_filename(name.trim())?;
     let mut dir = store.directory().to_owned();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if !regular_folder(&dir) {
@@ -115,7 +152,7 @@ pub fn save_copy(store: &Store, name: &str, item: &Proposal) -> Result<PathBuf, 
     if !regular_folder(&dir) {
         return Err("My layouts needs a local folder.".into());
     }
-    let path = dir.join(format!("{name}.json"));
-    item.export(store, &path, true)?;
+    let path = dir.join(filename);
+    item.export(store, &path, include_sounds)?;
     Ok(path)
 }

@@ -212,6 +212,11 @@ export component App inherits Window {
     private property <bool> small: self.height < 715px;
     private property <bool> slim: self.width < 1000px;
     private property <bool> short: self.height < 620px;
+    // A fractional line straddles a dirty rectangle when a tab or the map
+    // redraws. Keep the chrome and both separators on whole screen pixels.
+    private property <length> bar-line: max(1phx, round(1px / 1phx) * 1phx);
+    private property <length> header-height: root.short ? 46px : root.small ? 54px : 64px;
+    private property <length> footer-height: root.short ? 51px : root.small ? 59px : 73px;
 
     forward-focus: shortcuts;
     shortcuts:=FocusScope {
@@ -222,6 +227,7 @@ export component App inherits Window {
                 root.command("close"); return accept;
             }
             if e.text==Key.Escape {
+                if root.page=="sharing" && root.share-data.copying {root.command("share-cancel");return accept;}
                 if root.page=="guide" && root.connection-guide {root.connection-guide=false; return accept;}
                 if root.page!="" {root.command("close");}
                 else if root.creating {root.command("cancel-set");}
@@ -245,7 +251,7 @@ export component App inherits Window {
     VerticalLayout {
         x: 0px; y: 0px; width: 100%; height: 100%;
         HorizontalLayout {
-            height: root.short ? 45px : root.small ? 53px : 63px;
+            height: round(root.header-height / 1phx) * 1phx - root.bar-line;
             padding-left: root.slim ? 12px : 22px; padding-right: root.slim ? 12px : 20px; spacing: root.slim ? 4px : 8px;
             Image {width: 34px; source: @image-url("../../../assets/logo/padrelay-128.png");image-fit: contain;}
             if !root.slim : Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 126px;}
@@ -271,7 +277,7 @@ export component App inherits Window {
                 }
             }
         }
-        Divider {}
+        Divider { height:root.bar-line; }
         if root.page=="" : VerticalLayout {
             vertical-stretch:1;
             HorizontalLayout {
@@ -417,6 +423,10 @@ export component App inherits Window {
                     if root.page=="tools" && root.editing && !root.creating : KeyButton {dense:root.slim;
                         title:"Find a control   Ctrl+F";icon:@image-url("icons/search.svg");
                         hit=>{root.command("find");}
+                    }
+                    if root.page=="guide" : KeyButton {dense:root.slim;
+                        icon:@image-url("icons/guide.svg");title:"Help with a control…";
+                        enabled:!root.input-offline;hit=>{root.command("guide-help");}
                     }
                     if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
                     if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {dense:root.slim;
@@ -597,9 +607,9 @@ export component App inherits Window {
                 }
             }
         }
-        Divider {}
+        Divider { height:root.bar-line; }
         HorizontalLayout {
-            height:root.short ? 50px : root.small ? 58px : 72px;
+            height: round(root.footer-height / 1phx) * 1phx - root.bar-line;
             padding-left:root.slim ? 12px : 16px; padding-right:self.padding-left; spacing:root.slim ? 6px : 8px;
             padding-top: root.short ? 6px : root.small ? 10px : 15px; padding-bottom:self.padding-top;
             KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
@@ -608,6 +618,14 @@ export component App inherits Window {
             Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
             if !root.playing && root.page=="" : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
             if !root.playing && root.page=="" && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
+            if root.page=="sharing" : KeyButton {dense:root.slim;
+                title:root.slim?"Community":"Community layouts";icon:@image-url("icons/users.svg");
+                enabled:!root.input-offline; hit=>{root.command("share-community");}
+            }
+            if root.page=="sharing" : KeyButton {dense:root.slim;
+                title:"Post on GitHub…";icon:@image-url("icons/export.svg");
+                enabled:!root.input-offline; hit=>{root.command("share-post");}
+            }
             if root.page=="guide" && !root.creating && !root.testing : KeyButton {dense:root.slim;
                 title:"Open Test";icon:@image-url("icons/test.svg");hit=>{root.command("test");}
             }

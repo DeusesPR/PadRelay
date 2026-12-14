@@ -4,7 +4,7 @@ import { Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.sl
 export struct ShareRow { title:string, detail:string, before:string, kind:int, }
 export struct ShareData {
     tab:int, list:[ShareRow], selected:int, report:[ShareRow], title:string,
-    full:bool, loading:bool, ready:bool, has-audio:bool, extended:bool, can-add:bool, message:string,
+    full:bool, copying:bool, loading:bool, ready:bool, has-audio:bool, extended:bool, can-add:bool, message:string,
 }
 
 component LayoutChoice inherits Rectangle {
@@ -132,7 +132,7 @@ export component Sharing inherits VerticalLayout {
     spacing:short?7px:tight?12px:18px;
     HorizontalLayout {
         height:38px;spacing:6px;
-        for tabtitle[i] in ["Save a copy", "My layouts", "Other profiles", "Steam layouts", "From older versions"] : KeyButton {dense:root.slim;
+        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From older versions"] : KeyButton {dense:root.slim;
             title:tabtitle;
             selected:root.data.tab==i;
             quiet:!self.selected;
@@ -151,7 +151,7 @@ export component Sharing inherits VerticalLayout {
         VerticalLayout {
             width:34%;
             spacing:root.tight?12px:18px;
-            if root.save : save-panel:=ScrollView {
+            if root.save || root.data.copying : save-panel:=ScrollView {
                 horizontal-scrollbar-policy:always-off;
                 content-height:max(save-panel.visible-height, name-form.preferred-height);
                 name-form:=VerticalLayout {
@@ -171,15 +171,19 @@ export component Sharing inherits VerticalLayout {
                         enabled:root.copy-name!="" && root.data.ready;
                         hit=>{root.command("share-save");}
                     }
-                    Muted {text:"Keep a copy of this draft to reuse in another game. It won’t change your active profile.";wrap:word-wrap;}
-                    Divider {}
-                    Label {text:"Share with another player";font-weight:700;}
-                    Muted {text:root.data.extended ? "Export for Next keeps your exact settings on Windows and Linux. Export for earlier versions shows what will change." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                    if root.data.copying : KeyButton {dense:root.slim;
+                        title:"Cancel";quiet:true;
+                        hit=>{root.command("share-cancel");}
+                    }
+                    Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
+                    if root.save : Divider {}
+                    if root.save : Label {text:"Share with another player";font-weight:700;}
+                    if root.save : Muted {text:root.data.extended ? "Export for Next keeps your exact settings on Windows and Linux. Export for earlier versions shows what will change." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
                     Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
                     Rectangle {vertical-stretch:1;}
                 }
             }
-            if !root.save : VerticalLayout {
+            if !root.save && !root.data.copying : VerticalLayout {
                 spacing:10px;
                 if !root.short && (root.data.tab==4 || root.data.tab==5) : Muted {
                     text:root.data.tab==4 ? "Copies controls from the earlier app. Original profiles stay untouched." : "Review the controls before loading a draft.";
@@ -195,13 +199,23 @@ export component Sharing inherits VerticalLayout {
                     records:root.data.list;selected:root.data.selected;tab:root.data.tab;filter:root.query;
                     pick(i)=>{root.change("share-pick",i);}
                 }
-                if root.data.tab==1 && root.data.selected>=0 : KeyButton {dense:root.slim;
-                    title:"Delete saved copy";quiet:true;
-                    hit=>{root.command("share-remove");}
-                }
-                if root.data.can-add : KeyButton {dense:root.slim;
-                    icon:@image-url("icons/add.svg");title:"Add new games from collection…";
-                    hit=>{root.command("share-games");}
+                HorizontalLayout {
+                    height:root.short?34px:38px; spacing:5px;
+                    if root.data.ready : KeyButton {dense:root.slim;
+                        icon:@image-url("icons/save.svg");
+                        title:root.data.tab==1 ? "Duplicate…" : "Save a copy…";
+                        horizontal-stretch:1;
+                        hit=>{root.command("share-name");}
+                    }
+                    if root.data.tab==1 && root.data.selected>=0 : KeyButton {dense:root.slim;
+                        title:"Delete…";quiet:true;
+                        hit=>{root.command("share-remove");}
+                    }
+                    if root.data.can-add : KeyButton {dense:root.slim;
+                        icon:@image-url("icons/add.svg");
+                        title:root.slim ? "Add games…" : "Add new games…";
+                        hit=>{root.command("share-games");}
+                    }
                 }
             }
         }
@@ -228,12 +242,12 @@ export component Sharing inherits VerticalLayout {
                     text:root.data.loading ? "Reading layouts…" : root.data.message;
                 }
                 if root.data.ready && root.data.has-audio : CheckBox {
-                    text:root.save ? "Include custom sounds in export" : "Use custom sounds for this layout and export";
+                    text:root.save ? "Include custom sounds in export" : root.data.copying ? "Include custom sounds in this copy" : "Use custom sounds for this layout and export";
                     checked <=> root.audio;
                     toggled=>{root.change("share-audio",self.checked?1:0);}
                 }
-                if !root.save && root.data.ready : Divider {}
-                if !root.save && root.data.ready : HorizontalLayout {
+                if !root.save && root.data.ready && !root.data.copying : Divider {}
+                if !root.save && root.data.ready && !root.data.copying : HorizontalLayout {
                     spacing:8px;height:39px;
                     Muted {text:"For "+root.profile;horizontal-stretch:1;}
                     KeyButton {dense:root.slim;title:"Try in Test";icon:@image-url("icons/test.svg");hit=>{root.command("share-test");}}

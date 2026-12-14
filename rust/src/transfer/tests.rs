@@ -36,7 +36,7 @@ fn named_copy_can_move_to_another_machine_without_source_paths() {
         },
     );
     let original = Proposal::copy("A private game title", &layout);
-    let path = save_copy(&store, "Night flight", &original).unwrap();
+    let path = save_copy(&store, "Night flight", &original, true).unwrap();
     let copies = list_copies(local.path()).unwrap();
     assert_eq!(copies.len(), 1);
     let data = fs::read_to_string(&path).unwrap();
@@ -53,6 +53,17 @@ fn named_copy_can_move_to_another_machine_without_source_paths() {
     assert_eq!(selected.attachments(), 1);
     assert_eq!(selected.title, "Night flight");
     assert!(!peer.sounds_dir().exists());
+    let plain = save_copy(&peer, "No audio", &selected, false).unwrap();
+    let bundle = save_copy(&peer, "Keep audio", &selected, true).unwrap();
+    let without = from_file(&plain).unwrap().pop().unwrap();
+    let with = from_file(&bundle).unwrap().pop().unwrap();
+    assert_eq!(without.attachments(), 0);
+    assert_eq!(without.layout.cue(n).unwrap().on_sound, "chime");
+    assert_eq!(with.attachments(), 1);
+    assert_eq!(with.layout, layout);
+    assert!(!peer.sounds_dir().exists());
+    assert!(!peer.directory().join("preferences.json").exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), data);
     let silent = selected.install(&peer, false).unwrap();
     assert!(!peer.sounds_dir().exists());
     assert_eq!(silent.cue(n).unwrap().on_sound, "chime");
@@ -62,7 +73,7 @@ fn named_copy_can_move_to_another_machine_without_source_paths() {
         wav
     );
     assert!(!peer.directory().join("preferences.json").exists());
-    assert!(save_copy(&store, "Night flight", &original).is_err());
+    assert!(save_copy(&store, "Night flight", &original, true).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), data);
     let safe = local.path().join("Public.json");
     selected.export(&store, &safe, false).unwrap();
@@ -91,7 +102,10 @@ fn a_layout_name_cannot_escape_or_replace_settings() {
         "padrelay-next-updates",
         "hide\u{202e}txt",
     ] {
-        assert!(save_copy(&store, title, &item).is_err(), "accepted {title}");
+        assert!(
+            save_copy(&store, title, &item, true).is_err(),
+            "accepted {title}"
+        );
     }
     for blocked in [
         "backups/example.json",
@@ -337,4 +351,27 @@ fn preserve_every_game_vibration_level_except_explicit_earlier_export() {
     assert_eq!(Layout::load(&compatible).unwrap().reduction(), 25);
     assert_eq!(exact.reduction(), 23);
     assert!(layout.set_reduction(101).is_err());
+}
+
+#[test]
+fn imported_titles_suggest_a_safe_portable_name_without_rewriting_the_input() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let item = Proposal::copy("Trek", &Layout::default());
+    assert_eq!(suggested_name("  Scenic ride… ", true), "Scenic ride… copy");
+    assert_eq!(suggested_name("NUL", false), "Controller layout");
+    assert_eq!(suggested_name("games", false), "Controller layout");
+    assert_eq!(suggested_name("../\u{202e}foo:bar.", false), "foo bar");
+    for original in [
+        "con:flight?.",
+        "Clock|work",
+        "Save me",
+        &"🎮".repeat(100),
+        &"A".repeat(120),
+    ] {
+        let name = suggested_name(original, true);
+        let path = save_copy(&store, &name, &item, false).unwrap();
+        assert_eq!(path.file_stem().unwrap().to_str(), Some(name.as_str()));
+        assert_eq!(path.parent().unwrap(), store.directory().join("layouts"));
+    }
 }

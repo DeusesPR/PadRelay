@@ -31,6 +31,7 @@ pub(super) struct Sharing {
     files: Vec<CopyFile>,
     profiles: Vec<Proposal>,
     selected_file: Option<Box<Proposal>>,
+    just_saved: Option<std::path::PathBuf>,
     visible: Vec<usize>,
     selected: Option<usize>,
 }
@@ -46,6 +47,17 @@ fn item(title: &str, detail: &str, kind: i32) -> ShareRow {
 
 fn filter(title: &str, detail: &str, text: &str) -> bool {
     text.is_empty() || title.to_lowercase().contains(text) || detail.to_lowercase().contains(text)
+}
+
+fn instructions(tab: usize) -> &'static str {
+    match tab {
+        COPIES => "Choose a layout to preview the controls or try them in Test.",
+        PROFILES => "Reuse controls from another profile without changing the original.",
+        STEAM => "Review Steam conversion notes before applying a layout.",
+        EARLIER => "Add new games or copy just the controls. Your existing links stay in place.",
+        IMPORT => "Save a copy for later or try these controls in an unsaved draft.",
+        _ => "Save a copy here or export a file to share with another player.",
+    }
 }
 
 fn current(lib: &Library, index: usize) -> Proposal {
@@ -140,22 +152,11 @@ impl Sharing {
     }
     fn tab(&mut self, w: &App, book: &Workspace, tab: usize) {
         self.begin(w, tab, book);
-        let hint = match tab {
-            COPIES => {
-                "Select a copy to preview it. Try in Test loads it into the draft without saving."
-            }
-            PROFILES => "Reuse controls from another profile without changing the original.",
-            STEAM => "Review Steam conversion notes before applying a layout.",
-            EARLIER => {
-                "Add new games to the draft or load just the selected controls. Existing game links stay in place."
-            }
-            _ => "Save a reusable copy here. Use Export to share a layout with another player.",
-        };
-        w.set_hint(hint.into());
+        w.set_hint(instructions(tab).into());
         match tab {
             SAVE => {
                 self.profiles.push(current(&book.library, book.current));
-                w.set_copy_name(self.profiles[0].title.as_str().into());
+                w.set_copy_name(transfer::suggested_name(&self.profiles[0].title, false).into());
                 self.selected = Some(0);
                 self.preview(w);
             }
@@ -221,7 +222,7 @@ impl Sharing {
                 "No matches. Try a different search."
             } else {
                 match self.tab {
-                    COPIES => "Nothing saved yet. Choose Save a copy to keep a layout here.",
+                    COPIES => "Nothing saved yet. Open Current draft to save a copy here.",
                     PROFILES => "Add a game profile to reuse its controls here.",
                     STEAM => "No local Steam layouts found. You can still import a .vdf file.",
                     _ => "No layouts found in this file.",
@@ -232,7 +233,12 @@ impl Sharing {
         }
         .into();
         w.set_share_data(data);
-        self.pick(w, 0);
+        let index = self.just_saved.take().and_then(|path| {
+            self.visible
+                .iter()
+                .position(|&i| self.files.get(i).is_some_and(|f| f.path == path))
+        });
+        self.pick(w, index.unwrap_or(0));
     }
     fn pick(&mut self, w: &App, n: usize) {
         let mut data = w.get_share_data();
@@ -245,6 +251,7 @@ impl Sharing {
         if self.selected.is_some() {
             data.message = "".into();
         }
+        data.copying = false;
         data.ready = false;
         data.has_audio = false;
         data.extended = false;
@@ -310,9 +317,7 @@ impl Editor {
     pub fn review_layout(&mut self, w: &App, path: std::path::PathBuf) {
         w.set_page("sharing".into());
         self.sharing.begin(w, IMPORT, &self.book);
-        w.set_hint(
-            "Try a layout in Test or load it into this draft. Save when you’re ready.".into(),
-        );
+        w.set_hint(instructions(IMPORT).into());
         self.sharing
             .load(w, move || transfer::from_file(&path).map(Load::Profiles));
     }
@@ -361,6 +366,16 @@ impl Editor {
         let selected = || self.sharing.selection().ok_or("Choose a layout first.");
         let store = &self.book.store;
         match cmd {
+            "share-community" => version::Community::Layouts.open(self.shell.offline),
+            "share-post" => {
+                version::Community::Share.open(self.shell.offline);
+                if !self.shell.offline {
+                    w.set_hint(
+                        "Attach only the layout you want to share publicly. Nothing was uploaded."
+                            .into(),
+                    );
+                }
+            }
             "share-import" => {
                 let Some(path) = rfd::FileDialog::new()
                     .set_title("Import controls")
@@ -378,9 +393,43 @@ impl Editor {
                 cmd == "share-older",
                 w,
             )?,
-            "share-save" if self.sharing.tab == SAVE => {
-                transfer::save_copy(store, &w.get_copy_name(), selected()?)?;
-                self.sharing.tab(w, &self.book, COPIES);
+            "share-name" | "share-cancel" if self.sharing.tab != SAVE => {
+                let mut data = w.get_share_data();
+                data.copying = cmd == "share-name";
+                if data.copying {
+                    let name =
+                        transfer::suggested_name(&selected()?.title, self.sharing.tab == COPIES);
+                    w.set_copy_name(name.into());
+                    w.set_hint("Choose a new name. Existing layouts are kept.".into());
+                } else {
+                    w.set_hint(instructions(self.sharing.tab).into());
+                }
+                w.set_share_data(data);
+            }
+            "share-save" if self.sharing.tab == SAVE || w.get_share_data().copying => {
+                let item = selected()?;
+                if !item.warnings.is_empty()
+                    && !confirm(
+                        "Save the converted controls?",
+                        "Check the notes in the preview for controls that changed or were skipped. This copy will contain the converted controls only. Your original file stays untouched.",
+                    )
+                {
+                    return Ok(());
+                }
+                // Preserve the owner's own sounds for local draft copies. For
+                // incoming layouts include audio only after an explicit choice.
+                let sounds = self.sharing.tab == SAVE || w.get_use_audio();
+                let path = transfer::save_copy(store, &w.get_copy_name(), item, sounds)?;
+                if matches!(self.sharing.tab, SAVE | COPIES) {
+                    self.sharing.tab(w, &self.book, COPIES);
+                    self.sharing.just_saved = Some(path);
+                } else {
+                    // A collection may contain many profiles. Leave the player
+                    // on this selection so they can keep browsing the source.
+                    let mut data = w.get_share_data();
+                    data.copying = false;
+                    w.set_share_data(data);
+                }
                 w.set_hint("Saved in My layouts. Your active profile is unchanged.".into());
             }
             "share-remove" if self.sharing.tab == COPIES => {

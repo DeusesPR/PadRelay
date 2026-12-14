@@ -5,7 +5,7 @@ mod shelf;
 mod steam;
 #[cfg(test)]
 mod tests;
-pub use shelf::{CopyFile, list_copies, save_copy};
+pub use shelf::{CopyFile, list_copies, save_copy, suggested_name};
 pub use steam::steam_files;
 
 use crate::{

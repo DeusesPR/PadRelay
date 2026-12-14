@@ -335,6 +335,43 @@ class Editor:
             and self.region(changes, *report) == self.region(again, *report),
             "Could not switch between changes and all controls",
         )
+        # Keep a friend's layout before trying it, and ensure that a second
+        # copy cannot replace a file of the same name.
+        copy = self.file.parent / "layouts" / "Harbor controls.json"
+        prefs = self.file.read_bytes()
+        self.click(263, 691)
+        self.click(291, 352)
+        self.frame()
+        require(not copy.exists(), "Cancel wrote a layout")
+        self.click(263, 691)
+        self.click(291, 298)
+        self.frame("layout-saved")
+        require(copy.is_file(), "Save a copy skipped the imported file")
+        portable = json.loads(copy.read_bytes())
+        require(
+            portable["format"] == sample["format"]
+            and portable["Title"] == sample["Title"]
+            and portable["Profile"]["bindings"]["a"]["output"] == "x"
+            and not ({"executable", "aliases"} & portable["Profile"].keys())
+            and self.file.read_bytes() == prefs
+            and path.read_bytes() == original,
+            "A local copy changed the source or the player's preferences",
+        )
+        self.click(263, 691)
+        self.click(291, 298)
+        self.frame()
+        require(
+            json.loads(copy.read_bytes()) == portable
+            and self.file.read_bytes() == prefs,
+            "Duplicate save changed a layout or preferences",
+        )
+        self.click(291, 352)  # Cancel after the duplicate-name error.
+        self.click(310, 166)  # Open My layouts and check the preview again.
+        local = self.frame("layout-copy")
+        require(
+            self.region(local, *report) == self.region(changes, *report),
+            "Local copy could not reproduce the imported control changes",
+        )
         self.click(1108, 671)
         self.frame("layout-draft")
         require(
