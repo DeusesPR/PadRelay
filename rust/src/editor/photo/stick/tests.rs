@@ -66,16 +66,30 @@ fn pointer_tracks_the_cap_and_keeps_the_socket_clickable() {
         assert_ne!(locate(true, edge, 141.), index);
         for x in [edge, socket] {
             assert_eq!(
-                locate_live(true, x, 141., pose(-100, 0), pose(100, 0), 0),
+                locate_live(
+                    true,
+                    x,
+                    141.,
+                    pose(-100, 0),
+                    pose(100, 0),
+                    Default::default()
+                ),
                 index
             );
         }
         assert_ne!(
-            locate_live(true, edge, 141., pose(0, 0), pose(0, 0), 0),
+            locate_live(true, edge, 141., pose(0, 0), pose(0, 0), Default::default()),
             index
         );
         assert_eq!(
-            locate_live(false, edge, 141., pose(-100, 0), pose(100, 0), 0),
+            locate_live(
+                false,
+                edge,
+                141.,
+                pose(-100, 0),
+                pose(100, 0),
+                Default::default()
+            ),
             locate(false, edge, 141.)
         );
     }

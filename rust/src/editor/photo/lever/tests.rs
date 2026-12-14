@@ -74,22 +74,62 @@ fn a_point_on_the_descending_tip_follows_the_corresponding_control() {
         (17, 220., 354.),
         (18, 580., 354.),
     ] {
-        let (left, right, mask) = match id {
-            22 => (full.clone(), idle.clone(), 0),
-            23 => (idle.clone(), full.clone(), 0),
-            _ => (idle.clone(), idle.clone(), 1 << (id - 15)),
+        let left = if id == 22 { &full } else { &idle };
+        let right = if id == 23 { &full } else { &idle };
+        let pose = Paddles {
+            r4: f32::from(id == 15),
+            l4: f32::from(id == 16),
+            r5: f32::from(id == 17),
+            l5: f32::from(id == 18),
         };
-        let picked = locate_live(false, x, y, left, right, mask);
+        let picked = locate_live(false, x, y, left.clone(), right.clone(), pose.clone());
         assert!(
             picked >= 0 && REAR[picked as usize].0 == id,
             "{id} at {x},{y}"
         );
-        assert!(hit(x, y, &full, &full, 15).is_some());
-        assert!(hit(x, y, &idle, &idle, 0).is_none());
+        assert!(hit(x, y, &full, &full, pose).is_some());
+        assert!(hit(x, y, &idle, &idle, Paddles::default()).is_none());
         if id >= 22 {
             assert_eq!(locate(false, x, y), -1);
         }
     }
+}
+
+#[test]
+fn settling_paddles_keep_four_independent_hit_regions() {
+    // Target a point just inside the lower edge of each moving surface.
+    // Rotating the depths catches poses shared across slots.
+    SHAPES.with(|sides| {
+        let idle = Position::default();
+        let mut travel = [0.12, 0.39, 0.65, 0.94];
+        for _ in 0..4 {
+            let [r4, l4, r5, l5] = travel;
+            let pose = Paddles { r4, l4, r5, l5 };
+            for (index, &(id, cx, _)) in REAR
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| matches!(c.0, 15..=18))
+            {
+                let region = &sides[0][index];
+                let x = cx as f32;
+                let bottom = region.cap.top + region.cap.tall;
+                let y = (0..(region.cap.tall * 10.).ceil() as usize)
+                    .map(|step| bottom - step as f32 / 10.)
+                    .find(|&y| region.distance(x, y) < 0.)
+                    .unwrap();
+                let point = Lever::new(id, travel[id - 15]).unwrap().project((x, y));
+                assert_eq!(
+                    hit(point.0, point.1, &idle, &idle, pose.clone()),
+                    Some(index as i32)
+                );
+                assert_eq!(
+                    hit(point.0, point.1, &idle, &idle, Paddles::default()),
+                    None
+                );
+            }
+            travel.rotate_left(1);
+        }
+    });
 }
 
 #[test]
@@ -151,6 +191,20 @@ fn movement_tints_only_the_projected_rim_and_stays_inside_a_small_patch() {
                 assert_eq!(p.r, p.g);
                 if id < 22 {
                     assert_eq!(p.a, 0);
+                    // After release the paddle moves back into its socket.
+                    // No colored rim should trail it while it settles.
+                    let clear = Pen {
+                        tint: Color::from_argb_u8(0, 255, 0, 0),
+                        ..pen
+                    };
+                    let back = render(false, index as i32, depth, original.clone(), clear);
+                    let pixels = back.graphic.to_rgba8_premultiplied().unwrap();
+                    // The charcoal shadow is (5, 5, 6). With a grey face
+                    // and transparent red pen it can only darken each
+                    // channel, and red must remain identical to green.
+                    assert!(pixels.as_slice().iter().all(|p| {
+                        p.r == p.g && p.b.abs_diff(p.g) <= 1 && p.r <= 79 && p.b <= 79
+                    }));
                 }
             }
         }

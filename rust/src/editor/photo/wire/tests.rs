@@ -36,8 +36,9 @@ fn moving_ends_keep_the_whole_stroke() {
             for (i, &c) in controls
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| matches!(c.0, 6 | 7 | 22..=25))
+                .filter(|(_, c)| matches!(c.0, 6 | 7 | 15..=18 | 22..=25))
             {
+                let below = front || matches!(c.0, 15..=18);
                 for scale in [0.68, 0.97, 1.23, 1.75, 2.4] {
                     let start = if c.1 < 400 { 120. } else { 680. };
                     let t = Trace {
@@ -47,8 +48,8 @@ fn moving_ends_keep_the_whole_stroke() {
                         weight: scale * 2.,
                         start_x: start * scale,
                         lane: start * scale,
-                        start_y: (if front { 550. } else { -132. }) * scale,
-                        elbow: (if front { 395. } else { -8. }) * scale,
+                        start_y: (if below { 550. } else { -132. }) * scale,
+                        elbow: (if below { 395. } else { -8. }) * scale,
                         corner: start * scale,
                         tint: slint::Color::from_rgb_u8(250, 128, 64),
                         ..Default::default()

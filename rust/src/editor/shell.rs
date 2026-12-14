@@ -63,6 +63,11 @@ impl Shell {
         if let Some(high) = self.tray.as_ref().and_then(Tray::take_contrast) {
             crate::display::desktop_contrast(w, high);
         }
+        #[cfg(target_os = "linux")]
+        if let Some(reduced) = self.tray.as_ref().and_then(Tray::take_reduced_motion) {
+            w.global::<crate::ui::Highlight>()
+                .set_desktop_reduces_motion(reduced);
+        }
         let attached = self.attached();
         if w.get_has_tray() != attached {
             w.set_has_tray(attached);

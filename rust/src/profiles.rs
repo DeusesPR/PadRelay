@@ -355,6 +355,7 @@ pub struct DisplayOptions {
     /// None follows the desktop contrast preference.
     pub contrast: Option<bool>,
     pub open_maximized: bool,
+    pub reduce_motion: bool,
 }
 
 pub struct Store {

@@ -1,5 +1,5 @@
 //! Follow the contrast setting and system colors without changing the desktop.
-use super::{App, ContrastStyle, Ink};
+use super::{App, ContrastStyle, Highlight, Ink};
 use slint::{
     Color, ComponentHandle,
     winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
@@ -93,8 +93,18 @@ fn preference() -> ContrastStyle {
     colors(color(5), color(8), color(13), color(14), color(26))
 }
 
-pub(super) fn follow(app: &App) {
+fn update(app: &App) {
     app.global::<Ink>().set_system(preference());
+    let mut animate: i32 = 0;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to this local.
+    let ok =
+        unsafe { SystemParametersInfoW(0x1042, 0, std::ptr::from_mut(&mut animate).cast(), 0) };
+    app.global::<Highlight>()
+        .set_desktop_reduces_motion(ok != 0 && animate == 0);
+}
+
+pub(super) fn follow(app: &App) {
+    update(app);
     let weak = app.as_weak();
     app.window().on_winit_window_event(move |_, event| {
         if matches!(
@@ -102,7 +112,7 @@ pub(super) fn follow(app: &App) {
             WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
         ) && let Some(app) = weak.upgrade()
         {
-            app.global::<Ink>().set_system(preference());
+            update(&app);
         }
         EventResult::Propagate
     });

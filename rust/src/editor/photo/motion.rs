@@ -131,10 +131,14 @@ impl Motion {
                 .size(width, height)
                 .render_into(alpha, None);
         }
-        Mask::new(path.as_slice())
-            .size(width, height)
-            .style(Stroke::new(pen.weight).scale(false).join(Join::Round))
-            .render_into(rim, None);
+        // A released paddle can still be on its way back. Only keep the
+        // outline if the player is still hovering or editing that control.
+        if pen.tint.alpha() != 0 {
+            Mask::new(path.as_slice())
+                .size(width, height)
+                .style(Stroke::new(pen.weight).scale(false).join(Join::Round))
+                .render_into(rim, None);
+        }
         let (old, new) = faces.split_at(count);
         let tint = Rgb(
             pen.tint.red() as f32,

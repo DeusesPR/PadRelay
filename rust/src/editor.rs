@@ -420,7 +420,9 @@ impl Editor {
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
         match key {
-            "maximize" | "contrast" => return crate::display::change(w, &self.book.store, key, n),
+            "maximize" | "contrast" | "reduce-motion" => {
+                return crate::display::change(w, &self.book.store, key, n);
+            }
             "update-format" => {
                 self.version.choose(w, n);
                 return Ok(());

@@ -3,7 +3,7 @@
 //! the centreline of the controller. Only the photograph is transformed.
 //! Input thresholds and the reported travel remain independent of the view.
 use super::{REAR, SHAPES, XY};
-use crate::ui::Position;
+use crate::ui::{Paddles, Position};
 
 pub(super) const SKIRT_BASE: f32 = 103.;
 
@@ -88,16 +88,28 @@ impl Lever {
 
 // A projected tip can fall outside the resting outline. Check the moving
 // surface before falling back to the stationary socket and its click margin.
-pub(super) fn hit(x: f32, y: f32, left: &Position, right: &Position, paddles: i32) -> Option<i32> {
+pub(super) fn hit(
+    x: f32,
+    y: f32,
+    left: &Position,
+    right: &Position,
+    paddles: Paddles,
+) -> Option<i32> {
     SHAPES.with(|sides| {
         for (i, &(id, _, _)) in REAR.iter().enumerate() {
             let depth = match id {
-                15..=18 if paddles & (1 << (id - 15)) != 0 => 1.,
+                15 => paddles.r4,
+                16 => paddles.l4,
+                17 => paddles.r5,
+                18 => paddles.l5,
                 22 if left.active && left.dx >= 8 => left.dx as f32 * 0.01,
                 23 if right.active && right.dx >= 8 => right.dx as f32 * 0.01,
                 _ => continue,
             };
-            let (u, v) = Lever::new(id, depth)?.source(x, y);
+            let Some(lever) = Lever::new(id, depth) else {
+                continue;
+            };
+            let (u, v) = lever.source(x, y);
             if sides[0][i].distance(u, v) <= 0. {
                 return Some(i as i32);
             }

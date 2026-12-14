@@ -2,7 +2,7 @@
 //! all subsequent resizing, including user-selected tiling and snapping.
 #[cfg(any(target_os = "linux", windows))]
 use crate::ui::ContrastStyle;
-use crate::ui::{App, Ink};
+use crate::ui::{App, Highlight, Ink};
 use padrelay::profiles::{DisplayOptions, Store};
 use slint::{ComponentHandle, PhysicalSize, Window, winit_030::WinitWindowAccessor};
 
@@ -17,6 +17,8 @@ fn apply(app: &App, settings: DisplayOptions) {
     };
     app.global::<Ink>().set_preference(pref);
     app.set_open_maximized(settings.open_maximized);
+    app.global::<Highlight>()
+        .set_reduce_motion(settings.reduce_motion);
 }
 
 pub fn initialize(app: &App, store: &Store) {
@@ -57,6 +59,14 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
                 _ => None,
             };
             "Editor contrast updated."
+        }
+        ("reduce-motion", 0..=1) => {
+            next.reduce_motion = value != 0;
+            if next.reduce_motion {
+                "Paddles will move straight to the pressed or released position."
+            } else {
+                "Paddles will show their press and return in the editor."
+            }
         }
         ("maximize", 0..=1) => {
             next.open_maximized = value != 0;

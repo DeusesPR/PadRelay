@@ -2,7 +2,7 @@
 //! outline and picking polygon share a single set of vertices. Cache the
 //! shapes per UI thread, independent of the window size and display scale.
 use super::{FRONT, REAR};
-use crate::ui::{Cap, Position};
+use crate::ui::{Cap, Paddles, Position};
 use zeno::{Command, Point};
 
 mod highlight;
@@ -250,7 +250,7 @@ pub(crate) fn locate_live(
     y: f32,
     left: Position,
     right: Position,
-    paddles: i32,
+    paddles: Paddles,
 ) -> i32 {
     // Keep the socket clickable even if the tilted grip no longer covers
     // it. Give the grip itself priority when it moves over another control.
@@ -267,7 +267,7 @@ pub(crate) fn locate_live(
         }
     }
     if !front
-        && (paddles != 0 || left.active || right.active)
+        && (paddles != Paddles::default() || left.active || right.active)
         && let Some(index) = lever::hit(x, y, &left, &right, paddles)
     {
         return index;

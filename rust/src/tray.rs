@@ -226,6 +226,11 @@ impl Tray {
         self.inner.take_contrast()
     }
 
+    #[cfg(all(target_os = "linux", feature = "editor"))]
+    pub fn take_reduced_motion(&self) -> Option<bool> {
+        self.inner.take_reduced_motion()
+    }
+
     /// Returns `true` if a native system tray icon is currently active.
     pub fn is_active(&self) -> bool {
         #[cfg(any(windows, target_os = "linux"))]

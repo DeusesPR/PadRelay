@@ -522,24 +522,47 @@ mod impl_sni {
     const APPEARANCE: &str = "org.freedesktop.appearance";
     const CONTRAST: &str = "contrast";
 
-    // Watch the desktop preference on the existing bus. Avoid waking the
-    // editor or adding a second connection while nothing changes.
-    struct Contrast {
-        pending: Arc<AtomicU8>,
-        _watcher: zbus::Task<()>,
+    const INTERFACE: &str = "org.gnome.desktop.interface";
+    const ANIMATIONS: &str = "enable-animations";
+
+    #[derive(Default)]
+    struct Preferences {
+        contrast: AtomicU8,
+        reduce_motion: AtomicU8,
     }
-    impl Contrast {
-        fn record(pending: &AtomicU8, group: &str, key: &str, value: OwnedValue) {
-            if group == APPEARANCE
-                && key == CONTRAST
-                && let Ok(level @ 0..=1) = u32::try_from(value)
-            {
-                pending.store(level as u8 + 1, Ordering::Release);
+
+    impl Preferences {
+        fn record(&self, group: &str, key: &str, value: OwnedValue) {
+            // Keep the two pending changes independent. Desktops without
+            // an animations setting continue to use the local Tools choice.
+            match (group, key) {
+                (APPEARANCE, CONTRAST) => {
+                    if let Ok(level @ 0..=1) = u32::try_from(value) {
+                        self.contrast.store(level as u8 + 1, Ordering::Release);
+                    }
+                }
+                (INTERFACE, ANIMATIONS) => {
+                    if let Ok(enabled) = bool::try_from(value) {
+                        self.reduce_motion
+                            .store(u8::from(!enabled) + 1, Ordering::Release);
+                    }
+                }
+                _ => {}
             }
         }
+        fn take(event: &AtomicU8) -> Option<bool> {
+            (event.load(Ordering::Acquire) != 0).then(|| event.swap(0, Ordering::AcqRel) == 2)
+        }
+    }
 
+    // Watch desktop preferences on the existing bus, without polling.
+    struct DesktopSettings {
+        pending: Arc<Preferences>,
+        _watcher: zbus::Task<()>,
+    }
+    impl DesktopSettings {
         fn subscribe(bus: &zbus::Connection) -> Self {
-            let pending = Arc::new(AtomicU8::new(0));
+            let pending = Arc::new(Preferences::default());
             let event = pending.clone();
             let connection = bus.clone();
             let task = bus.executor().spawn(
@@ -557,8 +580,10 @@ mod impl_sni {
                     // Subscribe first so an accessibility change during ReadOne
                     // cannot leave us on a stale palette.
                     let signals = settings.receive_signal("SettingChanged").await;
-                    if let Ok(value) = settings.call("ReadOne", &(APPEARANCE, CONTRAST)).await {
-                        Self::record(&event, APPEARANCE, CONTRAST, value);
+                    for (group, key) in [(APPEARANCE, CONTRAST), (INTERFACE, ANIMATIONS)] {
+                        if let Ok(value) = settings.call("ReadOne", &(group, key)).await {
+                            event.record(group, key, value);
+                        }
                     }
                     let Ok(mut signals) = signals else { return };
                     while let Some(message) = signals.next().await {
@@ -566,11 +591,11 @@ mod impl_sni {
                         if let Ok((group, key, value)) =
                             body.deserialize::<(&str, &str, OwnedValue)>()
                         {
-                            Self::record(&event, group, key, value);
+                            event.record(group, key, value);
                         }
                     }
                 },
-                "padrelay-contrast",
+                "padrelay-appearance",
             );
             Self {
                 pending,
@@ -585,7 +610,7 @@ mod impl_sni {
         action_tx: Option<mpsc::Sender<Action>>,
         thread: Option<JoinHandle<()>>,
         watcher: Option<zbus::Task<()>>,
-        contrast: Option<Contrast>,
+        settings: Option<DesktopSettings>,
     }
 
     impl LinuxTray {
@@ -605,12 +630,12 @@ mod impl_sni {
                     action_tx: None,
                     thread: None,
                     watcher: None,
-                    contrast: None,
+                    settings: None,
                 });
             };
 
             let (action_tx, action_rx) = mpsc::channel();
-            let contrast = Some(Contrast::subscribe(conn.inner()));
+            let settings = Some(DesktopSettings::subscribe(conn.inner()));
             let watcher = zbus::block_on(watch_panel(conn.inner(), action_tx.clone())).ok();
             let mut panel = None;
             register(&conn, &name, &mut panel, &shared);
@@ -626,13 +651,16 @@ mod impl_sni {
                 action_tx: Some(action_tx),
                 thread: Some(handle),
                 watcher,
-                contrast,
+                settings,
             })
         }
 
         pub(crate) fn take_contrast(&self) -> Option<bool> {
-            let event = &self.contrast.as_ref()?.pending;
-            (event.load(Ordering::Acquire) != 0).then(|| event.swap(0, Ordering::AcqRel) == 2)
+            Preferences::take(&self.settings.as_ref()?.pending.contrast)
+        }
+
+        pub(crate) fn take_reduced_motion(&self) -> Option<bool> {
+            Preferences::take(&self.settings.as_ref()?.pending.reduce_motion)
         }
 
         pub(crate) fn poll(&mut self) -> Option<Command> {
@@ -677,7 +705,7 @@ mod impl_sni {
 
     impl Drop for LinuxTray {
         fn drop(&mut self) {
-            self.contrast.take();
+            self.settings.take();
             self.watcher.take();
             if let Some(tx) = self.action_tx.take() {
                 let _ = tx.send(Action::Quit);
@@ -694,19 +722,25 @@ mod impl_sni {
 
         #[test]
         fn ignore_unrelated_or_invalid_appearance_updates() {
-            let pending = AtomicU8::new(0);
-            Contrast::record(&pending, APPEARANCE, CONTRAST, 1u32.into());
+            let pending = Preferences::default();
+            pending.record(APPEARANCE, CONTRAST, 1u32.into());
             for (group, key, value) in [
                 ("other", CONTRAST, 0u32.into()),
                 (APPEARANCE, "color-scheme", 0u32.into()),
                 (APPEARANCE, CONTRAST, 5u32.into()),
                 (APPEARANCE, CONTRAST, false.into()),
             ] {
-                Contrast::record(&pending, group, key, value);
-                assert_eq!(pending.load(Ordering::Relaxed), 2);
+                pending.record(group, key, value);
+                assert_eq!(pending.contrast.load(Ordering::Relaxed), 2);
             }
-            Contrast::record(&pending, APPEARANCE, CONTRAST, 0u32.into());
-            assert_eq!(pending.load(Ordering::Relaxed), 1);
+            pending.record(APPEARANCE, CONTRAST, 0u32.into());
+            assert_eq!(pending.contrast.load(Ordering::Relaxed), 1);
+            pending.record(INTERFACE, ANIMATIONS, false.into());
+            pending.record(INTERFACE, ANIMATIONS, 1u32.into());
+            pending.record(APPEARANCE, ANIMATIONS, true.into());
+            assert_eq!(Preferences::take(&pending.reduce_motion), Some(true));
+            assert_eq!(Preferences::take(&pending.reduce_motion), None);
+            assert_eq!(Preferences::take(&pending.contrast), Some(false));
         }
 
         #[test]

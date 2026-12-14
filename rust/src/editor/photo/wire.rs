@@ -58,6 +58,14 @@ impl Tile {
         let (x0, y0, x1, y1) = match id {
             // Inside the 112-unit patch around the stick's pivot.
             6 | 7 => (x - 52., y - 52., x + 52., y + 52.),
+            // The paddle's lower edge moves outward by under five units
+            // and down by under four. Keep its stationary line cached.
+            15..=18 => (
+                r.left - 5.,
+                r.top,
+                r.left + r.wide + 5.,
+                r.top + r.tall + 4.,
+            ),
             // The trigger pivots down into the skirt and never moves sideways.
             22..=25 => (r.left, r.top, r.left + r.wide, super::lever::SKIRT_BASE),
             _ => return None,

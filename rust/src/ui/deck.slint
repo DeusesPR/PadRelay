@@ -10,13 +10,31 @@ export struct Trace {
     lateral:bool, weight:float, tint:color, depth:float,
 }
 export struct Overlay { graphic:image, left:float, top:float }
+export struct Paddles { r4:float, l4:float, r5:float, l5:float }
 export global Highlight {
     in property <image> spotlight;
+    in property <bool> reduce-motion;
+    in property <bool> desktop-reduces-motion;
+    out property <bool> immediate: reduce-motion || desktop-reduces-motion;
     pure callback outline(bool, int, Pen) -> image;
     pure callback connector(bool, int, Trace) -> Overlay;
     pure callback live-tip(bool, int, Trace, Position, float) -> Overlay;
     pure callback stick(int, Position, image, Pen) -> image;
     pure callback press(bool, int, float, image, Pen) -> Overlay;
+}
+// The buttons and output update immediately. Only the rear levers have
+// a visible stroke, matching the original map's quadratic easing. Slint
+// reverses a quick tap from its current pose and stops at rest.
+component PaddleStroke inherits Rectangle {
+    width: 0px; height: 0px;
+    in property <bool> held;
+    private property <float> target: held ? 1 : 0;
+    private property <float> stroke: target;
+    animate stroke {
+        duration: Highlight.immediate ? 0ms : held ? 70ms : 95ms;
+        easing: cubic-bezier(0.333333, 0.666667, 0.666667, 1);
+    }
+    out property <float> depth: Highlight.immediate ? target : stroke;
 }
 component LineImage inherits Image {
     in property <Overlay> wire;
@@ -57,11 +75,20 @@ export component Deck inherits Rectangle {
     in property <bool> stages;
     in property <string> summary;
     in property <int> secondary: -1;
+    in property <int> paddles;
+    r4 := PaddleStroke { held: mod(root.paddles, 2) == 1; }
+    l4 := PaddleStroke { held: mod(root.paddles, 4) >= 2; }
+    r5 := PaddleStroke { held: mod(root.paddles, 8) >= 4; }
+    l5 := PaddleStroke { held: root.paddles >= 8; }
     // A soft and a full pull share one moving face and one hinge. The
     // two labels remain separate simulation targets in Test.
     pure function depth(id:int, lit:bool) -> float {
         if stage.pixels > 8192 || root.photo.width == 0 { return 0; }
-        if lit && (id <= 5 || (id >= 8 && id <= 19)) { return 1; }
+        if id == 15 { return r4.depth; }
+        if id == 16 { return l4.depth; }
+        if id == 17 { return r5.depth; }
+        if id == 18 { return l5.depth; }
+        if lit && (id <= 5 || (id >= 8 && id <= 14) || id == 19) { return 1; }
         if lit && (id == 20 || id == 21) && root.pose[id == 21 ? 2 : 3].clicked { return 1; }
         if id >= 22 && id <= 25 {
             let pull = root.pose[4 + mod(id,2)];
@@ -69,7 +96,7 @@ export component Deck inherits Rectangle {
         }
         return 0;
     }
-    pure callback locate(float, float) -> int;
+    pure callback locate(float, float, Paddles) -> int;
     callback pick(int);
     callback measured(int);
     // A face can reappear at a different size after editing on a smaller
@@ -126,6 +153,8 @@ export component Deck inherits Rectangle {
                 height: stage.height * p.cap.tall / 450;
                 private property <bool> selected: root.chosen == p.id || root.secondary == p.id;
                 private property <bool> highlighted: p.lit || self.selected || root.hover == i;
+                private property <color> rim: p.lit ? Ink.mint : self.selected ? Ink.coral :
+                    root.hover != i ? transparent : Ink.high && !Ink.light ? Ink.main : #edf2f8;
                 private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
                 private property <Position> pos: root.pose[max(0, self.control)];
                 private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
@@ -133,7 +162,7 @@ export component Deck inherits Rectangle {
                 if pad.depth > 0 && p.id < 24 : Image {
                     property <Overlay> shot: Highlight.press(root.front,i,pad.depth,root.photo,{
                         width:stage.pixels, height:round(stage.height / 1phx),
-                        weight:clamp(stage.width / 390,1.5px,3.5px) / 1phx, tint:Ink.mint,
+                        weight:clamp(stage.width / 390,1.5px,3.5px) / 1phx, tint:p.id >= 22 ? Ink.mint : pad.rim,
                     });
                     x:self.shot.left * 1phx; y:self.shot.top * 1phx;
                     width:self.shot.graphic.width * 1phx; height:self.shot.graphic.height * 1phx;
@@ -150,7 +179,7 @@ export component Deck inherits Rectangle {
                         // The wire stays in the accent color. A white rim
                         // distinguishes a hovered control from the open one.
                         weight:self.weight / 1phx,
-                        tint:p.lit ? Ink.mint : pad.selected ? Ink.coral : Ink.high && !Ink.light ? Ink.main : #edf2f8,
+                        tint:pad.rim,
                     });
                     accessible-role:none;
                 }
@@ -192,7 +221,8 @@ export component Deck inherits Rectangle {
             }
             photo-area := TouchArea {
                 property <int> index-under-pointer: self.has-hover ?
-                    root.locate(self.mouse-x * 800 / max(1px,self.width),self.mouse-y * 450 / max(1px,self.height)) : -1;
+                    root.locate(self.mouse-x * 800 / max(1px,self.width), self.mouse-y * 450 / max(1px,self.height),
+                        {r4:r4.depth, l4:l4.depth, r5:r5.depth, l5:l5.depth}) : -1;
                 mouse-cursor: self.index-under-pointer>=0 ? pointer : default;
                 clicked => {
                     if self.index-under-pointer>=0 && self.index-under-pointer<root.points.length {
@@ -202,7 +232,7 @@ export component Deck inherits Rectangle {
             }
         }
     }
-    for p[i] in root.points : chip := KeyButton {
+    for p[i] in root.points : chip := Rectangle {
         // Short and full trigger stages are separate simulation targets.
         visible: root.stages || (p.id != 24 && p.id != 25);
         property <bool> face: root.front && self.chip-row == 1;
@@ -236,16 +266,27 @@ export component Deck inherits Rectangle {
            root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ?
            parent.height - self.height - (root.landscape ? 28px : root.compact ? 25px : 41px) :
            root.top-row + self.chip-row * (root.row-height + 3px);
-        title: self.arrow ? "" : p.name;
-        accessible-label: p.description;
-        icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
-        icon-size:self.width>=35px ? 22px : 18px;
-        round-key:self.face;
-        tint:Ink.button(p.id);
-        compact: true;
-        type-size: self.face ? (self.width<27px ? 14px : 16px) : self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
-        selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
-        active: p.lit;
+        property <bool> selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
+        // Only the label should dim under the pointer. Keep its line, legend
+        // and markers outside the button's pressed-state opacity.
+        KeyButton {
+            width: parent.width; height: parent.height;
+            title: chip.arrow ? "" : p.name;
+            accessible-label: p.description;
+            icon: !chip.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
+            icon-size:self.width>=35px ? 22px : 18px;
+            round-key:chip.face;
+            tint:Ink.button(p.id);
+            compact: true;
+            type-size: chip.face ? (self.width<27px ? 14px : 16px) : self.width < 48px && chip.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
+            selected: chip.selected;
+            active: p.lit;
+            hit => {root.pick(p.id);}
+            changed hovered => {
+                if self.hovered { root.cap-hover = i; }
+                else if root.cap-hover == i {root.cap-hover = -1;}
+            }
+        }
         legend := Rectangle {
             visible:root.detail;
             // Leave the same margin after the longer line on either side,
@@ -274,11 +315,6 @@ export component Deck inherits Rectangle {
                     else if root.cap-hover==i {root.cap-hover= -1;}
                 }
             }
-        }
-        hit => {root.pick(p.id);}
-        changed hovered => {
-            if self.hovered { root.cap-hover = i; }
-            else if root.cap-hover == i {root.cap-hover = -1;}
         }
         if (chip.selected || p.lit) && p.cx > 0 : link := Rectangle {
             // Thread the upper wires through gaps between the face buttons.
@@ -315,7 +351,7 @@ export component Deck inherits Rectangle {
                 self.upper ? self.start-y + root.row-height + 9px :
                 self.start-y + (self.target-y - self.start-y) * 0.35;
             property <bool> angled:root.landscape && self.stick;
-            property <bool> moving: self.stick || (p.id >= 22 && p.id <= 25);
+            property <bool> moving: self.stick || (p.id >= 15 && p.id <= 18) || (p.id >= 22 && p.id <= 25);
             property <Trace> route: {
                 origin-x: self.origin-x / 1phx, origin-y: self.origin-y / 1phx,
                 scale: self.scale / 1phx, lateral: self.lateral, depth: self.moving ? 0 : root.depth(p.id,p.lit),

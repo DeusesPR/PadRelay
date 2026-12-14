@@ -345,6 +345,7 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     let next = DisplayOptions {
         contrast: Some(true),
         open_maximized: true,
+        reduce_motion: true,
     };
     store.save_display_options(&next).unwrap();
     assert!(store.needs_welcome());
@@ -365,6 +366,9 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     assert_eq!(restored.list().len(), count);
     assert!(Layout::default().save(&settings).is_err());
     assert!(Layout::load(&settings).is_err());
+    fs::write(&settings, br#"{"contrast":true,"open_maximized":true}"#).unwrap();
+    let old = store.display_options().unwrap();
+    assert!(!old.reduce_motion && old.open_maximized && old.contrast == Some(true));
     let future = br#"{"contrast":true,"custom":7}"#;
     fs::write(&settings, future).unwrap();
     assert!(store.save_display_options(&next).is_err());

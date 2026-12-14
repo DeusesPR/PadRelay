@@ -24,12 +24,16 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
 const OBJECT: &str = "/org/freedesktop/portal/desktop";
 const GROUP: &str = "org.freedesktop.appearance";
+const INTERFACE: &str = "org.gnome.desktop.interface";
 struct Settings;
 #[zbus::interface(name = "org.freedesktop.portal.Settings")]
 impl Settings {
     fn read_one(&self, group: &str, key: &str) -> OwnedValue {
-        assert_eq!((group, key), (GROUP, "contrast"));
-        OwnedValue::from(1u32)
+        match (group, key) {
+            (GROUP, "contrast") => OwnedValue::from(1u32),
+            (INTERFACE, "enable-animations") => OwnedValue::from(false),
+            _ => panic!("unexpected setting"),
+        }
     }
 }
 
@@ -117,6 +121,17 @@ fn session() {
     let mut tray = Tray::start().unwrap();
     assert!(!tray.is_active());
     eventually(|| tray.take_contrast() == Some(true));
+    eventually(|| tray.take_reduced_motion() == Some(true));
+    assert_eq!(tray.take_reduced_motion(), None);
+    client
+        .emit_signal(
+            None::<&str>,
+            OBJECT,
+            SETTINGS,
+            "SettingChanged",
+            &(INTERFACE, "enable-animations", OwnedValue::from(true)),
+        )
+        .unwrap();
     assert_eq!(tray.take_contrast(), None);
     for (key, value) in [("color-scheme", 1u32), ("contrast", 5), ("contrast", 0)] {
         client
@@ -130,6 +145,7 @@ fn session() {
             .unwrap();
     }
     eventually(|| tray.take_contrast() == Some(false));
+    eventually(|| tray.take_reduced_motion() == Some(false));
     assert_eq!(tray.take_contrast(), None);
     tray.status(true, false, true);
     let (title, text) = notices
