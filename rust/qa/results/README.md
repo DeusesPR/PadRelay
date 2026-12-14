@@ -71,3 +71,18 @@ python3 -B rust/qa/polling.py --summary polling.csv
 These are local offline editor measurements. They include repainting and handling pointer messages. Windows uses four messages on a private desktop. Linux uses two under Xvfb. Compare builds within each system. Windows process time varies with accounting ticks, so the Windows comparison uses cycle counts directly. The interval excludes the screenshot reader. No game, virtual gamepad or input relay participates in this test.
 
 Run `python -B rust/qa/editor_cost.py /path/to/editor --scale 1.5 --sweeps 1 --runs 1 --idle 1` for each sample. The reported peak covers the process lifetime up to the end of the sweep.
+
+### Stick and trigger movement
+
+[Windows](windows-movement.csv) and [Linux](linux-movement.csv) compare two Rust editor builds. In `15c5aff`, a change to a reading can repaint the entire inspector. In `c7defd2`, the scrollbar responds to actual height changes and the connector keeps its stationary section between samples. Only the part of the line near the moving control needs new pixels.
+
+| Median editor work per move | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Windows, left stick | 15.32 million cycles | 9.93 million cycles | 35.2% |
+| Windows, L2 | 14.30 million cycles | 8.94 million cycles | 37.5% |
+| Linux, left stick | 2.79 ms CPU | 1.62 ms CPU | 41.8% |
+| Linux, L2 | 2.64 ms CPU | 1.52 ms CPU | 42.3% |
+
+Each pair used the same PC, with Windows on a private desktop and Linux under Xvfb in WSL. The order of the two builds alternated over five pairs. Each drag sent 197 pointer moves at 60 Hz at 150% scaling. No move was sent a full interval late. The test checks that the control moves. It does not measure the number of frames presented or any delay from a physical controller.
+
+Run `python -B rust/qa/editor_cost.py /path/to/editor --motion --scale 1.5 --idle 0.5 --runs 1` for each sample. Use the same test script for both binaries.
