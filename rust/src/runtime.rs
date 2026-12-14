@@ -43,6 +43,7 @@ pub fn capture_buttons(layout: &Layout, layer: usize, frame: &Frame, previous: u
 pub struct Mapper {
     mapping: Engine,
     router: axes::Router,
+    pub(crate) gyro_samples: bool,
 }
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Sample {
@@ -70,7 +71,13 @@ impl Mapper {
     pub fn from_layout(layout: &Layout) -> Self {
         let mapping = layout.engine();
         let router = axes::Router::new(layout, mapping.modifier_mask());
-        Self { mapping, router }
+        let gyro_samples = (0..layout.layer_count())
+            .any(|layer| layout.axis(layer, 6).target != crate::axis::Target::Off);
+        Self {
+            mapping,
+            router,
+            gyro_samples,
+        }
     }
 
     pub fn update(&mut self, frame: &Frame, simulated: u64, ms: u64) -> Sample {

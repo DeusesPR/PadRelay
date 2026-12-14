@@ -657,7 +657,17 @@ impl Session {
         edges.clear();
         let ids = self.current.ids;
         let mut latest = [self.current.time_ms; SLOTS];
-        let frames = input.poll_timed_edges(|slot, frame, stamp_ns| {
+        // During play, map every gyro packet for the players who use it.
+        // The editor needs only the most recent reading per display sample.
+        let mut gyro_slots = 0;
+        if self.play.running {
+            for (slot, player) in self.play.players.iter().enumerate() {
+                if player.mapper.as_ref().is_some_and(|m| m.gyro_samples) {
+                    gyro_slots |= 1 << slot;
+                }
+            }
+        }
+        let mut frames = input.poll_timed_edges(gyro_slots, |slot, frame, stamp_ns| {
             if let Some(id) = ids[slot] {
                 latest[slot] = timing::edge_ms(stamp_ns, latest[slot], ms);
                 edges.push(Edge {
@@ -668,6 +678,13 @@ impl Session {
                 });
             }
         });
+        if !self.play.running && !input.monitoring() {
+            // Prevent an idle editor from repainting on every IMU timestamp.
+            for f in frames.iter_mut().flatten() {
+                f.gyro_ns = Some(0);
+                f.gyro = [0.0; 3];
+            }
+        }
         let observation = input.latest_report().and_then(|(slot, stamp)| {
             if let Some(prev) = self.current.observation
                 && prev.slot == slot

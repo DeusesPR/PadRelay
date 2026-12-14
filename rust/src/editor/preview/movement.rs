@@ -40,7 +40,10 @@ impl Movement {
                         frame.pads[i - 2] =
                             Some(((x + 100) as f32 * 0.005, (y + 100) as f32 * 0.005))
                     }
-                    _ => frame.gyro = [-(y as f32) * 0.035, -(x as f32) * 0.035, 0.0],
+                    _ => {
+                        frame.gyro_ns = None;
+                        frame.gyro = [-(y as f32) * 0.035, -(x as f32) * 0.035, 0.0];
+                    }
                 }
             }
         }

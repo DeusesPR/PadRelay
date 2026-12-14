@@ -252,7 +252,7 @@ impl Calibration {
         }
         out.axes[4] = calibrate_trigger(raw.axes[4], self.triggers[0]);
         out.axes[5] = calibrate_trigger(raw.axes[5], self.triggers[1]);
-        if !self.gyro.is_zero() {
+        if raw.gyro_ns != Some(0) && !self.gyro.is_zero() {
             out.gyro = self.corrected_gyro(raw.gyro);
         }
         out

@@ -348,3 +348,48 @@ fn custom_set_audio_is_explicit_and_metadata_free() {
         .is_err()
     );
 }
+
+#[test]
+fn only_new_sensor_reports_move_the_pointer_and_stale_aim_expires() {
+    let mut layout = Layout::default();
+    let route = |target| Axis {
+        target,
+        activation: None,
+        deadzone: 0,
+        ..Axis::stock(6)
+    };
+    layout.set_axis(0, 6, route(Target::Mouse)).unwrap();
+    let mut mouse = Mapper::from_layout(&layout);
+    layout.set_axis(0, 6, route(Target::RightStick)).unwrap();
+    let mut stick = Mapper::from_layout(&layout);
+    let mut f = Frame {
+        gyro: [0.0, -3.5, 0.0],
+        gyro_ns: Some(4_000_000),
+        ..Default::default()
+    };
+    assert_eq!(mouse.update(&f, 0, 100).motion, [0; 2]);
+    assert_eq!(stick.update(&f, 0, 100).axes[2], 32767);
+    for t in 101..=180 {
+        // A fresh button reading or repeated UI tick does not imply new motion.
+        f.buttons ^= 1;
+        assert_eq!(mouse.update(&f, 0, t).motion, [0; 2]);
+        assert_eq!(
+            stick.update(&f, 0, t).axes[2],
+            if t < 160 { 32767 } else { 0 }
+        );
+    }
+    f.gyro_ns = Some(14_000_000);
+    assert_eq!(mouse.update(&f, 0, 181).motion, [0; 2]);
+    assert_eq!(stick.update(&f, 0, 181).axes[2], 32767);
+    f.gyro_ns = Some(24_000_000);
+    // SDL delivered two buffered reports in one poll, 10 ms apart.
+    assert_eq!(mouse.update(&f, 0, 181).motion, [7, 0]);
+    assert_eq!(mouse.update(&f, 0, 182).motion, [0; 2]);
+    f.gyro_ns = Some(1_600_000_000);
+    assert_eq!(mouse.update(&f, 0, 183).motion, [0; 2]);
+    f.gyro_ns = Some(0);
+    assert_eq!(stick.update(&f, 0, 184).axes[2], 0);
+    assert_eq!(mouse.update(&f, 0, 184).motion, [0; 2]);
+    f.gyro_ns = Some(1_610_000_000);
+    assert_eq!(mouse.update(&f, 0, 190).motion, [0; 2]);
+}

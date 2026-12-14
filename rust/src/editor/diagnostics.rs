@@ -25,6 +25,7 @@ struct Capture {
     sampler: Sampler,
     source: Option<(usize, u32)>,
     last_ms: Option<u64>,
+    gyro_ns: Option<u64>,
     samples: u32,
 }
 
@@ -66,7 +67,16 @@ impl Capture {
         }
         if self.last_ms != Some(s.time_ms) {
             self.last_ms = Some(s.time_ms);
-            self.sampler.push(&s.frames[slot].unwrap());
+            let frame = &s.frames[slot].unwrap();
+            if self.sampler.gyro_active() {
+                if let Some(ns) = frame.gyro_ns
+                    && (ns == 0 || self.gyro_ns == Some(ns))
+                {
+                    return Ok(());
+                }
+                self.gyro_ns = frame.gyro_ns;
+            }
+            self.sampler.push(frame);
             self.samples += 1;
         }
         Ok(())
@@ -614,6 +624,19 @@ mod tests {
             ..Default::default()
         });
         s
+    }
+
+    #[test]
+    fn gyro_calibration_needs_distinct_sensor_samples() {
+        let mut cap = Capture::default();
+        cap.start(2, 1, 9, 0);
+        for ms in 0..100 {
+            let mut s = frame(9, ms * 15, 0);
+            s.frames[1].as_mut().unwrap().gyro_ns = Some(if ms < 4 { 12345 } else { 0 });
+            cap.push(1, &s).unwrap();
+        }
+        assert_eq!(cap.samples, 1);
+        assert!(cap.finish(Calibration::default()).is_err());
     }
 
     #[test]

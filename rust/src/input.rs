@@ -227,6 +227,10 @@ pub struct Frame {
     pub battery: i32,
     /// Gyroscope angular velocity `[pitch, yaw, roll]` in rad/s.
     pub gyro: [f32; 3],
+    /// SDL sensor clock in nanoseconds. Some(0) means hardware has no fresh
+    /// report. Synthetic Test controls use None and advance on the mapper clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gyro_ns: Option<u64>,
     /// Left (`[0]`) and right (`[1]`) trackpad finger 0 coordinates normalized to `0.0..=1.0`.
     pub pads: [Option<(f32, f32)>; 2],
 }
@@ -348,8 +352,7 @@ impl Input {
 
     /// Time base for both SDL event timestamps and mapped deadlines.
     pub(crate) fn ticks_ns(&self) -> u64 {
-        // SAFETY: the SDL library stays loaded throughout the session.
-        unsafe { (self.core.backend.fns.get_ticks_ns)() }
+        self.core.backend.clock_ns()
     }
     pub(crate) fn latest_report(&self) -> Option<(usize, u64)> {
         let meter = self.core.monitor.as_ref()?;
@@ -357,9 +360,10 @@ impl Input {
     }
     pub(crate) fn poll_timed_edges(
         &mut self,
+        gyro_slots: u8,
         on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
-        self.core.poll_timed_edges(on_edge)
+        self.core.poll_timed_edges(gyro_slots, on_edge)
     }
 
     pub fn monitoring(&self) -> bool {
@@ -565,7 +569,6 @@ struct SdlFns {
     ) -> bool,
     gamepad_has_sensor: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
     set_gamepad_sensor_enabled: unsafe extern "C" fn(*mut SdlGamepad, c_int, bool) -> bool,
-    get_gamepad_sensor_data: unsafe extern "C" fn(*mut SdlGamepad, c_int, *mut f32, c_int) -> bool,
     get_gamepad_capsense: Option<unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool>,
     rumble_gamepad: unsafe extern "C" fn(*mut SdlGamepad, u16, u16, u32) -> bool,
 }
@@ -617,7 +620,6 @@ impl SdlFns {
                 get_gamepad_touchpad_finger: load_symbol(lib, b"SDL_GetGamepadTouchpadFinger\0")?,
                 gamepad_has_sensor: load_symbol(lib, b"SDL_GamepadHasSensor\0")?,
                 set_gamepad_sensor_enabled: load_symbol(lib, b"SDL_SetGamepadSensorEnabled\0")?,
-                get_gamepad_sensor_data: load_symbol(lib, b"SDL_GetGamepadSensorData\0")?,
                 get_gamepad_capsense,
                 rumble_gamepad: load_symbol(lib, b"SDL_RumbleGamepad\0")?,
             })
@@ -673,6 +675,7 @@ enum BackendEvent {
     },
     GyroUpdate {
         id: u32,
+        sensor_ns: u64,
         data: [f32; 3],
     },
     Other,
@@ -685,6 +688,9 @@ trait Backend {
     fn poll_event(&mut self) -> Option<BackendEvent>;
     fn last_event_ns(&self) -> u64 {
         0
+    }
+    fn clock_ns(&self) -> u64 {
+        self.last_event_ns()
     }
     fn list_gamepad_ids(&mut self) -> Vec<u32>;
     fn vendor_product(&mut self, id: u32) -> (u16, u16);
@@ -699,7 +705,6 @@ trait Backend {
     fn touchpad_finger(&mut self, handle: Self::Handle, touchpad: c_int) -> Option<(f32, f32)>;
     fn has_gyro(&mut self, handle: Self::Handle) -> bool;
     fn set_gyro_enabled(&mut self, handle: Self::Handle, enabled: bool) -> bool;
-    fn gyro_data(&mut self, handle: Self::Handle) -> Option<[f32; 3]>;
     fn rumble(&mut self, handle: Self::Handle, low: u16, high: u16, ms: u32);
     fn quit(&mut self);
 }
@@ -769,6 +774,10 @@ impl Backend for SdlBackend {
     type Handle = *mut SdlGamepad;
     fn last_event_ns(&self) -> u64 {
         self.timestamp
+    }
+    fn clock_ns(&self) -> u64 {
+        // SAFETY: the SDL library stays loaded throughout the session.
+        unsafe { (self.fns.get_ticks_ns)() }
     }
 
     fn update_gamepads(&mut self) {
@@ -843,6 +852,7 @@ impl Backend for SdlBackend {
                 if sensor_ev.sensor == SDL_SENSOR_GYRO {
                     BackendEvent::GyroUpdate {
                         id: sensor_ev.which,
+                        sensor_ns: sensor_ev.sensor_timestamp,
                         data: sensor_ev.data,
                     }
                 } else {
@@ -959,15 +969,6 @@ impl Backend for SdlBackend {
         unsafe { (self.fns.set_gamepad_sensor_enabled)(handle, SDL_SENSOR_GYRO, enabled) }
     }
 
-    fn gyro_data(&mut self, handle: Self::Handle) -> Option<[f32; 3]> {
-        let mut data = [0.0f32; 3];
-        // SAFETY: `handle` is a live opened `SDL_Gamepad*`; `data` has space for 3 floats.
-        let ok = unsafe {
-            (self.fns.get_gamepad_sensor_data)(handle, SDL_SENSOR_GYRO, data.as_mut_ptr(), 3)
-        };
-        if ok { Some(data) } else { None }
-    }
-
     fn rumble(&mut self, handle: Self::Handle, low: u16, high: u16, ms: u32) {
         // SAFETY: `handle` is a live opened `SDL_Gamepad*`.
         let _ = unsafe { (self.fns.rumble_gamepad)(handle, low, high, ms) };
@@ -988,7 +989,23 @@ struct Slot<H: Copy> {
     id: u32,
     handle: H,
     gyro_enabled: bool,
+    gyro_received_ns: u64,
     state: Frame,
+}
+
+pub(crate) const GYRO_EXPIRY_MS: u64 = 60;
+
+impl<H: Copy> Slot<H> {
+    // Report time and sensor time have different origins. Use the former
+    // for freshness and the latter to integrate exactly one sample.
+    fn snapshot(&self, event_ns: u64) -> Frame {
+        let mut frame = self.state;
+        if event_ns.saturating_sub(self.gyro_received_ns) >= GYRO_EXPIRY_MS * 1_000_000 {
+            frame.gyro_ns = Some(0);
+            frame.gyro = [0.0; 3];
+        }
+        frame
+    }
 }
 
 struct InputCore<B: Backend> {
@@ -1035,7 +1052,7 @@ impl<B: Backend> InputCore<B> {
         };
         let gyro_enabled =
             self.backend.has_gyro(handle) && self.backend.set_gyro_enabled(handle, true);
-        let (state, power) = self.sample_handle(handle, gyro_enabled, [0.0; 3]);
+        let (state, power) = self.sample_handle(handle, [0.0; 3], Some(0));
         self.slots[slot_idx] = Some(Slot {
             info: DeviceInfo {
                 product,
@@ -1045,6 +1062,7 @@ impl<B: Backend> InputCore<B> {
             id,
             handle,
             gyro_enabled,
+            gyro_received_ns: 0,
             state,
         });
     }
@@ -1089,8 +1107,8 @@ impl<B: Backend> InputCore<B> {
     fn sample_handle(
         &mut self,
         handle: B::Handle,
-        gyro_enabled: bool,
-        prev_gyro: [f32; 3],
+        gyro: [f32; 3],
+        gyro_ns: Option<u64>,
     ) -> (Frame, i32) {
         let mut buttons = 0u64;
 
@@ -1122,12 +1140,6 @@ impl<B: Backend> InputCore<B> {
             }
         }
 
-        let gyro = if gyro_enabled {
-            self.backend.gyro_data(handle).unwrap_or(prev_gyro)
-        } else {
-            [0.0; 3]
-        };
-
         let (power, battery) = self.backend.battery(handle);
 
         (
@@ -1136,6 +1148,7 @@ impl<B: Backend> InputCore<B> {
                 axes,
                 battery,
                 gyro,
+                gyro_ns,
                 pads,
             },
             power,
@@ -1150,11 +1163,12 @@ impl<B: Backend> InputCore<B> {
         &mut self,
         mut on_edge: impl FnMut(usize, Frame),
     ) -> [Option<Frame>; MAX_SLOTS] {
-        self.poll_timed_edges(|slot, frame, _| on_edge(slot, frame))
+        self.poll_timed_edges(0, |slot, frame, _| on_edge(slot, frame))
     }
 
     fn poll_timed_edges(
         &mut self,
+        gyro_slots: u8,
         mut on_edge: impl FnMut(usize, Frame, u64),
     ) -> [Option<Frame>; MAX_SLOTS] {
         let mut detached_ids = [0u32; 16];
@@ -1202,7 +1216,8 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if slot.state.buttons != prev {
-                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
+                            let event_ns = self.backend.last_event_ns();
+                            on_edge(slot_idx, slot.snapshot(event_ns), event_ns);
                         }
                     }
                 }
@@ -1218,7 +1233,8 @@ impl<B: Backend> InputCore<B> {
                             && old != value
                             && self.backend.gamepad_connected(slot.handle)
                         {
-                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
+                            let event_ns = self.backend.last_event_ns();
+                            on_edge(slot_idx, slot.snapshot(event_ns), event_ns);
                         }
                     }
                 }
@@ -1246,7 +1262,8 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if was_down != down && self.backend.gamepad_connected(slot.handle) {
-                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
+                            let event_ns = self.backend.last_event_ns();
+                            on_edge(slot_idx, slot.snapshot(event_ns), event_ns);
                         }
                     }
                 }
@@ -1263,16 +1280,35 @@ impl<B: Backend> InputCore<B> {
                             slot.state.buttons &= !mask;
                         }
                         if was_down != down && self.backend.gamepad_connected(slot.handle) {
-                            on_edge(slot_idx, slot.state, self.backend.last_event_ns());
+                            let event_ns = self.backend.last_event_ns();
+                            on_edge(slot_idx, slot.snapshot(event_ns), event_ns);
                         }
                     }
                 }
-                BackendEvent::GyroUpdate { id, data } => {
+                BackendEvent::GyroUpdate {
+                    id,
+                    data,
+                    sensor_ns,
+                } => {
                     if let Some(slot_idx) = self.find_slot_by_id(id)
                         && let Some(slot) = self.slots[slot_idx].as_mut()
                         && slot.gyro_enabled
                     {
-                        slot.state.gyro = data;
+                        let event_ns = self.backend.last_event_ns();
+                        let stamp = if sensor_ns == 0 { event_ns } else { sensor_ns };
+                        // SDL_GetGamepadSensorData is a cache, not a new sensor
+                        // report. Never refresh a sample because a button changed.
+                        if stamp != 0
+                            && slot.state.gyro_ns != Some(stamp)
+                            && data.iter().all(|v| v.is_finite())
+                        {
+                            slot.state.gyro = data;
+                            slot.state.gyro_ns = Some(stamp);
+                            slot.gyro_received_ns = event_ns;
+                            if gyro_slots & (1 << slot_idx) != 0 {
+                                on_edge(slot_idx, slot.state, event_ns);
+                            }
+                        }
                     }
                 }
                 BackendEvent::Other => {}
@@ -1298,20 +1334,21 @@ impl<B: Backend> InputCore<B> {
             self.scan_existing(&detached_ids[..detached_len]);
         }
 
+        let now = self.backend.clock_ns();
         let mut frames = [None; MAX_SLOTS];
         for (idx, frame_out) in frames.iter_mut().enumerate() {
-            let Some((handle, gyro_enabled, prev_gyro)) = self.slots[idx]
+            let Some((handle, gyro, gyro_ns)) = self.slots[idx]
                 .as_ref()
-                .map(|slot| (slot.handle, slot.gyro_enabled, slot.state.gyro))
+                .map(|slot| (slot.handle, slot.state.gyro, slot.state.gyro_ns))
             else {
                 continue;
             };
-            let (frame, power) = self.sample_handle(handle, gyro_enabled, prev_gyro);
+            let (frame, power) = self.sample_handle(handle, gyro, gyro_ns);
             if let Some(slot) = self.slots[idx].as_mut() {
                 slot.state = frame;
                 slot.info.power = power;
+                *frame_out = Some(slot.snapshot(now));
             }
-            *frame_out = Some(frame);
         }
 
         frames
@@ -1362,7 +1399,6 @@ mod tests {
         pads: [Option<(f32, f32)>; 2],
         has_gyro: bool,
         gyro_enabled: bool,
-        gyro_data: Option<[f32; 3]>,
         open_count: usize,
         close_count: usize,
         rumbles: Vec<(u16, u16, u32)>,
@@ -1383,7 +1419,6 @@ mod tests {
                 pads: [None, None],
                 has_gyro: true,
                 gyro_enabled: false,
-                gyro_data: Some([0.0, 0.0, 0.0]),
                 open_count: 0,
                 close_count: 0,
                 rumbles: Vec::new(),
@@ -1560,14 +1595,6 @@ mod tests {
             }
         }
 
-        fn gyro_data(&mut self, handle: Self::Handle) -> Option<[f32; 3]> {
-            let st = self.state.borrow();
-            st.handles
-                .get(&handle)
-                .and_then(|id| st.devices.get(id))
-                .and_then(|d| d.gyro_data)
-        }
-
         fn rumble(&mut self, handle: Self::Handle, low: u16, high: u16, ms: u32) {
             let mut st = self.state.borrow_mut();
             if let Some(&id) = st.handles.get(&handle)
@@ -1733,7 +1760,6 @@ mod tests {
             let mut dev = FakeDevice::triton(TRITON_PRODUCT_BLE);
             dev.power_state = SDL_POWERSTATE_CHARGING;
             dev.battery_percent = 63;
-            dev.gyro_data = None; // Exercise sensor event fallback first.
             st.devices.insert(10, dev);
             st.enumerated_ids.push(10);
         }
@@ -1744,6 +1770,7 @@ mod tests {
             .borrow_mut()
             .events
             .push_back(BackendEvent::GyroUpdate {
+                sensor_ns: 50_000_000,
                 id: 10,
                 data: [1.25, -0.5, 0.75],
             });
@@ -1751,10 +1778,33 @@ mod tests {
         assert_eq!(f1.battery, 63);
         assert_eq!(f1.gyro, [1.25, -0.5, 0.75]);
 
-        // Direct sensor read overrides cached event reading.
-        state.borrow_mut().devices.get_mut(&10).unwrap().gyro_data = Some([-2.0, 0.25, 3.5]);
-        let f2 = core.poll()[0].expect("slot 0 active");
-        assert_eq!(f2.gyro, [-2.0, 0.25, 3.5]);
+        assert_eq!(f1.gyro_ns, Some(50_000_000));
+        let gyro = |sensor_ns| BackendEvent::GyroUpdate {
+            id: 10,
+            data: [-2.0, 0.25, 3.5],
+            sensor_ns,
+        };
+        {
+            let mut st = state.borrow_mut();
+            st.events
+                .extend([gyro(50_000_000), gyro(55_000_000), gyro(60_000_000)]);
+            st.event_stamps
+                .extend([5_000_000, 10_000_000, 15_000_000, 16_000_000]);
+        }
+        let mut stamps = vec![];
+        let f = core.poll_timed_edges(1, |_, frame, _| stamps.push(frame.gyro_ns));
+        assert_eq!(stamps, [Some(55_000_000), Some(60_000_000)]);
+        assert_eq!(f[0].unwrap().gyro, [-2.0, 0.25, 3.5]);
+        state.borrow_mut().event_stamps.push_back(75_000_000);
+        let expired = core.poll()[0].unwrap();
+        assert_eq!(expired.gyro, [0.; 3]);
+        assert_eq!(expired.gyro_ns, Some(0));
+        {
+            let mut st = state.borrow_mut();
+            st.events.push_back(gyro(0));
+            st.event_stamps.extend([80_000_000, 81_000_000]);
+        }
+        assert_eq!(core.poll()[0].unwrap().gyro_ns, Some(80_000_000));
     }
 
     #[test]
@@ -1869,7 +1919,7 @@ mod tests {
             }
         }
         let mut edges = Vec::new();
-        core.poll_timed_edges(|slot, frame, ts| edges.push((slot, frame.buttons, ts)));
+        core.poll_timed_edges(0, |slot, frame, ts| edges.push((slot, frame.buttons, ts)));
         assert_eq!(edges, [(0, 1 << BIT_A, 12_000_100), (0, 0, 322_000_400)]);
         assert_eq!(core.monitor.as_ref().unwrap().last.unwrap().0, 322_000_400);
     }
@@ -1997,6 +2047,7 @@ mod tests {
                 y: 0.75,
             });
             st.events.push_back(BackendEvent::GyroUpdate {
+                sensor_ns: 50_000_000,
                 id: 1,
                 data: [0.5, -1.0, 2.0],
             });

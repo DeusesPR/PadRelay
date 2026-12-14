@@ -582,6 +582,7 @@ fn pack(buttons: u64, axes: [i16; 6], gyro: [f32; 3], pads: [Option<(f32, f32)>;
         axes,
         battery: -1,
         gyro,
+        gyro_ns: None,
         pads,
     }
 }

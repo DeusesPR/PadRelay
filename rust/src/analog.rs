@@ -390,6 +390,7 @@ mod tests {
             axes: [0; 6],
             battery: 100,
             gyro: [0.0; 3],
+            gyro_ns: None,
             pads: [None, None],
         }
     }
