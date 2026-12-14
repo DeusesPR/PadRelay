@@ -1,4 +1,5 @@
 import "../../assets/fonts/Inter.ttf";
+import { ReleasePanel, ReleaseInfo } from "update.slint";
 import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { ShortcutPanel } from "shortcut.slint";
@@ -15,7 +16,7 @@ import { TestPanel, Position } from "test.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-export { ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -47,6 +48,7 @@ export component App inherits Window {
     in property <bool> has-tray;
     in property <bool> can-startup;
     in property <bool> startup;
+    in property <ReleaseInfo> release-info;
     in property <bool> update-ready;
     in property <bool> can-check;
     in property <bool> auto-check;
@@ -374,7 +376,7 @@ export component App inherits Window {
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if root.page=="tools" && !root.playing && !root.creating : KeyButton {
                         title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
@@ -400,6 +402,13 @@ export component App inherits Window {
                     data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
                     change(k,n)=>{root.change(k,n);} command(k)=>{root.command(k);}
                 }
+                if root.page=="release" : ReleasePanel {
+                    info:root.release-info; installed:root.version; status:root.update-status;
+                    checking:root.checking-version; small:root.small; playing:root.playing;
+                    unsaved:root.dirty || root.creating;
+                    command(k)=>{root.command(k);}
+                    choose(n)=>{root.change("update-format",n);}
+                }
                 if root.page=="updates" : VerticalLayout {
                     spacing:root.small?10px:18px;
                     HorizontalLayout {
@@ -409,7 +418,7 @@ export component App inherits Window {
                             Heading {text:"PadRelay Next  ·  " + root.version;font-size:18px;}
                             Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
                         }
-                        if root.update-ready : KeyButton {width:180px; height:38px;title:"View release";primary:true;enabled:!root.checking-version;hit=>{root.command("update-view");}}
+                        if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
                         KeyButton {width:180px; height:38px;
                             icon:@image-url("icons/update.svg");
                             title:root.checking-version?"Checking…":"Check now"; enabled:root.can-check && !root.checking-version;

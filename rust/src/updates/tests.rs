@@ -377,13 +377,17 @@ fn curl_plan_stays_on_the_official_list() {
         "https://api.github.com/repos/DeusesPR/PadRelay/releases"
     );
     assert!(!RELEASES.contains("latest"));
-    let plan = curl_plan(Path::new("body.json"), "0.1.0-dev").unwrap();
-    assert_eq!(plan.args.first().map(String::as_str), Some("-q"));
-    assert_eq!(plan.args.last().map(String::as_str), Some(RELEASES));
+    let plan = transport::request(RELEASES, MAX_BODY as u64, "0.1.0-dev").unwrap();
+    let args: Vec<_> = plan
+        .get_args()
+        .map(|v| v.to_str().unwrap().to_owned())
+        .collect();
+    let program = plan.get_program().to_str().unwrap();
+    assert_eq!(args.first().map(String::as_str), Some("-q"));
+    assert_eq!(args.last().map(String::as_str), Some(RELEASES));
     {
         let has = |left: &str, right: &str| {
-            plan.args
-                .windows(2)
+            args.windows(2)
                 .any(|pair| pair[0] == left && pair[1] == right)
         };
         assert!(has("--max-redirs", "0"));
@@ -395,33 +399,23 @@ fn curl_plan_stays_on_the_official_list() {
         assert!(has("--retry", "0"));
         assert!(has("--user-agent", "PadRelay-Next/0.1.0-dev"));
     }
-    for arg in &plan.args {
+    for arg in &args {
         assert!(!arg.contains("latest"), "{arg}");
         assert_ne!(arg, "-L");
         assert_ne!(arg, "--location");
         assert_ne!(arg, "--location-trusted");
         assert_ne!(arg, "--config");
     }
-    assert!(!plan.program.contains("cmd"));
+    assert!(!program.contains("cmd"));
     assert_eq!(user_agent("0.1.0\n-dev"), "PadRelay-Next/0.1.0-dev");
     assert_eq!(user_agent("  "), "PadRelay-Next/dev");
-    assert!(status_line_ok(
-        b"200 https://api.github.com/repos/DeusesPR/PadRelay/releases\n"
-    ));
-    assert!(!status_line_ok(
-        b"302 https://objects.githubusercontent.com/x"
-    ));
-    assert!(!status_line_ok(
-        b"200 https://api.github.com/repos/DeusesPR/PadRelay/releases/latest"
-    ));
-    assert!(!status_line_ok(b"200 https://evil.example/releases"));
     #[cfg(windows)]
     {
-        assert_eq!(plan.program, CURL_WINDOWS);
+        assert_eq!(program, CURL_WINDOWS);
         assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
     }
     #[cfg(target_os = "linux")]
-    assert_eq!(plan.program, CURL_LINUX);
+    assert_eq!(program, CURL_LINUX);
     #[cfg(any(target_os = "linux", test))]
     {
         assert_eq!(CURL_LINUX, "/usr/bin/curl");

@@ -531,6 +531,10 @@ impl Editor {
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
         match key {
+            "update-format" => {
+                self.version.choose(w, n);
+                return Ok(());
+            }
             _ if key.starts_with("share-") => {
                 self.change_sharing(w, key, n);
                 return Ok(());
@@ -1021,7 +1025,7 @@ impl Editor {
         padrelay::runtime::capture_buttons(&self.book.profile().layout, self.layer, &cal, previous)
     }
     pub fn tick(&mut self, w: &App) {
-        self.version.tick(w);
+        self.version.tick(w, self.can_open_update(w));
         self.sharing.tick(w);
         self.shell_tick(w);
         if self.picker.receive() {

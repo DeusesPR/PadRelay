@@ -66,3 +66,11 @@ Use the **Build and verify desktop packages** workspace task or run `./rust/Pack
 - The Windows files test compiles the same Inno `[Files]` section as a disposable extraction probe. It compares every SHA-256 digest with the staged files, then runs the offline editor from the extracted folder. This probe contains no shortcuts, driver steps or uninstall registration. Separate tests cover the driver choice, file checks, final installer metadata and checksum. The installer wizard, elevation, installed shortcuts and real driver still need an installation test on a dedicated machine.
 - The Linux test checks the checksums of all three archives, extracts each in a fresh directory and verifies the executable, SDL, source revision, launcher, desktop entry and Rust notices. It opens the offline editor through each launcher. The combined task compares these sessions with the Windows screenshots. No package manager installation or host udev changes are involved.
 - Output stays in `dist/rust-next-windows-packages` and `dist/rust-next-linux-packages`. All source revisions come from Git HEAD. Use a clean checkout when making builds for other people.
+
+## Optional public download check
+
+The normal test suite uses local release data. To test the live GitHub release endpoint, HTTPS redirects and checksums without writing a package or running an installer, run the following command from the repository root. It reads the published stable Windows setup or Linux Debian package, according to the host system. This test never offers a stable package to Next.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked --lib public_asset_stream -- --ignored
+```

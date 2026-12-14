@@ -2,7 +2,8 @@
 //!
 //! The editor keeps one [`Updates`] value and calls [`Updates::tick`] from its
 //! timer. The constructor only reads `padrelay-next-updates.json` in the
-//! directory it is given. Nothing is downloaded, installed, or opened.
+//! directory it is given. A check downloads metadata only. Fetching an
+//! installer requires a separate, explicit request.
 //!
 //! Automatic checks stay off until [`Updates::set_enabled`] is true. While the
 //! editor is open they run at most once a day. [`Updates::manual`] always asks
@@ -12,22 +13,25 @@
 //!
 //! Only a non-draft, non-prerelease GitHub release whose tag is exactly
 //! `padrelay-next-` plus an optional `v` plus `MAJOR.MINOR.PATCH` can match.
-//! Legacy `padrelay-v` tags are ignored. Windows needs
-//! `PadRelay-Next-Setup-x64.exe` and the same name with `.sha256`. Linux needs
-//! one of `PadRelay-Next-linux-x86_64.deb`, `.rpm`, or `.tar.gz`, each with its
-//! `.sha256`. Both files must use the canonical `https://github.com/DeusesPR/PadRelay`
+//! Legacy tags are ignored. Windows needs `PadRelay-Next-Setup-x64.exe`.
+//! Linux needs `PadRelay-Next-linux-x86_64.deb`, `.rpm` or `.tar.gz`.
+//! Include a matching `.sha256` file or combined `SHA256SUMS.txt`. Both
+//! assets must use the canonical `https://github.com/DeusesPR/PadRelay`
 //! download URL. The list itself is only
 //! `https://api.github.com/repos/DeusesPR/PadRelay/releases`.
 
 use semver::Version as Semver;
 use serde::{Deserialize, Serialize};
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod package;
+mod transport;
+pub use package::{Downloaded, Package, Transfer};
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +44,7 @@ const CURL_WINDOWS: &str = r"C:\Windows\System32\curl.exe";
 #[cfg(any(target_os = "linux", test))]
 const CURL_LINUX: &str = "/usr/bin/curl";
 const DAY: i64 = 86_400;
+const SUMS: &str = "SHA256SUMS.txt";
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_STORE: usize = 65_536;
 const MAX_YEAR_SECS: i64 = 253_402_300_799;
@@ -71,6 +76,7 @@ const PROXY_KEYS: &[&str] = &[
 ];
 
 struct Offer {
+    packages: Vec<Package>,
     version: String,
     page: String,
     tag: String,
@@ -95,11 +101,6 @@ enum Source {
     Network,
     #[cfg_attr(not(test), allow(dead_code))]
     Blocked,
-}
-
-struct Plan {
-    program: &'static str,
-    args: Vec<String>,
 }
 
 /// PadRelay Next update notice and schedule.
@@ -229,6 +230,15 @@ impl Updates {
     pub fn url(&self) -> Option<&str> {
         host_files()?;
         self.notice.as_ref().map(|notice| notice.page.as_str())
+    }
+
+    /// Verified metadata is never restored from disk. A cached notice
+    /// needs a fresh check before any package can be downloaded.
+    pub fn packages(&self) -> &[Package] {
+        if self.busy || self.ok != Some(true) {
+            return &[];
+        }
+        self.notice.as_ref().map_or(&[], |n| n.packages.as_slice())
     }
 
     pub fn summary(&self) -> String {
@@ -427,6 +437,7 @@ fn notice_from_tag(tag: &str) -> Option<Offer> {
         return None;
     }
     Some(Offer {
+        packages: Vec::new(),
         version: version.to_string(),
         page: page_url(tag),
         tag: tag.to_string(),
@@ -436,7 +447,7 @@ fn notice_from_tag(tag: &str) -> Option<Offer> {
 fn run(source: Source, current: &str, files: &[&str]) -> Result<Option<Offer>, String> {
     let bytes = match source {
         Source::Body(body) => body?,
-        Source::Network => download()?,
+        Source::Network => transport::feed(&transport::Progress::default())?,
         Source::Blocked => return Err(ERR_CHECK.to_string()),
     };
     if bytes.len() > MAX_BODY {
@@ -487,6 +498,10 @@ fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Optio
         return None;
     }
     let offer = Offer {
+        packages: files
+            .iter()
+            .filter_map(|name| Package::parse(assets, tag, name))
+            .collect(),
         version: version.to_string(),
         page: page_url(tag),
         tag: tag.to_string(),
@@ -497,7 +512,7 @@ fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Optio
 fn packaged(assets: &[serde_json::Value], tag: &str, files: &[&str]) -> bool {
     files.iter().any(|file| {
         let hash = format!("{file}.sha256");
-        has_file(assets, tag, file) && has_file(assets, tag, &hash)
+        has_file(assets, tag, file) && (has_file(assets, tag, &hash) || has_file(assets, tag, SUMS))
     })
 }
 
@@ -609,40 +624,6 @@ fn user_agent(version: &str) -> String {
     }
 }
 
-fn curl_plan(output: &Path, version: &str) -> Result<Plan, String> {
-    let program = curl_program().ok_or(ERR_CHECK)?;
-    let output = output.to_str().ok_or(ERR_CHECK)?;
-    let args = vec![
-        "-q".to_string(),
-        "--proto".to_string(),
-        "=https".to_string(),
-        "--proto-redir".to_string(),
-        "=https".to_string(),
-        "--max-redirs".to_string(),
-        "0".to_string(),
-        "--retry".to_string(),
-        "0".to_string(),
-        "--noproxy".to_string(),
-        "*".to_string(),
-        "--max-time".to_string(),
-        "15".to_string(),
-        "--max-filesize".to_string(),
-        "4194304".to_string(),
-        "--silent".to_string(),
-        "--show-error".to_string(),
-        "--user-agent".to_string(),
-        user_agent(version),
-        "--header".to_string(),
-        "Accept: application/vnd.github+json".to_string(),
-        "--output".to_string(),
-        output.to_string(),
-        "--write-out".to_string(),
-        "%{http_code} %{url_effective}".to_string(),
-        RELEASES.to_string(),
-    ];
-    Ok(Plan { program, args })
-}
-
 fn curl_program() -> Option<&'static str> {
     #[cfg(windows)]
     {
@@ -656,69 +637,6 @@ fn curl_program() -> Option<&'static str> {
     {
         None
     }
-}
-
-fn download() -> Result<Vec<u8>, String> {
-    let tmp = tempfile::NamedTempFile::new().map_err(|_| ERR_CHECK.to_string())?;
-    let tmp = tmp.into_temp_path();
-    let plan = curl_plan(tmp.as_ref(), env!("CARGO_PKG_VERSION"))?;
-    let mut cmd = Command::new(plan.program);
-    cmd.args(&plan.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .current_dir(std::env::temp_dir());
-    for key in PROXY_KEYS {
-        cmd.env_remove(key);
-    }
-    hide(&mut cmd);
-    let mut child = cmd.spawn().map_err(|_| ERR_CHECK.to_string())?;
-    let status = wait_child(&mut child)?;
-    let mut header = Vec::new();
-    if let Some(stdout) = child.stdout.as_mut() {
-        let _ = stdout.take(1024).read_to_end(&mut header);
-    }
-    if !status.success() || !status_line_ok(&header) {
-        return Err(ERR_CHECK.to_string());
-    }
-    read_limited(tmp.as_ref())
-}
-
-fn status_line_ok(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.trim();
-    let Some((code, effective)) = text.split_once(' ') else {
-        return false;
-    };
-    code == "200" && effective.trim() == RELEASES
-}
-
-fn wait_child(child: &mut Child) -> Result<std::process::ExitStatus, String> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if start.elapsed() >= Duration::from_secs(20) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(ERR_CHECK.to_string());
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(30)),
-            Err(_) => return Err(ERR_CHECK.to_string()),
-        }
-    }
-}
-
-fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|_| ERR_CHECK.to_string())?;
-    let mut buf = Vec::new();
-    file.take(MAX_BODY as u64 + 1)
-        .read_to_end(&mut buf)
-        .map_err(|_| ERR_CHECK.to_string())?;
-    if buf.len() > MAX_BODY {
-        return Err(ERR_CHECK.to_string());
-    }
-    Ok(buf)
 }
 
 fn hide(cmd: &mut Command) {
