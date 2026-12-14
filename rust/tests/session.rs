@@ -163,6 +163,10 @@ mod driver {
             .arg(&src)
             .arg("-o")
             .arg(&out);
+        // Rebuilds of the same fake DLL should have the same bytes. Otherwise
+        // the PE timestamp changes each run and every load is a cold start.
+        #[cfg(all(windows, target_env = "msvc"))]
+        cmd.arg("-Clink-arg=/Brepro");
         let (status, _stdout, stderr) = run_bounded(&mut cmd, Duration::from_secs(60))?;
         if status.success() {
             Ok(())
@@ -321,13 +325,20 @@ end
     }
 
     fn wait_line(
-        lines: &Mutex<Vec<String>>,
-        limit: Duration,
+        relay: &mut Relay,
+        expected: &str,
         pred: impl Fn(&str) -> bool,
     ) -> Result<String, String> {
-        let deadline = Instant::now() + limit;
+        // Loading a newly linked DLL on Windows can take longer than a
+        // controller step. Only allow the extra time before the first report.
+        let start = Instant::now();
         loop {
-            let lines = snapshot(lines);
+            let lines = snapshot(&relay.lines);
+            let limit = if cfg!(windows) && lines.is_empty() {
+                Duration::from_secs(30)
+            } else {
+                PHASE
+            };
             if lines.iter().any(|line| line == "TOO_MANY_LINES") {
                 return Err("relay produced too many JSON lines".into());
             }
@@ -337,8 +348,19 @@ end
             if let Some(line) = lines.into_iter().find(|line| pred(line)) {
                 return Ok(line);
             }
-            if Instant::now() >= deadline {
-                return Err("timed out waiting for a relay notice".into());
+            if let Some(status) = relay
+                .child
+                .as_mut()
+                .unwrap()
+                .try_wait()
+                .map_err(|e| e.to_string())?
+            {
+                return Err(format!("relay exited with {status} before {expected}"));
+            }
+            if start.elapsed() >= limit {
+                return Err(format!(
+                    "timed out waiting for {expected} while relay was running"
+                ));
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -456,8 +478,9 @@ end
     }
 
     fn exercise(relay: &mut Relay, cursor: &Path, rumble: &Path) -> Result<(), String> {
-        let lines = Arc::clone(&relay.lines);
-        let two = wait_line(&lines, PHASE, |line| has_ids(line, "11,12,null,null"))?;
+        let two = wait_line(relay, "the first two controllers", |line| {
+            has_ids(line, "11,12,null,null")
+        })?;
         if !two.contains("\"product\":4866") || !two.contains("\"product\":4867") {
             return Err(format!(
                 "two-slot snapshot missed product ids\n{}",
@@ -465,19 +488,25 @@ end
             ));
         }
         set_cursor(cursor, 1)?;
-        wait_line(&lines, PHASE, |line| has_ids(line, "11,12,13,null"))?;
+        wait_line(relay, "the third controller", |line| {
+            has_ids(line, "11,12,13,null")
+        })?;
         set_cursor(cursor, 2)?;
-        wait_line(&lines, PHASE, |line| has_ids(line, "11,12,13,14"))?;
+        wait_line(relay, "all four controllers", |line| {
+            has_ids(line, "11,12,13,14")
+        })?;
         relay.send("{\"Monitor\":0}")?;
-        wait_line(&lines, PHASE, |line| line.contains("\"Timing\""))?;
+        wait_line(relay, "timing diagnostics", |line| {
+            line.contains("\"Timing\"")
+        })?;
         set_cursor(cursor, 3)?;
-        let tap = wait_line(&lines, PHASE, |line| {
+        let tap = wait_line(relay, "a queued tap", |line| {
             has_ids(line, "11,12,13,14")
                 && has_number(line, "time_ms", TAP_DOWN_NS / 1_000_000)
                 && has_number(line, "time_ms", TAP_UP_NS / 1_000_000)
         })?;
         check_tap(&tap)?;
-        let notices = snapshot(&lines);
+        let notices = snapshot(&relay.lines);
         if !notices.iter().any(|line| {
             line.contains("\"Timing\":{\"slot\":0,\"id\":11,")
                 && line.contains("\"total_reports\":2,")
@@ -491,14 +520,16 @@ end
             ));
         }
         set_cursor(cursor, 4)?;
-        wait_line(&lines, PHASE, |line| has_ids(line, "11,null,13,14"))?;
+        wait_line(relay, "a disconnect", |line| has_ids(line, "11,null,13,14"))?;
         set_cursor(cursor, 5)?;
-        wait_line(&lines, PHASE, |line| has_ids(line, "11,22,13,14"))?;
+        wait_line(relay, "a reconnect", |line| has_ids(line, "11,22,13,14"))?;
         relay.send("{\"Rumble\":{\"slot\":0,\"low\":1000,\"high\":4000,\"ms\":120}}")?;
         wait_rumble(rumble)?;
         relay.send("\"Pause\"")?;
-        wait_line(&lines, PHASE, |line| line.contains("\"Editing\""))?;
-        let notices = snapshot(&lines);
+        wait_line(relay, "the pause acknowledgement", |line| {
+            line.contains("\"Editing\"")
+        })?;
+        let notices = snapshot(&relay.lines);
         if notices.iter().any(|line| line.trim() == "\"Started\"") {
             return Err("relay accepted Play".into());
         }
