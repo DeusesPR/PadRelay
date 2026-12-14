@@ -92,6 +92,29 @@ class Window:
         finally:
             os.close(read)
 
+    def copied_summary(self):
+        clipboard = self.d.intern_atom("CLIPBOARD")
+        target = self.d.intern_atom("UTF8_STRING")
+        prop = self.d.intern_atom("PADRELAY_QA_SUMMARY")
+        window = self.root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+        try:
+            window.convert_selection(clipboard, target, prop, X.CurrentTime)
+            self.d.flush()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if not self.d.pending_events():
+                    select.select([self.d.fileno()], [], [], 0.05)
+                    continue
+                event = self.d.next_event()
+                if event.type == X.SelectionNotify and event.selection == clipboard:
+                    text = window.get_full_property(prop, target)
+                    if text:
+                        return text.value.decode("utf-8")
+                    break
+            raise AssertionError("Private X11 clipboard did not receive a summary")
+        finally:
+            window.destroy()
+
     def start(self, settle=0.6):
         self.app = subprocess.Popen(
             [self.exe, "--offline"], env=self.env, cwd=self.home
@@ -105,7 +128,9 @@ class Window:
                     and w.get_attributes().map_state == X.IsViewable
                 ):
                     if w.get_wm_class() != ("padrelay-next", "padrelay-next"):
-                        raise AssertionError(f"Unexpected launcher identity: {w.get_wm_class()}")
+                        raise AssertionError(
+                            f"Unexpected launcher identity: {w.get_wm_class()}"
+                        )
                     self.win = w
                     w.set_input_focus(X.RevertToParent, X.CurrentTime)
                     self.d.sync()

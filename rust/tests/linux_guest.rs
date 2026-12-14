@@ -361,12 +361,16 @@ fn non_root_relay_in_kernel() {
     relay.wait(|n| matches!(n, Notice::Error(reason) if reason.contains("Check setup")));
     assert!(devices(PAD, 0).is_empty());
     chown("/dev/uinput", Some(1000), Some(1000)).unwrap();
+    relay.send(Request::CheckOutput(10));
+    relay.wait(|n| matches!(n, Notice::Output(10,r) if !r.playing && r.pads[0].failures > 0 && !r.pads[0].recovered));
     println!("Stale revision and denied permissions returned to editing");
     relay.send(Request::Play(choices, revision));
     relay.wait(|msg| matches!(msg, Notice::Started));
     let paths = devices(PAD, 4);
     let mut pads: Vec<_> = paths.iter().map(|p| Reader::new(p)).collect();
-    println!("Four Xbox devices attached as ordinary user");
+    relay.send(Request::CheckOutput(11));
+    relay.wait(|n| matches!(n, Notice::Output(11,r) if r.playing && r.pads.iter().all(|pad| pad.recovered) && r.ready == [true; 4] && !r.desktop_used));
+    println!("Four Xbox devices attached as ordinary user, setup shows recovery");
     relay.step(1);
     pads[0].event(1, 0x130, 1);
     pads[0].event(1, 0x130, 0);
@@ -426,6 +430,8 @@ fn non_root_relay_in_kernel() {
     desktop.event(1, 30, 0);
     desktop.event(1, 0x110, 0);
     assert_eq!(devices(PAD, 4), reconnected);
+    relay.send(Request::CheckOutput(12));
+    relay.wait(|n| matches!(n, Notice::Output(12,r) if !r.playing && r.desktop_used && r.desktop.failures == 0));
     println!("Reattach, Steam-to-editor, resume and pause-to-neutral passed");
     drop(relay.child.stdin.take());
     assert!(relay.child.wait().unwrap().success());

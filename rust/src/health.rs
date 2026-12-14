@@ -11,6 +11,8 @@
 //!   Windows.
 
 mod conflicts;
+mod session;
+pub use session::Session;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(any(windows, test))]
@@ -59,6 +61,11 @@ impl Health {
     ///
     /// Callers should invoke this off the UI thread.
     pub fn scan() -> Self {
+        Self::scan_for(Session::Reader(crate::input::Source::Direct))
+    }
+
+    pub fn scan_for(session: Session) -> Self {
+        let steam = matches!(session, Session::Reader(crate::input::Source::Steam));
         let exe_dir = current_exe_dir();
         let mut lines = Vec::new();
 
@@ -73,11 +80,12 @@ impl Health {
 
         #[cfg(target_os = "linux")]
         {
-            lines.extend(linux::scan_linux());
+            lines.extend(linux::scan_linux(!steam));
         }
 
-        lines.push(conflicts::evaluate_conflicts(
+        lines.push(conflicts::for_source(
             conflicts::scan_running_conflicts(),
+            steam,
         ));
 
         Self { lines }

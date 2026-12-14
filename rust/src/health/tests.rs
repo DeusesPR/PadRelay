@@ -402,3 +402,21 @@ fn summary_format_is_clean_and_privacy_safe() {
         "Potential conflict: Steam: Needs attention — Steam is running. Exit it if your controller stops responding."
     );
 }
+
+#[test]
+fn steam_is_a_source_only_when_explicitly_selected() {
+    let mut tracker = ConflictMatcher::new();
+    tracker.observe("steam.exe");
+    assert_eq!(
+        super::conflicts::for_source(Ok(tracker.results()), false).state,
+        State::Warning
+    );
+    assert_eq!(
+        super::conflicts::for_source(Ok(tracker.results()), true).state,
+        State::Good
+    );
+    tracker.observe("DS4Windows.exe");
+    let warning = super::conflicts::for_source(Ok(tracker.results()), true);
+    assert_eq!(warning.state, State::Warning);
+    assert!(warning.title.contains("DS4Windows") && !warning.title.contains("Steam"));
+}

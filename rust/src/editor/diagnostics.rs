@@ -2,13 +2,15 @@ use super::*;
 use crate::ui::ReportLine;
 use padrelay::{
     calibration::{Calibration, Category, DiagSnapshot, Sampler},
-    health::{Health, State},
+    health::{Health, Session, State},
+    relay::OutputReport,
 };
 use std::{sync::mpsc, time::Duration};
 
 #[derive(Default)]
 pub(super) struct Tools {
-    health: Option<mpsc::Receiver<Health>>,
+    health: Option<SetupCheck>,
+    ticket: u32,
     cal: Capture,
     monitor: Option<usize>,
     stats: DiagSnapshot,
@@ -18,6 +20,45 @@ pub(super) struct Tools {
     last_reading: Option<(Option<u32>, Option<padrelay::input::Frame>)>,
     new_stats: bool,
     suggestion: Option<[u8; 2]>,
+}
+
+struct SetupCheck {
+    session: Session,
+    scan: mpsc::Receiver<Health>,
+    local: Option<Health>,
+    deadline: Instant,
+    report: Option<OutputReport>,
+}
+
+impl Tools {
+    pub(super) fn report(&mut self, ticket: u32, report: OutputReport) {
+        if ticket == self.ticket
+            && let Some(check) = self.health.as_mut()
+        {
+            check.report = Some(report);
+        }
+    }
+}
+
+impl SetupCheck {
+    // The local scan and the relay can finish in either order. A stalled
+    // controller service must not hide the driver's status or a suggested fix.
+    fn poll(&mut self, now: Instant) -> Result<Option<Health>, mpsc::TryRecvError> {
+        if self.local.is_none() {
+            match self.scan.try_recv() {
+                Ok(health) => self.local = Some(health),
+                Err(mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        if self.report.is_none() && now < self.deadline {
+            return Ok(None);
+        }
+        Ok(self.local.take().map(|mut health| {
+            health.add_session(self.session, self.report);
+            health
+        }))
+    }
 }
 
 #[derive(Default)]
@@ -170,14 +211,26 @@ impl Editor {
         if self.tools.health.is_some() {
             return Ok(());
         }
+        let session = self.route.session(self.shell.offline);
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("setup-check".into())
             .spawn(move || {
-                let _ = tx.send(Health::scan());
+                let _ = tx.send(Health::scan_for(session));
             })
             .map_err(|e| e.to_string())?;
-        self.tools.health = Some(rx);
+        self.tools.ticket = self.tools.ticket.wrapping_add(1);
+        let mut deadline = Instant::now();
+        if self.client.is_some() && self.send(Request::CheckOutput(self.tools.ticket)).is_ok() {
+            deadline += Duration::from_millis(1500);
+        }
+        self.tools.health = Some(SetupCheck {
+            session,
+            scan: rx,
+            deadline,
+            local: None,
+            report: None,
+        });
         w.set_checking(true);
         w.set_setup_summary("".into());
         w.set_setup_lines(Default::default());
@@ -204,9 +257,9 @@ impl Editor {
         }
     }
     pub(super) fn diagnostic_tick(&mut self, w: &App) {
-        if let Some(rx) = &self.tools.health {
-            match rx.try_recv() {
-                Ok(health) => {
+        if let Some(check) = &mut self.tools.health {
+            match check.poll(Instant::now()) {
+                Ok(Some(health)) => {
                     w.set_setup_summary(health.summary().into());
                     w.set_setup_lines(model(health.lines.into_iter().map(|line| ReportLine {
                         title: line.title.into(),
@@ -223,7 +276,7 @@ impl Editor {
                         w.set_hint("Check complete. The summary leaves out personal paths.".into());
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
+                Ok(None) => {}
                 Err(_) => {
                     self.tools.health = None;
                     w.set_checking(false);
@@ -604,6 +657,66 @@ impl Editor {
 mod tests {
     use super::*;
     use padrelay::input::Frame;
+    #[test]
+    fn local_setup_results_survive_a_slow_or_restarted_reader() {
+        let now = Instant::now();
+        let start = || {
+            let (tx, scan) = mpsc::channel();
+            let probe = SetupCheck {
+                session: Session::Reader(padrelay::input::Source::Direct),
+                scan,
+                deadline: now + Duration::from_millis(1500),
+                local: None,
+                report: None,
+            };
+            (
+                tx,
+                Tools {
+                    ticket: 101,
+                    health: Some(probe),
+                    ..Default::default()
+                },
+            )
+        };
+        let local = || Health {
+            lines: vec![padrelay::health::Line {
+                title: "Test driver".into(),
+                detail: "Local result".into(),
+                state: State::Good,
+            }],
+        };
+        let (tx, mut t) = start();
+        tx.send(local()).unwrap();
+        t.report(100, OutputReport::default());
+        let pending = t.health.as_mut().unwrap();
+        assert!(pending.poll(now).unwrap().is_none());
+        let text = pending.poll(pending.deadline).unwrap().unwrap().summary();
+        assert!(text.contains("did not reply") && text.contains("Local result"));
+
+        for local_first in [false, true] {
+            let (tx, mut t) = start();
+            if local_first {
+                tx.send(local()).unwrap();
+                assert!(t.health.as_mut().unwrap().poll(now).unwrap().is_none());
+            }
+            t.report(101, OutputReport::default());
+            if !local_first {
+                assert!(t.health.as_mut().unwrap().poll(now).unwrap().is_none());
+                tx.send(local()).unwrap();
+            }
+            let text = t
+                .health
+                .as_mut()
+                .unwrap()
+                .poll(now)
+                .unwrap()
+                .unwrap()
+                .summary();
+            assert!(text.contains("Waiting for a controller") && text.contains("Local result"));
+            assert!(!text.contains("did not reply"));
+        }
+    }
+
     #[test]
     fn stale_puck_data_never_claims_a_current_signal() {
         let mut meter = padrelay::signal::Reading {

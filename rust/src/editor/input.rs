@@ -19,6 +19,15 @@ impl Route {
         }
     }
 
+    pub(super) fn session(&self, offline: bool) -> padrelay::health::Session {
+        use padrelay::health::Session;
+        if offline {
+            Session::Offline
+        } else {
+            self.source.map_or(Session::Released, Session::Reader)
+        }
+    }
+
     pub(super) fn steam(&self) -> bool {
         self.source == Some(Source::Steam)
     }

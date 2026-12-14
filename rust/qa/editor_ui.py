@@ -142,6 +142,7 @@ class Editor:
         small = self.frame("compact")
         self.click(55, 610)
         tools = self.frame("tools")
+        self.check_setup()
         self.click(218, 369)
         controller_input = self.frame("controller-input")
         require(
@@ -203,6 +204,35 @@ class Editor:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
             )
+
+    def check_setup(self):
+        self.click(629, 224)
+        # Reports contain platform-specific driver/access results, so do not
+        # store or compare this frame. Check that both actions and the first
+        # result are drawn even when the clipboard text spans several lines.
+        for _ in range(8):
+            result = self.frame()
+            if all(
+                max(self.region(result, *area)) > 180
+                for area in [
+                    (727, 124, 118, 28),
+                    (890, 124, 108, 28),
+                    (32, 181, 700, 65),
+                ]
+            ):
+                break
+        else:
+            raise AssertionError("Check setup header or results did not fit")
+        if sys.platform == "linux":
+            # Only the private Xvfb display has an isolated clipboard.
+            self.click(777, 138)
+            summary = self.app.copied_summary()
+            require(
+                summary.startswith("PadRelay Setup Check\n")
+                and "Offline preview" in summary,
+                "Copy summary did not copy a full setup report",
+            )
+        self.click(55, 610)
 
     def move_shortcut(self, saved):
         self.click(253, 29)  # Return to the map.

@@ -68,7 +68,7 @@ pub(crate) fn evaluate_uinput(status: UinputStatus, udev_rules_present: bool) ->
         UinputStatus::NoPermission(label) => {
             let detail = if udev_rules_present {
                 format!(
-                    "Your user account doesn't have read/write access to {label} yet. PadRelay's udev rules are installed—log out and back in (or reboot) to apply session permissions."
+                    "Your user account doesn't have read/write access to {label} yet. PadRelay's udev rules are installed. Please log out and back in to apply session permissions."
                 )
             } else {
                 format!(
@@ -166,12 +166,12 @@ pub(crate) fn inspect_hidraw_tree(
 pub(crate) fn evaluate_hidraw(summary: HidrawSummary, udev_rules_present: bool) -> Line {
     if summary.total == 0 {
         let detail = if udev_rules_present {
-            "No 2026 Steam Controller or wireless puck is currently connected. Connect by USB-C, puck or Bluetooth and check again.".to_string()
+            "No matching hidraw device was available to check. If your pad is missing, reconnect it and check again.".to_string()
         } else {
-            "No 2026 Steam Controller or wireless puck is currently connected. Before connecting, install PadRelay's udev rules (reinstall the .deb/.rpm package or run 'sudo ./packaging/setup-udev.sh') so PadRelay can access the controller.".to_string()
+            "No matching hidraw device was available to check. If your pad is missing, reinstall the system package or run 'sudo ./packaging/setup-udev.sh' from the portable folder.".to_string()
         };
         return Line {
-            title: "No Steam Controller detected".to_string(),
+            title: "Controller permissions".to_string(),
             detail,
             state: State::Info,
         };
@@ -199,7 +199,7 @@ pub(crate) fn evaluate_hidraw(summary: HidrawSummary, udev_rules_present: bool) 
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn scan_linux() -> Vec<Line> {
+pub(crate) fn scan_linux(direct: bool) -> Vec<Line> {
     let rules_present = [
         "/etc/udev/rules.d",
         "/usr/lib/udev/rules.d",
@@ -216,6 +216,9 @@ pub(crate) fn scan_linux() -> Vec<Line> {
         Path::new("/dev/input/uinput"),
         path_rw_accessible,
     );
+    if !direct {
+        return vec![evaluate_uinput(uinput, rules_present)];
+    }
     let hidraw = inspect_hidraw_tree(
         Path::new("/sys/class/hidraw"),
         Path::new("/dev"),

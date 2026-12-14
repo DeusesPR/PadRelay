@@ -1001,6 +1001,7 @@ impl Editor {
                 previous,
                 layer,
             } => self.on_switch(w, player, profile, previous, layer, false),
+            Notice::Output(ticket, report) => self.tools.report(ticket, *report),
             Notice::Signal { slot, id, reading } => self.display_signal(slot, id, reading),
             Notice::Timing { slot, id, stats } => self.display_stats(w, slot, id, *stats),
             Notice::Input(_, _) => {}

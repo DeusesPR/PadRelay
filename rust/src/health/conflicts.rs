@@ -161,6 +161,20 @@ impl ConflictMatcher {
     }
 }
 
+pub(crate) fn for_source(mut result: Result<Vec<ConflictApp>, ()>, steam_input: bool) -> Line {
+    if steam_input {
+        let Ok(apps) = &mut result else {
+            return Line {
+                title: "Couldn’t check other mapping apps".into(),
+                detail: "Keep Steam running for Steam Input. Quit any other controller remappers if you see double input.".into(),
+                state: State::Info,
+            };
+        };
+        apps.retain(|app| app.name != "Steam");
+    }
+    evaluate_conflicts(result)
+}
+
 pub(crate) fn evaluate_conflicts(result: Result<Vec<ConflictApp>, ()>) -> Line {
     let Ok(conflicts) = result else {
         return Line {

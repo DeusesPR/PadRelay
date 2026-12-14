@@ -13,6 +13,7 @@ use crate::{
     profiles::{Library, Store, root},
     runtime::{Mapper, Sample, sdl_path},
 };
+pub use delivery::{Delivery, OutputReport};
 use delivery::{Fault, PendingDesktop};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -34,6 +35,7 @@ type Ids = [Option<u32>; SLOTS];
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
+    CheckOutput(u32),
     Play(Choices, [u8; 32]),
     Switch(Choices),
     Monitor(Option<usize>),
@@ -66,6 +68,7 @@ pub struct Edge {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
+    Output(u32, Box<OutputReport>),
     Input(Box<Snapshot>, Vec<Edge>),
     Started,
     Signal {
@@ -354,12 +357,12 @@ impl Devices for Native {
                     fault.fail(self.now, reason.to_owned(), 2000);
                     return Ok(());
                 }
-                if fault.blocked() && !pad.ready() {
+                if fault.needs_recovery() && !pad.ready() {
                     return Ok(());
                 }
             }
-            if fault.blocked() {
-                fault.clear();
+            if fault.needs_recovery() {
+                fault.success();
             }
             Ok(())
         }
@@ -383,18 +386,15 @@ impl Devices for Native {
         }
     }
     fn pause(&mut self) -> Result<(), String> {
-        self.pending = PendingDesktop::default();
-        self.pending
-            .send(self.now, DesktopState::default(), [0, 0], |_, _| {
-                self.desktop.release()
-            });
+        self.pending.pause(self.now, self.desktop.release());
         #[cfg(any(windows, target_os = "linux"))]
         for slot in 0..SLOTS {
-            if self.faults[slot].blocked()
-                || self.pads[slot]
-                    .as_mut()
-                    .is_some_and(|pad| pad.submit(0, [0; 6]).is_err())
+            if self.faults[slot].blocked() {
+                self.unplug(slot);
+            } else if let Some(pad) = self.pads[slot].as_mut()
+                && let Err(error) = pad.submit(0, [0; 6])
             {
+                self.faults[slot].fail(self.now, error, 0);
                 self.unplug(slot);
             }
         }
@@ -403,6 +403,25 @@ impl Devices for Native {
 }
 
 impl Native {
+    fn report(&self, now: u64, ids: Ids, playing: bool) -> OutputReport {
+        #[cfg(windows)]
+        let ready = self
+            .pads
+            .each_ref()
+            .map(|p| p.as_ref().is_some_and(Output::ready));
+        #[cfg(target_os = "linux")]
+        let ready = self.pads.each_ref().map(Option::is_some);
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let ready = [false; SLOTS];
+        OutputReport {
+            pads: self.faults.each_ref().map(|f| f.report(now)),
+            ready,
+            connected: ids.map(|id| id.is_some()),
+            desktop: self.pending.fault.report(now),
+            desktop_used: self.pending.used,
+            playing,
+        }
+    }
     fn check(&mut self, ids: &Ids, playing: bool) -> Result<(), String> {
         if playing && let Some(reason) = delivery::all_unavailable(&self.faults, ids) {
             return Err(reason);
@@ -427,6 +446,7 @@ impl Native {
 }
 
 enum Control {
+    CheckOutput(u32),
     Play(Box<Library>, Choices),
     Switch(Choices),
     Monitor(Option<usize>),
@@ -457,6 +477,7 @@ fn listen() -> Receiver<Control> {
                 }
                 Ok(Request::Switch(choices)) => Control::Switch(choices),
                 Ok(Request::Pause) => Control::Pause,
+                Ok(Request::CheckOutput(ticket)) => Control::CheckOutput(ticket),
                 Ok(Request::Signal(pad, reset)) if pad.is_none_or(|(i, _)| i < SLOTS) => {
                     Control::Signal(pad, reset)
                 }
@@ -640,6 +661,13 @@ impl Session {
                 Ok(())
             }
             Control::Switch(_) => Ok(()),
+            Control::CheckOutput(ticket) => notify(Notice::Output(
+                ticket,
+                Box::new(
+                    self.devices
+                        .report(now, self.current.ids, self.play.running),
+                ),
+            )),
             Control::Pause => self.pause(None),
             Control::Invalid(error) => Err(error),
             Control::Rumble(i, low, high, ms) => {
@@ -782,12 +810,14 @@ impl Session {
                 // requests without leaking game rumble into the editor.
                 if !self.play.running {
                     if let Err(error) = pad.submit(0, [0; 6]) {
+                        self.devices.faults[slot].fail(ms, error.clone(), 0);
                         self.devices.unplug(slot);
                         notify(Notice::Warning(error))?;
                         continue;
                     }
                     #[cfg(windows)]
-                    if pad.failure().is_some() {
+                    if let Some(error) = pad.failure() {
+                        self.devices.faults[slot].fail(ms, error.to_owned(), 0);
                         self.devices.unplug(slot);
                         continue;
                     }

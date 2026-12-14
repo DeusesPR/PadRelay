@@ -6,10 +6,14 @@ export component CopyButton inherits KeyButton {
     in property <string> data;
     property <bool> copied:false;
     title: copied?"Copied":action;
+    // Keep the backing multi-line text out of the surrounding layout.
+    preferred-width: 148px;
+    max-width: 148px;
+    max-height: 38px;
     enabled: data!="";
     buffer:=TextInput {
         text:root.data;
-        width:0px; height:0px;
+        visible:false; width:0px; height:0px;
         read-only:true;single-line:false;
         accessible-role:none;
     }
@@ -61,8 +65,8 @@ export component Setup inherits VerticalLayout {
     callback again();
     spacing:14px;
     HorizontalLayout {
-        spacing:10px;
-        Muted {text:"This checks controller access and other mapping apps on this computer. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
+        spacing:10px; height:38px;
+        Muted {text:"Checks controller access, input delivery and other mapping apps. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
         CopyButton {data:root.summary;}
         KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking;hit=>{root.again();}}
     }
