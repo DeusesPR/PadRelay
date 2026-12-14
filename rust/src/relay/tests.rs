@@ -1,0 +1,208 @@
+use super::*;
+use crate::{
+    actions::index,
+    engine::{Binding, Mode},
+    profiles::Profile,
+};
+use std::path::PathBuf;
+
+#[derive(Default)]
+struct Mock {
+    counters: [usize; 4],
+    buttons: [u64; 4],
+    axes: [[i16; 6]; 4],
+    keys: Vec<DesktopState>,
+    unplugged: Vec<usize>,
+    pauses: usize,
+}
+impl Devices for Mock {
+    fn send(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
+        self.counters[slot] += 1;
+        self.buttons[slot] = buttons;
+        self.axes[slot] = axes;
+        Ok(())
+    }
+    fn keys(&mut self, d: DesktopState, _: [i32; 2]) -> Result<(), String> {
+        self.keys.push(d);
+        Ok(())
+    }
+    fn unplug(&mut self, slot: usize) {
+        self.unplugged.push(slot);
+    }
+    fn pause(&mut self) -> Result<(), String> {
+        self.buttons = [0; 4];
+        self.axes = [[0; 6]; 4];
+        self.keys.push(Default::default());
+        self.pauses += 1;
+        Ok(())
+    }
+}
+fn frame(buttons: u64) -> Frame {
+    Frame {
+        buttons,
+        ..Default::default()
+    }
+}
+fn mock_lib() -> Library {
+    let mut l = Library::default();
+    l.default.layout.set_binding(
+        0,
+        10,
+        Binding {
+            output: EDITOR,
+            ..Default::default()
+        },
+    );
+    l.default.layout.set_binding(
+        0,
+        0,
+        Binding {
+            output: index("key-222").unwrap(),
+            also: index("mouse-left").unwrap(),
+            ..Default::default()
+        },
+    );
+    l
+}
+
+#[test]
+fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
+    let (mut play, mut d, library) = (Play::default(), Mock::default(), mock_lib());
+    let mut frames = [Some(frame(0)); 4];
+    play.select(&mut d, &library, [0; 4], &frames, true)
+        .unwrap();
+    let steam = 1 << 10;
+    for i in 0..4 {
+        play.sample(&mut d, &library, i, frame(3), 1).unwrap();
+    }
+    assert_eq!(d.buttons, [4; 4]);
+    assert_eq!(d.keys.len(), 1);
+    assert!(matches!(
+        play.sample(&mut d, &library, 2, frame(steam), 2).unwrap(),
+        Some(Event::Open)
+    ));
+    play.pause(&mut d).unwrap();
+    assert_eq!(d.keys.last(), Some(&DesktopState::default()));
+    assert_eq!(d.buttons, [0; 4]);
+    assert_eq!(d.pauses, 1);
+    assert!(d.unplugged.is_empty());
+    assert!(
+        play.sample(&mut d, &library, 2, frame(steam), 3)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(d.counters, [1; 4]);
+    frames[2] = Some(frame(steam));
+    play.select(&mut d, &library, [0; 4], &frames, true)
+        .unwrap();
+    assert!(
+        play.sample(&mut d, &library, 2, frame(steam), 4)
+            .unwrap()
+            .is_none()
+    );
+    play.sample(&mut d, &library, 2, frame(0), 5).unwrap();
+    assert!(matches!(
+        play.sample(&mut d, &library, 2, frame(steam), 6).unwrap(),
+        Some(Event::Open)
+    ));
+    assert!(d.unplugged.is_empty());
+}
+
+#[test]
+fn shared_keys_survive_one_players_release_and_another_players_disconnect() {
+    let (mut play, mut d, library) = (Play::default(), Mock::default(), mock_lib());
+    let frames = [Some(frame(0)); 4];
+    play.select(&mut d, &library, [0; 4], &frames, true)
+        .unwrap();
+    for i in [3, 1, 2, 0] {
+        play.sample(&mut d, &library, i, frame(1), 0).unwrap();
+    }
+    for i in 0..2 {
+        play.sample(&mut d, &library, i, frame(0), 1).unwrap();
+    }
+    play.disconnect(&mut d, 2).unwrap();
+    assert_eq!(d.keys.len(), 1);
+    assert_eq!(d.keys[0].keys[3], 1 << 30);
+    assert_eq!(d.keys[0].mouse, 1);
+    play.disconnect(&mut d, 3).unwrap();
+    assert_eq!(d.keys[1], DesktopState::default());
+    assert_eq!(d.unplugged, vec![2, 3]);
+}
+
+#[test]
+fn independent_wheel_edges_and_no_event_replay() {
+    let (mut merge, mut d) = (DesktopMerge::default(), Mock::default());
+    let up = Outputs::pair(index("wheel-up").unwrap(), 0);
+    merge.send(&mut d, 0, up, [0; 2]).unwrap();
+    merge.send(&mut d, 0, up, [0; 2]).unwrap();
+    merge.send(&mut d, 1, up, [0; 2]).unwrap();
+    assert_eq!(
+        d.keys.iter().map(|k| k.mouse).collect::<Vec<_>>(),
+        vec![32, 0, 32, 0]
+    );
+}
+
+#[test]
+fn automatic_game_change_only_resets_the_changing_player() {
+    let (mut p, mut d, mut lib) = (Play::default(), Mock::default(), Library::default());
+    lib.games.push(crate::profiles::Game {
+        name: "New game".into(),
+        executables: vec![PathBuf::from("test")],
+        profile: Profile::default(),
+    });
+    for source in [0usize, 24, 30, 40] {
+        lib.games[0].profile.layout.set_binding(
+            0,
+            source,
+            Binding {
+                output: index("key-32").unwrap(),
+                mode: Mode::Toggle,
+                ..Default::default()
+            },
+        );
+    }
+    lib.default.layout.set_binding(
+        0,
+        0,
+        Binding {
+            output: 3,
+            mode: Mode::Toggle,
+            ..Default::default()
+        },
+    );
+    let mut frames = [Some(frame(0)); 4];
+    p.select(&mut d, &lib, [0; 4], &frames, true).unwrap();
+    p.sample(&mut d, &lib, 1, frame(1), 0).unwrap();
+    p.sample(&mut d, &lib, 1, frame(0), 10).unwrap();
+    let mut held = frame(1);
+    held.axes = [0, -31000, 0, 0, 32000, 0];
+    held.pads[0] = Some((0.5, 0.5));
+    frames[0] = Some(held);
+    p.select(&mut d, &lib, [1, 0, 0, 0], &frames, false)
+        .unwrap();
+    held.axes[4] = 15000;
+    p.sample(&mut d, &lib, 0, held, 20).unwrap();
+    p.sample(&mut d, &lib, 0, frame(0), 30).unwrap();
+    p.sample(&mut d, &lib, 1, frame(0), 35).unwrap();
+    assert!(d.keys.is_empty());
+    assert_eq!(d.buttons[1], 1 << 3);
+    p.sample(&mut d, &lib, 0, frame(1), 40).unwrap();
+    assert_eq!(d.keys[0].keys[0], 1 << 32);
+}
+
+#[test]
+fn short_cue_mixes_with_game_and_expires() {
+    let mut m = Haptic {
+        cue: (100, 80),
+        game: (0, 500),
+        until: 500,
+        ..Default::default()
+    };
+    assert_eq!(m.update(100), Some((100, 500)));
+    assert_eq!(m.update(200), None);
+    assert_eq!(m.update(250), Some((100, 500)));
+    assert_eq!(m.update(500), Some((0, 500)));
+    m.game = (0, 0);
+    assert_eq!(m.update(501), Some((0, 0)));
+    assert_eq!(m.update(900), None);
+}

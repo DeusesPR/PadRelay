@@ -1,7 +1,9 @@
 //! Standalone digital input mapping engine.
 //!
-//! Maps a 64-bit input bitmask to a 64-bit output bitmask (bits 1..=63; 0 is Off)
+//! Maps a 64-bit input bitmask to portable Xbox, keyboard, mouse and editor actions
 //! across a base layer and zero or more shortcut-activated layers.
+
+use crate::actions::Outputs;
 
 const DEFAULT_DELAY_MS: u64 = 250;
 const DEFAULT_RATE_HZ: u8 = 10;
@@ -61,7 +63,7 @@ pub struct Layer {
 
 #[derive(Copy, Clone, Debug)]
 struct ButtonState {
-    out_mask: u64,
+    out_mask: Outputs,
     mode: Mode,
     rate_hz: u8,
     delay_ms: u64,
@@ -92,7 +94,7 @@ impl ButtonState {
             0
         };
         Self {
-            out_mask: output_mask(b.output, b.also),
+            out_mask: Outputs::pair(b.output, b.also),
             mode: b.mode,
             rate_hz,
             delay_ms,
@@ -131,6 +133,9 @@ pub struct Engine {
     active_layer: usize,
     restoring: bool,
     rapid_count: u64,
+    emitted: Outputs,
+    repeating: Outputs,
+    rates: u32,
 }
 
 impl Engine {
@@ -170,6 +175,9 @@ impl Engine {
             active_layer: 0,
             restoring: false,
             rapid_count: 0,
+            emitted: Outputs::default(),
+            repeating: Outputs::default(),
+            rates: 0,
         }
     }
 
@@ -182,17 +190,18 @@ impl Engine {
     }
 
     pub fn repeating_outputs(&self) -> u64 {
-        let mut out = 0u64;
-        let mut pending = self.report_buttons;
-        while pending != 0 {
-            let i = pending.trailing_zeros() as usize;
-            pending &= pending - 1;
-            let b = &self.buttons[i];
-            if b.mode.is_rapid() && b.active {
-                out |= b.out_mask;
-            }
-        }
-        out
+        self.repeating.low()
+    }
+    pub fn outputs(&self) -> Outputs {
+        self.emitted
+    }
+    pub fn repeating(&self) -> Outputs {
+        self.repeating
+    }
+
+    /// One bit per active frequency. Multiple rates remain distinguishable in Test.
+    pub fn rates(&self) -> u32 {
+        self.rates
     }
 
     pub fn update(&mut self, pressed: u64, now_ms: u64) -> u64 {
@@ -394,12 +403,15 @@ impl Engine {
             return;
         }
         b.down = down;
-        if b.out_mask == 0 {
+        if b.out_mask.is_empty() {
             return;
         }
         // A held input carried across a layer change is not a fresh press
         // for toggles, taps, or edge-triggered actions.
-        if self.restoring && !matches!(b.mode, Mode::Held | Mode::Rapid) {
+        if self.restoring
+            && (!matches!(b.mode, Mode::Held | Mode::Rapid)
+                || b.out_mask.contains(crate::actions::EDITOR))
+        {
             return;
         }
 
@@ -471,7 +483,9 @@ impl Engine {
     }
 
     fn evaluate_outputs(&mut self, now_ms: u64) -> u64 {
-        let mut out = 0u64;
+        let mut out = Outputs::default();
+        self.repeating = Outputs::default();
+        self.rates = 0;
         let mut pending = self.report_buttons;
         while pending != 0 {
             let i = pending.trailing_zeros() as usize;
@@ -538,30 +552,23 @@ impl Engine {
                 Mode::Held | Mode::Toggle => {}
             }
 
+            if b.mode.is_rapid() && b.active {
+                self.repeating |= b.out_mask;
+                self.rates |= 1u32.checked_shl(u32::from(b.rate_hz)).unwrap_or(0);
+            }
             if b.pressed {
                 out |= b.out_mask;
             } else if !b.active && b.next.is_none() {
                 self.report_buttons &= !bit;
             }
         }
-        out
+        self.emitted = out;
+        out.low()
     }
 }
 
 fn compile_layout(bindings: &[Binding; 64]) -> [ButtonState; 64] {
     std::array::from_fn(|i| ButtonState::from_binding(bindings[i]))
-}
-
-#[inline]
-const fn output_mask(output: u8, also: u8) -> u64 {
-    let mut mask = 0u64;
-    if output >= 1 && output <= 63 {
-        mask |= 1u64 << output;
-    }
-    if also >= 1 && also <= 63 {
-        mask |= 1u64 << also;
-    }
-    mask
 }
 
 #[inline]
@@ -606,7 +613,7 @@ mod tests {
         };
         base[1] = Binding::default(); // Off
         base[2] = Binding {
-            output: 64, // out of 1..=63 range, treated as Off
+            output: 255, // unknown action, treated as Off
             also: 63,
             mode: Mode::Held,
             ..Binding::default()

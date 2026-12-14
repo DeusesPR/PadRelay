@@ -2,36 +2,36 @@
 mod editor;
 mod instance;
 mod ui;
-use editor::{Draft, Editor};
-use padrelay::runtime;
+use editor::{Editor, workspace::Workspace};
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let relay = std::env::args_os().nth(1).is_some_and(|s| s == "--relay");
-    let _instance = if relay {
-        None
-    } else {
-        match instance::acquire() {
-            Ok(lock) => Some(lock),
-            Err(e) => {
-                let message = if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock
-                ) {
-                    "Quit the running copy of PadRelay before starting PadRelay Next.".to_owned()
-                } else {
-                    format!("Could not start the editor. {e}")
-                };
-                rfd::MessageDialog::new()
-                    .set_title("PadRelay Next")
-                    .set_description(message)
-                    .show();
-                return Ok(());
-            }
+    let arg = std::env::args_os().nth(1);
+    if arg.as_deref() == Some(std::ffi::OsStr::new("--relay")) {
+        padrelay::relay::serve();
+        return Ok(());
+    }
+    let offline = arg.as_deref() == Some(std::ffi::OsStr::new("--offline"));
+    let _instance = match instance::acquire(offline) {
+        Ok(lock) => lock,
+        Err(e) => {
+            let message = if matches!(
+                e.kind(),
+                std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock
+            ) {
+                "Quit the running copy of PadRelay before starting PadRelay Next.".to_owned()
+            } else {
+                format!("Could not start the editor. {e}")
+            };
+            rfd::MessageDialog::new()
+                .set_title("PadRelay Next")
+                .set_description(message)
+                .show();
+            return Ok(());
         }
     };
-    let draft = Draft::load().inspect_err(|e| {
+    let draft = Workspace::load().inspect_err(|e| {
         if std::env::args_os().len() == 1 {
             rfd::MessageDialog::new()
                 .set_title("Could not open PadRelay Next")
@@ -39,12 +39,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .show();
         }
     })?;
-    #[cfg(any(windows, target_os = "linux"))]
-    if relay {
-        return Ok(runtime::relay(&draft.layout, &draft.tuning)?);
-    }
     let w = ui::App::new()?;
-    let state = Rc::new(RefCell::new(Editor::new(&w, draft)));
+    let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline)));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
             let weak=w.as_weak();
@@ -54,6 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    wire!(on_search, |s, app, text| s.search(&app, &text));
+    wire!(on_capture, |s, app, text| s.capture(&app, &text));
     wire!(on_pick, |s, app, i| s.pick(&app, i as usize));
     wire!(on_change, |s, app, k, n| s.change(
         &app,

@@ -1,0 +1,84 @@
+import { Ink, Label, Muted, KeyButton } from "common.slint";
+export struct Point {
+    id: int, name: string, cx: float, cy: float, lit: bool,
+    changed: bool, switcher: bool, description: string,
+}
+export component Deck inherits Rectangle {
+    in property <image> photo;
+    in property <string> title;
+    in property <[Point]> points;
+    in property <int> chosen;
+    in property <bool> front;
+    in property <string> summary;
+    in property <int> secondary: -1;
+    callback pick(int);
+    private property <int> hover: -1;
+    background: @radial-gradient(circle, #21242c 0%, Ink.base 76%);
+    min-width: 292px;
+    min-height: 380px;
+    horizontal-stretch: 1;
+    clip: true;
+    private property <length> gap: self.width > 500px ? 12px : 5px;
+    private property <length> row-height: self.height > 545px ? 39px : 32px;
+    Label { text: root.title; y: 10px; height: 28px; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
+    artwork := Rectangle {
+        y: 50px + root.row-height * 2;
+        height: parent.height - self.y - root.row-height - 56px;
+        clip: true;
+        stage := Rectangle {
+            width: min(parent.width * 1.26, parent.height * 800 / 408);
+            height: self.width * 450 / 800;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            Image { source: root.photo; width: 100%; height: 100%; image-fit: contain; }
+            for p[i] in root.points : Rectangle {
+                x: parent.width * p.cx / 800 - self.width / 2;
+                y: parent.height * p.cy / 450 - self.height / 2;
+                width: max(16px, parent.width * (p.id == 20 || p.id == 21 ? 0.128 : p.id == 6 || p.id == 7 ? 0.069 : 0.041));
+                height: self.width;
+                border-radius: p.id == 20 || p.id == 21 ? self.width * 0.18 : self.width / 2;
+                border-width: 2px;
+                border-color: p.lit ? Ink.mint : root.chosen == p.id || root.secondary == p.id || root.hover == i ? Ink.coral : transparent;
+                background: p.lit ? #6ce7bf22 : transparent;
+                hotspot := TouchArea {
+                    mouse-cursor: pointer; clicked => {root.pick(p.id);}
+                    changed has-hover => {
+                        if self.has-hover { root.hover = i; }
+                        else if root.hover == i { root.hover = -1; }
+                    }
+                }
+            }
+        }
+    }
+    for p[i] in root.points : chip := KeyButton {
+        property <int> chip-row: root.front ? (i < 5 ? 0 : i < 13 ? 1 : 2) : (i < 6 ? 0 : 2);
+        property <int> chip-column: root.front ? (i < 5 ? i : i < 13 ? i - 5 : i - 13) : mod(i,6);
+        property <int> count: root.front ? (self.chip-row == 1 ? 8 : 5) : 6;
+        width: min(self.count == 8 ? 47px : 76px, (parent.width - 16px - root.gap * (self.count - 1)) / self.count);
+        height: root.row-height - 3px;
+        x: (parent.width - self.width * self.count - root.gap * (self.count - 1)) / 2 + self.chip-column * (self.width + root.gap);
+        y: self.chip-row == 2 ? parent.height - self.height - 41px : 44px + self.chip-row * (root.row-height + 3px);
+        title: p.name;
+        compact: true;
+        type-size: self.width < 48px && self.count != 8 ? 11px : self.width < 56px ? 13px : 14px;
+        selected: root.chosen == p.id || root.secondary == p.id;
+        active: p.lit;
+        hit => {root.pick(p.id);}
+        changed hovered => {
+            if self.hovered { root.hover = i; }
+            else if root.hover == i {root.hover = -1;}
+        }
+        if p.changed : Rectangle {
+            x:parent.width - 7px; y:-2px; width:9px; height:9px; border-radius: 5px;
+            background: Ink.coral; border-width: 1px; border-color: Ink.base;
+        }
+        if p.switcher : Label {
+            x:-4px; y:-6px; width:14px; height:14px; text:"◆"; color:#83b9ff; font-size:12px;
+        }
+    }
+    Muted {
+        x: 12px; width: parent.width - 24px; y: parent.height - 37px; height: 31px;
+        text: root.hover >= 0 && root.hover < root.points.length ? root.points[root.hover].description : root.summary;
+        color: root.hover >= 0 ? Ink.main : Ink.muted; horizontal-alignment: center;
+    }
+}

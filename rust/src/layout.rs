@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use crate::actions::{EDITOR, MOUSE};
 use crate::engine::{Binding, Engine, Layer, Mode};
 
 pub const FORMAT: &str = "padrelay-layout-1";
@@ -29,7 +30,8 @@ const MAX_DELAY_MS: u16 = 3000;
 const MAX_HOLD_MS: u16 = 3000;
 const DEFAULT_TRIGGER_THRESHOLD: i32 = 70;
 
-const PROTECTED_LIVE_FILENAMES: [&str; 4] = [
+const PROTECTED_LIVE_FILENAMES: [&str; 5] = [
+    "preferences.json",
     "standalone-profiles.json",
     "padrelay.json",
     "games.json",
@@ -87,10 +89,7 @@ pub const INPUTS: [&str; 48] = [
     "rs-right",
 ];
 
-pub const OUTPUTS: [&str; 18] = [
-    "", "a", "b", "x", "y", "lb", "rb", "ls", "rs", "back", "start", "guide", "up", "down", "left",
-    "right", "lt", "rt",
-];
+pub use crate::actions::IDS as OUTPUTS;
 
 const TRIGGER_GROUPS: [TriggerGroup; 2] = [
     TriggerGroup {
@@ -151,15 +150,57 @@ const DIR_GROUPS: [DirGroup; 4] = [
 struct LayerSpec {
     name: String,
     source: usize,
+    second: Option<usize>,
     toggle: bool,
     hold_ms: u16,
     overrides: [Option<Binding>; INPUTS.len()],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shortcut {
+    pub source: usize,
+    pub second: Option<usize>,
+    pub toggle: bool,
+    pub hold_ms: u16,
+}
+
+impl Shortcut {
+    pub fn mask(&self) -> u64 {
+        let bit = |n| if can_activate(n) { 1u64 << n } else { 0 };
+        bit(self.source) | self.second.map_or(0, bit)
+    }
+    fn validate(self) -> Result<Self, String> {
+        if !can_activate(self.source) || self.second.is_some_and(|n| !can_activate(n)) {
+            return Err("Choose a button, touch or trigger for the switch.".into());
+        }
+        if self.second == Some(self.source) {
+            return Err("Pick two different buttons for a pair.".into());
+        }
+        if self.hold_ms > MAX_HOLD_MS {
+            return Err(format!("The switch delay can be at most {MAX_HOLD_MS} ms."));
+        }
+        Ok(self)
+    }
+}
+impl LayerSpec {
+    fn shortcut(&self) -> Shortcut {
+        Shortcut {
+            source: self.source,
+            second: self.second,
+            toggle: self.toggle,
+            hold_ms: self.hold_ms,
+        }
+    }
+    fn instant(&self) -> bool {
+        self.second.is_none() && self.hold_ms == 0
+    }
 }
 
 impl PartialEq for LayerSpec {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
             && self.source == other.source
+            && self.second == other.second
             && self.toggle == other.toggle
             && self.hold_ms == other.hold_ms
             && self
@@ -177,6 +218,7 @@ impl fmt::Debug for LayerSpec {
         f.debug_struct("LayerSpec")
             .field("name", &self.name)
             .field("source", &self.source)
+            .field("second", &self.second)
             .field("toggle", &self.toggle)
             .field("hold_ms", &self.hold_ms)
             .finish()
@@ -296,10 +338,10 @@ impl Layout {
             .sync_all()
             .map_err(|e| format!("failed to sync temporary layout file: {e}"))?;
 
-        // Re-check destination immediately before atomic replace to narrow TOCTOU.
+        // Re-check destination immediately before publishing. Never overwrite another file.
         check_protected_path_for_write(path)?;
 
-        tmp.persist(path).map_err(|e| {
+        tmp.persist_noclobber(path).map_err(|e| {
             format!(
                 "failed to atomically save layout '{}': {}",
                 path.display(),
@@ -320,7 +362,7 @@ impl Layout {
                 *slot = layer.overrides[idx].unwrap_or(self.base[idx]);
             }
             layers.push(Layer {
-                shortcut: 1u64 << layer.source,
+                shortcut: layer.shortcut().mask(),
                 hold_ms: layer.hold_ms,
                 toggle: layer.toggle,
                 bindings,
@@ -329,7 +371,7 @@ impl Layout {
 
         // Defense-in-depth: instant switches never carry gameplay bindings.
         for layer in &self.layers {
-            if layer.hold_ms == 0 {
+            if layer.instant() {
                 base[layer.source] = Binding::default();
                 for compiled in &mut layers {
                     compiled.bindings[layer.source] = Binding::default();
@@ -400,47 +442,101 @@ impl Layout {
         toggle: bool,
         hold_ms: u16,
     ) -> Result<usize, String> {
-        if self.layers.len() >= MAX_LAYERS {
-            return Err(format!("maximum number of layers ({MAX_LAYERS}) reached"));
-        }
-        let clean_name = validate_layer_name(name)?;
-        if self
-            .layers
-            .iter()
-            .any(|l| l.name.eq_ignore_ascii_case(clean_name))
-        {
-            return Err(format!("layer '{clean_name}' already exists"));
-        }
-        if source >= INPUTS.len() {
-            return Err(format!("invalid shortcut source index {source}"));
-        }
-        if !can_activate(source) {
-            return Err(format!(
-                "input '{}' cannot activate an action set",
-                INPUTS[source]
-            ));
-        }
-        if self.layers.iter().any(|l| l.source == source) {
-            return Err(format!(
-                "shortcut '{}' is already used by another layer",
-                INPUTS[source]
-            ));
-        }
-        if hold_ms > MAX_HOLD_MS {
-            return Err(format!(
-                "hold delay {hold_ms} ms exceeds maximum of {MAX_HOLD_MS} ms"
-            ));
-        }
+        self.configure_set(
+            None,
+            name,
+            Shortcut {
+                source,
+                second: None,
+                toggle,
+                hold_ms,
+            },
+        )
+    }
 
-        // Keep the old binding dormant so deleting the shortcut restores it.
+    /// A new set uses None. Editing the shortcut keeps every existing override.
+    pub fn configure_set(
+        &mut self,
+        layer: Option<usize>,
+        name: &str,
+        switch: Shortcut,
+    ) -> Result<usize, String> {
+        let switch = switch.validate()?;
+        let clean_name = validate_layer_name(name)?;
+        for (i, existing) in self.layers.iter().enumerate() {
+            if layer == Some(i + 1) {
+                continue;
+            }
+            if existing.name.eq_ignore_ascii_case(clean_name) {
+                return Err(format!("There’s already a set named {clean_name}."));
+            }
+            if existing.shortcut().mask() == switch.mask() {
+                return Err(format!(
+                    "That shortcut already switches to {}.",
+                    existing.name
+                ));
+            }
+        }
+        if let Some(index) = layer {
+            let spec = index
+                .checked_sub(1)
+                .and_then(|i| self.layers.get_mut(i))
+                .ok_or("Select a custom set to edit.")?;
+            spec.name = clean_name.to_string();
+            spec.source = switch.source;
+            spec.second = switch.second;
+            spec.toggle = switch.toggle;
+            spec.hold_ms = switch.hold_ms;
+            return Ok(index);
+        }
+        if self.layers.len() >= MAX_LAYERS {
+            return Err(format!("You can save up to {MAX_LAYERS} sets per profile."));
+        }
+        // Keep dormant bindings so removing a switch restores the previous controls.
         self.layers.push(LayerSpec {
             name: clean_name.to_string(),
-            source,
-            toggle,
-            hold_ms,
+            source: switch.source,
+            second: switch.second,
+            toggle: switch.toggle,
+            hold_ms: switch.hold_ms,
             overrides: [None; INPUTS.len()],
         });
         Ok(self.layers.len())
+    }
+
+    pub fn switch(&self, layer: usize) -> Option<Shortcut> {
+        self.layers
+            .get(layer.checked_sub(1)?)
+            .map(LayerSpec::shortcut)
+    }
+
+    pub fn switch_for(&self, source: usize) -> Option<usize> {
+        if !can_activate(source) {
+            return None;
+        }
+        self.layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.shortcut().mask() & (1 << source) != 0)
+            .min_by_key(|(_, l)| (!l.instant(), l.second.is_some()))
+            .map(|(i, _)| i + 1)
+    }
+
+    pub fn uses_desktop(&self) -> bool {
+        (0..=self.layers.len()).any(|n| {
+            (0..INPUTS.len()).any(|i| {
+                let b = self.binding(n, i);
+                b.output >= MOUSE || b.also >= MOUSE
+            })
+        })
+    }
+
+    pub fn editor_buttons(&self) -> u64 {
+        (0..=self.layers.len()).fold(0, |mask, n| {
+            (0..22)
+                .filter(|&i| self.binding(n, i).output == EDITOR)
+                .fold(mask, |m, i| m | (1 << i))
+        })
     }
 
     pub fn remove_layer(&mut self, layer: usize) {
@@ -459,10 +555,10 @@ impl Layout {
             .map(|l| (l.source, l.toggle, l.hold_ms))
     }
 
-    fn is_instant_switch(&self, source: usize) -> bool {
+    pub fn is_instant_switch(&self, source: usize) -> bool {
         self.layers
             .iter()
-            .any(|l| l.source == source && l.hold_ms == 0)
+            .any(|l| l.source == source && l.instant())
     }
 
     fn to_file(&self, title: String) -> Result<LayoutFile, String> {
@@ -543,7 +639,7 @@ impl Layout {
             if layer.source >= INPUTS.len() || !can_activate(layer.source) {
                 return Err(format!("invalid shortcut source index {}", layer.source));
             }
-            if !seen_sources.insert(layer.source) {
+            if !seen_sources.insert(layer.shortcut().mask()) {
                 return Err(format!("duplicate shortcut '{}'", INPUTS[layer.source]));
             }
             if layer.hold_ms > MAX_HOLD_MS {
@@ -639,7 +735,7 @@ impl Layout {
                 vibration: None,
                 pulse_ms: None,
                 notice: None,
-                second: None,
+                second: layer.second.map(|i| INPUTS[i].to_owned()),
                 toggle: if layer.toggle { Some(true) } else { None },
                 hold_ms: if layer.hold_ms > 0 {
                     Some(i32::from(layer.hold_ms))
@@ -861,18 +957,22 @@ impl Layout {
                     set_file.hold
                 ));
             }
-            if !seen_sources.insert(source) {
-                return Err(format!(
-                    "duplicate shortcut '{}' in action set '{clean_name}'",
-                    set_file.hold
-                ));
+            let second = set_file
+                .second
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| input_index(s).ok_or("Unknown second button in the set shortcut."))
+                .transpose()?;
+            let shortcut = Shortcut {
+                source,
+                second,
+                ..Default::default()
+            }
+            .validate()?;
+            if !seen_sources.insert(shortcut.mask()) {
+                return Err(format!("Duplicate shortcut for {clean_name}."));
             }
 
-            if set_file.second.as_deref().is_some_and(|s| !s.is_empty()) {
-                return Err(format!(
-                    "unsupported two-button chord shortcut in action set '{clean_name}'"
-                ));
-            }
             if set_file.on_sound.as_deref().is_some_and(|s| !s.is_empty())
                 || set_file.off_sound.as_deref().is_some_and(|s| !s.is_empty())
             {
@@ -1002,6 +1102,7 @@ impl Layout {
             layout.layers.push(LayerSpec {
                 name: clean_name.to_string(),
                 source,
+                second,
                 toggle,
                 hold_ms,
                 overrides,
@@ -1023,7 +1124,7 @@ impl Layout {
 
         // Instant switches carry no gameplay bindings on Base or any layer.
         for i in 0..layout.layers.len() {
-            if layout.layers[i].hold_ms == 0 {
+            if layout.layers[i].instant() {
                 let switch_src = layout.layers[i].source;
                 layout.base[switch_src] = Binding::default();
                 for layer in &mut layout.layers {
@@ -1423,7 +1524,16 @@ fn sanitize_binding(mut binding: Binding) -> Binding {
     if binding.output as usize >= OUTPUTS.len() {
         binding.output = 0;
     }
-    if binding.also as usize >= OUTPUTS.len() || binding.also == binding.output {
+    if binding.output == EDITOR {
+        return Binding {
+            output: EDITOR,
+            ..Binding::default()
+        };
+    }
+    if binding.also as usize >= OUTPUTS.len()
+        || binding.also == binding.output
+        || binding.also == EDITOR
+    {
         binding.also = 0;
     }
     if binding.output == 0 {
@@ -1563,6 +1673,9 @@ fn binding_from_file(source_name: &str, file: BindingFile) -> Result<Binding, St
         )
     })?;
 
+    if also == EDITOR || (output == EDITOR && (mode != Mode::Held || also != 0)) {
+        return Err("Open PadRelay editor needs a normal press with no other action.".into());
+    }
     let rate = match mode {
         Mode::Rapid | Mode::RapidToggle => {
             let r = file.rate.ok_or_else(|| {
@@ -1893,7 +2006,7 @@ fn check_protected_path_for_write(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-mod platform {
+pub(crate) mod platform {
     use std::fs::{File, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
@@ -2048,7 +2161,7 @@ mod platform {
 }
 
 #[cfg(unix)]
-mod platform {
+pub(crate) mod platform {
     use std::fs::{self, File, OpenOptions};
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::path::Path;
@@ -2106,7 +2219,7 @@ mod platform {
 }
 
 #[cfg(not(any(windows, unix)))]
-mod platform {
+pub(crate) mod platform {
     use std::fs;
     use std::path::Path;
 
@@ -2151,7 +2264,7 @@ mod tests {
         assert_eq!(INPUTS[40], "ls-up");
         assert_eq!(INPUTS[47], "rs-right");
 
-        assert_eq!(OUTPUTS.len(), 18);
+        assert_eq!(OUTPUTS.len(), 139);
         assert_eq!(OUTPUTS[0], "");
         assert_eq!(OUTPUTS[1], "a");
         assert_eq!(OUTPUTS[15], "right");
@@ -2787,16 +2900,16 @@ mod tests {
             ),
             // Unsupported desktop actions & invalid bindings
             (
-                "mouse-out.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"a":{"output":"mouse-left","mode":"held"}}}}"#,
+                "invalid-mouse-out.json",
+                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"a":{"output":"mouse-left-other","mode":"held"}}}}"#,
             ),
             (
                 "key-out.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"a":{"output":"key-32","mode":"held"}}}}"#,
+                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"a":{"output":"key-256","mode":"held"}}}}"#,
             ),
             (
                 "open-editor.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"quick":{"output":"open-editor","mode":"held"}}}}"#,
+                r#"{"format":"padrelay-layout-1","Profile":{"bindings":{"quick":{"output":"open-editor","mode":"toggle"}}}}"#,
             ),
             (
                 "bad-mode-rapid.json",
@@ -2851,7 +2964,7 @@ mod tests {
             // Unsupported set features (chord, feedback, reserved name, directional trigger)
             (
                 "set-chord.json",
-                r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","second":"r5"}]}}"#,
+                r#"{"format":"padrelay-layout-1","Profile":{"sets":[{"name":"Aim","hold":"l5","second":"l5"}]}}"#,
             ),
             (
                 "set-sound.json",

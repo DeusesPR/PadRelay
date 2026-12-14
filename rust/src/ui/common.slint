@@ -1,0 +1,95 @@
+export global Ink {
+    out property <color> main: #f4f5fa;
+    out property <color> muted: #b2b9ca;
+    out property <color> hairline: #323540;
+    out property <color> field: #242730;
+    out property <color> panel: #191b22;
+    out property <color> base: #101116;
+    out property <color> coral: #ff7767;
+    out property <color> mint: #6ce7bf;
+}
+export component Label inherits Text {
+    color: Ink.main;
+    font-size: 15px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+export component Muted inherits Label { color: Ink.muted; font-size: 14px; }
+export component Heading inherits Label { font-size: 21px; font-weight: 700; }
+export component KeyButton inherits Rectangle {
+    in property <string> title;
+    in property <bool> selected;
+    in property <bool> primary;
+    in property <bool> active;
+    in property <bool> quiet;
+    in property <bool> enabled: true;
+    in property <length> type-size: 14px;
+    in property <bool> compact;
+    out property <bool> hovered: touch.has-hover || keys.has-focus;
+    callback hit();
+    min-height: compact ? 30px : 36px;
+    min-width: compact ? 20px : caption.preferred-width + 22px;
+    preferred-height: compact ? 32px : 38px;
+    vertical-stretch: 0;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: keys.has-focus ? #fff : active ? Ink.mint : selected ? Ink.coral : hovered ? #616878 : quiet || primary ? transparent : #393d48;
+    background: primary ? (hovered ? #ff9282 : Ink.coral) : active ? #173e36 : selected ? #492c2e : hovered ? #303440 : quiet ? transparent : Ink.field;
+    opacity: enabled ? (touch.pressed ? 0.76 : 1) : 0.44;
+    forward-focus: keys;
+    caption := Label {
+        text: root.title; font-size: root.type-size; font-weight: 600;
+        horizontal-alignment: center;
+        color: root.primary ? #1a0f0c : root.active ? Ink.mint : root.selected ? #ff9888 : root.quiet && !root.hovered ? Ink.muted : Ink.main;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {root.hit();}
+    }
+    keys := FocusScope {
+        width: 0px; enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) {root.hit();return accept;}
+            return reject;
+        }
+    }
+    accessible-role: button;
+    accessible-label: title;
+    accessible-enabled: enabled;
+    accessible-action-default => {if enabled {hit();}}
+}
+export component Nav inherits Rectangle {
+    in property <string> title;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback hit();
+    min-width: text.preferred-width + 24px;
+    opacity: enabled ? 1 : 0.5;
+    forward-focus: keys;
+    background: touch.has-hover || keys.has-focus ? #232630 : transparent;
+    text := Label {
+        text: root.title; color: root.current || touch.has-hover ? Ink.main : Ink.muted;
+        font-weight: 600; font-size: 15px; horizontal-alignment: center;
+    }
+    if root.current : Rectangle {height: 3px; y: parent.height - self.height; background: Ink.coral;}
+    touch := TouchArea {enabled: root.enabled; mouse-cursor: pointer; clicked => {root.hit();}}
+    keys := FocusScope {
+        width: 0px; enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) {root.hit(); return accept;}
+            return reject;
+        }
+    }
+    accessible-role: button;
+    accessible-label: title;
+    accessible-enabled: enabled;
+    accessible-action-default => {if enabled {hit();}}
+}
+export component Field inherits VerticalLayout {
+    in property <string> title;
+    spacing: 6px;
+    Muted { text: root.title; height: 19px; }
+    @children
+}
+export component Divider inherits Rectangle { height: 1px; background: Ink.hairline; }

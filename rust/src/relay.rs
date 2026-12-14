@@ -1,0 +1,602 @@
+//! The relay owns SDL on its main thread. Editing pauses input while keeping
+//! existing Xbox endpoints connected to the game. The editor gets snapshots,
+//! never raw handles. Its closed control pipe stops all input.
+use crate::{
+    actions::{EDITOR, Outputs},
+    desktop::{Desktop, DesktopState},
+    input::{Frame, Input},
+    profiles::{Library, Store, root},
+    runtime::{Mapper, Sample, sdl_path},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{BufRead, Read, Write},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
+
+#[cfg(target_os = "linux")]
+use crate::linux_output::Output;
+#[cfg(windows)]
+use crate::windows_output::Output;
+
+pub const SLOTS: usize = 4;
+pub type Choices = [usize; SLOTS];
+type Frames = [Option<Frame>; SLOTS];
+type Ids = [Option<u32>; SLOTS];
+
+#[derive(Serialize, Deserialize, Debug)]
+pub enum Request {
+    Play(Choices),
+    Switch(Choices),
+    Pause,
+    Rumble {
+        slot: usize,
+        low: u16,
+        high: u16,
+        ms: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub ids: Ids,
+    pub frames: Frames,
+    pub time_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Edge {
+    pub slot: usize,
+    pub id: u32,
+    pub frame: Frame,
+    pub time_ms: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Notice {
+    Input(Box<Snapshot>, Vec<Edge>),
+    Started,
+    Editing {
+        player: Option<usize>,
+        profile: usize,
+    },
+    Set {
+        player: usize,
+        profile: usize,
+        layer: usize,
+    },
+    Error(String),
+}
+
+/// Avoid turning an existing hold into a new press or release in a different
+/// profile. Analog groups stay suppressed through intermediate release samples.
+#[derive(Default)]
+struct Gate {
+    buttons: u64,
+    sticks: [bool; 2],
+    triggers: [bool; 2],
+    pads: [bool; 2],
+}
+
+impl Gate {
+    fn at(f: &Frame) -> Self {
+        Self {
+            buttons: f.buttons,
+            sticks: std::array::from_fn(|i| Self::deflected(f, i)),
+            triggers: std::array::from_fn(|i| f.axes[i + 4] > 512),
+            pads: f.pads.map(|p| p.is_some()),
+        }
+    }
+    fn deflected(f: &Frame, i: usize) -> bool {
+        f.axes[i * 2..i * 2 + 2]
+            .iter()
+            .any(|n| n.unsigned_abs() > 6000)
+    }
+    fn filter(&mut self, mut f: Frame) -> Frame {
+        self.buttons &= f.buttons;
+        f.buttons &= !self.buttons;
+        for i in 0..2 {
+            if self.sticks[i] {
+                self.sticks[i] = Self::deflected(&f, i);
+                f.axes[i * 2..i * 2 + 2].fill(0);
+            }
+            if self.triggers[i] {
+                self.triggers[i] = f.axes[4 + i] > 512;
+                f.axes[4 + i] = 0;
+            }
+            if self.pads[i] {
+                self.pads[i] = f.pads[i].is_some();
+                f.pads[i] = None;
+            }
+        }
+        f
+    }
+}
+
+/// Held keys are a union. Relative motion and wheel steps belong to the pad
+/// generating the event and must never be replayed from another player's state.
+#[derive(Default)]
+struct DesktopMerge {
+    held: [DesktopState; SLOTS],
+    last: DesktopState,
+}
+impl DesktopMerge {
+    fn update(&mut self, slot: usize, actions: Outputs) -> DesktopState {
+        let next = actions.desktop();
+        let wheel = next.mouse & !self.held[slot].mouse & 0x60;
+        self.held[slot] = next;
+        let mut merged = DesktopState::default();
+        for player in &self.held {
+            for (key, bits) in merged.keys.iter_mut().zip(player.keys) {
+                *key |= bits;
+            }
+            merged.mouse |= player.mouse & 31;
+        }
+        merged.mouse |= wheel;
+        merged
+    }
+    fn send(
+        &mut self,
+        desktop: &mut impl Devices,
+        slot: usize,
+        actions: Outputs,
+        motion: [i32; 2],
+    ) -> Result<(), String> {
+        let merged = self.update(slot, actions);
+        if merged != self.last || motion != [0; 2] {
+            desktop.keys(merged, motion)?;
+            self.last = merged;
+        }
+        if merged.mouse & 0x60 != 0 {
+            self.last.mouse &= 31;
+            desktop.keys(self.last, [0; 2])?;
+        }
+        Ok(())
+    }
+}
+
+trait Devices {
+    fn send(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String>;
+    fn keys(&mut self, held: DesktopState, motion: [i32; 2]) -> Result<(), String>;
+    fn unplug(&mut self, slot: usize);
+    fn pause(&mut self) -> Result<(), String>;
+}
+
+#[derive(Default)]
+struct Player {
+    mapper: Option<Mapper>,
+    profile: usize,
+    gate: Gate,
+    layer: usize,
+}
+
+#[derive(Default)]
+struct Play {
+    running: bool,
+    players: [Player; SLOTS],
+    merge: DesktopMerge,
+}
+enum Event {
+    Open,
+    Set(usize),
+}
+
+impl Play {
+    fn select(
+        &mut self,
+        devices: &mut impl Devices,
+        lib: &Library,
+        profiles: Choices,
+        frames: &Frames,
+        force: bool,
+    ) -> Result<(), String> {
+        if profiles.iter().any(|&n| lib.profile(n).is_none()) {
+            return Err("That game profile no longer exists. Reopen PadRelay.".into());
+        }
+        for (slot, &profile) in profiles.iter().enumerate() {
+            let p = &mut self.players[slot];
+            if !force && p.profile == profile {
+                continue;
+            }
+            if self.running {
+                self.merge.send(devices, slot, Outputs::default(), [0; 2])?;
+                if frames[slot].is_some() {
+                    devices.send(slot, 0, [0; 6])?;
+                }
+            }
+            let data = lib.profile(profile).unwrap();
+            *p = Player {
+                mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
+                profile,
+                gate: frames[slot].as_ref().map_or_else(Gate::default, Gate::at),
+                layer: 0,
+            };
+        }
+        self.running = true;
+        Ok(())
+    }
+    fn disconnect(&mut self, devices: &mut impl Devices, slot: usize) -> Result<(), String> {
+        devices.unplug(slot);
+        self.players[slot].mapper = None;
+        self.players[slot].layer = 0;
+        self.merge.send(devices, slot, Outputs::default(), [0; 2])
+    }
+    fn sample(
+        &mut self,
+        devices: &mut impl Devices,
+        lib: &Library,
+        slot: usize,
+        f: Frame,
+        now: u64,
+    ) -> Result<Option<Event>, String> {
+        if !self.running {
+            return Ok(None);
+        }
+        let p = &mut self.players[slot];
+        let mapper = p.mapper.get_or_insert_with(|| {
+            let data = lib.profile(p.profile).expect("validated profile");
+            p.gate = Gate::at(&f);
+            Mapper::new(&data.layout, data.tuning.clone())
+        });
+        let Sample {
+            actions,
+            buttons,
+            axes,
+            motion,
+            layer,
+            ..
+        } = mapper.update(&p.gate.filter(f), 0, now);
+        if actions.contains(EDITOR) {
+            return Ok(Some(Event::Open));
+        }
+        self.merge.send(devices, slot, actions, motion)?;
+        devices.send(slot, buttons, axes)?;
+        if layer != p.layer {
+            p.layer = layer;
+            return Ok(Some(Event::Set(layer)));
+        }
+        Ok(None)
+    }
+    fn pause(&mut self, devices: &mut impl Devices) -> Result<(), String> {
+        *self = Self::default();
+        devices.pause()
+    }
+}
+
+#[derive(Default)]
+struct Native {
+    desktop: Desktop,
+    #[cfg(any(windows, target_os = "linux"))]
+    pads: [Option<Output>; SLOTS],
+}
+impl Devices for Native {
+    fn send(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            if self.pads[slot].is_none() {
+                self.pads[slot] = Some(Output::new(slot)?);
+            }
+            self.pads[slot].as_mut().unwrap().submit(buttons, axes)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = (slot, buttons, axes);
+            Err("Virtual controller output is unavailable on this platform.".into())
+        }
+    }
+    fn keys(&mut self, held: DesktopState, motion: [i32; 2]) -> Result<(), String> {
+        self.desktop.submit(held, motion[0], motion[1])
+    }
+    fn unplug(&mut self, _slot: usize) {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.pads[_slot] = None;
+        }
+    }
+    fn pause(&mut self) -> Result<(), String> {
+        let result = self.desktop.release();
+        #[cfg(any(windows, target_os = "linux"))]
+        let mut result = result;
+        #[cfg(any(windows, target_os = "linux"))]
+        for pad in self.pads.iter_mut().flatten() {
+            if let Err(e) = pad.submit(0, [0; 6]) {
+                result = Err(e);
+            }
+        }
+        result
+    }
+}
+
+enum Control {
+    Play(Box<Library>, Choices),
+    Switch(Choices),
+    Pause,
+    Rumble(usize, u16, u16, u32),
+    Invalid(String),
+}
+fn listen() -> Receiver<Control> {
+    let (tx, rx) = mpsc::sync_channel(16);
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut line = Vec::with_capacity(160);
+        loop {
+            line.clear();
+            if !matches!(
+                stdin.by_ref().take(1024).read_until(b'\n', &mut line),
+                Ok(1..=1023)
+            ) {
+                break;
+            }
+            let cmd = match serde_json::from_slice::<Request>(&line) {
+                Ok(Request::Play(choices)) => {
+                    match root().and_then(|dir| Store::open(&dir)?.load()) {
+                        Ok(lib) => Control::Play(Box::new(lib), choices),
+                        Err(e) => Control::Invalid(e),
+                    }
+                }
+                Ok(Request::Switch(choices)) => Control::Switch(choices),
+                Ok(Request::Pause) => Control::Pause,
+                Ok(Request::Rumble {
+                    slot,
+                    low,
+                    high,
+                    ms,
+                }) if slot < SLOTS && ms <= 500 => Control::Rumble(slot, low, high, ms),
+                _ => break,
+            };
+            if tx.send(cmd).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+fn notify(n: Notice) -> Result<(), String> {
+    let mut stdout = std::io::stdout().lock();
+    let mut bytes = serde_json::to_vec(&n).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    stdout
+        .write_all(&bytes)
+        .and_then(|_| stdout.flush())
+        .map_err(|_| "Editor disconnected.".into())
+}
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+struct Haptic {
+    game: (u16, u16),
+    cue: (u16, u16),
+    until: u64,
+    sent: (u16, u16),
+    refresh: u64,
+}
+impl Haptic {
+    fn update(&mut self, now: u64) -> Option<(u16, u16)> {
+        let out = if now < self.until {
+            (self.cue.0.max(self.game.0), self.cue.1.max(self.game.1))
+        } else {
+            self.game
+        };
+        if out != self.sent || (out != (0, 0) && now >= self.refresh) {
+            self.refresh = now.saturating_add(150);
+            self.sent = out;
+            Some(out)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+struct Session {
+    play: Play,
+    devices: Native,
+    library: Library,
+    current: Snapshot,
+    haptics: [Haptic; SLOTS],
+}
+
+impl Session {
+    fn pause(&mut self, player: Option<usize>) -> Result<(), String> {
+        let profile = player.map_or(0, |slot| self.play.players[slot].profile);
+        let neutral = self.play.pause(&mut self.devices);
+        for h in &mut self.haptics {
+            h.game = (0, 0);
+            h.until = 0;
+        }
+        notify(Notice::Editing { player, profile })?;
+        neutral
+    }
+    fn command(&mut self, command: Control, now: u64) -> Result<(), String> {
+        match command {
+            Control::Play(lib, choices) => {
+                self.play
+                    .select(&mut self.devices, &lib, choices, &self.current.frames, true)?;
+                self.library = *lib;
+                notify(Notice::Started)
+            }
+            Control::Switch(choices) if self.play.running => self.play.select(
+                &mut self.devices,
+                &self.library,
+                choices,
+                &self.current.frames,
+                false,
+            ),
+            Control::Switch(_) => Ok(()),
+            Control::Pause => self.pause(None),
+            Control::Invalid(error) => Err(error),
+            Control::Rumble(i, low, high, ms) => {
+                self.haptics[i].cue = (low, high);
+                self.haptics[i].until = now + u64::from(ms);
+                Ok(())
+            }
+        }
+    }
+    fn step(&mut self, slot: usize, frame: Frame, ms: u64) -> Result<(), String> {
+        match self
+            .play
+            .sample(&mut self.devices, &self.library, slot, frame, ms)?
+        {
+            Some(Event::Open) => self.pause(Some(slot)),
+            Some(Event::Set(layer)) => notify(Notice::Set {
+                player: slot,
+                profile: self.play.players[slot].profile,
+                layer,
+            }),
+            None => Ok(()),
+        }
+    }
+    fn poll(&mut self, input: &mut Input, edges: &mut Vec<Edge>, ms: u64) -> Result<(), String> {
+        edges.clear();
+        let ids = self.current.ids;
+        let frames = input.poll_with_edges(|slot, frame| {
+            if let Some(id) = ids[slot] {
+                edges.push(Edge {
+                    slot,
+                    id,
+                    frame,
+                    time_ms: ms,
+                });
+            }
+        });
+        self.current = Snapshot {
+            frames,
+            ids: std::array::from_fn(|i| input.slot_id(i)),
+            time_ms: ms,
+        };
+        for (i, previous) in ids.into_iter().enumerate() {
+            if previous != self.current.ids[i] {
+                self.play.disconnect(&mut self.devices, i)?;
+                self.haptics[i] = Haptic::default();
+            }
+        }
+        edges.retain(|e| self.current.ids[e.slot] == Some(e.id));
+        if self.play.running {
+            for e in edges.iter() {
+                self.step(e.slot, e.frame, ms)?;
+            }
+            for (slot, frame) in frames.iter().enumerate() {
+                if let Some(f) = frame {
+                    self.step(slot, *f, ms)?;
+                }
+            }
+            edges.clear();
+        }
+        #[cfg(windows)]
+        if self.play.running
+            && let Some(e) = self
+                .devices
+                .pads
+                .iter()
+                .flatten()
+                .find_map(|pad| pad.failure())
+            && self
+                .devices
+                .pads
+                .iter()
+                .flatten()
+                .all(|pad| pad.failure().is_some())
+        {
+            return Err(e.to_owned());
+        }
+        for (slot, h) in self.haptics.iter_mut().enumerate() {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(pad) = &mut self.devices.pads[slot] {
+                // Keep the endpoint alive during editing. Service force feedback
+                // requests without leaking game rumble into the editor.
+                if !self.play.running {
+                    pad.submit(0, [0; 6])?;
+                }
+                if let Some(motors) = pad.feedback()
+                    && self.play.running
+                {
+                    h.game = motors;
+                }
+            }
+            if let Some((low, high)) = h.update(ms) {
+                input.rumble(slot, low, high, 250);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// This process never handles a simulated input command. Mock input is entirely
+/// local to the editor, where it cannot reach any native output device.
+pub fn run() -> Result<(), String> {
+    let commands = listen();
+    let mut input = Input::open(&sdl_path()?)?;
+    #[cfg(windows)]
+    let _bridge = crate::windows_output::RelaySession;
+    let mut session = Session::default();
+    let start = Instant::now();
+    let mut last: Option<Snapshot> = None;
+    let mut edges = Vec::with_capacity(64);
+    loop {
+        let ms = start.elapsed().as_millis() as u64;
+        loop {
+            match commands.try_recv() {
+                Ok(cmd) => {
+                    if let Err(e) = session.command(cmd, ms) {
+                        session.pause(None)?;
+                        notify(Notice::Error(e))?;
+                    }
+                    last = None;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    let _ = session.play.pause(&mut session.devices);
+                    for (slot, h) in session.haptics.iter().enumerate() {
+                        if h.sent != (0, 0) {
+                            input.rumble(slot, 0, 0, 0);
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        if let Err(e) = session.poll(&mut input, &mut edges, ms) {
+            if !session.play.running {
+                return Err(e);
+            }
+            session.pause(None)?;
+            notify(Notice::Error(e))?;
+            last = None;
+        }
+        let snapshot = session.current;
+        let changed = last.is_none_or(|s| {
+            s.ids != snapshot.ids
+                || ms.saturating_sub(s.time_ms) >= 1000
+                || (!session.play.running && (!edges.is_empty() || s.frames != snapshot.frames))
+        });
+        if changed {
+            // Bound bursts across the pipe while preserving their order.
+            if !session.play.running {
+                for batch in edges.chunks(64) {
+                    notify(Notice::Input(Box::new(snapshot), batch.to_vec()))?;
+                }
+            }
+            if session.play.running || edges.is_empty() {
+                notify(Notice::Input(Box::new(snapshot), Vec::new()))?;
+            }
+            last = Some(snapshot);
+        }
+        std::thread::sleep(Duration::from_millis(if session.play.running {
+            1
+        } else if snapshot.ids.iter().any(Option::is_some) {
+            8
+        } else {
+            40
+        }));
+    }
+}
+
+pub fn serve() {
+    if let Err(e) = run() {
+        let _ = notify(Notice::Error(e));
+    }
+}

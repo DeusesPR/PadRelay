@@ -1109,18 +1109,18 @@ mod tests {
             assert_eq!(offset_of!(UinputFfUpload, effect), 8);
             assert_eq!(offset_of!(UinputFfUpload, old), 56);
 
-            assert_eq!(UI_DEV_CREATE as u64, 0x5501);
-            assert_eq!(UI_DEV_DESTROY as u64, 0x5502);
-            assert_eq!(UI_DEV_SETUP as u64, 0x405c_5503);
-            assert_eq!(UI_ABS_SETUP as u64, 0x401c_5504);
-            assert_eq!(UI_SET_EVBIT as u64, 0x4004_5564);
-            assert_eq!(UI_SET_KEYBIT as u64, 0x4004_5565);
-            assert_eq!(UI_SET_ABSBIT as u64, 0x4004_5567);
-            assert_eq!(UI_SET_FFBIT as u64, 0x4004_556b);
-            assert_eq!(UI_BEGIN_FF_UPLOAD as u64, 0xc068_55c8);
-            assert_eq!(UI_END_FF_UPLOAD as u64, 0x4068_55c9);
-            assert_eq!(UI_BEGIN_FF_ERASE as u64, 0xc00c_55ca);
-            assert_eq!(UI_END_FF_ERASE as u64, 0x400c_55cb);
+            assert_eq!(UI_DEV_CREATE, 0x5501);
+            assert_eq!(UI_DEV_DESTROY, 0x5502);
+            assert_eq!(UI_DEV_SETUP, 0x405c_5503);
+            assert_eq!(UI_ABS_SETUP, 0x401c_5504);
+            assert_eq!(UI_SET_EVBIT, 0x4004_5564);
+            assert_eq!(UI_SET_KEYBIT, 0x4004_5565);
+            assert_eq!(UI_SET_ABSBIT, 0x4004_5567);
+            assert_eq!(UI_SET_FFBIT, 0x4004_556b);
+            assert_eq!(UI_BEGIN_FF_UPLOAD, 0xc068_55c8);
+            assert_eq!(UI_END_FF_UPLOAD, 0x4068_55c9);
+            assert_eq!(UI_BEGIN_FF_ERASE, 0xc00c_55ca);
+            assert_eq!(UI_END_FF_ERASE, 0x400c_55cb);
         }
     }
 

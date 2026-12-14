@@ -216,7 +216,7 @@ const fn sdl_axis_to_index(axis: c_int) -> Option<usize> {
 }
 
 /// Snapshot of a single Steam Controller slot for one poll cycle.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Frame {
     /// Hardware button, capsense, and touchpad-touch bitmask.
     /// Trigger stages (bits 22..25) and directional bits (32..47) are left unset.

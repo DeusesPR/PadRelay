@@ -17,6 +17,8 @@ struct Preferences {
 struct Set {
     name: String,
     hold: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second: Option<String>,
     toggle: bool,
     delay: u16,
     changes: Entries,
@@ -35,7 +37,7 @@ fn decode(entries: Entries, mut set: impl FnMut(usize, Binding)) -> Result<(), S
     Ok(())
 }
 impl Layout {
-    pub fn save_preferences(&self, tuning: &Tuning, path: &Path) -> Result<(), String> {
+    fn encode_preferences(&self, tuning: &Tuning) -> Result<Preferences, String> {
         if !tuning.valid() {
             return Err("Invalid analog settings".into());
         }
@@ -46,18 +48,22 @@ impl Layout {
                 Ok(Set {
                     name: l.name.clone(),
                     hold: INPUTS[l.source].to_owned(),
+                    second: l.second.map(|n| INPUTS[n].to_owned()),
                     toggle: l.toggle,
                     delay: l.hold_ms,
                     changes: encode(l.overrides.iter().copied())?,
                 })
             })
             .collect::<Result<_, String>>()?;
-        let prefs = Preferences {
+        Ok(Preferences {
             version: 1,
             tuning: tuning.clone(),
             base: encode(self.base.iter().copied().map(Some))?,
             sets,
-        };
+        })
+    }
+    pub fn save_preferences(&self, tuning: &Tuning, path: &Path) -> Result<(), String> {
+        let prefs = self.encode_preferences(tuning)?;
         let bytes = serde_json::to_vec(&prefs).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err("Too many controls to save.".into());
@@ -86,13 +92,31 @@ impl Layout {
         check_json_complexity(&bytes)?;
         let p: Preferences = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Could not read local settings. {e}"))?;
+        Self::decode_preferences(p)
+    }
+
+    fn decode_preferences(p: Preferences) -> Result<(Layout, Tuning), String> {
         if p.version != 1 || !p.tuning.valid() {
             return Err("Unsupported local settings".into());
         }
         let mut layout = Layout::default();
         for layer in p.sets {
             let source = input_index(&layer.hold).ok_or("Unknown switch button")?;
-            let n = layout.add_layer(&layer.name, source, layer.toggle, layer.delay)?;
+            let second = layer
+                .second
+                .as_deref()
+                .map(|s| input_index(s).ok_or("Unknown second button"))
+                .transpose()?;
+            let n = layout.configure_set(
+                None,
+                &layer.name,
+                Shortcut {
+                    source,
+                    second,
+                    toggle: layer.toggle,
+                    hold_ms: layer.delay,
+                },
+            )?;
             decode(layer.changes, |i, b| {
                 layout.layers[n - 1].overrides[i] = Some(b)
             })?;
@@ -101,6 +125,22 @@ impl Layout {
         Ok((layout, p.tuning))
     }
 }
+impl Serialize for crate::profiles::Profile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.layout
+            .encode_preferences(&self.tuning)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for crate::profiles::Profile {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let p = Preferences::deserialize(de)?;
+        let (layout, tuning) = Layout::decode_preferences(p).map_err(serde::de::Error::custom)?;
+        Ok(Self { layout, tuning })
+    }
+}
+
 #[test]
 fn local_switch_removal_restores_mapping_after_reopen() {
     let temp = tempfile::tempdir().unwrap();

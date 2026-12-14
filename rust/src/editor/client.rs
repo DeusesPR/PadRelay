@@ -1,0 +1,140 @@
+//! Drain the helper's output even while a native file dialog owns the UI.
+//! Coalesce idle frames, retain ordered input edges and bound the backlog.
+use padrelay::relay::{Edge, Notice, Request, Snapshot};
+use std::{
+    collections::VecDeque,
+    io::{BufRead, BufReader, Read, Write},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Inbox {
+    pub latest: Option<Snapshot>,
+    pub edges: VecDeque<Edge>,
+    pub events: VecDeque<Notice>,
+    pub stopped: bool,
+}
+
+impl Inbox {
+    fn push(&mut self, n: Notice) {
+        match n {
+            Notice::Input(s, edges) => {
+                if self.latest.is_some_and(|prior| prior.ids != s.ids) {
+                    self.edges.retain(|e| s.ids[e.slot] == Some(e.id));
+                }
+                self.latest = Some(*s);
+                self.edges.extend(
+                    edges
+                        .into_iter()
+                        .filter(|e| e.slot < 4 && s.ids[e.slot] == Some(e.id)),
+                );
+                while self.edges.len() > 1024 {
+                    self.edges.pop_front();
+                }
+            }
+            other => {
+                if self.events.len() >= 64 {
+                    self.events.pop_front();
+                }
+                self.events.push_back(other);
+            }
+        }
+    }
+}
+
+pub struct Client {
+    child: Child,
+    inbox: Arc<Mutex<Inbox>>,
+}
+impl Client {
+    pub fn new() -> Result<Self, String> {
+        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .arg("--relay")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start the controller service. {e}"))?;
+        let mut reader = BufReader::new(child.stdout.take().ok_or("Missing controller pipe.")?);
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let queue = inbox.clone();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::with_capacity(2048);
+            loop {
+                bytes.clear();
+                if !matches!(
+                    reader.by_ref().take(65536).read_until(b'\n', &mut bytes),
+                    Ok(1..=65535)
+                ) {
+                    break;
+                }
+                let Ok(n) = serde_json::from_slice(&bytes) else {
+                    break;
+                };
+                queue.lock().unwrap().push(n);
+            }
+            queue.lock().unwrap().stopped = true;
+        });
+        Ok(Self { child, inbox })
+    }
+    pub fn read(&self) -> Inbox {
+        std::mem::take(&mut *self.inbox.lock().unwrap())
+    }
+    pub fn send(&mut self, command: Request) -> Result<(), String> {
+        let mut data = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
+        data.push(b'\n');
+        self.child
+            .stdin
+            .as_mut()
+            .ok_or("Controller service closed.")?
+            .write_all(&data)
+            .map_err(|_| "Controller service closed.".into())
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let start = Instant::now();
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if start.elapsed() >= Duration::from_secs(5) {
+                let _ = self.child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn coalescing_keeps_press_release_order_and_drops_stale_ids() {
+        let mut queue = Inbox::default();
+        let mut s = Snapshot::default();
+        s.ids[1] = Some(12);
+        for b in [1, 0] {
+            let mut e = Edge {
+                slot: 1,
+                id: 12,
+                frame: Default::default(),
+                time_ms: 0,
+            };
+            e.frame.buttons = b;
+            queue.push(Notice::Input(Box::new(s), vec![e]));
+        }
+        assert_eq!(
+            queue
+                .edges
+                .iter()
+                .map(|e| e.frame.buttons)
+                .collect::<Vec<_>>(),
+            [1, 0]
+        );
+        s.ids[1] = Some(22);
+        queue.push(Notice::Input(Box::new(s), vec![]));
+        assert!(queue.edges.is_empty());
+    }
+}

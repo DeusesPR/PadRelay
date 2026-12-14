@@ -1,9 +1,6 @@
 //! One mapper per slot. The preview uses the same transformation without opening an output.
-#[cfg(target_os = "linux")]
-use crate::linux_output::Output;
-#[cfg(windows)]
-use crate::windows_output::Output;
 use crate::{
+    actions::{self, Outputs},
     analog::{Analog, Tuning},
     engine::{Engine, Mode},
     input::Frame,
@@ -38,6 +35,10 @@ pub struct Sample {
     pub layer: usize,
     pub pulses: u64,
     pub repeating: u64,
+    pub actions: Outputs,
+    pub repeats: Outputs,
+    pub rates: u32,
+    pub motion: [i32; 2],
 }
 impl Mapper {
     pub fn new(layout: &Layout, tuning: Tuning) -> Self {
@@ -49,8 +50,8 @@ impl Mapper {
                     let soft = layout.binding(layer, 24 + side);
                     let reserved = (1..names.len()).any(|n| {
                         layout
-                            .shortcut(n)
-                            .is_some_and(|(id, _, _)| id == 22 + side || id == 24 + side)
+                            .switch(n)
+                            .is_some_and(|s| s.mask() & (5 << (22 + side)) != 0)
                     });
                     !reserved
                         && soft.output == 0
@@ -92,7 +93,7 @@ impl Mapper {
         let (raw, mut axes) = self.filter.apply(&self.tuning, frame);
         let pressed = raw | simulated;
         // Preserve continuous travel for a stock trigger. A digital remap owns its axis.
-        let mut buttons = self.mapping.update(pressed, ms);
+        let mut buttons = self.mapping.update(pressed, ms) & actions::XBOX_MASK;
         let layer = self.mapping.active_layer();
         for side in 0..2 {
             // Match the D-pad target emitted by the portable layout writer.
@@ -115,88 +116,39 @@ impl Mapper {
             axes,
             layer,
             pulses: self.mapping.rapid_count(),
-            repeating: self.mapping.repeating_outputs(),
+            repeating: self.mapping.repeating_outputs() & actions::XBOX_MASK,
+            actions: self.mapping.outputs(),
+            repeats: self.mapping.repeating(),
+            rates: self.mapping.rates(),
+            motion: [0; 2],
         }
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
-pub fn relay(layout: &Layout, tuning: &Tuning) -> Result<(), String> {
-    use crate::input::Input;
-    use std::io::Read;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-    use std::time::{Duration, Instant};
-    let stop = Arc::new(AtomicBool::new(false));
-    let end = stop.clone();
-    std::thread::spawn(move || {
-        // EOF also stops the relay if the editor dies.
-        let _ = std::io::stdin().read(&mut [0u8; 1]);
-        end.store(true, Ordering::Release);
-    });
-    let mut input = Input::open(&sdl_path()?)?;
-    #[cfg(windows)]
-    let _session = crate::windows_output::RelaySession;
-    let mut pads: [Option<(Mapper, Output)>; 4] = std::array::from_fn(|_| None);
-    let start = Instant::now();
-    let mut edges = Vec::with_capacity(64);
-    let mut ids = [None; 4];
-    let mut motors = [(0u16, 0u16, 0u64); 4];
-    while !stop.load(Ordering::Acquire) {
-        edges.clear();
-        let frames = input.poll_with_edges(|slot, frame| edges.push((slot, frame)));
-        for (slot, frame) in frames.into_iter().enumerate() {
-            let id = input.slot_id(slot);
-            let replaced = ids[slot].is_some() && ids[slot] != id;
-            if replaced {
-                pads[slot] = None;
-                motors[slot] = (0, 0, 0);
-            }
-            ids[slot] = id;
-            let Some(frame) = frame else {
-                pads[slot] = None;
-                continue;
-            };
-            if pads[slot].is_none() {
-                pads[slot] = Some((Mapper::new(layout, tuning.clone()), Output::new(slot)?));
-            }
-            let (mapper, out) = pads[slot].as_mut().unwrap();
-            let now = start.elapsed().as_millis() as u64;
-            if !replaced {
-                for (_, edge) in edges.iter().filter(|(index, _)| *index == slot) {
-                    let sample = mapper.update(edge, 0, now);
-                    out.submit(sample.buttons, sample.axes)?;
-                }
-            }
-            let sample = mapper.update(&frame, 0, now);
-            out.submit(sample.buttons, sample.axes)?;
-            let motor = &mut motors[slot];
-            if let Some((low, high)) = out.feedback() {
-                *motor = (low, high, now + 150);
-                input.rumble(slot, low, high, 250);
-            } else if (motor.0 | motor.1) != 0 && now >= motor.2 {
-                input.rumble(slot, motor.0, motor.1, 250);
-                motor.2 = now + 150;
+impl Sample {
+    /// The Test readout includes both halves of a repeat, even when no Xbox bit is high.
+    pub fn visible_actions(self) -> Outputs {
+        let mut out = self.actions | self.repeats;
+        for i in 0..2 {
+            if self.axes[4 + i] > 0 {
+                out |= Outputs::pair((16 + i) as u8, 0);
             }
         }
-        // Keep serving healthy pads while a failed slot backs off. Surface
-        // setup errors to the editor if no attached output can make progress.
-        #[cfg(windows)]
-        if let Some(error) = pads.iter().flatten().find_map(|(_, out)| out.failure())
-            && pads
-                .iter()
-                .flatten()
-                .all(|(_, out)| out.failure().is_some())
-        {
-            return Err(error.to_owned());
-        }
-        std::thread::sleep(if pads.iter().any(Option::is_some) {
-            Duration::from_millis(1)
-        } else {
-            Duration::from_millis(40)
-        });
+        out
     }
-    Ok(())
+}
+
+impl Outputs {
+    pub fn desktop(self) -> crate::desktop::DesktopState {
+        let mut d = crate::desktop::DesktopState::default();
+        for id in self.iter() {
+            if id >= actions::KEYBOARD {
+                let vk = usize::from(actions::VKS[id as usize]);
+                d.keys[vk / 64] |= 1 << (vk % 64);
+            } else if id >= actions::MOUSE {
+                d.mouse |= 1 << (id - actions::MOUSE);
+            }
+        }
+        d
+    }
 }

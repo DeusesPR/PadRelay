@@ -1,0 +1,132 @@
+import {ComboBox, Slider} from "std-widgets.slint";
+import {Ink, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
+
+component TileGrid inherits Rectangle {
+    in property <[string]> names;
+    in property <int> columns;
+    in property <int> first;
+    in property <int> current;
+    callback clicked(int);
+    height: ceil(root.names.length / root.columns) * 37px - 5px;
+    for name[i] in root.names : KeyButton {
+        x: mod(i,root.columns) * (self.width + 5px);
+        y: floor(i / root.columns) * 37px;
+        width: (parent.width - (root.columns - 1) * 5px) / root.columns;
+        height:32px; compact:true;
+        title:name; type-size:13px;
+        selected:root.current == root.first + i;
+        hit => {root.clicked(root.first + i);}
+    }
+}
+export component BindingPanel inherits VerticalLayout {
+    in property <[string]> outputs;
+    in property <[string]> other-outputs;
+    in property <[string]> key-list;
+    in property <[string]> modes;
+    in property <int> output;
+    in property <int> also;
+    in property <int> mode;
+    in property <int> rate;
+    in property <int> delay;
+    in property <int> layer;
+    in property <string> reserved;
+    in property <string> switch-name;
+    in-out property <int> family;
+    in-out property <bool> advanced;
+    in-out property <bool> capturing;
+    callback change(string,int);
+    callback command(string);
+    callback capture(string);
+    spacing: 11px;
+    if root.switch-name != "" : KeyButton { title: "Edit switch shortcut"; hit => {root.command("switch");} }
+    if root.reserved != "" : Label {text: root.reserved; wrap: word-wrap; color:Ink.mint;}
+    if root.reserved == "" : VerticalLayout {
+        spacing:10px;
+        if root.switch-name == "" : KeyButton {
+            title: "Switch sets  ·  Hold or toggle"; hit => {root.command("new-here");}
+        }
+        Divider {}
+        HorizontalLayout {
+            Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;}
+            KeyButton {title:"Clear";quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
+        }
+        HorizontalLayout {
+            spacing:4px;
+            for name[i] in ["Xbox","Keyboard","Mouse","PadRelay"] : KeyButton {
+                title:name; type-size:13px; compact:true; selected:root.family==i;
+                horizontal-stretch: i==1 || i==3 ? 13 : 10;
+                hit => {root.family=i;root.capturing=false;}
+            }
+        }
+        if root.family==0 : TileGrid {
+            names:["A","B","X","Y","LB","RB","LS","RS","View","Menu","Guide","↑","↓","←","→","LT","RT"];
+            columns:5;first:1;current:root.output;clicked(n)=>{root.change("output",n);}
+        }
+        if root.family==1 : VerticalLayout {
+            spacing:6px;
+            ComboBox {
+                model:root.key-list;
+                current-index:root.output>=26 ? root.output - 25 : 0;
+                selected(s)=>{if self.current-index>0 {root.change("output",self.current-index+25);}}
+            }
+            KeyButton {
+                title: root.capturing ? "Press a key  ·  Esc cancels" : "Press a key…";
+                selected:root.capturing;
+                hit=>{root.capturing=true;capture-scope.focus();}
+            }
+            capture-scope := FocusScope {
+                height:0px; enabled:root.capturing;
+                key-pressed(e)=>{
+                    if (e.text==Key.Escape) {root.capturing=false;}
+                    else {root.capture(e.text);}
+                    return accept;
+                }
+                focus-changed-event=>{
+                    if !self.has-focus {root.capturing=false;}
+                }
+            }
+        }
+        if root.family==2 : TileGrid {
+            names:["Left","Right","Middle","Back","Forward","Wheel up","Wheel down"];
+            columns:3;first:19;current:root.output;clicked(n)=>{root.change("output",n);}
+        }
+        if root.family==3 : VerticalLayout {
+            spacing:8px;
+            KeyButton {title:"Open PadRelay editor";selected:root.output==18;hit=>{root.change("output",18);}}
+            Muted {text:"A press opens your controls. Press again to return to play when your edits are saved.";wrap:word-wrap;}
+        }
+        if root.output!=0 && root.output!=18 : VerticalLayout {
+            spacing:8px;
+            Divider {}
+            HorizontalLayout {
+                spacing:4px;
+                for style[i] in ["Normal","Toggle","Rapid"] : KeyButton {
+                    title:style; selected:root.mode==i;compact:true;type-size:13px;
+                    hit=>{root.change("mode",i);}
+                }
+                KeyButton {title:"More…"; compact:true;type-size:13px;selected:root.advanced;
+                    hit=>{root.advanced=!root.advanced;}}
+            }
+            if root.advanced || root.mode>2 : Field {
+                title:"Press style";
+                ComboBox {model:root.modes;current-index:root.mode;selected(s)=>{root.change("mode",self.current-index);}}
+            }
+            if root.mode==2 || root.mode==3 : Field {
+                title:"Rapid  ·  "+root.rate+" presses per second";
+                Slider {minimum:1;maximum:25;value:root.rate;changed(v)=>{root.change("rate",round(v));}}
+            }
+            if root.mode>=4 && root.mode<=6 : Field {
+                title:"Time  ·  "+root.delay+" ms";
+                Slider {minimum:50;maximum:3000;value:root.delay;changed(v)=>{root.change("delay",round(v / 10)*10);}}
+            }
+            if root.advanced || root.also!=0 : Field {
+                title:"Also press";
+                ComboBox {
+                    model:root.other-outputs;current-index:root.also>18 ? root.also - 1 : root.also;
+                    selected(s)=>{root.change("also",self.current-index>=18?self.current-index+1:self.current-index);}
+                }
+            }
+        }
+        KeyButton {title:root.layer==0 ? "Reset this control" : "Use Base controls";quiet:true;hit=>{root.command("reset");}}
+    }
+}

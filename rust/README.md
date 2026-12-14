@@ -10,9 +10,13 @@ This development branch builds one Rust and Slint editor for Windows and Linux. 
 4. Open **Test**. Click **View**, then **L4**. The active set changes and the press count rises. Click **View** again to return to Base while L4 stays down. **Release all & reset** clears the simulation.
 5. Choose **Save changes** to keep the draft. With a controller and the output driver ready, **Save & play** starts the relay and minimizes the window. Restore it and choose **Edit** to pause game input.
 
-Test and gameplay use the same mapper. Test sends no game output. Up to four controller slots have independent button, timer and action set state. They currently share one layout.
+Test and gameplay use the same mapper. Test keeps game, keyboard and mouse output paused. Use `--offline` to try the editor without opening any controller.
 
-**Open layout** and **Export** exchange compatible Xbox button mappings and single-button action set shortcuts in PadRelay JSON. Choose a new filename when exporting. Some layouts from the current releases use features this editor cannot represent. Keep the originals. Local tuning and inactive shortcut bindings stay in `PadRelay-Next/preferences.json` under `%APPDATA%` on Windows or `$XDG_CONFIG_HOME` (normally `~/.config`) on Linux. Next does not migrate the existing app's profiles.
+Use **Add game** to choose a game and its starting controls. Automatic selection follows the foreground executable on Windows and a running game on Linux. **Tools → Player profiles** lets each of four players use a different saved profile for the session. You can also assign **PadRelay → Open PadRelay editor** to a controller button. When the editor has no unsaved changes, press the button again to return to play.
+
+**Layouts & sharing** exchanges compatible Xbox, keyboard and mouse actions and one or two-button set shortcuts in PadRelay JSON. Choose a new filename when exporting. Keep the originals of layouts from the current releases. This version cannot yet represent every analog setting or custom alert.
+
+Next stores profiles separately in `PadRelay-Next/preferences.json` under `%APPDATA%` on Windows or `$XDG_CONFIG_HOME` (normally `~/.config`) on Linux. **Tools → Restore a backup** opens a recent save as an editable draft. The editor keeps up to three local copies.
 
 ## Build from the repository root
 
@@ -49,6 +53,6 @@ bash rust/build-linux.sh
 
 The tests cover simulated mapping, reconnection, short taps, trigger travel, rapid timing, action set changes, layout validation and virtual device report encoding. Windows bridge tests use a loopback USB host. Physical controller input, in-game output, wireless reconnection and real motor feedback still need end-to-end checks on both systems.
 
-The current releases still provide features missing here, including per-game and per-player profile selection, keyboard and mouse actions, multi-button set shortcuts, custom alerts, Steam layout conversion, backups, installers and automatic updates. There is no macOS output backend yet.
+The current releases still provide features missing here, including per-axis tuning, custom alerts, Steam layout conversion, installers and automatic updates. There is no macOS output backend yet.
 
 The Rust package uses GPL-3.0-only. See the [license](../LICENSE.txt), [project notices](../NOTICE.md) and [Windows adapter credits](bridge/README.md). These scripts produce local development builds.

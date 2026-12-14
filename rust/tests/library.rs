@@ -1,0 +1,192 @@
+use padrelay::{
+    actions::{self, EDITOR, IDS, Outputs},
+    engine::{Binding, Mode},
+    input::Frame,
+    layout::{Layout, Shortcut},
+    profiles::{Library, Store},
+    runtime::Mapper,
+};
+use std::fs;
+
+fn button(output: u8) -> Binding {
+    Binding {
+        output,
+        ..Binding::default()
+    }
+}
+
+#[test]
+fn all_outputs_survive_share_and_gameplay() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 1..IDS.len() {
+        let mut layout = Layout::default();
+        let action = button(n as u8);
+        layout.set_binding(0, 15, action);
+        let path = dir.path().join(format!("Test-{n}.json"));
+        layout.save(&path).unwrap();
+        let imported = Layout::load(&path).unwrap();
+        assert_eq!(imported.binding(0, 15), action);
+        assert_eq!(imported.uses_desktop(), n >= actions::MOUSE as usize);
+        let mut mapper = Mapper::new(&imported, Default::default());
+        let s = mapper.update(&Frame::default(), 1 << 15, 1);
+        assert!(s.actions.contains(n as u8));
+        if n >= 18 {
+            assert_eq!(s.buttons, 0);
+            assert_eq!(s.axes, [0; 6]);
+        }
+        assert!(mapper.update(&Frame::default(), 0, 2).actions.is_empty());
+        assert!(layout.save(&path).is_err());
+    }
+}
+
+#[test]
+fn delayed_editor_tap_and_paired_set_are_independent() {
+    let mut l = Layout::default();
+    l.set_binding(0, 10, button(EDITOR));
+    let quick = l.add_layer("Quick", 10, false, 250).unwrap();
+    let pair = Shortcut {
+        source: 10,
+        second: Some(8),
+        ..Default::default()
+    };
+    let alt = l.configure_set(None, "Alternate", pair).unwrap();
+    assert!(
+        l.configure_set(
+            None,
+            "Reverse",
+            Shortcut {
+                source: 8,
+                second: Some(10),
+                ..pair
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        l.configure_set(
+            Some(alt),
+            "Reverse",
+            Shortcut {
+                source: 8,
+                second: Some(8),
+                ..pair
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(l.switch(alt), Some(pair));
+    let key = actions::index("key-222").unwrap();
+    let mouse = actions::index("mouse-back").unwrap();
+    l.set_binding(
+        alt,
+        0,
+        Binding {
+            mode: Mode::Rapid,
+            rate: 1,
+            output: key,
+            also: mouse,
+            delay_ms: 0,
+        },
+    );
+    l.configure_set(Some(alt), "New name", pair).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("pair.json");
+    l.save(&path).unwrap();
+    let loaded = Layout::load(&path).unwrap();
+    assert_eq!(loaded, l);
+    let mut e = loaded.engine();
+    let steam = 1 << 10;
+    e.update(steam, 0);
+    assert!(!e.outputs().contains(EDITOR));
+    e.update(0, 120);
+    assert!(e.outputs().contains(EDITOR));
+    e.update(0, 170);
+    assert!(e.outputs().is_empty());
+    e.update(steam, 200);
+    e.update(steam, 450);
+    assert_eq!(e.active_layer(), quick);
+    e.update(0, 470);
+    assert!(e.outputs().is_empty());
+    let combo = steam | (1 << 8) | 1;
+    e.update(combo, 500);
+    assert_eq!(e.active_layer(), alt);
+    assert_eq!(e.outputs(), Outputs::pair(key, mouse));
+    e.update(combo, 1050);
+    assert!(e.outputs().is_empty());
+    assert_eq!(e.rates(), 2);
+    assert_eq!(e.repeating(), Outputs::pair(key, mouse));
+    e.update(0, 1200);
+    assert!(e.outputs().is_empty());
+    assert!(e.repeating().is_empty());
+    assert_eq!(e.active_layer(), 0);
+}
+
+#[test]
+fn game_alias_copy_and_three_known_good_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut lib = store.load().unwrap();
+    lib.default.layout.set_binding(0, 0, button(2));
+    let original = dir.path().join("Title.exe");
+    let game = lib.add("Alpha", original.clone(), None).unwrap();
+    assert_eq!(lib.profile(game).unwrap().layout.binding(0, 0).output, 1);
+    let beta = lib
+        .add("Beta", dir.path().join("Beta.exe"), Some(0))
+        .unwrap();
+    assert_eq!(lib.profile(beta).unwrap().layout.binding(0, 0).output, 2);
+    let alias = dir.path().join("Alt.exe");
+    lib.link(game, alias.clone()).unwrap();
+    assert_eq!(lib.find(&alias), Some(game));
+    assert!(lib.link(beta, original.clone()).is_err());
+    assert_eq!(lib.add("Avoid replacement", alias, Some(0)).unwrap(), game);
+    assert_eq!(lib.match_list().1, vec![1, 1, 2]);
+    for n in 4..=8 {
+        lib.profile_mut(game).unwrap().tuning.deadzone = n;
+        assert_eq!(store.save(&lib).unwrap(), None);
+        assert_eq!(store.load().unwrap(), lib);
+    }
+    assert_eq!(store.save(&lib).unwrap(), None);
+    let list = store.list();
+    assert_eq!(list.len(), 3);
+    let prior = store.restore(&list[2]).unwrap();
+    assert_eq!(prior.profile(game).unwrap().tuning.deadzone, 6);
+    assert_eq!(store.load().unwrap(), lib);
+    assert_eq!(prior.games[0].executables[0], original);
+    let export = dir.path().join("share.json");
+    lib.profile(game).unwrap().layout.save(&export).unwrap();
+    let portable = fs::read_to_string(export).unwrap();
+    assert!(!portable.contains("Title.exe"));
+    assert!(!portable.contains("Alpha"));
+    assert!(!portable.contains("executables"));
+}
+
+#[test]
+fn migration_corrupt_recovery_and_external_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.json");
+    let mut old = Layout::default();
+    old.set_binding(0, 0, button(3));
+    old.add_layer("Alternate", 0, false, 0).unwrap();
+    old.save_preferences(&Default::default(), &path).unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut lib = store.load().unwrap();
+    assert_eq!(lib.default.layout, old);
+    lib.default.layout.remove_layer(1);
+    assert_eq!(lib.default.layout.binding(0, 0), button(3));
+    assert!(store.save(&lib).unwrap().is_none());
+    fs::write(&path, b"broken settings").unwrap();
+    assert!(store.save(&Library::default()).is_err());
+    let mut damaged = Store::open(dir.path()).unwrap();
+    assert!(damaged.load().is_err());
+    let recover = damaged.restore(&damaged.list()[0]).unwrap();
+    assert_eq!(recover, lib);
+    assert_eq!(fs::read(&path).unwrap(), b"broken settings");
+    assert!(damaged.save(&recover).unwrap().is_none());
+    assert_eq!(damaged.load().unwrap(), lib);
+    assert!(
+        fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .flatten()
+            .any(|f| fs::read(f.path()).unwrap() == b"broken settings")
+    );
+}

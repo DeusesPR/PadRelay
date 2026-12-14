@@ -1,0 +1,249 @@
+use padrelay::profiles::{Backup, Library, Profile, Store, root};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const MAX_UNDO: usize = 64;
+
+enum Change {
+    Profile(Box<Profile>),
+    Library(Box<Library>),
+}
+
+struct History {
+    profile: usize,
+    layer: usize,
+    source: usize,
+    change: Change,
+}
+
+pub struct Workspace {
+    pub store: Store,
+    pub library: Library,
+    pub saved: Library,
+    pub current: usize,
+    pub recovery: bool,
+    past: VecDeque<History>,
+    future: Vec<History>,
+    last_edit: Option<(usize, usize, usize, String, Instant)>,
+}
+
+impl Workspace {
+    pub fn load() -> Result<Self, String> {
+        let store = Store::open(&root()?)?;
+        let library = match store.load() {
+            Ok(lib) => lib,
+            Err(error) => {
+                let Some(newest) = store.list().into_iter().next() else {
+                    return Err(format!(
+                        "{error}\nNo backup was found. Your settings have been left untouched."
+                    ));
+                };
+                if !confirm(
+                    "Recover saved profiles?",
+                    "PadRelay could not open the settings file. Load the newest backup for review? The damaged file stays untouched until you choose Save.",
+                ) {
+                    return Err("Recovery cancelled. Your saved profiles are unchanged.".into());
+                }
+                let lib = store.restore(&newest)?;
+                let mut workspace = Self::new(store, Library::default());
+                workspace.library = lib;
+                workspace.recovery = true;
+                return Ok(workspace);
+            }
+        };
+        Ok(Self::new(store, library))
+    }
+    fn new(store: Store, library: Library) -> Self {
+        Self {
+            store,
+            saved: library.clone(),
+            library,
+            current: 0,
+            past: Default::default(),
+            future: vec![],
+            last_edit: None,
+            recovery: false,
+        }
+    }
+    pub fn profile(&self) -> &Profile {
+        self.library.profile(self.current).expect("selected game")
+    }
+    pub fn profile_mut(&mut self) -> &mut Profile {
+        self.library
+            .profile_mut(self.current)
+            .expect("selected game")
+    }
+    pub fn dirty(&self) -> bool {
+        self.recovery || self.library != self.saved
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+    pub fn remember(&mut self, layer: usize, source: usize, structural: bool, coalesce: &str) {
+        self.future.clear();
+        if !coalesce.is_empty()
+            && let Some((profile, l, i, key, time)) = &mut self.last_edit
+            && (*profile, *l, *i) == (self.current, layer, source)
+            && key == coalesce
+            && time.elapsed() < Duration::from_millis(450)
+        {
+            *time = Instant::now();
+            return;
+        }
+        self.last_edit = Some((
+            self.current,
+            layer,
+            source,
+            coalesce.to_owned(),
+            Instant::now(),
+        ));
+        if self.past.len() >= MAX_UNDO {
+            self.past.pop_front();
+        }
+        let change = if structural {
+            // A restored database can be much larger than one profile. Keep the
+            // most recent structural revisions within a bounded memory budget.
+            while self
+                .past
+                .iter()
+                .filter(|h| matches!(h.change, Change::Library(_)))
+                .count()
+                >= 3
+            {
+                self.past.pop_front();
+            }
+            Change::Library(Box::new(self.library.clone()))
+        } else {
+            Change::Profile(Box::new(self.profile().clone()))
+        };
+        self.past.push_back(History {
+            profile: self.current,
+            layer,
+            source,
+            change,
+        });
+    }
+    pub fn travel(
+        &mut self,
+        redo: bool,
+        layer: usize,
+        source: usize,
+    ) -> Option<(usize, usize, bool)> {
+        let mut h = if redo {
+            self.future.pop()
+        } else {
+            self.past.pop_back()
+        }?;
+        let structural = matches!(h.change, Change::Library(_));
+        match &mut h.change {
+            Change::Profile(p) => std::mem::swap(p.as_mut(), self.library.profile_mut(h.profile)?),
+            Change::Library(lib) => std::mem::swap(lib.as_mut(), &mut self.library),
+        }
+        let destination = (h.layer, h.source, structural);
+        if structural {
+            std::mem::swap(&mut self.current, &mut h.profile);
+        } else {
+            if self.current != h.profile {
+                // Redo must still refer to the game whose edit was undone.
+                h.layer = 0;
+                h.source = source;
+            }
+            self.current = h.profile;
+        }
+        if h.layer == destination.0 && h.source == destination.1 {
+            h.layer = layer;
+            h.source = source;
+        }
+        if redo {
+            self.past.push_back(h);
+        } else {
+            self.future.push(h);
+        }
+        self.last_edit = None;
+        Some(destination)
+    }
+    pub fn save(&mut self) -> Result<Option<String>, String> {
+        let warning = self.store.save(&self.library)?;
+        self.saved = self.library.clone();
+        self.recovery = false;
+        self.last_edit = None;
+        Ok(warning)
+    }
+    pub fn restore(&mut self, backup: &Backup, layer: usize, source: usize) -> Result<(), String> {
+        let data = self.store.restore(backup)?;
+        self.remember(layer, source, true, "");
+        self.library = data;
+        self.current = 0;
+        Ok(())
+    }
+    pub fn add(
+        &mut self,
+        title: &str,
+        exe: PathBuf,
+        source_profile: Option<usize>,
+        layer: usize,
+        source: usize,
+    ) -> Result<(), String> {
+        if let Some(id) = self.library.find(&exe) {
+            self.current = id;
+            return Ok(());
+        }
+        let mut next = self.library.clone();
+        let game = next.add(title, exe, source_profile)?;
+        self.remember(layer, source, true, "");
+        self.library = next;
+        self.current = game;
+        Ok(())
+    }
+}
+
+pub fn confirm(title: &str, text: &str) -> bool {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        == rfd::MessageDialogResult::Yes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_crosses_games_and_slider_drags_safely() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(Store::open(temp.path()).unwrap(), Library::default());
+        for n in 1..10 {
+            w.remember(0, 0, false, "zone");
+            w.profile_mut().tuning.deadzone = n;
+        }
+        w.add("Test", temp.path().join("test.exe"), Some(0), 0, 4)
+            .unwrap();
+        w.remember(0, 3, false, "");
+        w.profile_mut().tuning.deadzone = 60;
+        w.current = 0;
+        w.travel(false, 0, 0).unwrap();
+        assert_eq!(w.current, 1);
+        assert_eq!(w.profile().tuning.deadzone, 9);
+        w.travel(false, 0, 0).unwrap();
+        assert_eq!(w.current, 0);
+        assert!(w.library.games.is_empty());
+        w.travel(false, 0, 0).unwrap();
+        assert!(!w.dirty());
+        for _ in 0..3 {
+            w.travel(true, 0, 0).unwrap();
+        }
+        assert_eq!(w.current, 1);
+        assert_eq!(w.profile().tuning.deadzone, 60);
+        w.save().unwrap();
+        assert!(!w.dirty());
+        w.travel(false, 0, 1).unwrap();
+        assert!(w.dirty());
+    }
+}
