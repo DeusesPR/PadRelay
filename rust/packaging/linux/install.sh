@@ -107,7 +107,7 @@ desktop_exec() {
         char="${arg:index:1}"
         case "$char" in
             '%') out+='%%' ;;
-            '\') out+='\\\\' ;;
+            \\) out+="\\\\\\\\" ;;
             '"'|'`'|'$') out+="\\\\$char" ;;
             *) out+="$char" ;;
         esac

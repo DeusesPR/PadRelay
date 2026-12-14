@@ -150,6 +150,32 @@
         "problemMatcher": []
       },
       {
+        "label": "Check Linux install and removal in a virtual machine",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/ubuntu-guest.sh", "--packages"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/ubuntu-guest.sh", "--packages"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
+        "label": "Check Windows install and removal in isolated Wine",
+        "type": "process",
+        "command": "bash",
+        "args": ["rust/qa/installer-wine.sh"],
+        "windows": {
+          "command": "wsl.exe",
+          "args": ["--exec", "bash", "rust/qa/installer-wine.sh"]
+        },
+        "options": { "cwd": "${workspaceFolder:PadRelay}" },
+        "group": "test",
+        "problemMatcher": []
+      },
+      {
         "label": "Check editor controls and screenshots",
         "type": "process",
         "command": "bash",

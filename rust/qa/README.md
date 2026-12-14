@@ -148,6 +148,13 @@ Use the **Build and verify desktop packages** workspace task or run `./rust/Pack
 - The Linux test checks the checksums of all three archives, extracts each in a fresh directory and verifies the executable, SDL, source revision, launcher, desktop entry and Rust notices. It opens the offline editor through each launcher. The combined task compares these sessions with the Windows screenshots. No package manager installation or host udev changes are involved.
 - Output stays in `dist/rust-next-windows-packages` and `dist/rust-next-linux-packages`. All source revisions come from Git HEAD. Use a clean checkout when making builds for other people.
 
+### Test installation and removal
+
+Build the packages first. Both workspace tasks below run on Ubuntu x86-64, including Ubuntu under WSL, and check the package checksums before starting.
+
+- **Check Linux install and removal in a virtual machine** runs `bash rust/qa/ubuntu-guest.sh --packages`. Use the kernel test prerequisites plus `dpkg`, `rpm`, `udev`, `desktop-file-utils` and `libgtk-3-bin`. The script simulates dependency resolution for the Debian package against the local APT index. A diskless guest then installs each package, saves and validates a layout as an ordinary user, reinstalls, and removes it. It checks the uinput rule against the guest kernel and verifies that both versions' saved controls survive. The guest databases start empty, so this test skips dependency checks inside the guest. Test the RPM with the target distribution's package manager as well.
+- **Check Windows install and removal in isolated Wine** runs `bash rust/qa/installer-wine.sh`. Use `bubblewrap` with user namespaces, `xvfb`, `xauth`, `mawk` and a Wine 11 build with the new WoW64 mode. Point `PADRELAY_WINE_ROOT` at the folder containing `bin/wine` and `bin/wineserver`. The script looks in `/opt/wine-stable` and the private `PadRelay-Next/wine-11-jammy-1` cache by default. It uses an empty Wine prefix with no network or host desktop. It exercises silent Setup, the installed command line, shortcuts, reinstall and uninstall. It checks that profile files, an existing driver registration and a portable copy's sign-in entry survive and that Setup removes the installed copy's own entry. Driver installation, Windows elevation and physical controllers need separate Windows checks.
+
 ## Optional public download check
 
 The normal test suite uses local release data. To test the live GitHub release endpoint, HTTPS redirects and checksums without writing a package or running an installer, run the following command from the repository root. It reads the published stable Windows setup or Linux Debian package, according to the host system. This test never offers a stable package to Next.

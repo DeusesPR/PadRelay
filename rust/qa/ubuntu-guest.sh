@@ -57,8 +57,8 @@ export QEMU="$bundle/qemu"
 export PADRELAY_QEMU_DATA="$bundle/usr/share/qemu"
 export PADRELAY_GUEST_KERNEL="$bundle/boot/vmlinuz-${kernel#linux-image-}"
 # Keep Linux Cargo objects on the Linux filesystem when running on WSL.
-export CARGO_TARGET_DIR=$(printenv CARGO_TARGET_DIR || echo "$cache/target")
-export CARGO_BUILD_JOBS=$(printenv CARGO_BUILD_JOBS || echo 4)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 case "$*" in
     '') bash qa/kernel-guest.sh ;;
     --hid)
@@ -95,5 +95,6 @@ case "$*" in
         PADRELAY_GUEST_HID="$folder" bash qa/kernel-guest.sh ;;
     --x11) PADRELAY_GUEST_X11=1 bash qa/kernel-guest.sh ;;
     --wayland) bash qa/wayland-guest.sh ;;
-    *) echo 'Expected no arguments, --hid, --x11 or --wayland.' >&2; exit 2 ;;
+    --packages) bash qa/package-guest.sh ;;
+    *) echo 'Expected no arguments, --hid, --x11, --wayland or --packages.' >&2; exit 2 ;;
 esac
