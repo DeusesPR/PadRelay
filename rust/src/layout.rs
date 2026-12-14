@@ -33,8 +33,9 @@ const MIN_DELAY_MS: u16 = 50;
 const MAX_DELAY_MS: u16 = 3000;
 const MAX_HOLD_MS: u16 = 3000;
 
-const PROTECTED_LIVE_FILENAMES: [&str; 7] = [
+const PROTECTED_LIVE_FILENAMES: [&str; 8] = [
     crate::profiles::DISPLAY_FILE,
+    crate::profiles::Store::LOCATOR_FILE,
     "padrelay-next-updates.json",
     "preferences.json",
     "standalone-profiles.json",

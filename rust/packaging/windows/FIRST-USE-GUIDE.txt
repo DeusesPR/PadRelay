@@ -9,6 +9,17 @@ Play minimizes the window and sends the saved controls to your game.
 Use Save & play after editing. Reopen the app from its icon near the clock.
 If a controller is missing, choose Tools, then Check setup.
 
+Find a controller
+-----------------
+Select the connected pad, choose Tools > Find controller and click Find.
+Press Steam on that pad to stop the sound and return to the editor.
+The search stops after 30 seconds. Steam Input uses vibration. If Steam
+handles the button, click Stop in PadRelay.
+
+Use Preview once to compare sounds, or choose a mono or stereo PCM WAV
+up to 3 seconds long. Listen on PC plays the original recording. Custom
+playback through the controller motors is experimental. Try USB-C first.
+
 Terminal tools
 --------------
 The same mapping engine is available from PowerShell. To list the commands,

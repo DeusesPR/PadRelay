@@ -10,6 +10,7 @@ import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
 import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
+import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
@@ -18,7 +19,7 @@ import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
 import { GameProfiles, ManagedGames, PlayerProfiles } from "profiles.slint";
-export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
+export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -64,6 +65,8 @@ export component App inherits Window {
     in-out property <bool> use-audio;
     callback layout-search(string);
     in property <AlertForm> alert-form;
+    in property <FinderInfo> finder-info;
+    in property <int> locator-seconds;
     in property <bool> welcome;
     in-out property <bool> connection-guide;
     in property <bool> has-tray;
@@ -283,6 +286,13 @@ export component App inherits Window {
             Nav {dense:root.slim;icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
             Nav {dense:root.slim;icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
             Rectangle {horizontal-stretch:1;}
+            if root.page=="" && root.link-info.connection!="" && !root.playing && root.width>=1320px : VerticalLayout {
+                alignment:center;
+                KeyButton {
+                    title:"Find controller"; icon:@image-url("icons/ring.svg");
+                    height:36px; hit=>{root.command("locator");}
+                }
+            }
             Connection {
                 device:root.link-info; narrow:root.width < 1210px;
                 input-mode:root.input-mode; switching:root.input-busy;
@@ -447,14 +457,18 @@ export component App inherits Window {
                 padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
+                    if (root.page=="tools" || root.page=="alerts") && !root.playing : KeyButton {
+                        title:"Find controller"; dense:root.slim; icon:@image-url("icons/ring.svg");
+                        hit=>{root.command("locator");}
+                    }
                     if root.page=="tools" && !root.playing && !root.creating : KeyButton {
                         title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
                         hit=>{root.command("undo-all");}
                     }
                     if root.page=="tools" && root.editing && !root.creating : KeyButton {dense:root.slim;
-                        title:"Find a control   Ctrl+F";icon:@image-url("icons/search.svg");
+                        title:"Search controls   Ctrl+F";icon:@image-url("icons/search.svg");
                         hit=>{root.command("find");}
                     }
                     if root.page=="players" : KeyButton {
@@ -487,6 +501,7 @@ export component App inherits Window {
                     form-height: root.page=="manage" || root.page=="find" || root.page=="health" || root.page=="guide" || root.page=="sharing" ? 0px :
                         root.page=="games" && root.game-info.title=="" ? 0px :
                         root.page=="players" ? 0px :
+                        root.page=="locator" ? 224px :
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
                         444px;
@@ -499,6 +514,13 @@ export component App inherits Window {
                         rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
                         search(s)=>{root.search(s);}
                         pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
+                    }
+                    if root.page=="locator" : ControllerFinder {
+                        short:root.short; tight:root.slim;
+                        data:root.finder-info; player:root.player; seconds:root.locator-seconds;
+                        connection:root.link-info.connection; steam:root.input-mode==1; offline:root.input-offline;
+                        points:root.front; photo:root.front-photo; measured(w)=>{root.guide-width=w;}
+                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
                     }
                     if root.page=="alerts" : Alerts {
                         data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
@@ -705,8 +727,8 @@ export component App inherits Window {
                 primary:true;
                 hit=>{root.command(root.playing?"edit":"close");}
             }
-            if !root.playing && root.page!="sharing" && root.page!="guide" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);hit=>{root.command("save");}}
-            if root.page!="sharing" && root.page!="guide" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game)); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if !root.playing && root.page!="sharing" && root.page!="guide" && root.page!="locator" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);hit=>{root.command("save");}}
+            if root.page!="sharing" && root.page!="guide" && root.page!="locator" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game)); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

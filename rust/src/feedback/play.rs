@@ -243,6 +243,23 @@ impl SdlSink {
         let lib = unsafe { libloading::Library::new(path) }
             .map_err(|err| format!("SDL3 audio library: {err}"))?;
         unsafe {
+            #[cfg(unix)]
+            {
+                // The editor has its own SDL instance, separate from the
+                // relay. Slint owns its event loop and never pumps the quit
+                // events SDL would otherwise substitute for SIGTERM/SIGINT.
+                use std::ffi::{c_char, c_int};
+                let set_hint: unsafe extern "C" fn(*const c_char, *const c_char, c_int) -> bool =
+                    sym(&lib, b"SDL_SetHintWithPriority\0")?;
+                const SDL_HINT_OVERRIDE: c_int = 2;
+                if !set_hint(
+                    c"SDL_NO_SIGNAL_HANDLERS".as_ptr(),
+                    c"1".as_ptr(),
+                    SDL_HINT_OVERRIDE,
+                ) {
+                    return Err("Could not initialize desktop audio safely.".into());
+                }
+            }
             Ok(Self {
                 init: sym(&lib, b"SDL_InitSubSystem\0")?,
                 quit_audio: sym(&lib, b"SDL_QuitSubSystem\0")?,

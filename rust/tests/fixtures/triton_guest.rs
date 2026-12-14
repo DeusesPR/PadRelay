@@ -20,6 +20,11 @@ const DESCRIPTOR: &[u8] = &[
     0x85, 0x43, 0x09, 2, 0x95, 63, 0x81, 2, // battery
     0x85, 0x01, 0x09, 3, 0x95, 63, 0xb1, 2, // settings
     0x85, 0x80, 0x09, 4, 0x95, 9, 0x91, 2, // vibration
+    0x85, 0x82, 0x09, 5, 0x95, 3, 0x91, 2, // stop a script
+    0x85, 0x85, 0x09, 6, 0x95, 3, 0x91, 2, // built-in chime
+    0x85, 0x86, 0x09, 7, 0x95, 3, 0x91, 2, // configure stream
+    0x85, 0x88, 0x09, 8, 0x95, 63, 0x91, 2, // stereo frames
+    0x85, 0x44, 0x09, 9, 0x95, 2, 0x81, 2, // stream feedback
     0xc0,
 ];
 
@@ -27,7 +32,12 @@ fn publish(mut fd: &File, buf: &[u8]) {
     assert_eq!(fd.write(buf).unwrap(), buf.len());
 }
 
-fn requests(mut fd: File, stop: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<(u16, u16)>) {
+fn requests(
+    mut fd: File,
+    stop: Arc<AtomicBool>,
+    tx: std::sync::mpsc::Sender<(u16, u16)>,
+    sounds: std::sync::mpsc::Sender<Vec<u8>>,
+) {
     while !stop.load(Ordering::Relaxed) {
         let mut event = [0; 4380];
         match fd.read(&mut event) {
@@ -50,6 +60,11 @@ fn requests(mut fd: File, stop: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<(u1
                 let read = |offset| u16::from_le_bytes([event[offset], event[offset + 1]]);
                 let _ = tx.send((read(8), read(11)));
             }
+            OUTPUT => {
+                let size = u16::from_le_bytes(event[4100..4102].try_into().unwrap()) as usize;
+                assert!((1..=64).contains(&size));
+                let _ = sounds.send(event[4..4 + size].to_vec());
+            }
             _ => {}
         }
     }
@@ -60,6 +75,7 @@ struct Controller {
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
     motors: Receiver<(u16, u16)>,
+    sounds: Receiver<Vec<u8>>,
     seq: u32,
 }
 impl Controller {
@@ -83,9 +99,10 @@ impl Controller {
         publish(&fd, &create);
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, motors) = channel();
+        let (audio, sounds) = channel();
         let reader = fd.try_clone().unwrap();
         let shutdown = Arc::clone(&stop);
-        let thread = thread::spawn(move || requests(reader, shutdown, tx));
+        let thread = thread::spawn(move || requests(reader, shutdown, tx, audio));
         let path = until("UHID hidraw", || {
             let name = fs::read_dir("/sys/class/hidraw")
                 .ok()?
@@ -104,6 +121,7 @@ impl Controller {
             stop,
             thread: Some(thread),
             motors,
+            sounds,
             seq: 0,
         }
     }
@@ -155,14 +173,88 @@ impl Drop for Controller {
     }
 }
 
+fn finder(pad: &mut Controller, relay: &mut Relay, id: u32) {
+    use padrelay::{
+        feedback,
+        locator::{Settings, Tone},
+        relay::{Find, FindStatus},
+    };
+    let start = |ticket, sound| {
+        Request::Locate(Find {
+            ticket,
+            slot: 0,
+            id,
+            product: 0x1303,
+            sound,
+            preview: ticket == 2,
+        })
+    };
+    let packet = || pad.sounds.recv_timeout(LIMIT).expect("missing HID output");
+    relay.send(start(1, Settings::default()));
+    relay.wait(|n| matches!(n, Notice::Finder(1, _)));
+    assert_eq!(packet(), [0x85, 2, 0x0c, 250]);
+    pad.state(1 << 16, false);
+    relay.wait(|n| matches!(n, Notice::Finder(1, FindStatus::Found)));
+    assert_eq!(pad.sounds.recv_timeout(LIMIT).unwrap(), [0x82, 2, 0, 0]);
+    pad.state(0, false);
+    // Confirm that creating the output channel never competes with SDL
+    // for input. A fresh press must have its normal meaning immediately.
+    pad.state(1 << 16, false);
+    relay.wait(|n| matches!(n,Notice::Input(s,_) if s.frames[0].is_some_and(|f| f.buttons==1<<10)));
+    pad.state(0, false);
+    relay.wait(|n| matches!(n,Notice::Input(s,_) if s.frames[0].is_some_and(|f| f.buttons==0)));
+
+    let samples: Vec<_> = (0..800)
+        .map(|i| if i % 32 < 16 { 12000 } else { -12000 })
+        .collect();
+    let wav = feedback::write_pcm(8000, 1, &samples);
+    let custom = feedback::sound_id(&wav);
+    let store = Store::open(&root().unwrap()).unwrap();
+    store.install_sound(&custom, &wav, None).unwrap();
+    chown(
+        store.sounds_dir().join(format!("{custom}.wav")),
+        Some(1000),
+        Some(1000),
+    )
+    .unwrap();
+    relay.send(start(
+        2,
+        Settings {
+            tone: Tone::Custom,
+            custom,
+            ..Default::default()
+        },
+    ));
+    relay.wait(|n| matches!(n, Notice::Finder(2, FindStatus::Ringing)));
+    let packet = || pad.sounds.recv_timeout(LIMIT).expect("missing HID audio");
+    assert_eq!(packet(), [0x86, 2, 2, 11]);
+    for count in [31, 31, 31, 7] {
+        let p = packet();
+        assert_eq!(p.len(), 64);
+        assert_eq!(&p[..2], &[0x88, count]);
+        assert_eq!(&p[2..33], &p[33..]);
+        assert!(p[2..33].iter().any(|&v| v != 0xff));
+    }
+    assert_eq!(packet(), [0x86, 1, 2, 0]);
+    relay.wait(|n| matches!(n, Notice::Finder(2, FindStatus::Finished)));
+    println!(
+        "HID phone ring, Steam stop, next press and custom WAV through the real SDL library passed"
+    );
+}
+
 pub(super) fn verify(revision: [u8; 32]) {
     println!("Testing a Bluetooth controller over UHID with the packaged SDL driver");
     let mut pad = Controller::new();
     let mut relay = Relay::spawn(Command::new("/steam/padrelay").arg("--relay"));
+    let device = std::cell::Cell::new(None);
     relay.wait(|n| {
+        if let Notice::Input(s, _) = n {
+            device.set(s.ids[0]);
+        }
         matches!(n,Notice::Input(s,_) if s.ids[0].is_some() &&
         s.devices[0].connection()=="Bluetooth" && s.devices[0].gyro)
     });
+    finder(&mut pad, &mut relay, device.get().unwrap());
     relay.send(Request::Monitor(Some(0)));
     relay.wait(|n| matches!(n, Notice::Timing { slot: 0, .. }));
     let mut battery = [0; 64];

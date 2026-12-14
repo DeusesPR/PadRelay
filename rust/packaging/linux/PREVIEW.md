@@ -32,6 +32,12 @@ A per-user `./install.sh` copies the editor into your account and does not chang
 
 If you enable start at sign-in, turn it off before removing the app. Your personal profiles remain on this computer.
 
+## Find a controller
+
+Choose the connected pad in the editor, then **Tools → Find controller → Find**. Press **Steam** on that pad to return to the editor. The search stops after 30 seconds. Steam Input uses vibration. If Steam handles the button, click **Stop** in PadRelay.
+
+Use **Preview once** to compare sounds, or choose a mono or stereo PCM WAV up to 3 seconds long. **Listen on PC** plays the original recording. Custom playback through the controller motors is experimental. Try USB-C first.
+
 ## Test coverage
 
 The Linux kernel tests exercise four virtual controllers, keyboard, mouse and the rumble path using simulated controller input. Physical controller input, in-game output, wireless reconnection and motor feedback still need end-to-end checks on hardware.

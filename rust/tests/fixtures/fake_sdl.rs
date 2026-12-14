@@ -1437,3 +1437,105 @@ pub extern "C" fn SDL_RumbleGamepad(handle: *mut c_void, low: u16, high: u16, ms
     let id = handle_id(handle);
     with_world(|world| world.log_rumble(id, low, high, ms)).is_some()
 }
+
+// The only supported HID paths are ones installed by this synthetic script.
+// Record the endpoint and exact bytes, never open a native HID device.
+#[repr(C)]
+struct FakeHid {
+    path: *const c_char,
+    vendor: u16,
+    product: u16,
+    id: u32,
+    reject: bool,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn SDL_hid_open_path(path: *const c_char) -> *mut c_void {
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: provided by SDL_GetGamepadPath for an open simulated pad.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) };
+    with_world(|world| {
+        let Some((&id, pad)) = world
+            .devices
+            .iter()
+            .find(|(_, d)| d.connected && d.path.as_c_str() == path)
+        else {
+            return ptr::null_mut();
+        };
+        if path.to_bytes().ends_with(b"-unavailable") {
+            return ptr::null_mut();
+        }
+        let vendor = if path.to_bytes().ends_with(b"-mismatch") {
+            0x0001
+        } else {
+            pad.vendor
+        };
+        Box::into_raw(Box::new(FakeHid {
+            path: pad.path.as_ptr(),
+            vendor,
+            product: pad.product,
+            id,
+            reject: path.to_bytes().ends_with(b"-busy"),
+        }))
+        .cast()
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn SDL_hid_get_device_info(h: *mut c_void) -> *const c_void {
+    h
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn SDL_hid_write(h: *mut c_void, data: *const u8, len: usize) -> c_int {
+    if h.is_null() || data.is_null() || !matches!(len, 4 | 64) {
+        return -1;
+    }
+    // SAFETY: synchronous call using the owned fake handle and byte slice.
+    let (pad, bytes) = unsafe { (&*h.cast::<FakeHid>(), std::slice::from_raw_parts(data, len)) };
+    with_world(|world| {
+        let path = world.rumble_path.with_extension("hid");
+        let Ok(mut file) = fs::OpenOptions::new().append(true).create(true).open(path) else {
+            return -1;
+        };
+        let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if writeln!(file, "{} {hex}", pad.id).is_err() {
+            return -1;
+        }
+        len as c_int
+    })
+    .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn SDL_hid_read_timeout(
+    h: *mut c_void,
+    dest: *mut u8,
+    size: usize,
+    timeout: c_int,
+) -> c_int {
+    if h.is_null() || dest.is_null() || size < 3 || timeout != 0 {
+        return -1;
+    }
+    // SAFETY: caller provides a writable slice of at least three bytes.
+    unsafe {
+        if (*h.cast::<FakeHid>()).reject {
+            ptr::copy_nonoverlapping([0x44u8, 0, 0x40].as_ptr(), dest, 3);
+            return 3;
+        }
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn SDL_hid_close(h: *mut c_void) -> c_int {
+    if h.is_null() {
+        return -1;
+    }
+    // SAFETY: created in SDL_hid_open_path and transferred back once.
+    drop(unsafe { Box::from_raw(h.cast::<FakeHid>()) });
+    0
+}

@@ -3,6 +3,8 @@
 //! never raw handles. Its closed control pipe stops all input.
 pub mod client;
 mod delivery;
+mod finder;
+pub use finder::{Find, FindStatus};
 mod timing;
 use crate::{
     actions::{EDITOR, Outputs},
@@ -36,6 +38,8 @@ type Ids = [Option<u32>; SLOTS];
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
+    Locate(Find),
+    StopLocator,
     CheckOutput(u32),
     Play(Choices, [u8; 32]),
     Switch(Choices),
@@ -69,6 +73,7 @@ pub struct Edge {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
+    Finder(u32, FindStatus),
     Output(u32, Box<OutputReport>),
     Input(Box<Snapshot>, Vec<Edge>),
     Started,
@@ -465,6 +470,8 @@ impl Native {
 }
 
 enum Control {
+    Locate(finder::Search),
+    StopLocator,
     CheckOutput(u32),
     Play(Box<Library>, Choices),
     Switch(Choices),
@@ -488,6 +495,12 @@ fn listen() -> Receiver<Control> {
                 break;
             }
             let cmd = match serde_json::from_slice::<Request>(&line) {
+                Ok(Request::Locate(find))
+                    if find.slot < SLOTS && find.id != 0 && find.sound.valid() =>
+                {
+                    Control::Locate(finder::Search::prepare(find))
+                }
+                Ok(Request::StopLocator) => Control::StopLocator,
                 Ok(Request::Play(choices, revision)) => {
                     match root().and_then(|dir| Store::open(&dir)?.load_reviewed(revision)) {
                         Ok(lib) => Control::Play(Box::new(lib), choices),
@@ -599,6 +612,7 @@ impl Puck {
 }
 #[derive(Default)]
 struct Session {
+    finder: finder::Finder,
     signal: Option<Puck>,
     play: Play,
     devices: Native,
@@ -632,7 +646,25 @@ impl Session {
     }
     fn command(&mut self, command: Control, now: u64, input: &mut Input) -> Result<(), String> {
         match command {
+            Control::Locate(search) => {
+                let q = &search.request;
+                if self.play.running {
+                    return notify(Notice::Finder(q.ticket, FindStatus::Unavailable));
+                }
+                self.finder.stop(input, FindStatus::Stopped)?;
+                if self.current.ids[q.slot] == Some(q.id) {
+                    let h = &mut self.haptics[q.slot];
+                    h.until = 0;
+                    if h.sent != (0, 0) {
+                        input.rumble(q.slot, 0, 0, 0);
+                        h.sent = (0, 0);
+                    }
+                }
+                self.finder.begin(search, &self.current, now)
+            }
+            Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
             Control::Play(mut lib, choices) => {
+                self.finder.stop(input, FindStatus::Stopped)?;
                 // Steam delivers already calibrated axes. Do not apply the
                 // direct reader's per-slot offsets to that virtual controller.
                 if input.source() == Source::Steam {
@@ -700,8 +732,12 @@ impl Session {
                         .report(now, self.current.ids, self.play.running),
                 ),
             )),
-            Control::Pause => self.pause(None),
+            Control::Pause => {
+                self.finder.stop(input, FindStatus::Stopped)?;
+                self.pause(None)
+            }
             Control::Invalid(error) => Err(error),
+            Control::Rumble(i, ..) if self.finder.owns(i) => Ok(()),
             Control::Rumble(i, low, high, ms) => {
                 self.haptics[i].cue = (low, high);
                 self.haptics[i].until = now + u64::from(ms);
@@ -823,6 +859,10 @@ impl Session {
             }
         }
         edges.retain(|e| self.current.ids[e.slot] == Some(e.id));
+        if self.finder.engaged() {
+            self.finder.poll(input, &mut self.current, edges)?;
+            frames = self.current.frames;
+        }
         if self.play.running {
             for e in edges.iter() {
                 self.step(e.slot, e.frame, e.time_ms)?;
@@ -915,6 +955,7 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    let _ = session.finder.stop(&mut input, FindStatus::Stopped);
                     let _ = session.play.pause(&mut session.devices);
                     for (slot, h) in session.haptics.iter().enumerate() {
                         if h.sent != (0, 0) {
@@ -954,9 +995,12 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
             }
             last = Some(snapshot);
         }
-        pending = wait_for_poll(&commands, snapshot.ids, session.play.running, || {
-            input.play_wait()
-        });
+        pending = wait_for_poll(
+            &commands,
+            snapshot.ids,
+            session.play.running || session.finder.streaming(),
+            || input.play_wait(),
+        );
     }
 }
 

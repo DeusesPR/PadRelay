@@ -5,6 +5,7 @@ mod focus;
 mod input;
 mod library;
 mod live;
+mod locator;
 mod map;
 mod photo;
 pub(crate) use photo::{bind_highlights, locate_live as locate};
@@ -108,6 +109,7 @@ pub struct Editor {
     players: Players,
     tools: diagnostics::Tools,
     alerts: alerts::Alerts,
+    finder: locator::Finder,
     shell: shell::Shell,
     version: version::Version,
     picker: Picker,
@@ -177,6 +179,7 @@ impl Editor {
             players: Players::default(),
             tools: Default::default(),
             alerts: Default::default(),
+            finder: Default::default(),
             shell: shell::Shell::new(offline),
             picker: Picker::default(),
             sharing: sharing::Sharing::default(),
@@ -432,11 +435,16 @@ impl Editor {
                 return Ok(());
             }
             _ if key.starts_with("alert-") => return self.change_alerts(w, key, n),
+            _ if key.starts_with("locator-") => return self.choose_locator(w, key, n),
             "cal-tab" => {
                 self.calibration_tab(w, n as i32);
                 return Ok(());
             }
             "player" => {
+                if self.slot != n.min(3) && w.get_page() == "locator" {
+                    self.cancel_locator()?;
+                    self.finder.reset();
+                }
                 self.slot = n.min(3);
                 if w.get_page() == "cal" {
                     self.calibration_tab(w, w.get_cal_tab());
@@ -445,6 +453,7 @@ impl Editor {
                 self.return_buttons = 0;
                 self.reset_preview(w, w.get_example() as usize);
                 self.status(w);
+                self.refresh_locator(w);
                 return Ok(());
             }
             "manage-pick" | "manage-unlink" | "manage-relink" | "pin" | "profile" | "restore"
@@ -625,6 +634,11 @@ impl Editor {
         if w.get_ask_resume() {
             return self.resume_choice(w, cmd);
         }
+        if w.get_page() == "locator" && !cmd.starts_with("locator-") {
+            self.cancel_locator()?;
+            self.refresh_locator(w);
+            w.set_hint("Game input is paused while you edit.".into());
+        }
         if cmd == "guide-help" && w.get_page() == "guide" {
             version::Community::Help.open(self.shell.offline);
             return Ok(());
@@ -801,6 +815,7 @@ impl Editor {
             "quit" => self.quit(w)?,
             _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
             _ if cmd == "alerts" || cmd.starts_with("alert-") => self.alert_command(w, cmd)?,
+            _ if cmd == "locator" || cmd.starts_with("locator-") => self.locator_command(w, cmd)?,
             _ if cmd == "cal" || cmd.starts_with("cal-") || cmd.starts_with("gyro-speed-") => {
                 self.cal_command(w, cmd)?
             }
@@ -811,6 +826,7 @@ impl Editor {
     }
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
+            Notice::Finder(ticket, status) => self.finder_status(w, ticket, status),
             Notice::Started => {
                 self.opening = false;
                 self.return_buttons = 0;
@@ -1049,6 +1065,19 @@ impl Editor {
             self.check_batteries(w);
         }
         self.diagnostic_tick(w);
+        self.locator_tick(
+            w,
+            previous.ids[self.slot] != self.snapshot.ids[self.slot] || inbox.stopped,
+        );
+        if w.get_page() == "locator" {
+            // Keep a button held during the search from firing as a new
+            // press on return. The relay removes the acknowledgement itself.
+            if inbox.latest.is_some() {
+                self.physical =
+                    self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, self.physical));
+            }
+            return;
+        }
         if w.get_playing() || self.opening || w.get_page() == "cal" {
             return;
         }

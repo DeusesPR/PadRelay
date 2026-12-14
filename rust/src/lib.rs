@@ -15,6 +15,7 @@ pub mod labels;
 pub mod layout;
 #[cfg(target_os = "linux")]
 mod linux_output;
+pub mod locator;
 pub mod migrate;
 pub mod profiles;
 pub mod relay;

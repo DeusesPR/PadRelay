@@ -61,7 +61,23 @@ unsafe extern "C" fn observe(_: *mut c_void, _: *const super::SdlSpec, data: *mu
     }
 }
 
+fn handlers() -> [libc::sighandler_t; 2] {
+    [libc::SIGINT, libc::SIGTERM].map(|sig| {
+        let mut previous = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+        // SAFETY: a null action only queries the installed handler. On
+        // success sigaction has initialized the output structure.
+        unsafe {
+            assert_eq!(
+                libc::sigaction(sig, std::ptr::null(), previous.as_mut_ptr()),
+                0
+            );
+            previous.assume_init().sa_sigaction
+        }
+    })
+}
+
 fn assert_receive(path: &Path) {
+    let original = handlers();
     assert_eq!(std::env::var("SDL_AUDIO_DRIVER").unwrap(), "alsa");
     assert_eq!(
         fs::read_to_string(std::env::var_os("ALSA_CONFIG_PATH").unwrap()).unwrap(),
@@ -98,6 +114,11 @@ fn assert_receive(path: &Path) {
     let mut silence = crate::feedback::resolve_pcm("", true, None);
     silence[44..].fill(0);
     assert!(sink.play(&silence));
+    assert_eq!(
+        handlers(),
+        original,
+        "SDL audio captured termination signals"
+    );
     let stream = lock(&sink.state).stream;
     assert!(!stream.is_null(), "Cannot open the isolated null PCM");
     // SAFETY: This test owns the live stream. Its logical device remains open
@@ -119,7 +140,10 @@ fn assert_receive(path: &Path) {
     sink.idle();
     assert!(lock(&sink.state).stream.is_null());
     assert!(!lock(&sink.state).ready);
-    assert!(sink.play(&silence));
+    let melody = crate::locator::Tone::Beacon.melody().unwrap();
+    assert!(sink.play(&crate::feedback::playback_wav(&melody)));
+    assert_eq!(handlers(), original);
     drop(sink);
+    assert_eq!(handlers(), original);
     fs::write("verified", "ok").unwrap();
 }

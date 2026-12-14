@@ -305,7 +305,7 @@ pub fn root() -> Result<PathBuf, String> {
         .join("PadRelay-Next"))
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     platform::open_regular_read(path)?
         .take(MAX_PRIVATE + 1)

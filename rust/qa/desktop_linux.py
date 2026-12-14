@@ -115,10 +115,13 @@ class Window:
         finally:
             window.destroy()
 
-    def start(self, settle=0.6, handoff=()):
-        self.app = subprocess.Popen(
+    def _spawn(self, handoff=()):
+        return subprocess.Popen(
             [self.exe, *handoff, "--offline"], env=self.env, cwd=self.home
         )
+
+    def start(self, settle=0.6, handoff=()):
+        self.app = self._spawn(handoff)
         for _ in range(1000):
             if self.app.poll() is not None:
                 raise RuntimeError("Editor exited before painting")

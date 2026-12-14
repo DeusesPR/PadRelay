@@ -62,6 +62,16 @@ bash rust/qa/ubuntu-guest.sh --hid
 
 This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to both HID motors after a 125 ms delay, the Steam shortcut and disconnect. The guest rejects motor commands that arrive before the requested delay. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
 
+## Find controller
+
+Run `cargo test --locked --test session` in `rust` for a scripted SDL session. It checks the selected pad, a different player's Steam button, release and re-press, timeout, replacement, busy audio, rejected HID paths, Steam Input fallback and the last stop on exit. The Linux `--hid` guest additionally checks the ring, Steam acknowledgement and streamed audio through the packaged SDL library, then checks normal game output and rumble.
+
+To drive the editor itself, run `python -B qa/locator.py` on Windows. On Linux run `python3 -B qa/locator.py --exe ../dist/rust-next-linux/padrelay-next` after building the preview. Both use isolated desktops, scratch preferences and a scripted controller library. Pass `--scale 1.5 --output DIRECTORY` to keep the captures. The countdown uses wall time, so compare the active frame at the same second. The sound menu's selection highlight uses the system accent.
+
+To export the three original samples, run `cargo run --locked --no-default-features --example chimes -- DIRECTORY` with a new output folder. Import each WAV, compare **Listen on PC** and **Preview once**, then try **Find** and press **Steam**. Check the next press follows the saved mapping. Test USB-C, the wireless puck and Bluetooth separately. The automated tests verify the reports, not acoustic quality or wireless reliability.
+
+The implementation uses the [controller haptic report descriptions](https://github.com/CouchTurtle/sc2-research/blob/main/docs/HAPTICS.md) and the [wireless audio transport notes](https://github.com/FamBoy32-dev/steam-controller-live-haptics). No controller firmware is changed.
+
 ## Controller shortcut on X11
 
 Run **Test the controller return shortcut on X11** in the development workspace or use the following command from the repository root.

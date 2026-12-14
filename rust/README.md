@@ -29,6 +29,18 @@ Test uses the same mapper as a game. It keeps controller, keyboard and mouse out
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. Next also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
 - **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for Next releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update.
 
+## Find a controller and try sounds
+
+1. Wake the controller and choose its **Pad** in the editor. Open **Tools → Find controller**. On wider screens there’s also a bell button at the top.
+2. Click **Find Pad 1** (or the number you picked). The phone ring repeats for up to 30 seconds. Only the selected controller plays it.
+3. Press **Steam** on that pad to stop and return to the editor. That press is used only for the search. The next press follows your normal mapping. **Stop** ends the search from the computer.
+
+Use **Preview once** to compare the phone ring, rising trill, ringback, double buzz and three short melodies. Try **Choose WAV…** to use a local mono or stereo PCM WAV up to 3 seconds and 3 MiB, sampled at 8–96 kHz. **Listen on PC** plays the melody or recording through the computer. **Preview once** plays it on the controller.
+
+Melodies and custom clips use the controller’s haptic motors. This is experimental. Simple notes work well. Try USB-C first, especially if wireless playback sounds rough. The sound and strength are local preferences, separate from layouts. PadRelay leaves controller firmware and startup sounds alone.
+
+The controller has to be awake and connected. In **Steam Input** mode the search uses vibration. If Steam takes the Steam button, click **Stop**. If the app can't play a sound through a direct connection it also tries vibration.
+
 ## Switch computers or bring over a layout
 
 **Guide → Bring over earlier profiles** lets you review older PadRelay controls before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.

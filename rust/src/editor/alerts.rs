@@ -16,7 +16,7 @@ pub(super) struct Alerts {
 }
 
 impl Alerts {
-    fn speaker(&mut self) -> Result<&Player, String> {
+    pub(super) fn speaker(&mut self) -> Result<&Player, String> {
         if self.player.is_none() {
             #[cfg(windows)]
             let sink = feedback::winmm_output()?;
@@ -93,26 +93,28 @@ fn sounds(dir: &Path, id: &str) -> (ModelRc<SharedString>, i32) {
     (strings(values), selected)
 }
 
+pub(super) fn import_sound(editor: &Editor) -> Result<Option<String>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Choose a WAV sound up to 3 seconds")
+        .add_filter("PCM WAV", &["wav"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let clip = feedback::import_wav(&path)?;
+    editor.book.store.install_sound(
+        &clip.id,
+        &clip.wav,
+        path.file_name().and_then(|f| f.to_str()),
+    )?;
+    Ok(Some(clip.id))
+}
+
 fn choose_sound(n: usize, editor: &Editor) -> Result<Option<String>, String> {
     match n {
         0 => Ok(Some(String::new())),
         1 => Ok(Some(feedback::BUILTIN_SOUND.into())),
-        2 => {
-            let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose a WAV sound up to 3 seconds")
-                .add_filter("PCM WAV", &["wav"])
-                .pick_file()
-            else {
-                return Ok(None);
-            };
-            let clip = feedback::import_wav(&path)?;
-            editor.book.store.install_sound(
-                &clip.id,
-                &clip.wav,
-                path.file_name().and_then(|f| f.to_str()),
-            )?;
-            Ok(Some(clip.id))
-        }
+        2 => import_sound(editor),
         _ => Ok(None),
     }
 }

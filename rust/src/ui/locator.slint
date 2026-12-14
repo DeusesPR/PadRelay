@@ -1,0 +1,161 @@
+import { Choice, Ink, KeyButton, Label, Muted, Heading, Divider } from "common.slint";
+import { Highlight, Point } from "deck.slint";
+
+export struct FinderInfo {
+    tones: [string], tone: int, level: int, custom: string,
+    connected: bool, active: bool, preview: bool, streamed: bool, buzz: bool, status: string,
+}
+
+export component ControllerFinder inherits HorizontalLayout {
+    in property <FinderInfo> data;
+    in property <image> photo;
+    in property <[Point]> points;
+    in property <int> player;
+    in property <int> seconds;
+    in property <string> connection;
+    in property <bool> steam;
+    in property <bool> offline;
+    callback command(string);
+    callback change(string,int);
+    callback measured(int);
+    in property <bool> short;
+    in property <bool> tight;
+    private property <bool> loaded: data.custom != "";
+    private property <bool> active: data.active;
+    private property <string> pad: "Pad " + (player + 1);
+    spacing: tight ? 20px : 38px;
+
+    Rectangle {
+        width: 44%;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: root.active ? Ink.coral : Ink.hairline;
+        background: @linear-gradient(155deg, Ink.surface(#262934), Ink.surface(#16181e));
+        VerticalLayout {
+            padding-top: root.short ? 8px : 22px;
+            padding-bottom: self.padding-top;
+            spacing: root.short ? 3px : 10px;
+            Heading {
+                height: root.short ? 22px : 30px;
+                font-size: root.short ? 17px : 21px;
+                text: root.pad + "   ·   " + (root.data.connected ? root.connection : "Disconnected");
+                horizontal-alignment: center;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                stage := Rectangle {
+                    width: min(parent.width * 1.13, parent.height * 800 / 415);
+                    height: self.width * 450 / 800;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    private property <int> pixels: round(self.width / 1phx);
+                    init => {root.measured(self.pixels);}
+                    changed pixels => {root.measured(self.pixels);}
+                    Image {
+                        width: 100%; height: 100%; image-fit: contain;
+                        source: root.photo;
+                        accessible-role: image; accessible-label: "Steam Controller";
+                    }
+                    for p[i] in root.points : Rectangle {
+                        visible: p.id == 10 && root.active;
+                        x: parent.width * p.cap.left / 800; y: parent.height * p.cap.top / 450;
+                        width: parent.width * p.cap.wide / 800; height: parent.height * p.cap.tall / 450;
+                        if p.id == 10 && root.active : Image {
+                            property <length> stroke: clamp(stage.width / 218,1.5px,3px);
+                            x: -self.stroke / 2; y: -self.stroke / 2;
+                            width: parent.width + self.stroke; height: parent.height + self.stroke;
+                            source: Highlight.outline(true, i, {
+                                width: round(self.width / 1phx), height: round(self.height / 1phx),
+                                weight:self.stroke / 1phx, tint: Ink.coral,
+                            });
+                            accessible-role: none;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                padding-left: 12px; padding-right: 12px;
+                if root.active : Heading {
+                    text: "Press Steam to stop";
+                    font-size: root.short ? 16px : 19px; horizontal-alignment: center;
+                }
+                Label {
+                    text: root.data.status != "" ? root.data.status :
+                        root.data.connected ? "Ready to find " + root.pad : "Select a connected pad or wake the controller.";
+                    horizontal-alignment: center; wrap: word-wrap;
+                    color: root.active ? Ink.coral : Ink.muted; font-size: root.short ? 13px : 15px;
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: root.short ? 8px : 17px;
+        if !root.short : Heading { text: "Controller sound"; font-size: 20px; }
+        HorizontalLayout {
+            spacing: 10px;
+            height: 38px;
+            Choice {
+                field-label: "Controller sound"; model: root.data.tones;
+                selection: root.data.tone; enabled: !root.active;
+                chosen(n) => {root.change("locator-tone", n);}
+            }
+            KeyButton {
+                title: root.loaded ? "Change WAV…" : "Choose WAV…";
+                icon: @image-url("icons/import.svg"); dense: root.tight;
+                enabled: !root.active; hit => {root.command("locator-import");}
+            }
+        }
+        if root.data.streamed : HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: root.loaded ? root.data.custom : "Haptic melody";
+                horizontal-stretch: 1; overflow: elide;
+            }
+            KeyButton {
+                title: "Listen on PC"; dense: root.tight; enabled: !root.active && !root.offline;
+                hit => {root.command("locator-listen");}
+            }
+        }
+        if !root.data.streamed || !root.short : Muted {
+            text: root.steam ? "Steam Input can vibrate. Choose Direct input for controller sounds." :
+                root.data.streamed ? "Haptic audio is experimental. For clearer playback, try USB-C." :
+                "Play a built-in sound or choose a WAV up to 3 seconds. A simple melody works best.";
+            font-size: root.short ? 13px : 14px; wrap: word-wrap;
+        }
+        HorizontalLayout {
+            height: 36px; spacing: 7px;
+            Label {text: "Strength"; font-weight: 600; width: root.tight ? 70px : 92px; }
+            for name[i] in ["Quiet","Normal","Strong"] : KeyButton {
+                title: name; dense: root.tight; horizontal-stretch: 1;
+                selected: root.data.level == i; enabled: !root.active;
+                hit => {root.change("locator-level",i);}
+            }
+        }
+        if !root.short : Divider {}
+        if !root.short : Muted {
+            text: root.steam ? "Find vibrates for up to 30 seconds. Click Stop if Steam handles the button." :
+                "Find repeats for up to 30 seconds. Press Steam on " + root.pad + " to stop.";
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px; height: root.short ? 38px : 42px;
+            if !root.active : KeyButton {
+                dense: root.tight; title:"Preview once"; icon:@image-url("icons/play.svg");
+                enabled:root.data.connected && (!root.steam || root.data.buzz);
+                hit=>{root.command("locator-preview");}
+            }
+            KeyButton {
+                dense: root.tight; horizontal-stretch: 1; primary:true;
+                icon: root.active ? @image-url("icons/stop.svg") : @image-url("icons/ring.svg");
+                title: root.active ? (root.data.preview ? "Stop preview" : "Stop   ·   " + root.seconds + " s") :
+                    "Find " + root.pad;
+                enabled: root.active || root.data.connected;
+                hit=>{root.command(root.active ? "locator-stop" : "locator-start");}
+            }
+        }
+    }
+}

@@ -133,7 +133,7 @@ impl Art {
     }
     pub fn tick(&mut self, app: &App) {
         let hidden = app.window().is_minimized() || !app.window().is_visible();
-        let guide = app.get_page() == "guide";
+        let guide = matches!(app.get_page().as_str(), "guide" | "locator");
         let desired = if hidden {
             [0; 2]
         } else if guide {

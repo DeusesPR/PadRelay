@@ -2,7 +2,7 @@
 //!
 //! The library's script, cursor file, and rumble log are documented in
 //! `tests/fixtures/fake_sdl.rs`. This test never sends `Play`. It only uses
-//! monitor, pause, and rumble, and it points the settings environment at the
+//! monitor, pause, and simulated feedback. It points the settings environment at the
 //! temp directory so a mistake cannot open the user's store.
 
 #[cfg(feature = "editor")]
@@ -225,6 +225,14 @@ end
     }
 
     fn spawn_relay(temp: &Path, options: &[&str]) -> Result<Relay, String> {
+        spawn_script(temp, options, &script())
+    }
+
+    mod finder {
+        include!("fixtures/finder.rs");
+    }
+
+    fn spawn_script(temp: &Path, options: &[&str], script: &str) -> Result<Relay, String> {
         let source = PathBuf::from(env!("CARGO_BIN_EXE_padrelay"));
         let exe_name = source.file_name().ok_or("relay binary has no file name")?;
         let exe = temp.join(exe_name);
@@ -235,7 +243,7 @@ end
         let script_path = temp.join("session.script");
         let cursor_path = temp.join("session.cursor");
         let rumble_path = temp.join("session.rumble");
-        fs::write(&script_path, script()).map_err(|err| err.to_string())?;
+        fs::write(&script_path, script).map_err(|err| err.to_string())?;
         set_cursor(&cursor_path, 0)?;
         let mut cmd = Command::new(&exe);
         cmd.arg("--relay").args(options);
@@ -503,6 +511,7 @@ end
         {
             return Err("invalid Steam metadata or a leaked Steam handle".into());
         }
+        finder::steam_input(&mut relay, temp.path())?;
         if !relay.close_and_wait(PHASE)?.success() {
             return Err("Steam reader did not release controllers on EOF".into());
         }
