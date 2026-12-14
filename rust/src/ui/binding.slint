@@ -4,12 +4,14 @@ component TileGrid inherits Rectangle {
     in property <[string]> names;
     in property <int> columns;
     in property <int> first;
+    in property <int> gap-at: -1;
     in property <int> current;
     callback clicked(int);
-    height: ceil(root.names.length / root.columns) * 37px - 5px;
+    height: ceil((root.names.length + (root.gap-at>=0 ? 1 : 0)) / root.columns) * 37px - 5px;
     for name[i] in root.names : KeyButton {
-        x: mod(i,root.columns) * (self.width + 5px);
-        y: floor(i / root.columns) * 37px;
+        property <int> slot: root.gap-at>=0 && i>=root.gap-at ? i + 1 : i;
+        x: mod(self.slot,root.columns) * (self.width + 5px);
+        y: floor(self.slot / root.columns) * 37px;
         width: (parent.width - (root.columns - 1) * 5px) / root.columns;
         height:32px; compact:true;
         title:name; type-size:13px;
@@ -31,6 +33,7 @@ export component BindingPanel inherits VerticalLayout {
     in property <string> reserved;
     in property <string> switch-name;
     in property <bool> shortcut-eligible;
+    in property <bool> compact;
     in-out property <int> family;
     in-out property <bool> advanced;
     in-out property <bool> capturing;
@@ -41,14 +44,18 @@ export component BindingPanel inherits VerticalLayout {
     if root.switch-name != "" : KeyButton { title: "Edit switch shortcut"; hit => {root.command("switch");} }
     if root.reserved != "" : Label {text: root.reserved; wrap: word-wrap; color:Ink.mint;}
     if root.reserved == "" : VerticalLayout {
-        spacing:10px;
-        if root.shortcut-eligible && root.switch-name == "" : KeyButton {
+        spacing:root.compact ? 8px : 10px;
+        if !root.compact && root.shortcut-eligible && root.switch-name == "" : KeyButton {
             title: "Switch sets  ·  Hold or toggle"; hit => {root.command("new-here");}
         }
-        Divider {}
+        if !root.compact : Divider {}
         HorizontalLayout {
-            Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;}
-            KeyButton {title:"Clear";quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
+            spacing:root.compact ? 4px : 0px;
+            Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;min-width:60px;}
+            if root.compact && root.shortcut-eligible && root.switch-name=="" : KeyButton {
+                dense:true;height:32px;title:"Switch sets";hit=>{root.command("new-here");}
+            }
+            KeyButton {title:"Clear";height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
         }
         HorizontalLayout {
             spacing:4px;
@@ -60,7 +67,10 @@ export component BindingPanel inherits VerticalLayout {
         }
         if root.family==0 : TileGrid {
             names:["A","B","X","Y","LB","RB","LS","RS","View","Menu","Guide","↑","↓","←","→","LT","RT"];
-            columns:5;first:1;current:root.output;clicked(n)=>{root.change("output",n);}
+            // At short heights keep the D-pad and both triggers on
+            // one row so every Xbox output is visible together.
+            columns:root.compact ? 6 : 5;gap-at:root.compact ? 11 : -1;
+            first:1;current:root.output;clicked(n)=>{root.change("output",n);}
         }
         if root.family==1 : VerticalLayout {
             spacing:6px;

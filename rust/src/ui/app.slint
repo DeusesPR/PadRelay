@@ -194,7 +194,18 @@ export component App inherits Window {
     in property <bool> axis-active;
     in property <string> stage-soft;
     in property <string> stage-full;
-    in-out property <int> side;
+    // Keep the player's full-map preference. When a sidebar leaves too
+    // little room for two faces, enlarge the face being edited. An explicit
+    // choice (including Both) still wins for the rest of this panel.
+    private property <int> map-view;
+    private property <int> panel-view: -1;
+    private property <int> last-view: 1;
+    private property <bool> focus-face: side-open && !playing && self.width < 1100px;
+    private property <int> selected-face: mark<0 || mark==4 || mark==5 ? last-view :
+        (mark>=15 && mark<=18) || (mark>=22 && mark<=25) || mark==28 || mark==29 ? 2 : 1;
+    out property <int> side: !focus-face ? map-view : panel-view>=0 ? panel-view :
+        map-view==0 ? selected-face : map-view;
+    changed focus-face => { self.panel-view = -1; }
     in-out property <int> example;
     in property <bool> simulating-switch;
     callback pick(int);
@@ -212,6 +223,7 @@ export component App inherits Window {
     private property <bool> small: self.height < 715px;
     private property <bool> slim: self.width < 1000px;
     private property <bool> short: self.height < 620px;
+    private property <bool> low: self.height < 530px;
     // A fractional line straddles a dirty rectangle when a tab or the map
     // redraws. Keep the chrome and both separators on whole screen pixels.
     private property <length> bar-line: max(1phx, round(1px / 1phx) * 1phx);
@@ -282,39 +294,43 @@ export component App inherits Window {
             vertical-stretch:1;
             HorizontalLayout {
                 padding-left: root.slim ? 12px : 20px; padding-right: self.padding-left;
-                padding-top: root.short ? 3px : root.small ? 6px : 12px;
-                padding-bottom: root.short ? 5px : root.small ? 8px : 14px;
+                padding-top: root.low ? 8px : root.short ? 3px : root.small ? 6px : 12px;
+                padding-bottom: root.low ? 8px : root.short ? 5px : root.small ? 8px : 14px;
                 spacing:root.slim ? 7px : root.narrow ? 12px : 24px;
                 Field {
-                    title:"Game profile";
+                    title:"Game profile"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
+                        Choice {accessible-label:"Game profile";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
                             chosen(index)=>{root.change("profile",index);}}
                         if root.editing : KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
                 }
                 if root.editing : Field {
-                    title:"Editing set";
+                    title:"Editing set"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
+                        Choice {accessible-label:"Editing set";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
                             chosen(index)=>{root.change("set",index);}}
                         KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
                         if root.layer>0 : KeyButton {dense:root.slim;title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
                     }
                 }
                 if !root.editing : Field {
-                    title:root.testing ? "Active set" : "Game input";
+                    title:root.testing ? "Active set" : "Game input"; inline:root.low;
                     Label {text:root.testing?root.live-set:"Playing";color:Ink.mint;font-size:18px;font-weight:700;width:190px;height:36px;}
                 }
                 Rectangle {horizontal-stretch:1;}
                 Field {
-                    title:"Controller view";
+                    title:"Controller view"; inline:root.low;
                     HorizontalLayout {
                         spacing:4px;
                         for item[i] in ["Both","Front","Back"] : KeyButton {dense:root.slim;
-                            title:item;selected:root.side==i;hit=>{root.side=i;}
+                            title:item;selected:root.side==i;
+                            hit=>{
+                                if root.focus-face {root.panel-view=i;} else {root.map-view=i;}
+                                if i!=0 {root.last-view=i;}
+                            }
                         }
                     }
                 }
@@ -329,14 +345,14 @@ export component App inherits Window {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
                     locate(x,y)=>{return root.locate(true,x,y);}
                     pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.pick(n);}
+                    pick(n)=>{root.last-view=1;root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;}
                 if root.side!=1 : Deck {
                     single:root.side!=0;title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
                     locate(x,y)=>{return root.locate(false,x,y);}
                     pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.pick(n);}
+                    pick(n)=>{root.last-view=2;root.pick(n);}
                 }
                 if root.side-open && !root.playing : Rectangle {
                     width:root.narrow?330px:356px;
@@ -351,7 +367,7 @@ export component App inherits Window {
                         panel := VerticalLayout {
                             width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
                             if root.testing : TestPanel {
-                                short:root.short;
+                                short:root.short;low:root.low;
                                 connected:root.link-info.connection!="";sets:root.sets;example:root.example;trying:root.simulating-switch;
                                 shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
                                 meters:root.meters;timing:root.delay-reading;diagnostic:root.diagnostic;
@@ -394,7 +410,7 @@ export component App inherits Window {
                                     wrap:word-wrap;
                                 }
                                 if !root.tuning : BindingPanel {
-                                    outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
+                                    compact:root.short; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
                                     shortcut-eligible:root.chosen<32;modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
                                     layer:root.layer;reserved:root.reserved;switch-name:root.switch-name;
                                     family <=> root.family; advanced <=> root.advanced; capturing <=> root.capturing;
@@ -616,7 +632,7 @@ export component App inherits Window {
             if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
             if root.editing && root.page=="" && !root.creating : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
             Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
-            if !root.playing && root.page=="" : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
+            if !root.playing && root.page=="" && (root.can-undo || !root.slim) : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
             if !root.playing && root.page=="" && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
             if root.page=="sharing" : KeyButton {dense:root.slim;
                 title:root.slim?"Community":"Community layouts";icon:@image-url("icons/users.svg");

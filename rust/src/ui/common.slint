@@ -146,8 +146,9 @@ export component Nav inherits Rectangle {
 }
 export component Field inherits VerticalLayout {
     in property <string> title;
+    in property <bool> inline;
     spacing: 6px;
-    Muted { text: root.title; height: 19px; }
+    if !root.inline : Muted { text: root.title; height: 19px; }
     @children
 }
 export component Divider inherits Rectangle { height: 1px; background: Ink.hairline; }

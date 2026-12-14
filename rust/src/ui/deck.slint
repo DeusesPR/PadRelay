@@ -27,6 +27,14 @@ export component Deck inherits Rectangle {
     in property <bool> front;
     in property <bool> single;
     private property <bool> compact: self.height < 390px;
+    // On short displays put the D-pad and face buttons in their physical
+    // layout beside the photo. This leaves the centre free for the sticks.
+    // Only move the buttons when it leaves at least as much room for
+    // the photo as stacking them above. Size both photos identically.
+    private property <bool> landscape: compact && self.width>=382px &&
+        (self.width - 2 * side-space) * 1.26 >= (self.height - 138px) * 800 / 408;
+    private property <length> top-row: landscape ? (single ? 11px : 32px) : compact ? 25px : 44px;
+    private property <length> side-space: clamp(self.width * 0.26, 95px, 136px);
     private property <bool> detail: single && self.width >= 920px && !compact;
     private property <length> rail: clamp(self.width * 0.22,225px,300px);
     private property <int> rows: front ? 9 : stages ? 6 : 5;
@@ -37,6 +45,9 @@ export component Deck inherits Rectangle {
     pure callback locate(float, float) -> int;
     callback pick(int);
     callback measured(int);
+    // A face can reappear at a different size after editing on a smaller
+    // screen. Its initial width is already set when the change handler starts.
+    init => { root.measured(stage.pixels); }
     private property <int> cap-hover: -1;
     private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
     background: @radial-gradient(circle, #21242c 0%, Ink.base 76%);
@@ -47,13 +58,14 @@ export component Deck inherits Rectangle {
     private property <length> gap: self.width < 300px ? 3px : clamp(self.width * 0.033 - 6px,5px,16px);
     private property <length> chip-area: min(self.width - (self.width < 300px ? 12px : 16px), 655px);
     private property <length> trigger-gap: min(chip-area * 0.26,154px);
-    private property <length> row-height: compact ? 27px : self.height > 545px ? 39px : 32px;
-    Label { text: root.title; y: root.compact ? 1px : 10px; height: root.compact ? 21px : 28px; font-size: root.compact ? 15px : 18px; font-weight: 700; horizontal-alignment: center; }
+    private property <length> row-height: landscape ? (single ? 35px : 31px) : compact ? 27px : self.height > 545px ? 39px : 32px;
+    if !root.landscape || !root.single : Label { text: root.title; y: root.landscape ? 5px : root.compact ? 1px : 10px; height: root.compact ? 21px : 28px; font-size: root.compact ? 15px : 18px; font-weight: 700; horizontal-alignment: center; }
     artwork := Rectangle {
-        x:root.detail ? root.rail : 0px;
-        y:root.detail ? 44px : (root.compact ? 28px : 50px) + root.row-height * 2;
+        x:root.detail ? root.rail : (root.landscape && (root.front || !root.single) ? root.side-space : 0px);
+        y:root.detail ? 44px : root.landscape ? root.top-row + root.row-height + 6px :
+            (root.compact ? 28px : 50px) + root.row-height * 2;
         width:parent.width - self.x * 2;
-        height: parent.height - self.y - (root.detail ? 42px : root.row-height + (root.compact ? 29px : 56px));
+        height: parent.height - self.y - (root.detail ? 42px : root.row-height + (root.landscape ? 34px : root.compact ? 29px : 56px));
         clip: true;
         stage := Rectangle {
             width: min(parent.width * 1.26, parent.height * 800 / 408);
@@ -123,6 +135,10 @@ export component Deck inherits Rectangle {
         // Short and full trigger stages are separate simulation targets.
         visible: root.stages || (p.id != 24 && p.id != 25);
         property <bool> face: root.front && self.chip-row == 1;
+        property <bool> diamond: self.face && root.landscape;
+        property <int> direction: mod(self.column,4);
+        property <length> diamond-size: min(34px, (root.side-space - 26px) / 3, (artwork.height - 16px) / 3);
+        property <length> group-center: self.column<4 ? (root.side-space + 7px) / 2 : root.width - (root.side-space + 7px) / 2;
         property <bool> arrow: self.face && p.id>=11 && p.id<=14;
         property <bool> triggers: !root.front && !root.stages && self.chip-row==0;
         property <length> inner-gap: self.face ? min(root.gap, 10px) : root.gap;
@@ -139,12 +155,16 @@ export component Deck inherits Rectangle {
         property <bool> on-left:p.rank<0;
         property <length> inset:root.rail>240px ? 21px : 13px;
         property <length> row-center: (root.height - root.rows * root.pitch) / 2 + (abs(p.rank) - 0.5) * root.pitch;
-        width: root.detail ? (self.face ? min(40px,root.pitch - 8px) : 59px) : self.face ? min(root.row-height, (self.area - 7 * self.inner-gap) / 8) :
+        width: self.diamond ? self.diamond-size : root.detail ? (self.face ? min(40px,root.pitch - 8px) : 59px) : self.face ? min(root.row-height, (self.area - 7 * self.inner-gap) / 8) :
             min(self.triggers ? 52px : 77px,self.typical);
-        height: root.detail ? min(40px,root.pitch - 8px) : self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
-        x: root.detail ? (self.on-left ? self.inset + (59px - self.width) / 2 : root.width - self.width - self.inset - (59px - self.width) / 2) : self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
+        height: self.diamond ? self.diamond-size : root.detail ? min(40px,root.pitch - 8px) : self.face ? min(root.row-height - 1px,self.width) : root.row-height - 3px;
+        x: self.diamond ? self.group-center - self.width / 2 + (self.direction==0 ? -1 : self.direction==3 ? 1 : 0) * (self.width + 5px) :
+           root.detail ? (self.on-left ? self.inset + (59px - self.width) / 2 : root.width - self.width - self.inset - (59px - self.width) / 2) : self.face ? (parent.width - self.area) / 2 + (self.column < 4 ? self.column * self.stride : self.area - self.width - (7 - self.column) * self.stride) :
            (parent.width - self.width * self.shown - self.inner-gap * (self.shown - 1) - self.mid-gap) / 2 + self.column * self.stride + (self.column >= 2 ? self.mid-gap : 0px);
-        y: root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ? parent.height - self.height - (root.compact ? 25px : 41px) : (root.compact ? 25px : 44px) + self.chip-row * (root.row-height + 3px);
+        y: self.diamond ? artwork.y + (artwork.height - self.height) / 2 + (self.direction==1 ? -1 : self.direction==2 ? 1 : 0) * (self.height + 5px) :
+           root.detail ? self.row-center - self.height / 2 : self.chip-row == 2 ?
+           parent.height - self.height - (root.landscape ? 28px : root.compact ? 25px : 41px) :
+           root.top-row + self.chip-row * (root.row-height + 3px);
         title: self.arrow ? "" : p.name;
         accessible-label: p.description;
         icon: !self.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
@@ -187,14 +207,21 @@ export component Deck inherits Rectangle {
         }
         if (chip.selected || p.lit) && p.cx > 0 : Rectangle {
             // Thread the upper wires through gaps between the face buttons.
-            property <bool> upper: !root.detail && root.front && chip.chip-row==0 && chip.column!=2;
+            property <bool> upper: !root.landscape && !root.detail && root.front && chip.chip-row==0 && chip.column!=2;
             property <length> face-gap:min(root.gap,10px);
             property <length> area:min(570px,root.chip-area);
             property <length> pitch:min(root.row-height - 1px,(area - 7 * face-gap) / 8) + face-gap;
             property <length> lane:(root.width - area) / 2 + (chip.column==0 || chip.column==4 ? 2 : 4) * pitch - face-gap / 2;
-            property <length> path-x: root.detail ? (chip.on-left ? root.rail : root.width - root.rail) - chip.x : upper ? (chip.column<2 ? lane : root.width - lane) - chip.x : chip.width / 2;
-            property <length> start-x:root.detail ? path-x : clamp(path-x,6px,chip.width - 6px);
-            property <length> start-y:root.detail ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
+            property <length> path-x: chip.diamond ? (chip.column<4 ? artwork.x : root.width - artwork.x) - chip.x :
+                root.detail ? (chip.on-left ? root.rail : root.width - root.rail) - chip.x : upper ? (chip.column<2 ? lane : root.width - lane) - chip.x : chip.width / 2;
+            // Start at the actual edge of the selected button. Route
+            // the outer pair through the gap between the inner buttons.
+            property <bool> outer: chip.diamond && (chip.column==0 || chip.column==7);
+            property <length> start-x:chip.diamond ? (chip.column<4 ? chip.width : 0px) :
+                root.detail ? path-x : clamp(path-x,6px,chip.width - 6px);
+            property <length> detour:outer ? -(chip.height + 5px) / 2 : 0px;
+            property <length> first-x:outer ? start-x + (chip.column<4 ? 1 : -1) * (chip.width / 2 + 5px) : path-x;
+            property <length> start-y:root.detail || chip.diamond ? chip.height / 2 : chip.chip-row==2 ? 0px : chip.height - 1px;
             // Stop at the rim of each moving surface. Route the stick
             // leader outside its trackpad so a fingertip stays visible.
             property <bool> stick: p.id == 6 || p.id == 7;
@@ -209,17 +236,20 @@ export component Deck inherits Rectangle {
             property <length> bend-y: stick ? origin-y + scale * 195 : target-y;
             property <color> tint: p.lit ? Ink.mint : Ink.coral;
             // Only paint a tight rectangle around the connector.
-            x:min(self.start-x,self.target-x,self.path-x,self.bend-x) - 2px; y:min(self.start-y,self.target-y,self.bend-y) - 2px;
+            x:min(self.start-x,self.target-x,self.path-x,self.bend-x) - 2px; y:min(self.start-y + self.detour,self.target-y,self.bend-y) - 2px;
             width:max(self.start-x,self.target-x,self.path-x,self.bend-x) - self.x + 2px;
             height:max(self.start-y,self.target-y,self.bend-y) - self.y + 2px;
             Image {
                 width:round(parent.width / 1phx) * 1phx;
                 height:round(parent.height / 1phx) * 1phx;
-                property <length> corner:root.detail ? parent.path-x + (parent.target-x - parent.path-x) * 0.22 : parent.path-x;
-                property <length> elbow:root.detail ? parent.start-y : parent.upper ? parent.start-y + root.row-height + 9px : parent.start-y + (parent.target-y - parent.start-y) * 0.35;
+                // The bottom stick links must clear the face buttons.
+                property <bool> angled:root.landscape && parent.stick;
+                property <length> corner:angled ? parent.start-x + (parent.bend-x - parent.start-x) * 0.6 :
+                    root.detail || chip.diamond ? parent.path-x + (parent.target-x - parent.path-x) * 0.22 : parent.path-x;
+                property <length> elbow:angled ? parent.start-y - 9px : root.detail || chip.diamond ? parent.start-y + parent.detour : parent.upper ? parent.start-y + root.row-height + 9px : parent.start-y + (parent.target-y - parent.start-y) * 0.35;
                 source:Highlight.connector({
                     start-x:(parent.start-x - parent.x) / 1phx, start-y:(parent.start-y - parent.y) / 1phx,
-                    turn:parent.upper ? 4px / 1phx : 0, lane:(parent.path-x - parent.x) / 1phx,
+                    turn:(parent.upper ? 4px : parent.detour) / 1phx, lane:(parent.first-x - parent.x) / 1phx,
                     corner:(self.corner - parent.x) / 1phx, elbow:(self.elbow - parent.y) / 1phx,
                     bend-x:(parent.bend-x - parent.x) / 1phx, bend-y:(parent.bend-y - parent.y) / 1phx,
                     end-x:(parent.target-x - parent.x) / 1phx, end-y:(parent.target-y - parent.y) / 1phx,

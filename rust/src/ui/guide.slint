@@ -43,6 +43,7 @@ export component Guide inherits HorizontalLayout {
     in property <int> pad;
     in-out property <bool> pairing;
     callback measured(int);
+    init => {root.measured(controller.pixels);}
     callback command(string);
     in property <bool> slim;
     in property <bool> short;
@@ -57,7 +58,7 @@ export component Guide inherits HorizontalLayout {
             spacing: root.short ? 4px : 12px;
             Rectangle {
                 vertical-stretch: 1;
-                Image {
+                controller := Image {
                     x: (parent.width - self.width) / 2;
                     width: parent.width + 34px;
                     height: parent.height;

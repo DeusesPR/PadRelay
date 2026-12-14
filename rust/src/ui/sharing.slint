@@ -165,21 +165,31 @@ export component Sharing inherits VerticalLayout {
                             accepted(s)=>{if s!="" {root.command("share-save");}}
                         }
                     }
-                    KeyButton {dense:root.slim;
-                        title:"Save to My layouts"; primary:true; icon:@image-url("icons/save.svg");
-                        height:40px;horizontal-stretch:1;
-                        enabled:root.copy-name!="" && root.data.ready;
-                        hit=>{root.command("share-save");}
+                    HorizontalLayout {
+                        height:40px;spacing:8px;
+                        KeyButton {dense:root.slim;
+                            title:"Save to My layouts"; primary:true; icon:@image-url("icons/save.svg");
+                            horizontal-stretch:1;
+                            enabled:root.copy-name!="" && root.data.ready;
+                            hit=>{root.command("share-save");}
+                        }
+                        if root.short && root.data.copying : KeyButton {dense:root.slim;
+                            title:"Cancel";hit=>{root.command("share-cancel");}
+                        }
                     }
-                    if root.data.copying : KeyButton {dense:root.slim;
+                    if !root.short && root.data.copying : KeyButton {dense:root.slim;
                         title:"Cancel";quiet:true;
                         hit=>{root.command("share-cancel");}
                     }
-                    Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
-                    if root.save : Divider {}
-                    if root.save : Label {text:"Share with another player";font-weight:700;}
-                    if root.save : Muted {text:root.data.extended ? "Export for Next keeps your exact settings on Windows and Linux. Export for earlier versions shows what will change." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
-                    Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
+                    if root.short : Muted {
+                        text: root.save ? "Export a file to share on Windows or Linux. Game paths and calibration stay private." : "This copy leaves your profile and current draft unchanged.";
+                        wrap:word-wrap;
+                    }
+                    if !root.short : Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
+                    if !root.short && root.save : Divider {}
+                    if !root.short && root.save : Label {text:"Share with another player";font-weight:700;}
+                    if !root.short && root.save : Muted {text:root.data.extended ? "Export for Next keeps your exact settings on Windows and Linux. Export for earlier versions shows what will change." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                    if !root.short : Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
                     Rectangle {vertical-stretch:1;}
                 }
             }

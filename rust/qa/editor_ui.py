@@ -83,8 +83,11 @@ class Editor:
             "compact",
             "binding",
             "laptop",
+            "laptop-back",
             "laptop-test",
             "laptop-guide",
+            "laptop-edit",
+            "resized",
         ):
             time.sleep(1.4)
         # The controller back is unchanged between these full-width views.
@@ -142,6 +145,8 @@ class Editor:
         ]:
             self.click(*point)
         rapid = self.frame("binding")
+        rear_photo = (668, 353, 150, 146)
+        rear_detail = self.region(rapid, *rear_photo)
         # Returning to an already selected paddle must not build up multiple
         # layers of tint from overlapping partial repaints.
         for x, y in [(793, 678), (889, 418), (1044, 700)]:
@@ -228,6 +233,13 @@ class Editor:
         self.move_shortcut(saved)
         self.handoff(saved, start)
         self.laptop()
+        # Restoring Both must request the full-size image for the previously
+        # hidden face too. A thumbnail stretched to this size is very blurry.
+        self.size(1360, 810)
+        require(
+            self.region(self.frame("resized"), *rear_photo) == rear_detail,
+            "The rear photo did not return to full resolution",
+        )
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
@@ -396,9 +408,9 @@ class Editor:
         before = self.file.read_bytes()
         controls = self.frame("laptop")
         targets = [
-            (745, 87, 35, 14),
-            (37, 174, 50, 16),
-            (721, 304, 65, 18),
+            (745, 65, 35, 16),
+            (44, 186, 25, 17),
+            (721, 299, 65, 17),
             (18, 366, 28, 15),
             (714, 366, 68, 15),
         ]
@@ -411,9 +423,9 @@ class Editor:
         # must reveal the input and the output without scrolling the sidebar.
         self.click(154, 22)
         idle = self.frame()
-        self.click(187, 185)
+        self.click(405, 253)
         held = self.frame("laptop-test")
-        for area in [(588, 206, 120, 18), (588, 226, 120, 20)]:
+        for area in [(588, 188, 120, 18), (588, 212, 120, 20)]:
             require(
                 self.region(idle, *area) != self.region(held, *area),
                 f"Test readout did not change at {area}",
@@ -432,9 +444,26 @@ class Editor:
             "Last Tools row did not fit",
         )
         self.click(92, 22)
-        self.click(341, 185)
-        self.click(699, 336)
-        self.frame("laptop-edit")
+
+        # The inspector focuses on the selected face at this width. Both
+        # remains available and Done restores the full-map preference.
+        def selected(image, x):
+            return bytes.fromhex("492c2e") in self.region(image, x, 61, 30, 20)
+
+        self.click(568, 307)
+        require(selected(self.frame("laptop-back"), 684), "R4 did not reveal Back")
+        self.click(601, 73)
+        require(selected(self.frame(), 585), "Both was unavailable while editing")
+        self.click(747, 130)
+        require(selected(self.frame(), 585), "Done did not restore the full map")
+        self.click(344, 258)
+        self.click(660, 255)
+        edit = self.frame("laptop-edit")
+        require(selected(edit, 635), "A did not reveal Front")
+        require(
+            max(self.region(edit, 752, 318, 32, 21)) > 185,
+            "The last Xbox tile is below the fold",
+        )
         require(
             self.file.read_bytes() == before,
             "Changing a button saved before confirmation",
