@@ -28,6 +28,8 @@ zbus = { version = "5", optional = true }
 
 [features]
 default = ["editor"]
+# Optional comparison build for Windows, using the existing VIIPER DLL.
+legacy-bridge = []
 editor = ["dep:semver", "dep:slint", "dep:rfd", "dep:png", "dep:zbus"]
 
 

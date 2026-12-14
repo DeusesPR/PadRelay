@@ -69,7 +69,7 @@ unsafe extern "system" {
         transferred: *mut u32,
         wait: i32,
     ) -> i32;
-    fn CancelIoEx(handle: *mut core::ffi::c_void, overlapped: *mut Overlapped) -> i32;
+    fn CancelIoEx(handle: *mut core::ffi::c_void, overlapped: *const core::ffi::c_void) -> i32;
     fn WaitForMultipleObjects(
         count: u32,
         handles: *const *mut core::ffi::c_void,
@@ -119,7 +119,7 @@ fn cancel_device(state: &State) {
     // SAFETY: the worker closes this handle only while holding the same mutex,
     // and only after its wait returns. Cancel does not close the handle.
     unsafe {
-        CancelIoEx(handle.as_raw_handle(), ptr::null_mut());
+        CancelIoEx(handle.as_raw_handle(), ptr::null());
     }
 }
 
@@ -240,7 +240,7 @@ fn cancel_and_reap(device: RawHandle, overlapped: &mut Overlapped) {
     // SAFETY: `overlapped` is the operation started on `device`. Waiting for
     // the result lets this stack value die only after the kernel finishes.
     unsafe {
-        CancelIoEx(device, overlapped);
+        CancelIoEx(device, std::ptr::from_ref(overlapped).cast());
         GetOverlappedResult(device, overlapped, &mut count, 1);
     }
 }

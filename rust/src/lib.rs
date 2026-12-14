@@ -23,5 +23,9 @@ pub mod transfer;
 pub mod tray;
 #[cfg(feature = "editor")]
 pub mod updates;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "legacy-bridge"))]
 mod windows_output;
+#[cfg(any(all(windows, not(feature = "legacy-bridge")), all(test, not(windows))))]
+mod windows_xbox;
+#[cfg(all(windows, not(feature = "legacy-bridge")))]
+use windows_xbox as windows_output;

@@ -11,7 +11,7 @@ cmake -S dist/linux/sdl-src -B "$CARGO_TARGET_DIR/sdl" -G Ninja \
     -DSDL_TEST_LIBRARY=OFF -DSDL_HIDAPI=ON -DSDL_HIDAPI_JOYSTICK=ON -DSDL_HIDAPI_LIBUSB=OFF
 cmake --build "$CARGO_TARGET_DIR/sdl" --target SDL3-shared --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 cp -L "$CARGO_TARGET_DIR/sdl/libSDL3.so.0" "$out/"
-export SISR_TEST_SDL3_PATH="$out/libSDL3.so.0"
+export PADRELAY_CHECK_SDL3_PATH="$out/libSDL3.so.0"
 cargo test --manifest-path rust/Cargo.toml --locked --release
 cargo build --manifest-path rust/Cargo.toml --locked --release
 cp "$CARGO_TARGET_DIR/release/padrelay" "$out/padrelay-next"

@@ -135,7 +135,7 @@ fn windows_driver_evaluation_and_version_sanitization() {
     let missing = evaluate_driver(&DriverStatus::default());
     assert_eq!(missing.state, State::Warning);
     assert!(missing.detail.contains("usbip-win2"));
-    assert!(missing.detail.contains("PadRelay Setup"));
+    assert!(missing.detail.contains("PadRelay Next Setup"));
 
     let disabled = evaluate_driver(&DriverStatus {
         installed: true,
@@ -167,7 +167,8 @@ fn windows_driver_evaluation_and_version_sanitization() {
         disabled: false,
         interface_present: false,
     });
-    assert_eq!(sanitized.state, State::Good);
+    assert_eq!(sanitized.state, State::Warning);
+    assert!(sanitized.detail.contains("offline"));
     assert!(!sanitized.detail.contains("alice"));
     assert!(!sanitized.detail.contains("secret"));
 }

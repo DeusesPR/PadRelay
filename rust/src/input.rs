@@ -2392,6 +2392,19 @@ mod tests {
     }
 
     #[test]
+    fn packaged_sdl_symbols_without_touching_devices() {
+        let _guard = TEST_SDL_LOCK.lock().unwrap();
+        let Some(path) = std::env::var_os("PADRELAY_CHECK_SDL3_PATH") else {
+            return;
+        };
+        // SAFETY: the build script points to our freshly built, pinned SDL.
+        // No SDL init, physical devices, sensors or rumble are needed here.
+        let lib = unsafe { Library::new(path) }.expect("load bundled SDL3");
+        let api = unsafe { SdlFns::load(&lib) }.expect("bundled SDL3 symbols");
+        assert!(api.get_gamepad_capsense.is_some());
+    }
+
+    #[test]
     fn optional_real_sdl3_library_smoke_test() {
         let _guard = TEST_SDL_LOCK.lock().unwrap();
         let Some(path) = std::env::var_os("SISR_TEST_SDL3_PATH") else {

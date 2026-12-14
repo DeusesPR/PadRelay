@@ -1,16 +1,19 @@
-//! Read-only Windows diagnostics for PadRelayBridge.dll and usbip-win2 driver presence.
+//! Read-only Windows diagnostics for the Xbox output driver.
 //!
 //! Never loads DLLs, opens devices, activates drivers, installs components, or
-//! spawns external commands. All driver checks use read-only registry queries
+//! spawns external commands. Driver checks use SetupAPI and registry queries
 //! (`KEY_QUERY_VALUE | KEY_WOW64_64KEY`).
 
+#[cfg(any(test, feature = "legacy-bridge"))]
 use std::fs;
 use std::path::Path;
 
 use crate::health::{Line, State};
 
+#[cfg(any(test, feature = "legacy-bridge"))]
 pub(crate) const BRIDGE_DLL_NAME: &str = "PadRelayBridge.dll";
 
+#[cfg(any(test, feature = "legacy-bridge"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BridgeStatus {
     Ready,
@@ -27,6 +30,7 @@ pub(crate) struct DriverStatus {
     pub(crate) interface_present: bool,
 }
 
+#[cfg(any(test, feature = "legacy-bridge"))]
 pub(crate) fn inspect_bridge_in_dir(exe_dir: Option<&Path>) -> BridgeStatus {
     let Some(dir) = exe_dir else {
         return BridgeStatus::UnknownExeDir;
@@ -51,6 +55,7 @@ pub(crate) fn inspect_bridge_in_dir(exe_dir: Option<&Path>) -> BridgeStatus {
     BridgeStatus::Ready
 }
 
+#[cfg(any(test, feature = "legacy-bridge"))]
 pub(crate) fn evaluate_bridge(status: BridgeStatus) -> Line {
     match status {
         BridgeStatus::Ready => Line {
@@ -108,7 +113,7 @@ pub(crate) fn evaluate_driver(status: &DriverStatus) -> Line {
     if !status.installed {
         return Line {
             title: "Virtual controller driver missing".to_string(),
-            detail: "The usbip-win2 driver isn't installed, so games won't see a virtual Xbox controller. Run PadRelay Setup to install it, then restart Windows if prompted.".to_string(),
+            detail: "The usbip-win2 driver isn't installed, so games won't see a virtual Xbox controller. Run PadRelay Next Setup and choose Install for the driver. Restart Windows if prompted.".to_string(),
             state: State::Warning,
         };
     }
@@ -117,31 +122,37 @@ pub(crate) fn evaluate_driver(status: &DriverStatus) -> Line {
         return Line {
             title: "Virtual controller driver disabled".to_string(),
             detail: format!(
-                "The usbip-win2 driver{ver_note} is installed, but its Windows service is disabled. Run PadRelay Setup to repair it, then restart Windows."
+                "The usbip-win2 driver{ver_note} is installed, but its Windows service is disabled. Enable the driver or repair the usbip-win2 installation, then restart Windows."
             ),
             state: State::Warning,
         };
     }
 
-    let active_note = if status.interface_present {
-        " and its virtual bus interface is active"
-    } else {
-        ""
-    };
+    if !status.interface_present {
+        return Line {
+            title: "Virtual controller driver unavailable".to_string(),
+            detail: format!(
+                "Windows has usbip-win2{ver_note} installed, but its virtual bus is offline. Restart Windows, then check setup again."
+            ),
+            state: State::Warning,
+        };
+    }
     Line {
         title: "Virtual controller driver ready".to_string(),
         detail: format!(
-            "The usbip-win2 driver{ver_note} is installed{active_note}. Games can receive virtual Xbox controller input."
+            "The usbip-win2 driver{ver_note} is installed and its virtual bus is active."
         ),
         state: State::Good,
     }
 }
 
 #[cfg(windows)]
-pub(crate) fn scan_windows(exe_dir: Option<&Path>) -> Vec<Line> {
-    let bridge = evaluate_bridge(inspect_bridge_in_dir(exe_dir));
-    let driver = evaluate_driver(&probe_usbip_driver());
-    vec![bridge, driver]
+pub(crate) fn scan_windows(_exe_dir: Option<&Path>) -> Vec<Line> {
+    vec![
+        #[cfg(feature = "legacy-bridge")]
+        evaluate_bridge(inspect_bridge_in_dir(_exe_dir)),
+        evaluate_driver(&probe_usbip_driver()),
+    ]
 }
 
 #[cfg(windows)]
@@ -151,7 +162,7 @@ fn probe_usbip_driver() -> DriverStatus {
 
     type Hkey = *mut c_void;
 
-    const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002usize as Hkey;
+    const HKEY_LOCAL_MACHINE: Hkey = (-2147483646isize) as Hkey; // sign-extended 0x80000002
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const KEY_WOW64_64KEY: u32 = 0x0100;
     const REG_SZ: u32 = 1;
@@ -162,6 +173,7 @@ fn probe_usbip_driver() -> DriverStatus {
 
     const USBIP_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1";
     const USBIP_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude";
+    #[cfg(feature = "legacy-bridge")]
     const USBIP_SERVICE_ENUM_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude\Enum";
 
     #[link(name = "advapi32")]
@@ -280,6 +292,12 @@ fn probe_usbip_driver() -> DriverStatus {
         }
     }
 
+    #[cfg(not(feature = "legacy-bridge"))]
+    {
+        status.interface_present = crate::windows_xbox::driver_available();
+        status.installed |= status.interface_present;
+    }
+    #[cfg(feature = "legacy-bridge")]
     if let Some(key) = open_hklm_readonly(USBIP_SERVICE_ENUM_KEY)
         && let Some(count) = read_reg_dword(&key, "Count")
         && count > 0
