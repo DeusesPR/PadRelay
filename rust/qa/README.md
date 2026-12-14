@@ -86,6 +86,12 @@ The release test runs 20,000 polls after warmup for one, two and four simulated 
 
 For mapper-only time and allocation counts, run `cargo run --release --locked --offline --no-default-features --manifest-path rust/Cargo.toml --example measure -- --csv`.
 
+## Timed delivery
+
+From the repository root, run `python -B rust/qa/delivery.py --runs 5 --seconds 20` (or `python3` on Linux). It invokes the release Rust mapper with the standard layout and simulated readers. Keep stdout for the CSV and stderr for Cargo progress. With no arguments it runs a one-second smoke check per case. No drivers or game are needed.
+
+A button transition and three left-stick samples arrive in a burst on each pad every 4 ms. The clock starts just before each mapper call. The test checks every A transition at the reader. Late bursts run in order. A single reader missing a transition fails the run. See the [recorded results and limitations](results/README.md).
+
 ## Editor checks
 
 Run **Check editor controls and screenshots** in the [development workspace](../../tools/PadRelay.code-workspace). Use Python 3.10 or newer. On Linux and in the Ubuntu WSL distribution, install `xvfb`, `python3-xlib` and `libxkbcommon-x11-0` in addition to the build dependencies.

@@ -468,6 +468,24 @@ fn bounded_queue_coalescing_and_overflow() {
     assert_eq!(q.overflows(), 5);
 }
 
+/// Use the actual native output, replacing only the driver with a loopback
+/// peer. No attach, device lookup or changes to the Windows desktop.
+#[cfg(windows)]
+pub(crate) fn measurement_pair(slot: usize) -> (super::Output, impl FnMut() -> Option<bool>) {
+    let backend = MockLoopbackBackend::new();
+    let mut output =
+        super::Output::new_with_backend(backend.clone(), SessionRegistry::new(), slot).unwrap();
+    wait_until(Duration::from_secs(3), || {
+        output.submit(0, [0; 6]).unwrap();
+        output.ready()
+    });
+    let mut reader = backend.take_client(slot).unwrap();
+    (output, move || {
+        let report = reader.poll_ep1_in().unwrap();
+        Some(u16::from_le_bytes([report[2], report[3]]) & BTN_A != 0)
+    })
+}
+
 #[test]
 fn loopback_button_trigger_rumble_and_ep0_and_unlink() {
     let backend = MockLoopbackBackend::new();

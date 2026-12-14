@@ -523,6 +523,11 @@ fn notify(n: Notice) -> Result<(), String> {
         .map_err(|_| "Editor disconnected.".into())
 }
 
+#[cfg(all(
+    test,
+    any(target_os = "linux", all(windows, not(feature = "legacy-bridge")))
+))]
+mod performance;
 #[cfg(test)]
 mod tests;
 

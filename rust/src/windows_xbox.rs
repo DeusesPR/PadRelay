@@ -29,6 +29,10 @@ mod xbox360;
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows))]
+pub(crate) use tests::measurement_pair;
+#[cfg(all(test, windows))]
+pub(crate) use usbip::queue_pair;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

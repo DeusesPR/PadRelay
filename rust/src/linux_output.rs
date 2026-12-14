@@ -555,7 +555,11 @@ impl<B: Backend> OutputCore<B> {
             return Err(format!("uinput slot {slot}: {err}"));
         }
 
-        Ok(Self {
+        Ok(Self::configured(slot, backend))
+    }
+
+    fn configured(slot: usize, backend: B) -> Self {
+        Self {
             slot,
             backend,
             created: true,
@@ -565,7 +569,7 @@ impl<B: Backend> OutputCore<B> {
             effects: BTreeMap::new(),
             gain: u16::MAX,
             last_rumble: (0, 0),
-        })
+        }
     }
 
     fn configure_device(backend: &mut B) -> io::Result<()> {
@@ -930,6 +934,50 @@ fn apply_gain(magnitude: u16, gain: u16) -> u16 {
 
 pub struct Output {
     core: OutputCore<UinputBackend>,
+}
+
+/// Pass each real evdev write to a private local socket. No device creation,
+/// ioctls or desktop input. The reader waits for the entire SYN_REPORT batch.
+#[cfg(test)]
+pub(crate) fn measurement_pair(slot: usize) -> (Output, impl FnMut() -> Option<bool>) {
+    use std::{
+        mem::offset_of,
+        os::{fd::IntoRawFd, unix::net::UnixDatagram},
+        time::Duration,
+    };
+    let (sender, reader) = UnixDatagram::pair().unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let mut core = OutputCore::configured(
+        slot,
+        UinputBackend {
+            fd: sender.into_raw_fd(),
+        },
+    );
+    // Drop closes the socket without issuing UI_DEV_DESTROY.
+    core.created = false;
+    (Output { core }, move || {
+        const SIZE: usize = size_of::<InputEvent>();
+        let mut buf = [0u8; 24 * SIZE];
+        let len = reader.recv(&mut buf).unwrap();
+        assert!(len >= SIZE && len.is_multiple_of(SIZE));
+        let mut state = None;
+        for e in buf[..len].as_chunks::<SIZE>().0 {
+            let word = |i| u16::from_ne_bytes([e[i], e[i + 1]]);
+            let kind = word(offset_of!(InputEvent, type_));
+            let code = word(offset_of!(InputEvent, code));
+            if kind == EV_KEY && code == BTN_A {
+                let start = offset_of!(InputEvent, value);
+                state = Some(i32::from_ne_bytes(e[start..start + 4].try_into().unwrap()) != 0);
+            }
+            if kind == EV_SYN && code == SYN_REPORT {
+                return state;
+            }
+        }
+        panic!("Missing SYN_REPORT in test socket");
+    })
 }
 
 impl Output {

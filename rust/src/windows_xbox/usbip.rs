@@ -235,6 +235,32 @@ pub struct LocalEndpoint {
     last: InputState,
 }
 
+/// End the Windows queue measurement just before USB/IP, with the same
+/// submit and report encoding as the real endpoint and no listener.
+#[cfg(all(test, windows))]
+pub(crate) fn queue_pair(slot: usize) -> (LocalEndpoint, impl FnMut() -> Option<bool>) {
+    let state = Arc::new(EndpointState::new());
+    let output = LocalEndpoint {
+        identity: SessionIdentity::allocate(slot),
+        port: 0,
+        state: state.clone(),
+        cancel: CancelToken::new(),
+        worker: None,
+        last: InputState::NEUTRAL,
+    };
+    (output, move || {
+        let interval = Duration::from_millis(XBOX360_EP1_IN_INTERVAL_MS);
+        match state.queue.pop_wait(interval, || false) {
+            PopOutcome::Report(frame) => {
+                let r = frame.build_report();
+                Some(u16::from_le_bytes([r[2], r[3]]) & xbox360::BTN_A != 0)
+            }
+            PopOutcome::Timeout => None,
+            _ => panic!("unexpected end of Xbox report stream"),
+        }
+    })
+}
+
 impl LocalEndpoint {
     /// Binds an ephemeral `127.0.0.1:0` listener and spawns the single-slot
     /// USB/IP server thread ready to accept exactly `identity.bus_str`.
