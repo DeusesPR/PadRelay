@@ -445,7 +445,8 @@ impl Editor {
                 self.status(w);
                 return Ok(());
             }
-            "pin" | "profile" | "restore" | "game-row" | "game-store" | "game-file" => {
+            "manage-pick" | "manage-unlink" | "manage-relink" | "pin" | "profile" | "restore"
+            | "game-row" | "game-store" | "game-file" => {
                 return self.library_change(w, key, n);
             }
             "example" => {

@@ -11,6 +11,18 @@ const MAX_UNDO: usize = 64;
 enum Change {
     Profile(Box<Profile>),
     Library(Box<Library>),
+    Links {
+        game: usize,
+        name: String,
+        files: Vec<PathBuf>,
+    },
+}
+
+#[derive(PartialEq, Debug)]
+pub enum Destination {
+    Control(usize, usize),
+    Library(usize, usize),
+    GameLinks(usize),
 }
 
 struct History {
@@ -202,37 +214,76 @@ impl Workspace {
             change,
         });
     }
+    /// A metadata edit changes neither the order of the profiles nor
+    /// their controls. Keep only the edited links and name in history.
+    pub fn edit_links(
+        &mut self,
+        game: usize,
+        edit: impl FnOnce(&mut Library) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let i = game
+            .checked_sub(1)
+            .filter(|&i| i < self.library.games.len())
+            .ok_or("Choose a game profile.")?;
+        let name = self.library.games[i].name.clone();
+        let files = self.library.games[i].executables.clone();
+        edit(&mut self.library)?;
+        let next = &self.library.games[i];
+        if name == next.name && files == next.executables {
+            return Ok(false);
+        }
+        self.future.clear();
+        self.last_edit = None;
+        if self.past.len() >= MAX_UNDO {
+            self.past.pop_front();
+        }
+        self.past.push_back(History {
+            profile: self.current,
+            layer: 0,
+            source: 0,
+            change: Change::Links { game, name, files },
+        });
+        Ok(true)
+    }
+
     pub fn travel(
         &mut self,
+        players: &mut Players,
         redo: bool,
         layer: usize,
         source: usize,
-    ) -> Option<(usize, usize, bool)> {
+    ) -> Option<Destination> {
         let mut h = if redo {
             self.future.pop()
         } else {
             self.past.pop_back()
         }?;
-        let structural = matches!(h.change, Change::Library(_));
-        match &mut h.change {
-            Change::Profile(p) => std::mem::swap(p.as_mut(), self.library.profile_mut(h.profile)?),
-            Change::Library(lib) => std::mem::swap(lib.as_mut(), &mut self.library),
-        }
-        let destination = (h.layer, h.source, structural);
-        if structural {
-            std::mem::swap(&mut self.current, &mut h.profile);
-        } else {
-            if self.current != h.profile {
-                // Redo must still refer to the game whose edit was undone.
-                h.layer = 0;
-                h.source = source;
+        let destination = match &mut h.change {
+            Change::Links { game, name, files } => {
+                let entry = self.library.games.get_mut(*game - 1)?;
+                std::mem::swap(name, &mut entry.name);
+                std::mem::swap(files, &mut entry.executables);
+                Destination::GameLinks(*game)
             }
-            self.current = h.profile;
-        }
-        if h.layer == destination.0 && h.source == destination.1 {
-            h.layer = layer;
-            h.source = source;
-        }
+            Change::Profile(p) => {
+                std::mem::swap(p.as_mut(), self.library.profile_mut(h.profile)?);
+                let target = Destination::Control(h.layer, h.source);
+                // Redo still refers to the game whose edit was undone.
+                h.layer = if h.profile == self.current { layer } else { 0 };
+                h.source = source;
+                self.current = h.profile;
+                target
+            }
+            Change::Library(lib) => {
+                let target = Destination::Library(h.layer, h.source);
+                std::mem::swap(lib.as_mut(), &mut self.library);
+                players.rebind(lib, &self.library);
+                std::mem::swap(&mut self.current, &mut h.profile);
+                h.layer = layer;
+                h.source = source;
+                target
+            }
+        };
         if redo {
             self.past.push_back(h);
         } else {
@@ -331,10 +382,14 @@ mod tests {
         assert!(!book.dirty());
         assert_eq!(book.current, 2);
         assert_eq!(players.pinned[2], Some(2));
-        assert_eq!(book.travel(false, 0, 0), Some((layer, 17, true)));
+        assert_eq!(
+            book.travel(&mut Players::default(), false, 0, 0),
+            Some(Destination::Library(layer, 17))
+        );
         assert_eq!(book.library, draft);
         assert_eq!(book.current, 1);
-        book.travel(true, layer, 17).unwrap();
+        book.travel(&mut Players::default(), true, layer, 17)
+            .unwrap();
         assert_eq!(book.current, 2);
         assert_eq!(book.library, book.saved);
         assert_eq!(book.store.load().unwrap(), book.saved);
@@ -342,6 +397,45 @@ mod tests {
         book.library.battery_alert = 15;
         assert!(!book.revert(&mut players, 0, 0));
         assert_eq!(book.library.battery_alert, 15);
+    }
+
+    #[test]
+    fn metadata_history_is_per_game_and_does_not_evict_the_last_control_edit() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        lib.add("First", temp.path().join("A.exe"), None).unwrap();
+        lib.add("Second", temp.path().join("B.exe"), None).unwrap();
+        let mut book = Workspace::new(Store::open(temp.path()).unwrap(), lib);
+        book.current = 1;
+        book.remember(0, 11, false, "");
+        book.profile_mut().tuning.gyro = 100;
+        for i in 0..10 {
+            assert!(
+                book.edit_links(2, |lib| lib.rename(2, &format!("Second {i}")))
+                    .unwrap()
+            );
+        }
+        for _ in 0..10 {
+            assert_eq!(
+                book.travel(&mut Players::default(), false, 0, 0),
+                Some(Destination::GameLinks(2))
+            );
+            assert_eq!(book.current, 1);
+        }
+        assert_eq!(book.library.title(2), "Second");
+        assert_eq!(
+            book.travel(&mut Players::default(), false, 0, 0),
+            Some(Destination::Control(0, 11))
+        );
+        assert_eq!(book.library, book.saved);
+        assert!(!book.edit_links(2, |lib| lib.rename(2, "Second")).unwrap());
+        assert!(book.edit_links(2, |lib| lib.unlink(2, 0)).is_err());
+        assert!(book.can_redo());
+        for _ in 0..11 {
+            book.travel(&mut Players::default(), true, 0, 0).unwrap();
+        }
+        assert_eq!(book.library.title(2), "Second 9");
+        assert_eq!(book.profile().tuning.gyro, 100);
     }
 
     #[test]
@@ -376,9 +470,10 @@ mod tests {
         assert!(book.revert(&mut players, 0, 0));
         assert_eq!(book.current, 1);
         assert_eq!(players.resolve(), [1, 2, 0, 2]);
-        let old = book.library.clone();
-        assert!(book.travel(false, 0, 0).unwrap().2);
-        players.rebind(&old, &book.library);
+        assert!(matches!(
+            book.travel(&mut players, false, 0, 0),
+            Some(Destination::Library(_, _))
+        ));
         assert_eq!(players.resolve(), [2, 1, 0, 1]);
     }
 
@@ -425,9 +520,9 @@ mod tests {
         assert_eq!(book.library.title(1), "Beta");
         assert_eq!(book.store.revision(), revision);
         assert_eq!(book.store.load().unwrap(), book.saved);
-        book.travel(false, 0, 0).unwrap();
+        book.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert!(!book.dirty());
-        book.travel(true, 0, 0).unwrap();
+        book.travel(&mut Players::default(), true, 0, 0).unwrap();
         assert_eq!(book.library, draft);
         book.recovery = true;
         assert!(book.park(&mut players, layer).is_err());
@@ -451,7 +546,7 @@ mod tests {
         assert_eq!(w.library.title(1), "Island");
         assert_eq!(w.profile().tuning.deadzone, 7);
         assert_eq!(w.library.games[0].executables, files[..3]);
-        w.travel(false, 0, 0).unwrap();
+        w.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert_eq!(w.library.games[0].executables, files[..2]);
         let before = w.library.clone();
         assert!(w.add("Too many", &files, None, 0, 0).is_err());
@@ -464,7 +559,7 @@ mod tests {
         w.add("Already exists", &files[..1], Some(2), 0, 0).unwrap();
         assert_eq!(w.current, 1);
         assert_eq!(w.library, before);
-        w.travel(false, 0, 0).unwrap();
+        w.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert_eq!(w.library.games.len(), 1);
     }
     #[test]
@@ -480,22 +575,22 @@ mod tests {
         w.remember(0, 3, false, "");
         w.profile_mut().tuning.deadzone = 60;
         w.current = 0;
-        w.travel(false, 0, 0).unwrap();
+        w.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert_eq!(w.current, 1);
         assert_eq!(w.profile().tuning.deadzone, 9);
-        w.travel(false, 0, 0).unwrap();
+        w.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert_eq!(w.current, 0);
         assert!(w.library.games.is_empty());
-        w.travel(false, 0, 0).unwrap();
+        w.travel(&mut Players::default(), false, 0, 0).unwrap();
         assert!(!w.dirty());
         for _ in 0..3 {
-            w.travel(true, 0, 0).unwrap();
+            w.travel(&mut Players::default(), true, 0, 0).unwrap();
         }
         assert_eq!(w.current, 1);
         assert_eq!(w.profile().tuning.deadzone, 60);
         w.save().unwrap();
         assert!(!w.dirty());
-        w.travel(false, 0, 1).unwrap();
+        w.travel(&mut Players::default(), false, 0, 1).unwrap();
         assert!(w.dirty());
     }
 }

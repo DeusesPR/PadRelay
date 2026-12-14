@@ -30,7 +30,7 @@ export component MenuItem inherits Rectangle {
     callback open();
     in property <bool> compact: false;
     in property <bool> short;
-    height:short ? 45px : compact ? 64px : 72px; horizontal-stretch:1;
+    height:short ? 42px : compact ? 64px : 72px; horizontal-stretch:1;
     background:touch.has-hover || keys.has-focus ? Ink.surface(#242834) : Ink.panel;
     border-width:Ink.high && (keys.has-focus || touch.has-hover) ? 2px : 1px;border-radius:11px;
     border-color:Ink.high && (keys.has-focus || touch.has-hover) ? Ink.mint : keys.has-focus ? Ink.main : touch.has-hover ? Ink.stroke(#5d6272) : Ink.hairline;

@@ -110,7 +110,7 @@ impl Entry {
             .or_else(|| self.stores.first())
             .map_or("Game", String::as_str);
         let base = self.title.trim().chars().take(128).collect::<String>();
-        let taken = |s: &str| lib.names().any(|name| name.eq_ignore_ascii_case(s));
+        let taken = |s: &str| lib.name_taken(s, None);
         if !taken(&base) {
             return base;
         }

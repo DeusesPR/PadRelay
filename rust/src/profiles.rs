@@ -177,9 +177,22 @@ impl Library {
             .and_then(|i| self.games.get_mut(i))
             .ok_or("Choose a game profile first.".into())
     }
+    /// The pin menu already reserves Automatic and the default profile.
+    /// Older libraries with duplicate names remain readable.
+    pub fn name_taken(&self, title: &str, except: Option<usize>) -> bool {
+        let name = title.trim();
+        name.eq_ignore_ascii_case("Automatic")
+            || self
+                .names()
+                .enumerate()
+                .any(|(i, other)| Some(i) != except && other.eq_ignore_ascii_case(name))
+    }
     pub fn rename(&mut self, index: usize, title: &str) -> Result<(), String> {
         let title = title.trim();
         validate_title(title)?;
+        if self.title(index) != title && self.name_taken(title, Some(index)) {
+            return Err("That name is in use. Choose another profile name.".into());
+        }
         self.game_mut(index)?.name = title.to_owned();
         Ok(())
     }

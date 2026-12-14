@@ -1,3 +1,4 @@
+mod manager;
 use super::picker::{Plan, plan};
 use super::*;
 use crate::ui::{GameInfo, ShareRow};
@@ -19,17 +20,6 @@ impl Editor {
                 .into_iter()
                 .map(|n| n.map_or(0, |i| (i + 1) as i32)),
         ));
-        w.set_game_folder(if self.book.current == 0 {
-            "Applies to games without their own profile.".into()
-        } else {
-            lib.games[self.book.current - 1]
-                .executables
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into()
-        });
     }
     fn select_game(&mut self, w: &App, index: usize) {
         if self.book.library.profile(index).is_none() {
@@ -43,7 +33,9 @@ impl Editor {
     }
 
     pub fn search(&mut self, w: &App, q: &str) {
-        if w.get_page() == "find" {
+        if w.get_page() == "manage" {
+            self.manage_list(w, q, w.get_managed_games().game as usize);
+        } else if w.get_page() == "find" {
             self.filter_controls(w, q);
         } else {
             self.filter_games(w, q, false);
@@ -129,13 +121,7 @@ impl Editor {
             );
         }
         let title = w.get_game_name();
-        if action == Plan::New
-            && self
-                .book
-                .library
-                .names()
-                .any(|s| s.eq_ignore_ascii_case(title.trim()))
-        {
+        if action == Plan::New && self.book.library.name_taken(&title, None) {
             return Err("Choose a different profile name to tell the two games apart.".into());
         }
         let start = usize::try_from(w.get_game_source() - 1).ok();
@@ -164,6 +150,11 @@ impl Editor {
                 }
                 self.players.pinned[player] = next.checked_sub(1);
                 self.sync_choices(w)?;
+            }
+            _ if key.starts_with("manage-") && !w.get_playing() => {
+                self.manage_action(w, key, Some(n))?;
+                self.refresh(w);
+                return Ok(());
             }
             "profile" if !w.get_playing() => self.select_game(w, n),
             "game-row" | "game-store" | "game-file"
@@ -203,36 +194,14 @@ impl Editor {
         Ok(())
     }
 
-    fn manual(&mut self, w: &App, link: bool) -> Result<(), String> {
+    fn choose_executable() -> Result<Option<std::path::PathBuf>, String> {
         let dialog = rfd::FileDialog::new().set_title("Choose the game executable");
         #[cfg(windows)]
         let dialog = dialog.add_filter("Game executable", &["exe"]);
-        let Some(p) = dialog.pick_file() else {
-            return Ok(());
-        };
-        if !valid_executable(&p) {
-            return Err("Select a local game executable.".into());
+        match dialog.pick_file() {
+            Some(p) if !valid_executable(&p) => Err("Select a local game executable.".into()),
+            choice => Ok(choice),
         }
-        if link {
-            let mut next = self.book.library.clone();
-            next.link(self.book.current, p.clone())?;
-            if confirm(
-                "Link another game file?",
-                &format!(
-                    "Use {} when you play {}?",
-                    self.book.library.title(self.book.current),
-                    p.display()
-                ),
-            ) {
-                self.book.remember(self.layer, self.source, true, "");
-                self.book.library = next;
-                w.set_hint("Game file linked. Choose Save changes to keep it.".into());
-            }
-        } else {
-            self.picker.manual(p);
-            self.review_game(w);
-        }
-        Ok(())
     }
 
     pub(super) fn library_command(&mut self, w: &App, key: &str) -> Result<(), String> {
@@ -256,26 +225,21 @@ impl Editor {
                 w.set_scanning(self.picker.pending.is_some());
             }
             "game-accept" => self.accept_game(w)?,
-            "manual" | "link" => self.manual(w, key == "link")?,
-            "forget" if self.book.current > 0 => {
-                if confirm(
-                    "Remove game profile?",
-                    &format!(
-                        "Remove {} and all its linked files from the draft? The game files stay on this computer.",
-                        self.book.library.title(self.book.current)
-                    ),
-                ) {
-                    let old = self.book.library.clone();
-                    self.book.remember(self.layer, self.source, true, "");
-                    self.book.library.games.remove(self.book.current - 1);
-                    self.players.rebind(&old, &self.book.library);
-                    self.book.current = 0;
-                    self.select_game(w, 0);
-                    w.set_hint(
-                        "Removed from the draft. Choose Undo to restore the profile.".into(),
-                    );
+            "manual" => {
+                if let Some(p) = Self::choose_executable()? {
+                    self.picker.manual(p);
+                    self.review_game(w);
                 }
             }
+            "manage" if !w.get_creating() => {
+                self.close_panel(w);
+                w.set_testing(false);
+                w.set_query("".into());
+                w.set_page("manage".into());
+                self.manage_list(w, "", self.book.current);
+                w.set_hint("Only your profile changes. Game files stay on this computer.".into());
+            }
+            _ if key.starts_with("manage-") => self.manage_action(w, key, None)?,
             "backups" => {
                 self.backups = self.book.store.list();
                 let now = std::time::SystemTime::now()
@@ -307,13 +271,33 @@ impl Editor {
         Ok(())
     }
     pub(super) fn travel(&mut self, w: &App, redo: bool) {
-        let old: Library = self.book.library.clone();
-        if let Some((layer, source, structural)) = self.book.travel(redo, self.layer, self.source) {
+        use workspace::Destination;
+        if let Some(destination) =
+            self.book
+                .travel(&mut self.players, redo, self.layer, self.source)
+        {
+            let (layer, source, structural) = match destination {
+                Destination::Control(layer, source) => (layer, source, false),
+                Destination::Library(layer, source) => (layer, source, true),
+                Destination::GameLinks(index) => {
+                    self.close_panel(w);
+                    w.set_testing(false);
+                    w.set_query("".into());
+                    w.set_page("manage".into());
+                    self.manage_list(w, "", index);
+                    w.set_hint(
+                        format!(
+                            "{} for {}.",
+                            if redo { "Redid change" } else { "Undid change" },
+                            self.book.library.title(index)
+                        )
+                        .into(),
+                    );
+                    return;
+                }
+            };
             self.layer = layer.min(self.book.profile().layout.names().len() - 1);
             self.source = source;
-            if structural {
-                self.players.rebind(&old, &self.book.library);
-            }
             self.close_panel(w);
             self.restart(w);
             if !structural && !w.get_testing() {

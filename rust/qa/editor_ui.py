@@ -291,6 +291,7 @@ class Editor:
             "The rear photo did not return to full resolution",
         )
         self.display_options()
+        self.game_profiles()
         if self.output:
             (self.output / "frames.json").write_text(
                 json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
@@ -540,6 +541,12 @@ class Editor:
             max(self.region(tools, 470, 267, 140, 17)) > 190,
             "Last Tools row did not fit",
         )
+        self.click(730, 317)
+        managed = self.frame()  # Contains the test desktop’s local game path.
+        require(
+            max(self.region(managed, 280, 106, 240, 24)) > 188,
+            "Manage games not visible at minimum height",
+        )
         self.click(92, 22)
 
         # The inspector focuses on the selected face at this width. Both
@@ -575,6 +582,83 @@ class Editor:
         require(
             updated["games"] == json.loads(before)["games"],
             "Compact editing changed a different profile",
+        )
+
+    def game_profiles(self):
+        # Absolute executable paths and the desktop key driver differ by
+        # platform. Compare private draft data here, never save the paths
+        # to a frame or publish a screenshot of a user's library.
+        self.app.stop()
+        self.file.with_name("padrelay-next-display.json").write_text(
+            '{"contrast":false,"open_maximized":false}', encoding="utf-8"
+        )
+        prefs = json.loads(self.file.read_bytes())
+        files = [
+            self.app.home / "Games" / game
+            for game in ("Circuit.exe", "Circuit Copy.exe", "Polar.exe")
+        ]
+        for file in files:
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(b"game fixture")
+        prefs["games"] = [
+            {
+                "name": "Circuit",
+                "executables": [str(files[0]), str(files[1])],
+                "profile": prefs["default"],
+            },
+            {
+                "name": "Polar",
+                "executables": [str(files[2])],
+                "profile": prefs["default"],
+            },
+        ]
+        self.file.write_text(json.dumps(prefs), encoding="utf-8")
+        self.app.start()
+        self.size(1360, 810)
+        self.click(59, 770)
+        self.click(1110, 512)
+        self.app.hover(self.px(712), self.px(23))
+        initial = self.frame()
+        field = (520, 201, 175, 37)
+        self.click(1150, 322)
+        removed = self.frame()
+        require(
+            self.region(initial, *field) != self.region(removed, *field),
+            "Unlink did not update the linked file count",
+        )
+        require(
+            prefs == json.loads(self.file.read_bytes()),
+            "Unlink saved without confirmation",
+        )
+        self.click(1004, 773)
+        undone = self.frame()
+        require(
+            self.region(initial, *field) == self.region(undone, *field),
+            "Undo did not return to the managed profile",
+        )
+        self.click(1150, 322)
+        if sys.platform == "linux":
+            self.click(1155, 165)
+            for key in "renamed":
+                self.app.key(key)
+            self.app.key("Return")
+        require(
+            prefs == json.loads(self.file.read_bytes()), "Game change escaped the draft"
+        )
+        self.click(1132, 772)
+        self.frame()
+        saved = json.loads(self.file.read_bytes())
+        expected = prefs["games"]
+        expected[0]["executables"] = [str(files[1])]
+        if sys.platform == "linux":
+            expected[0]["name"] = "renamed"
+        require(
+            saved["games"] == expected,
+            "Saving links changed the wrong file, layout or game",
+        )
+        require(
+            all(f.read_bytes() == b"game fixture" for f in files),
+            "Editing a link modified a game file",
         )
 
     def press_settings(self):

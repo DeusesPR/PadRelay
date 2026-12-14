@@ -412,6 +412,9 @@ fn a_moved_game_keeps_its_layout_and_only_changes_the_selected_link() {
     library.relink(drift, 0, file("moved.exe")).unwrap();
     library.unlink(drift, 1).unwrap();
     assert_eq!(library.title(drift), "Drift Rally");
+    for title in ["dRIft", "Default profile", "Automatic"] {
+        assert!(library.rename(drift, title).is_err());
+    }
     assert_eq!(library.find(&file("moved.exe")), Some(drift));
     assert_eq!(library.find(&file("one.exe")), None);
     assert_eq!(library.find(&file("store-copy.exe")), None);

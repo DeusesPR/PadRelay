@@ -87,7 +87,16 @@ export component SourceList inherits ListView {
     callback pick(int);
     horizontal-scrollbar-policy:always-off;vertical-stretch:1;
     changed tab=>{self.content-y=0px;}
-    changed filter=>{self.content-y=0px;}
+    in property <bool> follow-selection;
+    function reveal() {
+        if !root.follow-selection || root.selected < 0 {return;}
+        let y = root.selected * 62px;
+        root.content-y = clamp(clamp(root.content-y, -y, root.visible-height - y - 62px),
+            min(0px, root.visible-height - root.records.length * 62px), 0px);
+    }
+    changed filter=>{self.content-y=0px; root.reveal();}
+    changed selected=>{root.reveal();}
+    changed visible-height=>{root.reveal();}
     for entry[i] in root.records : LayoutChoice {
         record:entry;current:i==root.selected;
         select=>{root.pick(i);}
