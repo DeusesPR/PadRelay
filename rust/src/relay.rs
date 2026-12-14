@@ -334,6 +334,8 @@ impl Play {
 
 #[derive(Default)]
 struct Native {
+    #[cfg(test)]
+    private_endpoints: bool,
     now: u64,
     desktop: Desktop,
     pending: PendingDesktop,
@@ -350,6 +352,8 @@ impl Devices for Native {
                 return Ok(());
             }
             if self.pads[slot].is_none() {
+                #[cfg(test)]
+                assert!(!self.private_endpoints, "a private test pad disconnected");
                 match Output::new(slot) {
                     Ok(output) => self.pads[slot] = Some(output),
                     Err(e) => {
@@ -386,6 +390,8 @@ impl Devices for Native {
         }
     }
     fn keys(&mut self, held: DesktopState, motion: [i32; 2]) -> Result<(), String> {
+        #[cfg(test)]
+        assert!(!self.private_endpoints, "unexpected desktop action");
         self.pending.send(self.now, held, motion, |state, m| {
             self.desktop.submit(state, m[0], m[1])
         });

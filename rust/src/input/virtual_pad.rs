@@ -95,6 +95,44 @@ impl Driver {
     }
 }
 
+// Only the virtual joystick table compiled by qa/virtual_input.py is
+// accepted. The feeder can update virtual joysticks from a separate thread
+// while the calling thread pumps events, exactly as it does during play.
+#[cfg(any(target_os = "linux", all(windows, not(feature = "legacy-bridge"))))]
+pub(crate) fn with_controllers(
+    players: usize,
+    run: impl FnOnce(&mut Input, &(dyn Fn(bool, i16) + Sync)),
+) {
+    let path = std::env::var_os("PADRELAY_VIRTUAL_SDL").unwrap();
+    let path = Path::new(&path);
+    let driver = Driver::load(path);
+    let mut input = Input::open_idle(path, Source::Direct, MAX_SLOTS).unwrap();
+    assert!(input.poll().iter().all(Option::is_none));
+    let handles: Vec<_> = (0..players).map(|_| driver.add() as usize).collect();
+    assert_eq!(input.poll().iter().flatten().count(), players);
+    // SAFETY: SDL_UpdateJoysticks has no parameters and no return value.
+    let update: unsafe extern "C" fn() =
+        unsafe { load_symbol(&driver._lib, b"SDL_UpdateJoysticks\0").unwrap() };
+    run(&mut input, &|held, stick| {
+        // SAFETY: these SDL calls support any thread. The borrowed closure
+        // cannot escape run(), so all handles, SDL and the DLL remain live.
+        unsafe {
+            for &address in &handles {
+                let pad = address as *mut c_void;
+                assert!((driver.set_axis)(pad, 0, stick));
+                assert!((driver.set_button)(pad, 0, held));
+            }
+            // Publish even when the next poll is late: two short taps must
+            // become two distinct events, not one overwritten pending state.
+            update();
+        }
+    });
+    for address in handles {
+        // SAFETY: drop the fixture references before SDL shuts down.
+        unsafe { (driver.close)(address as *mut c_void) };
+    }
+}
+
 #[test]
 #[ignore = "requires qa/virtual_input.py and a virtual-only SDL"]
 fn reader_cost() {

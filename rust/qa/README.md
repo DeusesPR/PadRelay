@@ -86,6 +86,17 @@ The release test runs 20,000 polls after warmup for one, two and four simulated 
 
 For mapper-only time and allocation counts, run `cargo run --release --locked --offline --no-default-features --manifest-path rust/Cargo.toml --example measure -- --csv`.
 
+## Polling and delivery during play
+
+Run `python -B rust/qa/polling.py --runs 3 --seconds 10` (or `python3` on Linux) from the repository root. The requirements match **Reader and mapper cost**. Capture standard output as CSV. The script runs idle and active scenarios for one, two and four players.
+
+- A separate thread moves the left stick and alternates A on each pad every 4 ms. A virtual-only SDL build publishes the changes. The regular relay uses its play-mode wait, event pump, mapper and Xbox output. Windows connects to a private USB/IP reader. Linux sends evdev batches through a local socket. The test has no desktop mapping or access to real output devices.
+- `delivery` starts just before changing the simulated controllers and ends when the reader sees A change. The test requires every button transition. `ge4ms` counts deliveries that take at least one input period. `max_late_ns` reports the producer's worst scheduling delay before a batch starts.
+- `work` times the relay poll alone. `interval` measures successive poll start times, including the sleep. All three sets of percentiles use nanoseconds. In idle runs no button changes are expected, so delivery times are zero.
+- `core_pct` includes the producer and all reader threads in the process. The Windows CPU counters have coarse resolution over short runs. The final column isolates the polling thread in Windows CPU cycles or Linux thread CPU nanoseconds. Compare it only on the same machine and OS over the same duration. Do not convert cycles to time.
+
+Use this to investigate scheduling and relay behavior. It does not measure Bluetooth, USB hardware, the installed driver, a game engine or display latency.
+
 ## Timed delivery
 
 From the repository root, run `python -B rust/qa/delivery.py --runs 5 --seconds 20` (or `python3` on Linux). It invokes the release Rust mapper with the standard layout and simulated readers. Keep stdout for the CSV and stderr for Cargo progress. With no arguments it runs a one-second smoke check per case. No drivers or game are needed.
@@ -108,6 +119,7 @@ On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scalin
 - Windows creates a private desktop and sends only client messages to the editor process. Linux starts Xvfb on a private display, checks its process ID and keeps the test input on that display.
 - Both use a disposable profile folder and `--offline`. They create a View shortcut, map L4 to Rapid Xbox X, open Test, shrink the window, undo all edits, undo that operation, save, reopen and verify the selected set. Linux also checks keyboard search. They move the shortcut to R4, check Cancel, minimize the editor with a new draft and launch a second process. They check that the original window restores and that a 251 ms delay and all existing mappings survive Save.
 - The test checks that moving the pointer keeps a selected paddle's outline intact. It exercises the terminal handoff to the correct game, compares Changes with All controls, then saves an imported copy and reopens it. It checks Cancel, duplicate names, the source file and the active profile before and after Save.
+- **Manage games** opens from Tools at the smallest size. At full size, the test unlinks one of two files, undoes the change, saves another edit and checks that all three game files are intact. Linux also exercises keyboard renaming.
 - Two additional scaled laptop sizes check that switching between the three- and four-row action layouts keeps the correct Xbox action and press mode selected, opens the right controller face and leaves room for shortcut markers.
 - The 800 × 400 laptop check opens a rear paddle and a face button, verifies the front and back views, switches back to Both and checks that every Xbox tile fits. It exercises Test, Guide, Tools and Save, checks that only the intended profile changed and compares the restored full-size photo with its original pixels.
 - Display checks toggle **Open maximized** in Tools and verify it on a private Windows desktop. Linux also selects **High contrast** with the keyboard. Both restart the editor in high contrast and check that display changes leave the profile file byte-for-byte intact.

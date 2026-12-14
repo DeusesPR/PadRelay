@@ -13,7 +13,7 @@ use libloading::Library;
 
 mod source;
 #[cfg(test)]
-mod virtual_pad;
+pub(crate) mod virtual_pad;
 pub use source::Source;
 
 const MAX_SLOTS: usize = 4;

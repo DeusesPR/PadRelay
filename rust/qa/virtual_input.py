@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def build(jobs):
                 "-DSDL_X11=OFF",
                 "-DSDL_WAYLAND=OFF",
             ]
-        subprocess.run(cmake, cwd=tmp, check=True)
+        subprocess.run(cmake, cwd=tmp, check=True, stdout=sys.stderr)
         subprocess.run(
             [
                 "cmake",
@@ -118,6 +119,7 @@ def build(jobs):
             ],
             cwd=tmp,
             check=True,
+            stdout=sys.stderr,
         )
         built = Path(tmp) / "build" / output.name
         if b"PadRelay-Virtual-Only" not in built.read_bytes():
