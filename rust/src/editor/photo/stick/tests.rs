@@ -7,6 +7,29 @@ fn pose(dx: i32, dy: i32) -> Position {
         dx,
         dy,
         active: dx != 0 || dy != 0,
+        clicked: false,
+    }
+}
+
+#[test]
+fn a_click_shortens_the_stem_without_changing_the_direction() {
+    for x in [321., 479.] {
+        for (dx, dy) in [(0, 0), (100, 0), (0, -100), (-53, 75), (90, 90)] {
+            let raised = Stick::project(x, &pose(dx, dy));
+            let pushed = Stick::project(
+                x,
+                &Position {
+                    clicked: true,
+                    ..pose(dx, dy)
+                },
+            );
+            assert!((raised.face - pushed.face - raised.normal * CLICK_TRAVEL).length() < 0.0001);
+            assert!((raised.normal - pushed.normal).length() < 0.00001);
+            assert!(pushed.light < raised.light);
+            for (u, v) in pushed.outline() {
+                assert!(pushed.rim(Point::new(u, v)).abs() < 0.001);
+            }
+        }
     }
 }
 

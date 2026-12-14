@@ -368,6 +368,7 @@ mod tests {
                     dx: (100. * dx).round() as i32,
                     dy: (100. * dy).round() as i32,
                     active: true,
+                    clicked: false,
                 };
                 let stick = stick::Stick::project(x as f32, &pos);
                 let mut points = [start, Point::new(x as f32, y as f32)];

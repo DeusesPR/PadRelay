@@ -326,7 +326,7 @@ export component Deck inherits Rectangle {
             LineImage { wire:Highlight.connector(root.front, i, link.route); }
             if link.moving : LineImage {
                 wire:Highlight.live-tip(root.front, i, link.route,
-                    link.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false}, root.depth(p.id,p.lit));
+                    link.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false, clicked:false}, root.depth(p.id,p.lit));
             }
         }
         if p.changed : Rectangle {

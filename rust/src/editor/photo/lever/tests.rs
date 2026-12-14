@@ -55,6 +55,7 @@ fn projection_keeps_the_seam_fixed_and_round_trips_the_whole_rim() {
 fn a_point_on_the_descending_tip_follows_the_corresponding_control() {
     let full = Position {
         active: true,
+        clicked: false,
         dx: 100,
         dy: 0,
     };

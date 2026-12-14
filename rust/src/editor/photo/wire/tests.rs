@@ -69,6 +69,7 @@ fn moving_ends_keep_the_whole_stroke() {
                             dx,
                             dy,
                             active: front,
+                            clicked: front && step % 2 == 1,
                         };
                         let depth = if front { 0. } else { (step + 1) as f32 / 6. };
                         let tip = render(

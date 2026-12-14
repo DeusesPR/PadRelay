@@ -1,6 +1,6 @@
 import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
 
-export struct Position { dx:int, dy:int, active:bool }
+export struct Position { dx:int, dy:int, active:bool, clicked:bool }
 
 // Position commands are handled solely by the Test mapper in the editor.
 component VectorPad inherits Rectangle {

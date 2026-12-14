@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 const PITCH: f32 = 0.403;
 const TRAVEL: f32 = 0.35;
 const LENGTH: f32 = 58.;
+const CLICK_TRAVEL: f32 = 2.3;
 const FACE: f32 = 24.6;
 const RUBBER: f32 = 6.;
 const RADIUS: f32 = FACE + RUBBER;
@@ -39,6 +40,7 @@ pub(super) struct Stick {
     v: Point,
     shine: Point,
     light: f32,
+    rubber_light: f32,
 }
 
 impl Stick {
@@ -53,7 +55,11 @@ impl Stick {
         // on the same circular gate as a horizontal or vertical movement.
         let normal = Point::new(s * x, front * s * y - pitch * c);
         let facing = pitch * s * y + front * c;
-        let face = Point::new(socket, REST_Y + LENGTH * pitch) + normal * LENGTH;
+        // The switch travels along the stem, even at full tilt. Keep the
+        // pivot fixed so the cap, rim and pointer target move together.
+        let click = f32::from(position.clicked);
+        let face =
+            Point::new(socket, REST_Y + LENGTH * pitch) + normal * (LENGTH - CLICK_TRAVEL * click);
         let roll = face - normal * RUBBER;
         let minor = FACE * facing + RUBBER;
         let twist = (c - 1.) * x * y;
@@ -72,7 +78,8 @@ impl Stick {
             u: u * facing.recip(),
             v: v * facing.recip(),
             shine: Point::new(cos, sin),
-            light: 1. - 0.26 * normal.x - 0.35 * (normal.y + pitch),
+            light: 1. - 0.26 * normal.x - 0.35 * (normal.y + pitch) - 0.16 * click,
+            rubber_light: 1. - 0.13 * click,
         }
     }
 
@@ -103,7 +110,7 @@ impl Stick {
             let f = (radius - FACE) / (radius - FACE + edge.max(0.)).max(0.01);
             uv = uv * ((FACE + 5.5 * f) / radius);
             uv.y += 2.6 * f;
-            light = 1. + 0.52 * (self.normal.dot(uv) + 0.392 * uv.y) / 30.;
+            light = self.rubber_light + 0.52 * (self.normal.dot(uv) + 0.392 * uv.y) / 30.;
         } else if radius < 21.5 {
             uv = Point::new(
                 self.shine.x * uv.x - self.shine.y * uv.y,

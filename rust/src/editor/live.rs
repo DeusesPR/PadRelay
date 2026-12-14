@@ -7,6 +7,9 @@ use slint::Model;
 use std::time::{Duration, Instant};
 
 type Pose = [Option<(i32, i32)>; 6];
+// Left and right stick, then left and right trackpad, then both triggers.
+// A touch or deflection lights a control but never depresses the cap.
+const CLICKS: [u64; 6] = [1 << 6, 1 << 7, 1 << 21, 1 << 20, 0, 0];
 const MIN_VISIBLE: Duration = Duration::from_millis(125);
 
 #[derive(Default)]
@@ -17,6 +20,20 @@ pub(super) struct Live {
     pub(super) lit: u64,
     pose: Pose,
     motion: u64,
+    clicks: u64,
+}
+
+fn position(index: usize, contact: Option<(i32, i32)>, clicks: u64) -> Position {
+    let clicked = clicks & CLICKS[index] != 0;
+    let (dx, dy) = contact.unwrap_or_default();
+    Position {
+        // On a pad, active represents finger contact, independent of
+        // the mechanical switch. A centred stick can move straight down.
+        active: contact.is_some() || (index < 2 && clicked),
+        clicked,
+        dx,
+        dy,
+    }
 }
 
 fn sample_pose(f: &Frame, previous: u64) -> (Pose, u64) {
@@ -59,24 +76,18 @@ impl Live {
         w.set_front_live(-1);
         w.set_rear_live(-1);
     }
-    pub(super) fn draw(&mut self, w: &App, frame: &Frame) {
+    pub(super) fn draw(&mut self, w: &App, frame: &Frame, pressed: u64) {
         let (positions, motion) = sample_pose(frame, self.motion);
         self.motion = motion;
-        if self.pose == positions {
+        let changed = self.clicks ^ pressed;
+        self.clicks = pressed;
+        if self.pose == positions && CLICKS.iter().all(|mask| mask & changed == 0) {
             return;
         }
         let model = w.get_pose();
         for (i, contact) in positions.into_iter().enumerate() {
-            if self.pose[i] != contact {
-                let (dx, dy) = contact.unwrap_or_default();
-                model.set_row_data(
-                    i,
-                    Position {
-                        active: contact.is_some(),
-                        dx,
-                        dy,
-                    },
-                );
+            if self.pose[i] != contact || changed & CLICKS[i] != 0 {
+                model.set_row_data(i, position(i, contact, pressed));
             }
         }
         self.pose = positions;
@@ -105,7 +116,7 @@ impl Live {
         last ^ self.lit
     }
     pub(super) fn clear(&mut self, w: &App) {
-        self.draw(w, &Frame::default());
+        self.draw(w, &Frame::default(), 0);
         *self = Self::default();
         w.set_front_live(-1);
         w.set_rear_live(-1);
@@ -136,7 +147,7 @@ impl Editor {
         w.set_rear_live(active_row(&REAR, active, w.get_creating()));
     }
     pub(super) fn show_pad(&mut self, w: &App, frame: &Frame, down: u64) {
-        self.live.draw(w, frame);
+        self.live.draw(w, frame, self.physical | down);
         let changed = self.live.observe(self.physical, down, Instant::now());
         if changed != 0 {
             self.light(w, changed, self.live.lit);
@@ -148,6 +159,25 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touches_tilts_and_clicks_are_independent() {
+        for (i, id) in [6, 7, 21, 20].into_iter().enumerate() {
+            let bit = 1 << id;
+            for (j, _) in CLICKS.iter().enumerate() {
+                let click = position(j, None, bit);
+                assert_eq!(click.clicked, j == i);
+                assert_eq!(click.active, j == i && j < 2);
+            }
+            let motion = position(i, Some((-41, 9)), 15 << 26 | 3 << 30);
+            let both = position(i, Some((-41, 9)), bit);
+            assert!(motion.active && !motion.clicked);
+            assert!(both.active && both.clicked);
+            assert_eq!((motion.dx, motion.dy), (both.dx, both.dy));
+            let released = position(i, None, 0);
+            assert!(!released.clicked && !released.active);
+        }
+    }
 
     #[test]
     fn motion_is_display_only_with_hysteresis() {

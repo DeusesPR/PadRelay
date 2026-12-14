@@ -64,6 +64,7 @@ impl Preview {
                 dx: x,
                 dy: y,
                 active: p.is_some(),
+                clicked: false,
             }
         });
         let displayed = w.get_positions();

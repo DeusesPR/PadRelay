@@ -302,7 +302,7 @@ impl Editor {
         if edge_ms.is_none() {
             p.timing.mapped(self.snapshot.observation, self.slot, now);
             if w.get_page().is_empty() {
-                self.live.draw(w, &frame);
+                self.live.draw(w, &frame, sample.pressed);
             }
         }
         let changed = p.view(sample, now);
