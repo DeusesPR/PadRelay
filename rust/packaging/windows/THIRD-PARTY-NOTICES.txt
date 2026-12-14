@@ -1,0 +1,76 @@
+PadRelay Next 0.1.0-dev (Windows x64 Preview)
+Third-Party Notices, Licenses, and Credits
+=============================================
+
+PadRelay Next is a separate preview build of PadRelay.
+Copyright (c) 2025-2026 Peter Repukat (Alia5)
+Copyright (c) 2026 PadRelay contributors
+
+1. PadRelay Next (PadRelay-Next.exe)
+-------------------------------------
+License: GNU General Public License, version 3 only (GPL-3.0-only)
+See LICENSE.txt and NOTICE.md in the installation folder.
+
+PadRelay Next is a derivative of SISR v0.6.2 (Steam Input System Redirector)
+and VIIPER v0.9.0 by Peter Repukat (Alia5), licensed under GPL-3.0-or-later.
+PadRelay Next is provided without warranty, including any implied warranty of
+merchantability or fitness for a particular purpose.
+
+The Rust editor uses Slint 1.19.1 under the GNU GPL version 3 and
+embeds Inter by the Inter Project Authors under the SIL Open Font
+License 1.1. The software renderer uses the winit window backend.
+
+See licenses\Rust\INDEX.md for the versions, terms and notice files of
+the Rust packages selected by Cargo. This includes build dependencies.
+See licenses\Rust\std\COPYRIGHT-library.html for the Rust standard
+library and licenses\Rust\Inter\OFL.txt for the font. The build
+revision and binary hashes are in licenses\SOURCE-REVISION.txt.
+
+2. Windows Xbox output
+-----------------------
+The native Rust USB/IP endpoint follows the working behavior of SISR,
+VIIPER and PadRelay. Credit goes to Peter Repukat (Alia5) and the
+PadRelay contributors. This installer uses the native endpoint.
+The optional Go comparison build is available from the project source.
+
+3. Simple DirectMedia Layer (SDL3.dll)
+--------------------------------------
+Copyright (c) 1997-2026 Sam Lantinga
+License: zlib license (see licenses\SDL3\LICENSE.txt)
+
+PadRelay Next ships a modified SDL3.dll built from the pinned SDL3 source tree
+with receiver reconnect and guide-button timing patches. SDL3 includes work
+from HIDAPI, yuv2rgb, Microsoft GameInput, OpenVR (Valve), the Khronos Group,
+Mesa, Sun's fdlibm, stb_image, and miniz. Their notices are included under
+licenses\SDL3\.
+
+4. usbip-win2 (External Driver - Not Bundled)
+---------------------------------------------
+Copyright (c) 2021-2026 Vadym Hrynchyshyn
+License: BSD-2-Clause (see licenses\usbip-win2-LICENSE.txt)
+Upstream: https://github.com/vadimgrn/usbip-win2
+Pinned installer: USBip-0.9.8.1-x64.exe
+SHA-256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
+Size: 26083632 bytes
+
+PadRelay Next does not bundle usbip-win2. Interactive Setup downloads that
+pinned installer, or uses a copy placed next to Setup, only when no
+usbip-win2 driver is already installed and you choose Install. Setup checks
+the SHA-256 above before the driver installer starts. That installer is the
+only step that asks Windows for administrator permission. It may also
+install the Visual C++ runtime it needs, using the same options as stable
+PadRelay.
+
+Silent Setup does not download or start it. Uninstalling PadRelay Next does
+not remove it. An existing driver is not repaired, upgraded, or removed.
+
+5. Installer Tooling
+--------------------
+This Windows installer is packaged with Inno Setup by Jordan Russell and
+Martijn Laan (https://jrsoftware.org/isinfo.php).
+
+6. Trademarks
+-------------
+Steam and Steam Controller are products of Valve Corporation. Xbox and Windows
+are trademarks of Microsoft Corporation. Trademarks belong to their respective
+owners. PadRelay is an independent project.

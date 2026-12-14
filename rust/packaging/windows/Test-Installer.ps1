@@ -1,0 +1,239 @@
+# Offline verification for the PadRelay Next Windows x64 installer.
+# Checks isolation and the explicit usbip-win2 offer, compiles a no-launch probe,
+# and when -OutDir is provided compiles the installer there and checks PE metadata.
+# Never runs PadRelay-Next-Setup, downloads a driver, or changes the machine.
+param(
+    [string]$Iscc,
+    [string]$InputDir,
+    [string]$OutDir,
+    [string]$Version = '0.1.0-dev'
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$packagingDir = $PSScriptRoot
+$issPath = Join-Path $packagingDir 'PadRelay-Next.iss'
+$buildScript = Join-Path $packagingDir 'build.ps1'
+
+function Assert-True([bool]$Condition, [string]$Message) {
+    if (-not $Condition) {
+        throw "Verification failed: $Message"
+    }
+}
+
+function Assert-NotMatch([string]$Text, [string]$Pattern, [string]$Message) {
+    if ($Text -match $Pattern) {
+        throw "Verification failed: $Message"
+    }
+}
+
+function Assert-Match([string]$Text, [string]$Pattern, [string]$Message) {
+    if ($Text -notmatch $Pattern) {
+        throw "Verification failed: $Message"
+    }
+}
+
+function Get-IssAssign([string]$Text, [string]$Name) {
+    $pattern = "(?m)^\s*$([regex]::Escape($Name)) = (.+);\s*$"
+    if ($Text -notmatch $pattern) {
+        throw "Verification failed: Missing assignment $Name."
+    }
+    return $Matches[1].Trim()
+}
+
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $packagingDir '..\..\..')).Path
+
+# 1. Static checks on PadRelay-Next.iss
+$iss = Get-Content -LiteralPath $issPath -Raw
+
+# Distinct identity from stable PadRelay
+Assert-NotMatch $iss '9D3AF7D3-1AC5-4942-81B8-57FB06A5772C' 'AppId must be distinct from stable PadRelay.'
+Assert-Match $iss '(?m)^AppId=\{\{[0-9A-F-]+\}\r?$' 'AppId must be a valid escaped GUID.'
+Assert-Match $iss '(?m)^AppName=PadRelay Next\r?$' 'AppName must be PadRelay Next.'
+Assert-Match $iss '(?m)^DefaultDirName=\{localappdata\}\\PadRelay-Next\r?$' 'Install path must be {localappdata}\PadRelay-Next.'
+Assert-Match $iss '(?m)^DefaultGroupName=PadRelay Next\r?$' 'Start menu group must be PadRelay Next.'
+Assert-Match $iss '(?m)^OutputBaseFilename=PadRelay-Next-Setup-x64\r?$' 'OutputBaseFilename must be PadRelay-Next-Setup-x64.'
+
+# Per-user x64 only
+Assert-Match $iss '(?m)^PrivilegesRequired=lowest\r?$' 'Installer must be per-user (PrivilegesRequired=lowest).'
+Assert-Match $iss '(?m)^ArchitecturesAllowed=x64os\r?$' 'Installer must target x64os.'
+Assert-Match $iss '(?m)^ArchitecturesInstallIn64BitMode=x64os\r?$' 'Installer must install in 64-bit mode.'
+
+# No startup writes, no personal-data deletion, no driver removal on uninstall.
+Assert-NotMatch $iss '(?m)^\[Registry\]' 'Installer must not have a [Registry] section (auto-start is app-only; never overwrite Run entries).'
+Assert-NotMatch $iss '(?m)^\[UninstallDelete\]' 'Installer must not have an [UninstallDelete] section (must preserve all personal data).'
+Assert-NotMatch $iss '(?m)^\[UninstallRun\]' 'Installer must not have an [UninstallRun] section (must not remove the driver).'
+Assert-Match $iss 'if Step <> usPostUninstall' 'Sign-in cleanup is limited to uninstall.'
+Assert-Match $iss 'CompareText\(Command, Expected\) = 0\) then\s+RegDeleteValue\(HKCU, Key, ''PadRelay Next''\)' 'Uninstall must check this exact command.'
+Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 1) 'Only the command for this installation may be removed.'
+Assert-NotMatch $iss 'SetupSettings\.ps1|RemoveOwnedDriver|UninstallString|RegWrite|RegDeleteKey' 'Installer must not write settings or remove a driver.'
+Assert-NotMatch $iss 'PrivilegesRequiredOverridesAllowed|PrivilegesRequired=admin' 'PadRelay Next Setup must stay per-user.'
+Assert-NotMatch $iss 'ParamStr|urldownloadtofile|Invoke-WebRequest|bitsadmin|powershell' 'Installer must not take a hidden driver switch or download outside the wizard page.'
+Assert-NotMatch $iss '\{userappdata\}\\PadRelay[^-]' 'Installer must not write stable PadRelay config.'
+Assert-NotMatch $iss '\{localappdata\}\\PadRelay[^-]' 'Installer must not install over stable PadRelay.'
+Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the stable PadRelay setup key.'
+Assert-NotMatch $iss '\bExec\s*\(' 'Installer must not Exec an external program.'
+Assert-True (([regex]::Matches($iss, 'ShellExec\s*\(')).Count -eq 1) 'Only the verified driver installer may be started.'
+Assert-True (([regex]::Matches($iss, "ShellExec\('runas', DriverTempPath\(\), DriverOptions,")).Count -eq 1) 'The only launch must be the verified driver installer with runas.'
+Assert-True (([regex]::Matches($iss, 'DeleteFile\s*\(')).Count -eq 1) 'Setup may delete only its temporary driver copy.'
+Assert-Match $iss 'DeleteFile\(DriverTempPath\(\)\)' 'Temporary driver cleanup must use DriverTempPath().'
+Assert-Match $iss "(?s)PrepareDriverChange\(WizardSilent, DriverPresentAtStart, UserChoseDriverInstall\(\)\);.*?if Action <> 'install' then.*?AcquireDriver\(Verified\).*?UsbipDriverPresent\(VersionNow\).*?ShellExec\('runas', DriverTempPath\(\), DriverOptions," 'Driver install must follow a silent/existing-driver guard, verification, and a second presence check.'
+Assert-Match $iss 'SelectedValueIndex := 1' 'Skip must be the default so Install is an explicit choice.'
+Assert-Match $iss 'Skip the driver\. I can still edit and test' 'The choice page must offer skip and still allow editing and testing.'
+Assert-Match $iss 'procedure OfferDriverInstall\(\);' 'Driver setup must be a procedure so it cannot abort PrepareToInstall by returning an error.'
+Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver.'
+
+$offerPath = Join-Path $packagingDir 'DriverOffer.iss'
+$offer = Get-Content -LiteralPath $offerPath -Raw
+$stableDriver = Get-Content -LiteralPath (Join-Path $repoRoot 'installer\Driver.iss') -Raw
+$stableSetup = Get-Content -LiteralPath (Join-Path $repoRoot 'installer\PadRelay.iss') -Raw
+foreach ($pin in @('USBIPVersion', 'USBIPFile', 'USBIPURL', 'USBIPSHA256', 'USBIPBytes')) {
+    $stablePin = Get-IssAssign $stableDriver $pin
+    $nextPin = Get-IssAssign $offer $pin
+    Assert-True ($stablePin -eq $nextPin) "Pinned $pin must match stable Driver.iss. Stable: $stablePin Next: $nextPin"
+}
+Assert-True ((Get-IssAssign $stableSetup 'DriverOptions') -eq (Get-IssAssign $offer 'DriverOptions')) 'Driver installer options must match stable PadRelay.'
+Assert-True ((Get-IssAssign $stableSetup 'DriverKey') -eq (Get-IssAssign $offer 'UsbipUninstallKey')) 'Driver detection key must match stable PadRelay.'
+Assert-NotMatch $offer 'ShellExec\s*\(|\bExec\s*\(|\brunas\b|RegWrite|RegDelete|UninstallString|SetupSettings' 'Verification code must not elevate, write, or start the driver.'
+Assert-Match $offer 'DriverDownload\.Add\(USBIPURL, USBIPFile, USBIPSHA256\)' 'Download must pin the upstream URL and SHA-256.'
+Assert-Match $offer 'ShowBaseNameInsteadOfUrl := False' 'The download page must show the upstream URL.'
+Assert-Match $offer 'if Silent then\s+Result := ''skip-silent''' 'Silent setup must skip driver changes before any other branch.'
+Assert-Match $offer 'if Done or WizardSilent then\s+Exit' 'A silent acquire attempt must leave before the retry prompt.'
+Assert-True (([regex]::Matches($offer, 'https://')).Count -eq 1) 'DriverOffer.iss must name only the pinned upstream URL.'
+
+$guide = Get-Content -LiteralPath (Join-Path $packagingDir 'FIRST-USE-GUIDE.txt') -Raw
+$notices = Get-Content -LiteralPath (Join-Path $packagingDir 'THIRD-PARTY-NOTICES.txt') -Raw
+$usbipVersion = (Get-IssAssign $offer 'USBIPVersion').Trim("'")
+$usbipHash = (Get-IssAssign $offer 'USBIPSHA256').Trim("'")
+$usbipBytes = Get-IssAssign $offer 'USBIPBytes'
+$url = "https://github.com/vadimgrn/usbip-win2/releases/download/v.$usbipVersion/USBip-$usbipVersion-x64.exe"
+Assert-Match $guide ([regex]::Escape($url)) 'First-use guide must name the pinned upstream installer URL.'
+Assert-Match $guide ([regex]::Escape($usbipHash)) 'First-use guide must publish the pinned SHA-256.'
+Assert-Match $guide ([regex]::Escape($usbipBytes)) 'First-use guide must publish the pinned size.'
+Assert-Match $notices ([regex]::Escape($usbipHash)) 'Third-party notices must publish the pinned SHA-256.'
+Assert-Match $guide 'Silent Setup does not download the driver' 'First-use guide must say silent setup does not download the driver.'
+Assert-Match $guide 'Uninstall does not remove the driver' 'First-use guide must say uninstall does not remove the driver.'
+Assert-Match $notices 'does not bundle usbip-win2' 'Notices must say the driver is not bundled.'
+Assert-NotMatch $guide 'NEVER downloads' 'First-use guide must not claim Setup never downloads the driver.'
+Assert-NotMatch $notices 'does NOT bundle, download, install, or start' 'Notices must describe the explicit install choice.'
+
+$runFiles = @([regex]::Matches($iss, '(?m)^Filename:.*$') | ForEach-Object { $_.Value })
+Assert-True ($runFiles.Count -eq 1) 'Setup may offer only one post-install launch.'
+Assert-Match $runFiles[0] 'PadRelay-Next\.exe' 'The post-install launch must be PadRelay Next.'
+Assert-Match $runFiles[0] 'skipifsilent' 'The post-install launch must be skipped for silent setup.'
+Assert-NotMatch $runFiles[0] 'USBip|usbip|runas' 'The post-install launch must not be the driver installer.'
+$filesSection = [regex]::Match($iss, '(?s)\[Files\](.*?)(\r?\n\[)').Groups[1].Value
+Assert-NotMatch $filesSection 'PadRelayBridge' 'The native transport needs no Go bridge.'
+Assert-NotMatch $filesSection 'USBip-' 'The driver installer must not be bundled.'
+
+# Mandatory files, shortcuts, postinstall launch, and driver guidance
+foreach ($requiredFile in @(
+    'PadRelay-Next.exe',
+    'SDL3.dll',
+    'LICENSE.txt',
+    'NOTICE.md',
+    'THIRD-PARTY-NOTICES.txt',
+    'FIRST-USE-GUIDE.txt',
+    'licenses\\\*'
+)) {
+    Assert-Match $iss $requiredFile "Installer [Files] must package $requiredFile."
+}
+Assert-Match $iss '(?m)^Name:\s*desktopicon;' 'Installer must offer an optional desktop shortcut task.'
+Assert-Match $iss '(?m)^Filename:\s*"\{app\}\\PadRelay-Next\.exe".*postinstall' 'Installer must offer optional postinstall launch.'
+Assert-Match $iss 'usbip-win2' 'Installer must include clear usbip-win2 first-use guidance.'
+Assert-Match $iss '%APPDATA%\\PadRelay-Next' 'Installer guidance must document separate PadRelay-Next config path.'
+
+Write-Host 'Static .iss checks passed.'
+
+# 2. Probe success, cancel, failure, and the no-network silent path.
+# The probe never starts the driver installer and never downloads.
+$probeScript = Join-Path $packagingDir 'Test-DriverOffer.ps1'
+if ($Iscc) {
+    & $probeScript -Iscc $Iscc
+} else {
+    & $probeScript
+}
+
+# 3. Optional build + metadata verification (never executes installer)
+if ($OutDir) {
+    $effectiveInput = if ($InputDir) { $InputDir } else { Join-Path $repoRoot 'dist\rust-next' }
+    if (-not (Test-Path -LiteralPath $effectiveInput)) {
+        throw "Verification failed: Input directory does not exist: $effectiveInput"
+    }
+    $inputFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $effectiveInput).Path).TrimEnd('\')
+    $outputFull = [IO.Path]::GetFullPath($OutDir).TrimEnd('\')
+    if ($outputFull.Equals($inputFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $outputFull.StartsWith($inputFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Verification failed: OutDir must be a different directory from the read-only build input.'
+    }
+
+    function Get-DirectoryManifest([string]$Path) {
+        $full = (Resolve-Path -LiteralPath $Path).Path
+        $files = @(Get-ChildItem -LiteralPath $full -Recurse -File -Force | Sort-Object FullName)
+        $lines = foreach ($file in $files) {
+            $rel = $file.FullName.Substring($full.Length).TrimStart('\')
+            $fileHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            '{0}  {1}' -f $fileHash, $rel
+        }
+        return ($lines -join "`n")
+    }
+
+    $inputBefore = Get-DirectoryManifest $inputFull
+    $buildParams = @{
+        OutDir  = $OutDir
+        Version = $Version
+    }
+    if ($Iscc) { $buildParams.Iscc = $Iscc }
+    if ($InputDir) { $buildParams.InputDir = $InputDir }
+
+    & $buildScript @buildParams
+    $inputAfter = Get-DirectoryManifest $inputFull
+    Assert-True ($inputBefore -eq $inputAfter) 'Build input was modified. dist/rust-next must stay read-only.'
+
+    $installerName = 'PadRelay-Next-Setup-x64.exe'
+    $installerPath = Join-Path $OutDir $installerName
+    $shaPath = Join-Path $OutDir "$installerName.sha256"
+
+    Assert-True (Test-Path -LiteralPath $installerPath -PathType Leaf) "Missing compiled installer: $installerPath"
+    Assert-True (Test-Path -LiteralPath $shaPath -PathType Leaf) "Missing SHA-256 file: $shaPath"
+
+    $fileItem = Get-Item -LiteralPath $installerPath
+    Assert-True ($fileItem.Length -gt 1024 * 1024) "Installer size unexpectedly small ($($fileItem.Length) bytes)."
+
+    # Verify SHA-256 checksum file format and value
+    $shaContent = (Get-Content -LiteralPath $shaPath -Raw).Trim()
+    Assert-True ($shaContent -match "^([0-9a-f]{64})  $([regex]::Escape($installerName))$") 'SHA-256 file format mismatch.'
+    $recordedHash = $Matches[1]
+    $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-True ($recordedHash -eq $actualHash) "SHA-256 mismatch: recorded=$recordedHash actual=$actualHash"
+
+    # Verify PE VersionInfo metadata without executing the installer
+    # (Inno Setup pads fixed-width VS_VERSION_INFO strings with trailing spaces.)
+    $vi = $fileItem.VersionInfo
+    $productName = $vi.ProductName.Trim()
+    $productVersion = $vi.ProductVersion.Trim()
+    $fileDescription = $vi.FileDescription.Trim()
+    $companyName = $vi.CompanyName.Trim()
+    $fileVersion = $vi.FileVersion.Trim()
+
+    Assert-True ($productName -eq 'PadRelay Next') "Unexpected ProductName: '$productName'"
+    Assert-True ($productVersion -eq $Version) "Unexpected ProductVersion: '$productVersion' (expected '$Version')"
+    Assert-True ($fileDescription -like '*PadRelay Next*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
+    Assert-True ($companyName -eq 'PadRelay contributors') "Unexpected CompanyName: '$companyName'"
+    Assert-True ($fileVersion -like '*0.1.0*') "Unexpected FileVersion: '$fileVersion'"
+
+    # Verify no leftover staging directories in OutDir
+    $leftoverStage = @(Get-ChildItem -LiteralPath $OutDir -Directory -Force -Filter '.s-*')
+    Assert-True ($leftoverStage.Count -eq 0) 'Temporary staging directory was not cleaned up.'
+
+    Write-Host "Build & metadata verification passed:"
+    Write-Host "  Artifact:        $installerPath"
+    Write-Host "  Size:            $($fileItem.Length) bytes"
+    Write-Host "  SHA-256:         $actualHash"
+    Write-Host "  ProductName:     $productName"
+    Write-Host "  ProductVersion:  $productVersion"
+    Write-Host "  FileVersion:     $fileVersion"
+    Write-Host "  FileDescription: $fileDescription"
+    Write-Host "  CompanyName:     $companyName"
+}

@@ -1,0 +1,70 @@
+PadRelay Next 0.1.0-dev (Preview) - First-Use Guide
+===================================================
+
+Start playing
+-------------
+Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
+Open Test to check a button. Click a control in Edit to change its action.
+Play minimizes the window and sends the saved controls to your game.
+Use Save & play after editing. Reopen the app from its icon near the clock.
+If a controller is missing, choose Tools, then Check setup.
+
+Separate Preview Installation
+-----------------------------
+PadRelay Next installs into its own per-user folder:
+  %LOCALAPPDATA%\PadRelay-Next
+
+Your profiles, game library, and backups are stored separately in:
+  %APPDATA%\PadRelay-Next
+
+This preview does not overwrite or disturb a stable PadRelay installation.
+Before starting PadRelay Next with a physical controller, quit any other
+running copy of PadRelay so only one app drives the controller at a time.
+
+Virtual Controller Driver (usbip-win2)
+--------------------------------------
+The editor, profile manager, and mapping tester work with no driver installed.
+Live Xbox output in games needs usbip-win2. You can also launch with --offline.
+
+Interactive Setup looks for an existing usbip-win2 installation. If it finds
+one, including a driver installed by stable PadRelay, it leaves that driver
+alone. It does not repair, upgrade, or remove it, even when the installed
+copy is older than 0.9.8.1.
+
+If no usbip-win2 driver is installed, Setup asks you to choose:
+
+- Install usbip-win2 0.9.8.1. Setup checks USBip-0.9.8.1-x64.exe beside the
+  Setup file, or downloads that file from
+  https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe
+  The SHA-256 must be
+  38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
+  and the size must be 26083632 bytes. Only a matching file is handed to
+  Windows, which then asks for permission to run the driver installer.
+  That installer uses the same options as stable PadRelay and may also
+  install the Visual C++ runtime it needs. PadRelay Next itself stays
+  per-user and does not ask for administrator permission.
+- Skip. Setup does not download or install a driver. You can still edit
+  profiles and use the mapping tester.
+
+A canceled download, a failed check, or a declined permission prompt does
+not stop the PadRelay Next install.
+
+Silent Setup does not download the driver and does not start it.
+
+For an offline check, put the original USBip-0.9.8.1-x64.exe in the same
+folder as PadRelay-Next-Setup-x64.exe before you choose Install.
+
+Sign-In Auto-Start
+------------------
+- This installer does not create or overwrite Windows startup (Run) entries.
+- Optional sign-in auto-start is managed exclusively inside PadRelay Next.
+
+Uninstalling and Your Personal Data
+-----------------------------------
+- Uninstalling removes its program files, shortcuts and its own sign-in
+  command if you enabled it.
+- All personal data in %APPDATA%\PadRelay-Next (profiles, backups, and
+  preferences) is preserved.
+- Stable PadRelay, personal data in %APPDATA%\PadRelay and
+  %APPDATA%\PadRelay-Next, and any usbip-win2 driver are left in place.
+  Uninstall does not remove the driver.

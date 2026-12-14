@@ -1,0 +1,426 @@
+#ifndef StageDir
+  #define StageDir "..\..\..\dist\rust-next"
+#endif
+#ifndef OutDir
+  #define OutDir "..\..\..\dist\rust-next"
+#endif
+#ifndef RepoRoot
+  #define RepoRoot "..\..\.."
+#endif
+#ifndef AppVersion
+  #define AppVersion "0.1.0-dev"
+#endif
+#ifndef VersionInfoVersion
+  #define VersionInfoVersion "0.1.0.0"
+#endif
+
+[Setup]
+; Distinct AppId for PadRelay Next (never collides with stable PadRelay).
+AppId={{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905}
+AppName=PadRelay Next
+AppVersion={#AppVersion}
+AppVerName=PadRelay Next {#AppVersion} (Preview)
+UninstallDisplayName=PadRelay Next ({#AppVersion} Preview)
+VersionInfoVersion={#VersionInfoVersion}
+VersionInfoProductName=PadRelay Next
+VersionInfoProductVersion={#VersionInfoVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoDescription=PadRelay Next {#AppVersion} Preview Setup for Windows x64
+VersionInfoCompany=PadRelay contributors
+AppPublisher=PadRelay contributors
+AppPublisherURL=https://deusespr.github.io/PadRelay/
+AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
+AppUpdatesURL=https://github.com/DeusesPR/PadRelay/releases
+AppCopyright=Copyright 2025-2026 Peter Repukat and PadRelay contributors
+DefaultDirName={localappdata}\PadRelay-Next
+DefaultGroupName=PadRelay Next
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+MinVersion=10.0.18362
+OutputDir={#OutDir}
+OutputBaseFilename=PadRelay-Next-Setup-x64
+WizardStyle=modern dynamic
+WizardSmallImageFile={#RepoRoot}\assets\logo\padrelay-256.png
+WizardSmallImageFileDynamicDark={#RepoRoot}\assets\logo\padrelay-256.png
+WizardSmallImageBackColor=none
+WizardSmallImageBackColorDynamicDark=none
+WizardImageFile=
+WizardImageFileDynamicDark=
+WizardImageBackColor=#FFF0EC
+WizardImageBackColorDynamicDark=#1B1C23
+UsePreviousTasks=no
+Compression=lzma2
+SolidCompression=yes
+LicenseFile={#RepoRoot}\LICENSE.txt
+SetupIconFile={#RepoRoot}\assets\logo\padrelay.ico
+UninstallDisplayIcon={app}\PadRelay-Next.exe
+; Check only this preview's installed binaries before replacing or removing files.
+CloseApplications=no
+
+[Messages]
+WizardSelectDir=Install folder
+SelectDirDesc=Choose where to install PadRelay Next (separate from stable PadRelay).
+WizardSelectTasks=Optional shortcuts
+SelectTasksDesc=Choose optional shortcuts for PadRelay Next.
+SelectTasksLabel2=Sign-in auto-start is optional and managed inside PadRelay Next only. Setup does not change Windows startup entries.
+WizardReady=Ready to install PadRelay Next
+ReadyLabel1=Setup installs PadRelay Next into your per-user folder. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
+ReadyLabel2a=Choose Install to continue or Back to review your choices.
+ReadyLabel2b=Choose Install to continue.
+ReadyMemoTasks=Optional shortcuts
+FinishedHeadingLabel=PadRelay Next is installed
+FinishedLabel=PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
+FinishedLabelNoIcons=PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
+FinishedRestartLabel=The driver installer asked Windows to restart. You can restart later. The editor and mapping tester work before then.%n%nRestart now?
+ClickFinish=Quit any other running PadRelay instance before starting PadRelay Next with a controller.
+
+[Tasks]
+Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay Next"; GroupDescription: "Shortcuts"; Flags: unchecked
+
+[Files]
+Source: "{#StageDir}\PadRelay-Next.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\SDL3.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\FIRST-USE-GUIDE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{userprograms}\PadRelay Next"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay Next {#AppVersion} Preview"
+Name: "{userdesktop}\PadRelay Next"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay Next {#AppVersion} Preview"; Tasks: desktopicon
+
+[Run]
+; Optional launch of this preview only. The usbip-win2 installer is not a [Run] entry.
+Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay Next"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+
+; Intentionally no [Registry] section: optional auto-start is managed by the
+; PadRelay Next app itself and this installer never writes or overwrites Run entries.
+; Intentionally no [UninstallDelete] or [UninstallRun] section: uninstall keeps
+; %APPDATA%\PadRelay-Next, stable PadRelay, and any usbip-win2 driver.
+
+[Code]
+var
+  DriverChoicePage: TInputOptionWizardPage;
+  DriverInfoPage: TOutputMsgWizardPage;
+  DriverPresentAtStart: Boolean;
+  DriverVersionAtStart: String;
+  DriverOutcome: String;
+  RestartRequired: Boolean;
+
+#include "DriverOffer.iss"
+
+function UserChoseDriverInstall(): Boolean;
+begin
+  if WizardSilent or (DriverChoicePage = nil) then
+    Result := False
+  else
+    Result := DriverChoicePage.SelectedValueIndex = 0;
+end;
+
+function DriverInfoText(): String;
+begin
+  if DriverVersionAtStart <> '' then
+    Result := 'Detected usbip-win2 ' + DriverVersionAtStart + '.'
+  else
+    Result := 'Detected an existing usbip-win2 driver.';
+  Result := Result + ' PadRelay Next will reuse it and will not repair, upgrade, or remove it.' + #13#10#13#10 +
+    'Stable PadRelay and its settings stay in place. Profiles for this preview stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
+    'You can edit and test as soon as Setup finishes.';
+  if (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
+    Result := Result + #13#10#13#10 +
+      'This copy is older than usbip-win2 ' + USBIPVersion + '. Setup will not replace it. Live Xbox output in games may need ' + USBIPVersion + ' or newer, which you can install yourself.';
+end;
+
+function FinishedDriverText(): String;
+begin
+  if DriverOutcome = 'unchanged' then
+    Result := 'PadRelay Next is installed. The existing usbip-win2 driver was left unchanged. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+  else if DriverOutcome = 'skip-choice' then
+    Result := 'PadRelay Next is installed without adding usbip-win2. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+  else if DriverOutcome = 'success' then
+    Result := 'PadRelay Next is installed. usbip-win2 ' + USBIPVersion + ' is ready. You can edit, test, and use a virtual Xbox controller in games. Profiles stay in %APPDATA%\PadRelay-Next.'
+  else if DriverOutcome = 'canceled' then
+    Result := 'PadRelay Next is installed. The USB/IP driver was not changed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+  else if DriverOutcome = 'failed' then
+    Result := 'PadRelay Next is installed. The USB/IP driver setup did not finish. You can still edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+  else
+    Result := 'PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.';
+end;
+
+procedure BrandWizard();
+var
+  Header, Banner, Mark: TBitmapImage;
+  Inset, Size: Integer;
+begin
+  Header := WizardForm.WizardSmallBitmapImage;
+  Inset := Header.Width div 8;
+  Header.SetBounds(Header.Left + Inset, Header.Top + Inset,
+    Header.Width - 2 * Inset, Header.Height - 2 * Inset);
+
+  // Keep the logo square in the tall finish-page banner at every DPI.
+  Banner := WizardForm.WizardBitmapImage2;
+  Size := Banner.Width div 2;
+  Mark := TBitmapImage.Create(WizardForm);
+  Mark.Parent := Banner.Parent;
+  Mark.BackColor := Banner.BackColor;
+  Mark.Stretch := True;
+  Mark.PngImage.Assign(Header.PngImage);
+  Mark.SetBounds(Banner.Left + (Banner.Width - Size) div 2,
+    Banner.Top + (Banner.Height - Size) div 2, Size, Size);
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID) then
+    Result := not DriverPresentAtStart
+  else if (DriverChoicePage <> nil) and (PageID = DriverChoicePage.ID) then
+    Result := DriverPresentAtStart;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  DriverNote: String;
+begin
+  if DriverPresentAtStart then
+    DriverNote := 'USB/IP driver: the installed usbip-win2 driver will be left unchanged.'
+  else if UserChoseDriverInstall() then
+    DriverNote := 'USB/IP driver: verify usbip-win2 ' + USBIPVersion + ', then ask Windows for permission to run that installer only.'
+  else
+    DriverNote := 'USB/IP driver: skipped. You can still edit and test.';
+  Result := MemoDirInfo;
+  if MemoTasksInfo <> '' then
+    Result := Result + NewLine + MemoTasksInfo;
+  Result := Result + NewLine + NewLine + DriverNote;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpFinished then
+    WizardForm.FinishedLabel.Caption := FinishedDriverText();
+end;
+
+procedure InitializeWizard();
+begin
+  DriverVersionAtStart := '';
+  DriverPresentAtStart := UsbipDriverPresent(DriverVersionAtStart);
+  DriverOutcome := '';
+  RestartRequired := False;
+  BrandWizard();
+  InitializeDriverPages();
+  DriverInfoPage := CreateOutputMsgPage(wpLicense,
+    'Virtual controller driver',
+    'usbip-win2 is already installed. Setup will not change it.',
+    DriverInfoText());
+  DriverChoicePage := CreateInputOptionPage(wpLicense,
+    'Virtual controller driver',
+    'Games need this driver to see your controller as an Xbox gamepad.',
+    'Choose Install to play. Setup checks for usbip-win2 ' + USBIPVersion + ' beside this installer or downloads it from the project on GitHub. It verifies the file before Windows asks for permission.' + #13#10#13#10 +
+    'Only the driver and its Visual C++ runtime need administrator permission. Skip leaves your drivers unchanged. You can run Setup again later.',
+    True, False);
+  DriverChoicePage.Add('Install usbip-win2 ' + USBIPVersion + ' for gameplay');
+  DriverChoicePage.Add('Skip the driver. I can still edit and test');
+  DriverChoicePage.SelectedValueIndex := 1;
+  WizardForm.TasksList.Offset := ScaleX(10);
+  WizardForm.RunList.Offset := ScaleX(10);
+  WizardForm.TasksList.MinItemHeight := ScaleY(24);
+  WizardForm.RunList.MinItemHeight := ScaleY(24);
+end;
+
+procedure ExplainSkippedDriver(const Outcome: String);
+var
+  Text: String;
+begin
+  if WizardSilent then
+    Exit;
+  if Outcome = 'canceled' then
+    Text := 'The USB/IP driver was not installed. The download was canceled, or Windows was not given permission. PadRelay Next will still be installed. You can edit profiles and use the mapping tester.'
+  else if Outcome = 'failed' then
+    Text := 'The USB/IP driver setup did not finish. PadRelay Next does not remove drivers. PadRelay Next will still be installed, and you can edit and test.'
+  else
+    Exit;
+  SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);
+end;
+
+procedure ClearTempDriver();
+begin
+  if FileExists(DriverTempPath()) and not DeleteFile(DriverTempPath()) then
+    Log('Could not clear the temporary driver installer.');
+end;
+
+procedure OfferDriverInstall();
+var
+  Action, Kind, Outcome, VersionNow: String;
+  Verified: TFileStream;
+  ExecOk, Registered, Explained: Boolean;
+  Status: Integer;
+begin
+  RestartRequired := False;
+  Action := PrepareDriverChange(WizardSilent, DriverPresentAtStart, UserChoseDriverInstall());
+  Log('Driver action: ' + Action);
+  if Action <> 'install' then
+  begin
+    DriverOutcome := Action;
+    if Action = 'unchanged' then
+      Log('Existing usbip-win2 driver left unchanged.');
+    Exit;
+  end;
+
+  Verified := nil;
+  Kind := ClassifyAcquire(AcquireDriver(Verified));
+  if Kind <> 'verified' then
+  begin
+    DriverOutcome := InterpretDriverSetup(Kind, False, 0);
+    Log('Driver outcome: ' + DriverOutcome);
+    Explained := Kind = 'failed';
+    if Verified <> nil then
+      Verified.Free;
+    ClearTempDriver();
+    if not Explained then
+      ExplainSkippedDriver(DriverOutcome);
+    Exit;
+  end;
+
+  Status := 0;
+  try
+    if UsbipDriverPresent(VersionNow) then
+    begin
+      Log('Existing usbip-win2 driver left unchanged.');
+      DriverOutcome := 'unchanged';
+      if not WizardSilent then
+        SuppressibleMsgBox('usbip-win2 is already installed, so Setup left that driver unchanged.',
+          mbInformation, MB_OK, IDOK);
+      Exit;
+    end;
+    DriverProgress.SetText('Installing USB/IP ' + USBIPVersion + '...', '');
+    DriverProgress.Show;
+    try
+      DriverProgress.Animate;
+      ExecOk := ShellExec('runas', DriverTempPath(), DriverOptions, ExpandConstant('{tmp}'), SW_SHOWNORMAL, ewWaitUntilTerminated, Status);
+    finally
+      DriverProgress.Hide;
+    end;
+    if ExecOk then
+      Outcome := InterpretDriverSetup('verified', True, Status)
+    else
+      Outcome := InterpretDriverSetup('verified', False, Status);
+    if Outcome = 'success' then
+    begin
+      Registered := UsbipDriverPresent(VersionNow) and DriverIsCurrent(VersionNow);
+      Outcome := FinalizeDriverOutcome(Outcome, Registered);
+    end;
+    DriverOutcome := Outcome;
+    RestartRequired := DriverSetupNeedsRestart(DriverOutcome, Status);
+    Log('Driver outcome: ' + DriverOutcome);
+    if DriverOutcome <> 'success' then
+      ExplainSkippedDriver(DriverOutcome);
+  finally
+    Verified.Free;
+    ClearTempDriver();
+  end;
+end;
+
+function CanReplaceFile(const Name: String; var Reason: String): Boolean;
+var
+  Path: String;
+  Stream: TFileStream;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  Result := True;
+  if not FileExists(Path) then
+    Exit;
+  try
+    // Open an existing file without creating, truncating, or writing to it.
+    Stream := TFileStream.Create(Path, fmOpenWrite or fmShareDenyNone);
+    Stream.Free();
+  except
+    Reason := GetExceptionMessage();
+    Result := False;
+  end;
+end;
+
+function CheckInstallFiles(): String;
+var
+  Busy, Reason: String;
+begin
+  Result := '';
+  if not CanReplaceFile('PadRelay-Next.exe', Reason) then
+    Busy := 'PadRelay-Next.exe'
+  else if not CanReplaceFile('SDL3.dll', Reason) then
+    Busy := 'SDL3.dll'
+  else
+    Exit;
+
+  Log('Cannot replace ' + Busy + '. ' + Reason);
+  Result :=
+    'PadRelay Next cannot update ' + Busy + ' because the file is currently in use.' + #13#10#13#10 +
+    'Close PadRelay Next (and save any unsaved profile changes), then try again.' + #13#10#13#10 +
+    Reason;
+end;
+
+function RetryFileCheck(Problem: String): Boolean;
+begin
+  Result := True;
+  while Problem <> '' do
+  begin
+    if SuppressibleMsgBox(Problem + #13#10#13#10 + 'Choose Retry to continue.',
+        mbInformation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+    Problem := CheckInstallFiles();
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpReady) and not WizardSilent then
+    Result := RetryFileCheck(CheckInstallFiles());
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  // A skipped, canceled, or failed driver check must not abort installation.
+  Result := CheckInstallFiles();
+  if Result <> '' then
+    Exit;
+  OfferDriverInstall();
+  NeedsRestart := RestartRequired;
+end;
+
+function NeedRestart(): Boolean;
+begin
+  Result := RestartRequired;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  Problem: String;
+begin
+  Problem := CheckInstallFiles();
+  if UninstallSilent then
+    Result := (Problem = '')
+  else
+    Result := RetryFileCheck(Problem);
+end;
+
+// Remove only the sign-in command created by this installation.
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Key, Command, Expected: String;
+begin
+  if Step <> usPostUninstall then
+    Exit;
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  Expected := '"' + ExpandConstant('{app}\PadRelay-Next.exe') + '" --play';
+  if RegQueryStringValue(HKCU, Key, 'PadRelay Next', Command) and
+     (CompareText(Command, Expected) = 0) then
+    RegDeleteValue(HKCU, Key, 'PadRelay Next');
+end;

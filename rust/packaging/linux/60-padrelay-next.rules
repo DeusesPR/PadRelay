@@ -1,0 +1,22 @@
+# PadRelay Next preview — session permissions for the 2026 Steam Controller.
+#
+# Grants the active desktop session (TAG+="uaccess") read/write access to:
+#   1. /dev/uinput (virtual Xbox 360 controllers without root)
+#   2. Valve 2026 Steam Controller hidraw interfaces
+#
+# These rules live in their own file so installing or removing this preview
+# leaves the stable PadRelay rules in place.
+
+# Kernel uinput virtual input device
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+
+# Valve 2026 Steam Controller (Triton) — USB-C wired (28de:1302)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1302", TAG+="uaccess"
+
+# Valve 2026 Steam Controller Wireless Puck — Proteus (28de:1304) and Nereid (28de:1305)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1305", TAG+="uaccess"
+
+# Valve 2026 Steam Controller (Triton) — Bluetooth LE (28de:1303)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28DE:1303*", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28de:1303*", TAG+="uaccess"

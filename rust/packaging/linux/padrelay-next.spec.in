@@ -1,0 +1,92 @@
+%global debug_package %{nil}
+%global _build_id_links none
+%global __os_install_post %{nil}
+
+Name:           padrelay-next
+Version:        @VERSION@
+Release:        @RELEASE@
+BuildArch:      x86_64
+Summary:        Preview editor for the 2026 Steam Controller
+License:        GPL-3.0-only
+URL:            https://github.com/DeusesPR/PadRelay
+AutoReqProv:    no
+
+Requires:       bash
+Requires:       (curl or curl-minimal)
+Requires:       xdg-utils
+Requires:       xdg-desktop-portal
+Requires:       glibc >= 2.35
+Requires:       (libgcc or libgcc_s1)
+Requires:       (fontconfig or libfontconfig1)
+Requires:       (libX11 or libX11-6)
+Requires:       (libX11-xcb or libx11-xcb1)
+Requires:       (libXi or libxi6)
+Requires:       (libXcursor or libXcursor1)
+Requires:       (dbus-libs or libdbus-1-3)
+Requires:       (libwayland-client or libwayland-client0)
+Requires:       (libxkbcommon or libxkbcommon0)
+Requires:       (libxkbcommon-x11 or libxkbcommon-x11-0)
+Requires:       (systemd-libs or libudev1)
+Recommends:     (systemd-udev or udev)
+Recommends:     hicolor-icon-theme
+
+%description
+PadRelay Next is a 0.1.0-dev native Linux preview of the Rust and Slint
+editor. It is packaged as padrelay-next and leaves the stable PadRelay
+package, menu entry, and udev rules in place.
+
+The editor runs as your desktop user and loads libSDL3.so.0 from the same
+directory as its executable. Settings are stored under PadRelay-Next in
+XDG_CONFIG_HOME. A session udev rule can allow access to /dev/uinput and
+the 2026 Steam Controller hidraw devices.
+
+Try controls offline, import a Steam layout or share controls with
+Windows users. Physical controller play, wireless reconnection and
+rumble still need end-to-end checks on hardware.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+cp -a "@PAYLOAD_DIR@/." "%{buildroot}/"
+
+%post
+if command -v modprobe >/dev/null 2>&1; then
+    modprobe uinput >/dev/null 2>&1 || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+%postun
+if [ "${1:-0}" -eq 0 ]; then
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+fi
+
+%files
+%defattr(-,root,root,-)
+/usr/lib/padrelay-next
+/usr/bin/padrelay-next
+/usr/share/applications/padrelay-next.desktop
+/usr/share/metainfo/io.github.deusespr.padrelay-next.metainfo.xml
+/usr/lib/udev/rules.d/60-padrelay-next.rules
+/usr/lib/modules-load.d/padrelay-next-uinput.conf
+/usr/share/doc/padrelay-next
+@ICON_FILES@
