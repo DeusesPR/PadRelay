@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mapping.hpp"
 #include "profile.hpp"
 
 #include <iostream>
