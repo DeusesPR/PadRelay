@@ -152,7 +152,7 @@ $resolvedOutDir = (New-Item -ItemType Directory -Path $OutDir -Force).FullName
 Assert-RegularDirectory -Path $resolvedOutDir -Label 'OutDir'
 
 # Verify mandatory runtime binaries exist and are Windows x64 PE images.
-$requiredBinaries = @('PadRelay-Next.exe', 'SDL3.dll')
+$requiredBinaries = @('PadRelay-Next.exe', 'PadRelay-Next-CLI.exe', 'SDL3.dll')
 foreach ($bin in $requiredBinaries) {
     $binPath = Join-Path $resolvedInputDir $bin
     if (-not (Test-Path -LiteralPath $binPath -PathType Leaf)) {
@@ -173,7 +173,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $resolvedInputDir $bin) -Destination $stageDir -Force
     }
 
-    & python -B (Join-Path $repoRoot 'rust\packaging\check_paths.py') (Join-Path $stageDir 'PadRelay-Next.exe') (Join-Path $stageDir 'SDL3.dll')
+    & python -B (Join-Path $repoRoot 'rust\packaging\check_paths.py') (Join-Path $stageDir 'PadRelay-Next.exe') (Join-Path $stageDir 'PadRelay-Next-CLI.exe') (Join-Path $stageDir 'SDL3.dll')
     if ($LASTEXITCODE) { throw 'Refusing to package local paths.' }
 
     # Stage mandatory root notices, license, credits, and first-use guide.

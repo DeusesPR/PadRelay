@@ -36,7 +36,7 @@ cp -L "$build/libSDL3.so.0" "$out/"
 if (( $# )); then exit 0; fi
 export PADRELAY_CHECK_SDL3_PATH="$out/libSDL3.so.0"
 cargo test --manifest-path rust/Cargo.toml --locked --release
-cargo build --manifest-path rust/Cargo.toml --locked --release
+cargo build --manifest-path rust/Cargo.toml --locked --release --bin padrelay
 cp "$CARGO_TARGET_DIR/release/padrelay" "$out/padrelay-next"
 cp LICENSE.txt NOTICE.md "$out/"
 echo "Ready at $out/padrelay-next"

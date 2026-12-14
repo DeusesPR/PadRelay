@@ -82,6 +82,7 @@ Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay Next"; 
 
 [Files]
 Source: "{#StageDir}\PadRelay-Next.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\PadRelay-Next-CLI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\SDL3.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -351,6 +352,8 @@ begin
   Result := '';
   if not CanReplaceFile('PadRelay-Next.exe', Reason) then
     Busy := 'PadRelay-Next.exe'
+  else if not CanReplaceFile('PadRelay-Next-CLI.exe', Reason) then
+    Busy := 'PadRelay-Next-CLI.exe'
   else if not CanReplaceFile('SDL3.dll', Reason) then
     Busy := 'SDL3.dll'
   else

@@ -43,42 +43,6 @@ fn windows_resources(out: &std::path::Path) {
         "0",
     ]
     .join(",");
-    let resource = format!(
-        r#"1 ICON "padrelay.ico"
-1 VERSIONINFO
-FILEVERSION {parts}
-PRODUCTVERSION {parts}
-FILEFLAGSMASK 0x3fL
-FILEFLAGS {flags}
-FILEOS 0x40004L
-FILETYPE 0x1L
-BEGIN
-    BLOCK "StringFileInfo"
-    BEGIN
-        BLOCK "040904b0"
-        BEGIN
-            VALUE "CompanyName", "PadRelay contributors\0"
-            VALUE "FileDescription", "PadRelay Next\0"
-            VALUE "FileVersion", "{version}\0"
-            VALUE "InternalName", "padrelay\0"
-            VALUE "OriginalFilename", "PadRelay-Next.exe\0"
-            VALUE "ProductName", "PadRelay Next\0"
-            VALUE "ProductVersion", "{version}\0"
-        END
-    END
-    BLOCK "VarFileInfo"
-    BEGIN
-        VALUE "Translation", 0x0409, 1200
-    END
-END
-"#,
-        flags = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
-            0
-        } else {
-            2
-        }
-    );
-    fs::write(out.join("padrelay.rc"), resource).expect("write version resource");
     let rc = env::var_os("RC")
         .map(PathBuf::from)
         .or_else(|| {
@@ -96,17 +60,64 @@ END
                 .max()
         })
         .unwrap_or_else(|| "rc.exe".into());
-    let status = Command::new(rc)
-        .current_dir(out)
-        .args(["/nologo", "/fo", "padrelay.res", "padrelay.rc"])
-        .status()
-        .expect("run Windows SDK resource compiler (set RC to rc.exe)");
-    assert!(
-        status.success(),
-        "compile Windows application icon and version"
-    );
-    println!(
-        "cargo:rustc-link-arg-bin=padrelay={}",
-        out.join("padrelay.res").display()
-    );
+    for (bin, filename, description) in [
+        ("padrelay", "PadRelay-Next.exe", "PadRelay Next"),
+        (
+            "padrelay-cli",
+            "PadRelay-Next-CLI.exe",
+            "PadRelay Next terminal tools",
+        ),
+    ] {
+        let src = format!("{bin}.rc");
+        let obj = format!("{bin}.res");
+        let resource = format!(
+            r#"1 ICON "padrelay.ico"
+1 VERSIONINFO
+FILEVERSION {parts}
+PRODUCTVERSION {parts}
+FILEFLAGSMASK 0x3fL
+FILEFLAGS {flags}
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "PadRelay contributors\0"
+            VALUE "FileDescription", "{description}\0"
+            VALUE "FileVersion", "{version}\0"
+            VALUE "InternalName", "{bin}\0"
+            VALUE "OriginalFilename", "{filename}\0"
+            VALUE "ProductName", "PadRelay Next\0"
+            VALUE "ProductVersion", "{version}\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+"#,
+            flags = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+                0
+            } else {
+                2
+            }
+        );
+        fs::write(out.join(&src), resource).expect("write version resource");
+        let status = Command::new(&rc)
+            .current_dir(out)
+            .args(["/nologo", "/fo", &obj, &src])
+            .status()
+            .expect("run Windows SDK resource compiler (set RC to rc.exe)");
+        assert!(
+            status.success(),
+            "compile Windows application icon and version"
+        );
+        println!(
+            "cargo:rustc-link-arg-bin={bin}={}",
+            out.join(&obj).display()
+        );
+    }
 }

@@ -60,6 +60,12 @@ $files
         if ($sha -ne (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash) { throw "Mismatched payload: $rel" }
     }
     Write-Host "Verified $($actual.Count) extracted files against their original SHA-256 digests."
+    $terminal = Join-Path $destination 'PadRelay-Next-CLI.exe'
+    if ((Get-Item -LiteralPath $terminal).VersionInfo.OriginalFilename -ne 'PadRelay-Next-CLI.exe') {
+        throw 'The Windows console tool needs its own version resource.'
+    }
+    & python -B (Join-Path $PSScriptRoot '..\..\qa\console.py') $terminal
+    if ($LASTEXITCODE) { throw 'The extracted terminal tools failed their offline session.' }
     $editor = Join-Path $destination 'PadRelay-Next.exe'
     & python -B (Join-Path $PSScriptRoot '..\..\qa\editor_ui.py') $editor
     if ($LASTEXITCODE) { throw 'The extracted Windows editor failed its offline session.' }

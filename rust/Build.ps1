@@ -51,6 +51,7 @@ try {
     Invoke-Checked cargo (@('test') + $options)
     Invoke-Checked cargo (@('build') + $options)
     Copy-Item -LiteralPath rust/target/package/release/padrelay.exe -Destination "$out/PadRelay-Next.exe"
+    Copy-Item -LiteralPath rust/target/package/release/padrelay-cli.exe -Destination "$out/PadRelay-Next-CLI.exe"
     Copy-Item LICENSE.txt,NOTICE.md -Destination $out
     Write-Host "Ready at $out/PadRelay-Next.exe"
 } finally {

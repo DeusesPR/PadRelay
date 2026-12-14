@@ -9,6 +9,16 @@ Play minimizes the window and sends the saved controls to your game.
 Use Save & play after editing. Reopen the app from its icon near the clock.
 If a controller is missing, choose Tools, then Check setup.
 
+Terminal tools
+--------------
+The same mapping engine is available from PowerShell. To list the commands,
+run the following line.
+
+  & "$env:LOCALAPPDATA\PadRelay-Next\PadRelay-Next-CLI.exe" help
+
+Use simulate to check a layout without a controller. Use configure to try
+edits in a draft. Type save to keep the changes or quit to discard them.
+
 Separate Preview Installation
 -----------------------------
 PadRelay Next installs into its own per-user folder:

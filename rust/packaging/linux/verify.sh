@@ -47,6 +47,7 @@ for ext in deb rpm tar.gz; do
     done
     cmp rust/packaging/linux/padrelay-next.sh "$launcher"
     python3 -B rust/packaging/notices/check_bundle.py "$docs/licenses/Rust"
+    python3 -B rust/qa/console.py "$launcher"
     python3 -B rust/qa/editor_ui.py "$launcher" --output "$work/frames-$ext" "${compare[@]}"
     if [[ "$ext" == deb ]]; then
         compare=(--compare "$work/frames-deb/frames.json")

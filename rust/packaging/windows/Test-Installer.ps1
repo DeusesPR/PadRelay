@@ -131,6 +131,7 @@ Assert-NotMatch $filesSection 'USBip-' 'The driver installer must not be bundled
 # Mandatory files, shortcuts, postinstall launch, and driver guidance
 foreach ($requiredFile in @(
     'PadRelay-Next.exe',
+    'PadRelay-Next-CLI.exe',
     'SDL3.dll',
     'LICENSE.txt',
     'NOTICE.md',
@@ -138,7 +139,7 @@ foreach ($requiredFile in @(
     'FIRST-USE-GUIDE.txt',
     'licenses\\\*'
 )) {
-    Assert-Match $iss $requiredFile "Installer [Files] must package $requiredFile."
+    Assert-Match $filesSection $requiredFile "Installer [Files] must package $requiredFile."
 }
 Assert-Match $iss '(?m)^Name:\s*desktopicon;' 'Installer must offer an optional desktop shortcut task.'
 Assert-Match $iss '(?m)^Filename:\s*"\{app\}\\PadRelay-Next\.exe".*postinstall' 'Installer must offer optional postinstall launch.'
