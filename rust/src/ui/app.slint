@@ -372,7 +372,11 @@ export component App inherits Window {
                     clip:true;
                     scroll := ScrollView {
                         horizontal-scrollbar-policy:always-off;
-                        content-height:panel.preferred-height;
+                        // Keep the scroll bar out of live redraws. Measuring text
+                        // on a new sample rarely changes the height of the form.
+                        private property <length> measured-height: panel.preferred-height;
+                        init => { self.content-height = self.measured-height; }
+                        changed measured-height => { self.content-height = self.measured-height; }
                         property <int> selection:root.creating ? -1 : root.testing ? -2 :
                             root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
                         changed selection=>{self.content-y=0px;}
