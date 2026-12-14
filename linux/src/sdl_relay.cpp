@@ -1,6 +1,7 @@
 #include "sdl_relay.hpp"
 
 #include "mapping.hpp"
+#include "preview.hpp"
 #include "profile.hpp"
 #include "uinput_xbox.hpp"
 #include "version.hpp"
@@ -9,18 +10,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <poll.h>
 #include <sstream>
 #include <unistd.h>
 #include <vector>
+
 
 namespace padrelay {
 
@@ -661,6 +666,469 @@ int run_doctor(const std::string& profile_path) {
     }
     std::cout << "One or more checks failed. See messages above.\n";
     return 1;
+}
+
+namespace {
+
+struct PreviewSdlSlot {
+    SDL_JoystickID id = 0;
+    SDL_Gamepad* gamepad = nullptr;
+    float gyro[3] = {0.0f, 0.0f, 0.0f};
+    bool gyro_enabled = false;
+    RawControllerFrame last_frame{};
+
+    bool active() const { return gamepad != nullptr; }
+
+    void sync_gyro(bool want) {
+        if (!gamepad) return;
+        if (want != gyro_enabled) {
+            if (SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_GYRO, want)) {
+                gyro_enabled = want;
+            }
+            if (!want) {
+                gyro[0] = gyro[1] = gyro[2] = 0.0f;
+            }
+        }
+    }
+
+    int battery_percent() const {
+        if (!gamepad) return -1;
+        int percent = -1;
+        const SDL_PowerState st = SDL_GetGamepadPowerInfo(gamepad, &percent);
+        if (percent >= 0) {
+            return std::clamp(percent, 0, 100);
+        }
+        if (st == SDL_POWERSTATE_CHARGED) {
+            return 100;
+        }
+        return -1;
+    }
+
+    RawControllerFrame sample_frame() const {
+        RawControllerFrame f{};
+        if (!gamepad) return f;
+
+        for (const auto& entry : kSdlButtonMap) {
+            f.buttons[static_cast<std::size_t>(entry.src)] =
+                SDL_GetGamepadButton(gamepad, entry.sdl_btn);
+        }
+
+        f.left_x = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX);
+        f.left_y = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
+        f.right_x = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX);
+        f.right_y = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY);
+        f.left_trigger = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+        f.right_trigger = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+
+        bool down = false;
+        float x = 0.5f, y = 0.5f, pressure = 0.0f;
+        if (SDL_GetGamepadTouchpadFinger(gamepad, 0, 0, &down, &x, &y, &pressure)) {
+            f.left_pad.touching = down;
+            f.left_pad.x = x;
+            f.left_pad.y = y;
+        }
+        down = false;
+        x = 0.5f;
+        y = 0.5f;
+        pressure = 0.0f;
+        if (SDL_GetGamepadTouchpadFinger(gamepad, 1, 0, &down, &x, &y, &pressure)) {
+            f.right_pad.touching = down;
+            f.right_pad.x = x;
+            f.right_pad.y = y;
+        }
+
+        if (gyro_enabled) {
+            f.gyro_x = gyro[0];
+            f.gyro_y = gyro[1];
+            f.gyro_z = gyro[2];
+        }
+        return f;
+    }
+
+    void close() {
+        if (gamepad) {
+            if (gyro_enabled) {
+                SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_GYRO, false);
+                gyro_enabled = false;
+            }
+            SDL_CloseGamepad(gamepad);
+            gamepad = nullptr;
+        }
+        id = 0;
+        gyro[0] = gyro[1] = gyro[2] = 0.0f;
+        last_frame = {};
+    }
+};
+
+bool preview_non_axis_changed(const PreviewSnapshot& a, const PreviewSnapshot& b) {
+    return a.players != b.players ||
+           a.player != b.player ||
+           a.battery != b.battery ||
+           a.pressed != b.pressed ||
+           a.outputs != b.outputs ||
+           a.set != b.set ||
+           a.rapid != b.rapid ||
+           a.count != b.count;
+}
+
+bool preview_significant_axis_change(const std::array<int, 6>& a, const std::array<int, 6>& b) {
+    for (std::size_t i = 0; i < 6; ++i) {
+        if (a[i] == b[i]) continue;
+        if (a[i] == 0 || b[i] == 0) return true;
+        if (std::abs(a[i] - b[i]) >= 256) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+int run_preview(const PreviewOptions& opts) {
+    std::signal(SIGPIPE, SIG_IGN);
+    install_signal_handlers();
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+
+    const std::string profile_path = opts.profile_path.empty() ? default_profile_path() : opts.profile_path;
+    Profile active_profile = Profile::defaults();
+    {
+        const auto loaded = load_profile_file(profile_path);
+        if (!loaded.ok) {
+            std::cerr << "[padrelay] preview profile error: " << loaded.error << "\n";
+            return 1;
+        }
+        active_profile = loaded.profile;
+    }
+
+    PreviewSession session(active_profile);
+
+    std::string sdl_err;
+    const bool sdl_ready = init_sdl_triton(&sdl_err);
+    if (!sdl_ready) {
+        std::cerr << "[padrelay] preview SDL unavailable, running offline simulation only: " << sdl_err << "\n";
+    }
+
+    std::array<PreviewSdlSlot, kPreviewMaxPlayers> sdl_slots{};
+
+    auto find_slot_by_id = [&](SDL_JoystickID id) -> int {
+        for (int i = 0; i < kPreviewMaxPlayers; ++i) {
+            if (sdl_slots[static_cast<std::size_t>(i)].active() &&
+                sdl_slots[static_cast<std::size_t>(i)].id == id) {
+                return i;
+            }
+        }
+        return -1;
+    };
+
+    auto sync_all_gyro = [&]() {
+        const bool want = session.uses_gyro();
+        for (auto& slot : sdl_slots) {
+            slot.sync_gyro(want);
+        }
+    };
+
+    auto open_preview_controller = [&](SDL_JoystickID id) {
+        if (!sdl_ready || find_slot_by_id(id) >= 0) {
+            return;
+        }
+        const uint16_t vid = SDL_GetGamepadVendorForID(id);
+        const uint16_t pid = SDL_GetGamepadProductForID(id);
+        if (!is_steam_triton_id(vid, pid)) {
+            return;
+        }
+        int free_idx = -1;
+        for (int i = 0; i < kPreviewMaxPlayers; ++i) {
+            if (!sdl_slots[static_cast<std::size_t>(i)].active()) {
+                free_idx = i;
+                break;
+            }
+        }
+        if (free_idx < 0) {
+            return;
+        }
+        SDL_Gamepad* pad = SDL_OpenGamepad(id);
+        if (!pad) {
+            return;
+        }
+        auto& slot = sdl_slots[static_cast<std::size_t>(free_idx)];
+        slot.id = id;
+        slot.gamepad = pad;
+        slot.sync_gyro(session.uses_gyro());
+        slot.last_frame = slot.sample_frame();
+        session.set_slot_physical_state(free_idx, true, slot.battery_percent(), slot.last_frame);
+    };
+
+    auto close_preview_controller = [&](SDL_JoystickID id) {
+        const int idx = find_slot_by_id(id);
+        if (idx < 0) return;
+        sdl_slots[static_cast<std::size_t>(idx)].close();
+        session.reset_slot(idx);
+    };
+
+    if (sdl_ready) {
+        SDL_UpdateGamepads();
+        int initial_count = 0;
+        if (SDL_JoystickID* ids = SDL_GetGamepads(&initial_count)) {
+            for (int i = 0; i < initial_count; ++i) {
+                open_preview_controller(ids[i]);
+            }
+            SDL_free(ids);
+        }
+    }
+
+    const int orig_stdin_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    if (orig_stdin_flags >= 0) {
+        (void)fcntl(STDIN_FILENO, F_SETFL, orig_stdin_flags | O_NONBLOCK);
+    }
+
+    bool quit_requested = false;
+    bool has_emitted = false;
+    PreviewSnapshot last_emitted{};
+    uint64_t last_emit_ms = 0;
+
+    auto maybe_emit = [&](const PreviewSnapshot& snap, uint64_t now_ms, bool force) {
+        bool should_emit = !has_emitted || force;
+        if (!should_emit) {
+            const bool non_axis = preview_non_axis_changed(snap, last_emitted);
+            const bool heartbeat = (now_ms >= last_emit_ms) && ((now_ms - last_emit_ms) >= 1000);
+            const bool axis_changed = (snap.axes != last_emitted.axes);
+            const bool axis_due = axis_changed &&
+                                  ((now_ms >= last_emit_ms && (now_ms - last_emit_ms) >= 16) ||
+                                   preview_significant_axis_change(snap.axes, last_emitted.axes));
+            should_emit = non_axis || heartbeat || axis_due;
+        }
+        if (!should_emit) {
+            return;
+        }
+        std::cout << format_preview_json(snap) << '\n' << std::flush;
+        if (!std::cout.good()) {
+            quit_requested = true;
+            return;
+        }
+        last_emitted = snap;
+        last_emit_ms = now_ms;
+        has_emitted = true;
+    };
+
+    auto reload_profile = [&]() {
+        const auto loaded = load_profile_file(profile_path);
+        if (!loaded.ok) {
+            std::cerr << "[padrelay] preview keeping previous profile; reload failed: " << loaded.error << "\n";
+            return;
+        }
+        active_profile = loaded.profile;
+        session.set_profile(active_profile);
+        sync_all_gyro();
+    };
+
+    // Emit initial snapshot immediately at startup.
+    {
+        const uint64_t now = monotonic_ms();
+        maybe_emit(session.evaluate(now), now, true);
+    }
+
+    std::string stdin_buf;
+    stdin_buf.reserve(512);
+
+    auto process_command_line = [&](std::string_view line) {
+        const PreviewCommand cmd = parse_preview_command(line);
+        switch (cmd.kind) {
+            case PreviewCommandKind::Quit:
+                quit_requested = true;
+                return;
+            case PreviewCommandKind::Reload: {
+                reload_profile();
+                const uint64_t now = monotonic_ms();
+                maybe_emit(session.evaluate(now), now, true);
+                return;
+            }
+            case PreviewCommandKind::Player: {
+                if (session.select_player(cmd.player)) {
+                    const uint64_t now = monotonic_ms();
+                    maybe_emit(session.evaluate(now), now, true);
+                }
+                return;
+            }
+            case PreviewCommandKind::Down:
+            case PreviewCommandKind::Up: {
+                const bool is_down = (cmd.kind == PreviewCommandKind::Down);
+                if (session.apply_control_event(cmd.target, is_down,
+                                                cmd.has_axis_xy, cmd.axis_x, cmd.axis_y)) {
+                    const uint64_t now = monotonic_ms();
+                    maybe_emit(session.evaluate(now), now, false);
+                }
+                return;
+            }
+            case PreviewCommandKind::None:
+            case PreviewCommandKind::Invalid:
+            default:
+                return;
+        }
+    };
+
+    auto drain_stdin = [&]() {
+        char buf[512];
+        bool eof_reached = false;
+        for (;;) {
+            const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
+            if (n > 0) {
+                stdin_buf.append(buf, static_cast<std::size_t>(n));
+                std::size_t nl = std::string::npos;
+                while (!quit_requested && (nl = stdin_buf.find('\n')) != std::string::npos) {
+                    const std::string line = stdin_buf.substr(0, nl);
+                    stdin_buf.erase(0, nl + 1);
+                    process_command_line(line);
+                }
+                if (quit_requested) {
+                    return;
+                }
+                // Guard against unbounded line growth without newlines
+                if (stdin_buf.size() > 8192) {
+                    stdin_buf.clear();
+                }
+                continue;
+            }
+            if (n == 0) {
+                eof_reached = true;
+                break;
+            }
+            if (errno == EINTR) {
+                if (g_stop_requested) {
+                    quit_requested = true;
+                    return;
+                }
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            // Closed or unreadable stdin -> clean exit
+            eof_reached = true;
+            break;
+        }
+
+        if (eof_reached) {
+            if (!quit_requested && !stdin_buf.empty()) {
+                const std::string tail = std::move(stdin_buf);
+                stdin_buf.clear();
+                process_command_line(tail);
+            }
+            quit_requested = true;
+        }
+    };
+
+    while (!g_stop_requested && !quit_requested) {
+        if (g_reload_requested) {
+            g_reload_requested = 0;
+            reload_profile();
+            const uint64_t now = monotonic_ms();
+            maybe_emit(session.evaluate(now), now, true);
+        }
+
+        if (sdl_ready) {
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) {
+                switch (ev.type) {
+                    case SDL_EVENT_GAMEPAD_ADDED:
+                        open_preview_controller(ev.gdevice.which);
+                        break;
+                    case SDL_EVENT_GAMEPAD_REMOVED:
+                        close_preview_controller(ev.gdevice.which);
+                        break;
+                    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                    case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                        const int idx = find_slot_by_id(ev.gbutton.which);
+                        if (idx < 0) break;
+                        auto& slot = sdl_slots[static_cast<std::size_t>(idx)];
+                        for (const auto& entry : kSdlButtonMap) {
+                            if (entry.sdl_btn != ev.gbutton.button) continue;
+                            slot.last_frame.buttons[static_cast<std::size_t>(entry.src)] = ev.gbutton.down;
+                            session.set_slot_physical_state(idx, true, slot.battery_percent(), slot.last_frame);
+                            if (idx == session.selected_player() - 1) {
+                                const uint64_t now = monotonic_ms();
+                                maybe_emit(session.evaluate(now), now, false);
+                            }
+                            break;
+                        }
+                        break;
+                    }
+                    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+                        if (ev.gsensor.sensor == SDL_SENSOR_GYRO) {
+                            const int idx = find_slot_by_id(ev.gsensor.which);
+                            if (idx >= 0) {
+                                auto& s = sdl_slots[static_cast<std::size_t>(idx)];
+                                s.gyro[0] = ev.gsensor.data[0];
+                                s.gyro[1] = ev.gsensor.data[1];
+                                s.gyro[2] = ev.gsensor.data[2];
+                            }
+                        }
+                        break;
+                    case SDL_EVENT_QUIT:
+                        g_stop_requested = 1;
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            for (int i = 0; i < kPreviewMaxPlayers; ++i) {
+                auto& slot = sdl_slots[static_cast<std::size_t>(i)];
+                if (!slot.active()) continue;
+                slot.last_frame = slot.sample_frame();
+                session.set_slot_physical_state(i, true, slot.battery_percent(), slot.last_frame);
+            }
+        }
+
+        drain_stdin();
+        if (g_stop_requested || quit_requested) {
+            break;
+        }
+
+        const uint64_t now = monotonic_ms();
+        maybe_emit(session.evaluate(now), now, false);
+        if (g_stop_requested || quit_requested) {
+            break;
+        }
+
+        bool any_physical = false;
+        for (const auto& slot : sdl_slots) {
+            if (slot.active()) {
+                any_physical = true;
+                break;
+            }
+        }
+
+        int wait_ms = any_physical ? 4 : 25;
+        const uint64_t elapsed_since_emit = (now >= last_emit_ms) ? (now - last_emit_ms) : 0;
+        const uint64_t until_heartbeat = (elapsed_since_emit >= 1000) ? 0 : (1000 - elapsed_since_emit);
+        wait_ms = std::min(wait_ms, static_cast<int>(until_heartbeat));
+
+        if (const auto wake = session.next_wakeup_ms()) {
+            if (*wake <= now) {
+                wait_ms = 0;
+            } else {
+                const uint64_t delta = *wake - now;
+                wait_ms = std::min(wait_ms, static_cast<int>(std::min<uint64_t>(delta, 25)));
+            }
+        }
+
+        if (wait_ms > 0) {
+            struct pollfd pfd{};
+            pfd.fd = STDIN_FILENO;
+            pfd.events = POLLIN;
+            (void)::poll(&pfd, 1, wait_ms);
+        }
+    }
+
+    if (orig_stdin_flags >= 0) {
+        (void)fcntl(STDIN_FILENO, F_SETFL, orig_stdin_flags);
+    }
+
+    for (auto& slot : sdl_slots) {
+        slot.close();
+    }
+    if (sdl_ready) {
+        SDL_Quit();
+    }
+    return 0;
 }
 
 }  // namespace padrelay

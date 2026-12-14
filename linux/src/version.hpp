@@ -3,7 +3,7 @@
 #include <string>
 
 #ifndef PADRELAY_LINUX_VERSION
-#define PADRELAY_LINUX_VERSION "0.1.0-linux"
+#define PADRELAY_LINUX_VERSION "0.2.0"
 #endif
 
 #ifndef PADRELAY_GIT_COMMIT

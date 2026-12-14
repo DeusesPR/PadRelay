@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.deusespr.padrelay</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>PadRelay</name>
+  <summary>Use your 2026 Steam Controller as an Xbox 360 gamepad</summary>
+  <description>
+    <p>
+      PadRelay relays the 2026 Steam Controller (USB-C, Wireless Puck, or Bluetooth LE)
+      as a standard Xbox 360 virtual controller on Linux without requiring Steam.
+    </p>
+    <p>
+      Configure button remappings, rear paddles, trackpads, gyro aiming, rumble scaling,
+      and action sets from the desktop interface or command line. System packages
+      automatically configure non-root udev permissions and uinput module loading.
+    </p>
+  </description>
+  <launchable type="desktop-id">padrelay.desktop</launchable>
+  <url type="homepage">https://github.com/DeusesPR/PadRelay</url>
+  <url type="bugtracker">https://github.com/DeusesPR/PadRelay/issues</url>
+  <provides>
+    <binary>padrelay</binary>
+    <binary>padrelay-gui</binary>
+  </provides>
+  <categories>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+</component>

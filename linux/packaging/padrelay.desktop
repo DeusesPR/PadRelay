@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=PadRelay
+GenericName=Steam Controller Gamepad Relay
+Comment=Use your 2026 Steam Controller as an Xbox 360 gamepad
+Exec=/usr/bin/padrelay-gui
+Icon=padrelay
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=controller;gamepad;steam;xbox;uinput;remap;joystick;
+StartupNotify=true
+StartupWMClass=io.github.deusespr.padrelay

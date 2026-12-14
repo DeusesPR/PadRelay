@@ -1,8 +1,29 @@
-# PadRelay for Linux (preview)
+# PadRelay for Linux · Desktop preview 0.2.0
 
-This x86-64 preview uses a terminal menu. The Windows graphical editor and its JSON layouts are not included. Real controller and game compatibility still needs testing.
+Use a 2026 Steam Controller as an Xbox controller without running Steam. This x86-64 preview includes a graphical editor and offline testing. Physical controllers and games still need field testing.
 
-**Use your 2026 Steam Controller in Linux games as a standard Xbox 360 controller without Steam.**
+[**Ubuntu / Debian (.deb)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.deb) · [**Fedora (.rpm)**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.rpm) · [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.tar.gz)
+
+## Start playing
+
+1. Open the package for your distribution in its software installer. Choose **Install** and approve the system prompt. The package sets up controller permissions. Reconnect your controller or puck after installation.
+2. Open **PadRelay** from Applications. Plug in via USB-C, use your wireless puck or pair via Bluetooth. You can edit and test offline.
+3. Click a control on either side of the controller. Choose an Xbox action and press style. For an alternate set, click the button you want to hold, choose **Switch sets**, then **Only while held** and **Edit buttons**. Change any controls in the new set.
+4. Open **Test**. Press buttons on your controller or click the diagram once to hold and again to release. Check **Active set** and **Game receives**. Game output stays paused while editing and testing.
+5. Choose **Save & play** or **Minimize to play**, then start the game. Restore PadRelay to edit. Closing the app stops the relay.
+
+![PadRelay desktop with front and back controls](../docs/media/linux.png)
+
+**Add game** starts a profile from your default controls. Save it to activate automatic switching while you play. PadRelay checks running games locally, so close one game before opening another. All connected controllers use the same active profile.
+
+**Layouts & sharing** saves reusable controls and exchanges Linux profiles and compatible Windows JSON layouts. Check conversion warnings before applying a layout. Linux focuses on Xbox output and lacks some Windows actions, including keyboard and mouse mappings.
+
+![Button editor](../docs/media/linux-edit.png)
+![Offline testing](../docs/media/linux-test.png)
+
+If your software installer cannot open a downloaded package, run `sudo apt install ./PadRelay-linux-x86_64.deb` or `sudo dnf install ./PadRelay-linux-x86_64.rpm` from the download folder. Packages target modern x86-64 desktop systems with Python 3.10+, GTK 3 and glibc 2.35+. Open **Settings** to check permissions or look for Linux updates. Stop any earlier PadRelay terminal relay or user service before using the desktop app.
+
+## How it works
 
 PadRelay for Linux is a lightweight, native C++20 relay built against the repository's pinned SDL3 source (with PadRelay's Steam Controller reconnect and Steam-button timing patches) and the Linux kernel `uinput` subsystem.
 
@@ -15,7 +36,7 @@ PadRelay for Linux is a lightweight, native C++20 relay built against the reposi
 - **Interactive terminal menu and commands** — remap face buttons, rear paddles (`l4`, `r4`, `l5`, `r5`), Quick Access (`quick`), trackpad clicks/directions, sticks, triggers, gyro-to-stick, Rapid, toggle modes, action sets, and rumble strength. Changes live-reload automatically.
 - **Offline mapping simulator** — verify remappings deterministically with `padrelay simulate` even without hardware connected.
 
-## Quick Start (Prebuilt Archive)
+## Portable archive and terminal options
 
 Extract the downloaded `PadRelay-linux-x86_64.tar.gz` archive:
 
@@ -40,6 +61,8 @@ To remove those system rules later:
 sudo ./packaging/setup-udev.sh --uninstall
 ```
 
+Run `./padrelay-gui` for the desktop editor. The portable version requires GTK 3, PyGObject and Cairo. The remaining commands are optional.
+
 ### 2. Optional user-space install (no root)
 
 ```bash
@@ -59,7 +82,7 @@ sudo ./packaging/setup-udev.sh --uninstall
 ./bin/padrelay run
 ```
 
-Connect your 2026 Steam Controller over USB-C, wireless puck, or Bluetooth. Games (native Linux, Proton/Wine, RetroArch, etc.) will immediately see an Xbox 360 controller.
+Connect your 2026 Steam Controller over USB-C, wireless puck, or Bluetooth. Check the game's input settings for the virtual Xbox 360 controller.
 
 To run automatically in the background as your normal user (if installed with `--with-service`):
 
@@ -130,14 +153,18 @@ Only trusted standard Ubuntu build tools and the repository's pinned `deps/SDL` 
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build pkg-config libudev-dev
+sudo apt-get install -y build-essential cmake ninja-build pkg-config libudev-dev rpm cpio desktop-file-utils xvfb xauth python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0
 
 git submodule update --init --depth 1 deps/SDL
 bash linux/scripts/build-package.sh
+bash linux/tests/run_preview_tests.sh dist/linux/build/padrelay
+xvfb-run -a python3 -B -m unittest discover -s linux/tests
+bash linux/scripts/package-desktop.sh dist/linux/PadRelay-linux-x86_64
 ```
 
 This prepares a temporary patched copy of `deps/SDL` (keeping the submodule clean), compiles `padrelay` statically against SDL3, runs all C++ unit tests, SDL Triton reconnect tests, and simulated CLI mapping tests, verifies shared-library dependencies, and writes:
 
+- `.deb` and `.rpm` desktop packages with SHA-256 checksums
 - `dist/linux/PadRelay-linux-x86_64.tar.gz`
 - `dist/linux/PadRelay-linux-x86_64.tar.gz.sha256`
 

@@ -17,8 +17,8 @@ STAGE_DIR="${DIST_ROOT}/${ARCHIVE_NAME}"
 ARCHIVE_PATH="${DIST_ROOT}/${ARCHIVE_NAME}.tar.gz"
 
 SDL_PIN="ea3042350d3aac4b83ae83047185ba703d8f0a5c"
-VERSION="${PADRELAY_LINUX_VERSION:-0.1.0-linux}"
-GIT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
+VERSION="${PADRELAY_LINUX_VERSION:-0.2.0}"
+GIT_COMMIT="${PADRELAY_GIT_COMMIT:-$(git -C "${REPO_ROOT}" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)}"
 JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || echo 4)}"
 
 echo "==> [1/6] Preparing pinned SDL3 source with PadRelay receiver patches"

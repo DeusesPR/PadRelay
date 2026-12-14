@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "preview.hpp"
 #include "profile.hpp"
 #include "sdl_relay.hpp"
 #include "simulate.hpp"
@@ -34,6 +35,7 @@ void print_usage(std::ostream& os) {
        << "  padrelay devices\n"
        << "  padrelay doctor [--profile PATH]\n"
        << "  padrelay simulate [--profile PATH] [--script PATH|-]\n"
+       << "  padrelay preview [--profile PATH]\n"
        << "  padrelay version\n"
        << "  padrelay help\n\n"
        << "Examples:\n"
@@ -405,6 +407,19 @@ int cmd_run(const std::vector<std::string>& args) {
     return run_relay(opts);
 }
 
+int cmd_preview(const std::vector<std::string>& args) {
+    PreviewOptions opts;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--profile" && i + 1 < args.size()) {
+            opts.profile_path = args[++i];
+        } else {
+            std::cerr << "Unknown option for 'preview': " << args[i] << "\n";
+            return 1;
+        }
+    }
+    return run_preview(opts);
+}
+
 }  // namespace
 
 }  // namespace padrelay
@@ -497,6 +512,9 @@ int main(int argc, char** argv) {
     }
     if (cmd == "simulate" || cmd == "sim") {
         return cmd_simulate(rest);
+    }
+    if (cmd == "preview") {
+        return cmd_preview(rest);
     }
 
     // If the user passed flags directly (e.g. `padrelay --profile foo.conf`), treat as `run`

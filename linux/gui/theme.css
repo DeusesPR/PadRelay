@@ -1,0 +1,45 @@
+* { font-family: "Inter", "Ubuntu", "Cantarell", sans-serif; font-size: 14px; }
+window, dialog, .bar, headerbar { background: #17181e; color: #f6f7fa; }
+headerbar { border-bottom: 1px solid #30323a; box-shadow: none; padding: 5px 12px; }
+label { color: #f6f7fa; }
+.brand { font-size: 23px; font-weight: bold; letter-spacing: -0.5px; }
+.title { font-size: 21px; font-weight: bold; }
+.dim-label, .dim-label label, .flat label { color: #b8bdcc; }
+.small { font-size: 13px; }
+.signal { color: #60e3ba; }
+.accent { color: #ff897d; }
+button, entry, spinbutton, combobox button {
+  background: #252730; border-radius: 8px; border: 1px solid #373944;
+  color: #f6f7fa; padding: 6px 12px; min-height: 22px; box-shadow: none; text-shadow: none;
+}
+button label { font-weight: 600; }
+button:hover, button.flat:hover { background: #353844; }
+button:active, button:checked, button.chosen { background: #4a2a2c; border-color: #a55049; }
+button:checked label, button.chosen label { color: #ff8275; }
+button:focus, entry:focus { border-color: #ff8a7d; }
+button.flat { background: transparent; border-color: transparent; }
+button.suggested-action { background: #ff705f; border-color: #ff705f; padding: 7px 19px; }
+button.suggested-action label { color: #210d09; }
+button.suggested-action:hover { background: #ff8b7b; }
+button:disabled, button:disabled label { color: #878b99; background: #21222a; border-color: #2c2e35; }
+button.nav { background: transparent; border: none; border-bottom: 3px solid transparent; padding: 12px 14px; border-radius: 0; }
+button.nav label { color: #b9bfcd; }
+button.nav.chosen { border-bottom-color: #ff705f; }
+button.nav:hover label, button.nav.chosen label { color: white; }
+button.tile { padding: 5px 7px; }
+.canvas, .canvas viewport, .canvas > box { background: #101115; }
+.panel, .panel viewport { background: #1b1c23; }
+.card { background: #24262e; border-radius: 10px; }
+separator { background: #34363f; min-height: 1px; min-width: 1px; }
+popover, menu, list, treeview, textview text { background: #21232b; color: white; }
+menuitem, row { padding: 6px; }
+menuitem:hover, row:selected, treeview:selected { background: #514046; }
+scale highlight, progressbar progress { background: #ff705f; border-color: #ff705f; }
+scale trough, progressbar trough { background: #373a45; border: none; min-height: 5px; }
+scrollbar slider { background-color: #545866; min-width: 5px; }
+combobox arrow { color: #c1c6d4; }
+tooltip, tooltip label { background: #282a32; color: white; }
+
+
+progressbar text { color: #eceef5; }
+label.dim-label { opacity: 1; }

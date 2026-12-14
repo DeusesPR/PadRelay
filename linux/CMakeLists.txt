@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(PADRELAY_LINUX_VERSION "0.1.0-linux" CACHE STRING "PadRelay Linux edition version")
+set(PADRELAY_LINUX_VERSION "0.2.0" CACHE STRING "PadRelay Linux edition version")
 set(PADRELAY_GIT_COMMIT "unknown" CACHE STRING "PadRelay git short commit")
 set(PADRELAY_SDL_PIN "ea3042350d3aac4b83ae83047185ba703d8f0a5c" CACHE STRING "Pinned SDL commit")
 set(PADRELAY_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "Repository root path")
@@ -66,6 +66,7 @@ add_library(padrelay_core STATIC
     src/controls.cpp
     src/profile.cpp
     src/mapping.cpp
+    src/preview.cpp
     src/uinput_xbox.cpp
     src/simulate.cpp
 )
@@ -88,6 +89,9 @@ target_link_libraries(padrelay PRIVATE padrelay_core SDL3::SDL3-static)
 
 if(PADRELAY_BUILD_TESTS)
     enable_testing()
+    add_executable(padrelay_preview_test tests/test_preview.cpp)
+    target_link_libraries(padrelay_preview_test PRIVATE padrelay_core)
+    add_test(NAME padrelay_preview_test COMMAND padrelay_preview_test)
 
     add_executable(padrelay_mapping_test tests/test_mapping.cpp)
     target_compile_options(padrelay_mapping_test PRIVATE ${PADRELAY_WARN_FLAGS})

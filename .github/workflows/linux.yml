@@ -19,14 +19,13 @@ jobs:
 
       - name: Install Ubuntu build tools
         run: |
-          if dpkg-query -W -f='${Status}\n' build-essential cmake ninja-build pkg-config libudev-dev 2>/dev/null | grep -c "install ok installed" | grep -qx 5; then exit 0; fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             cmake \
             ninja-build \
             pkg-config \
-            libudev-dev
+            libudev-dev rpm cpio desktop-file-utils xvfb xauth python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0
 
       - name: Initialize pinned SDL submodule
         run: |
@@ -34,7 +33,11 @@ jobs:
 
       - name: Build, test simulated mapping, and package archive
         run: |
+          export PYTHONDONTWRITEBYTECODE=1 GDK_BACKEND=x11
           bash linux/scripts/build-package.sh
+          bash linux/tests/run_preview_tests.sh dist/linux/build/padrelay
+          xvfb-run -a /usr/bin/python3 -m unittest discover -s linux/tests
+          bash linux/scripts/package-desktop.sh dist/linux/PadRelay-linux-x86_64
           if [[ -n "$(git status --porcelain --ignore-submodules=none)" ]]; then
             echo "Unexpected working tree or submodule changes after build:" >&2
             git status --porcelain --ignore-submodules=none >&2
@@ -49,5 +52,7 @@ jobs:
           path: |
             dist/linux/PadRelay-linux-x86_64.tar.gz
             dist/linux/PadRelay-linux-x86_64.tar.gz.sha256
+            dist/linux/PadRelay-linux-x86_64.deb*
+            dist/linux/PadRelay-linux-x86_64.rpm*
           if-no-files-found: error
           retention-days: 14

@@ -1,0 +1,80 @@
+%global debug_package %{nil}
+%global _build_id_links none
+%global __os_install_post %{nil}
+
+Name:           padrelay
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        Use your 2026 Steam Controller as an Xbox 360 gamepad
+License:        GPL-3.0-or-later
+URL:            https://github.com/DeusesPR/PadRelay
+AutoReqProv:    no
+
+Requires:       python3 >= 3.10
+Requires:       glibc >= 2.35
+Requires:       libstdc++
+Requires:       python3-gobject
+Requires:       (python3-cairo or python3-pycairo)
+Requires:       (gtk3 or typelib-1_0-Gtk-3_0)
+Recommends:     python3-gobject-cairo
+Recommends:     hicolor-icon-theme
+Recommends:     (systemd-udev or udev)
+
+%description
+PadRelay relays the 2026 Steam Controller (USB-C, Wireless Puck, or
+Bluetooth LE) as a standard Xbox 360 virtual controller on Linux without
+requiring Steam.
+
+Includes both the desktop graphical interface (padrelay-gui) and the
+command-line relay/configuration tool (padrelay), along with automatic
+non-root udev and uinput setup. Uninstalling removes system rules while
+preserving your personal PadRelay profiles.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+cp -a "@PAYLOAD_DIR@/." "%{buildroot}/"
+
+%post
+if command -v modprobe >/dev/null 2>&1; then
+    modprobe uinput >/dev/null 2>&1 || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+%postun
+if [ "${1:-0}" -eq 0 ]; then
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+fi
+
+%files
+%defattr(-,root,root,-)
+/usr/lib/padrelay
+/usr/bin/padrelay
+/usr/bin/padrelay-gui
+/usr/share/applications/padrelay.desktop
+/usr/share/metainfo/io.github.deusespr.padrelay.metainfo.xml
+/usr/lib/udev/rules.d/60-padrelay.rules
+/usr/lib/modules-load.d/padrelay-uinput.conf
+/usr/lib/systemd/user/padrelay.service
+/usr/share/doc/padrelay
+@ICON_FILES@

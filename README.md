@@ -2,11 +2,11 @@
 
 **Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
-[**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [**Linux x86-64 preview**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-linux-x86_64.tar.gz) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
+[**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [**Linux .deb**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.deb) · [**Linux .rpm**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.2.0/PadRelay-linux-x86_64.rpm) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
 
 PadRelay makes your controller appear as an Xbox 360 controller. Play games with Xbox controller support without adding them to Steam. Your games can still require their own launchers.
 
-**Linux preview** · [Get started](linux/README.md) with the native terminal menu, Xbox controller output and offline simulator. The graphical editor, per-game profiles and JSON layouts below are Windows features. Linux hardware testing is still needed.
+**Linux desktop preview** · [Install and get started](linux/README.md) with clickable front and back views, per-game profiles, action sets, layout sharing and offline testing. Hardware feedback is welcome.
 
 ## Windows features
 
