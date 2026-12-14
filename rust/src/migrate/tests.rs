@@ -98,6 +98,10 @@ fn windows_decodes_default_and_games_and_strips_private_metadata() {
     let bytes = serde_json::to_vec(&doc).unwrap();
     let migrated = windows(&bytes).expect("valid standalone-profiles.json should decode");
     assert_eq!(migrated.len(), 3);
+    for item in &migrated {
+        crate::layout::Layout::decode_exchange(&item.json)
+            .expect("earlier profiles must open in the Rust editor");
+    }
 
     // 1. Default profile
     let def = &migrated[0];
@@ -320,6 +324,8 @@ a = y
 "#;
 
     let res = linux(conf.as_bytes()).expect("full linux .conf should decode");
+    crate::layout::Layout::decode_exchange(&res.json)
+        .expect("legacy Linux profile opens in the Rust editor");
     assert_eq!(res.name, "Shooter Preset");
     assert!(res.executables.is_empty());
 

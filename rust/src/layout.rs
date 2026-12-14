@@ -32,7 +32,8 @@ const MIN_DELAY_MS: u16 = 50;
 const MAX_DELAY_MS: u16 = 3000;
 const MAX_HOLD_MS: u16 = 3000;
 
-const PROTECTED_LIVE_FILENAMES: [&str; 5] = [
+const PROTECTED_LIVE_FILENAMES: [&str; 6] = [
+    "padrelay-next-updates.json",
     "preferences.json",
     "standalone-profiles.json",
     "padrelay.json",
@@ -592,12 +593,16 @@ impl Layout {
         })
     }
 
+    /// Only physical clicks from the actual play layer can dismiss the editor.
+    /// Touch, motion and trigger pulls must never close a window.
+    pub fn return_buttons(&self, layer: usize) -> u64 {
+        (0..22)
+            .filter(|&i| !self.is_instant_switch(i) && self.digital(layer, i).output == EDITOR)
+            .fold(0, |mask, i| mask | (1 << i))
+    }
+
     pub fn editor_buttons(&self) -> u64 {
-        (0..=self.layers.len()).fold(0, |mask, n| {
-            (0..22)
-                .filter(|&i| self.binding(n, i).output == EDITOR)
-                .fold(mask, |m, i| m | (1 << i))
-        })
+        (0..self.layer_count()).fold(0, |mask, n| mask | self.return_buttons(n))
     }
 
     pub fn remove_layer(&mut self, layer: usize) {

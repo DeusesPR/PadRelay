@@ -18,9 +18,11 @@
 //!     argument false positives.
 
 mod discover;
+pub(crate) use discover::{steam_libraries, steam_roots};
+pub(crate) use select::local_directory;
 mod match_proc;
 mod select;
-mod vdf;
+pub(crate) mod vdf;
 
 #[cfg(test)]
 mod tests;

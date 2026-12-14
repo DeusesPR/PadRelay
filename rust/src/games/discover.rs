@@ -163,34 +163,7 @@ impl Catalog {
         if self.at_capacity() || !local_directory(root) {
             return;
         }
-        let mut libraries = vec![root.to_path_buf()];
-        for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
-            let vdf_path = root.join(rel);
-            let Some(text) = read_bounded_utf8(&vdf_path, MAX_VDF_BYTES) else {
-                continue;
-            };
-            let parsed = parse_vdf(&text);
-            let Some(lf) = parsed.get_ci("libraryfolders").and_then(|v| v.as_map()) else {
-                continue;
-            };
-            for (k, val) in lf {
-                if k.parse::<u32>().is_err() {
-                    continue;
-                }
-                if let Some(p) = val.as_str() {
-                    let trimmed = p.trim();
-                    if !trimmed.is_empty() {
-                        libraries.push(PathBuf::from(trimmed));
-                    }
-                } else if let Some(p) = val.get_str_ci("path") {
-                    let trimmed = p.trim();
-                    if !trimmed.is_empty() {
-                        libraries.push(PathBuf::from(trimmed));
-                    }
-                }
-            }
-        }
-
+        let libraries = steam_libraries(root);
         let mut seen_libs: HashSet<String> = HashSet::new();
         for lib in libraries {
             if self.at_capacity() {
@@ -942,12 +915,42 @@ fn read_bounded_utf8(path: &Path, limit: usize) -> Option<String> {
 // Platform-specific default root discovery
 // ---------------------------------------------------------------------------
 
+pub(crate) fn steam_libraries(root: &Path) -> Vec<PathBuf> {
+    let mut libraries = vec![root.to_path_buf()];
+    for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+        let vdf_path = root.join(rel);
+        let Some(text) = read_bounded_utf8(&vdf_path, MAX_VDF_BYTES) else {
+            continue;
+        };
+        let parsed = parse_vdf(&text);
+        let Some(lf) = parsed.get_ci("libraryfolders").and_then(|v| v.as_map()) else {
+            continue;
+        };
+        for (k, val) in lf {
+            if k.parse::<u32>().is_err() {
+                continue;
+            }
+            if let Some(p) = val.as_str() {
+                let trimmed = p.trim();
+                if !trimmed.is_empty() {
+                    libraries.push(PathBuf::from(trimmed));
+                }
+            } else if let Some(p) = val.get_str_ci("path") {
+                let trimmed = p.trim();
+                if !trimmed.is_empty() {
+                    libraries.push(PathBuf::from(trimmed));
+                }
+            }
+        }
+    }
+
+    libraries
+}
+
 #[cfg(target_os = "linux")]
-fn discover_linux(catalog: &mut Catalog) {
+pub(crate) fn steam_roots() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let xdg_data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let xdg_config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-
     // Steam roots
     let mut steam_roots = Vec::new();
     if let Some(ref data) = xdg_data {
@@ -960,6 +963,49 @@ fn discover_linux(catalog: &mut Catalog) {
         steam_roots.push(h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
         steam_roots.push(h.join("snap/steam/common/.local/share/Steam"));
     }
+
+    steam_roots
+}
+#[cfg(windows)]
+pub(crate) fn steam_roots() -> Vec<PathBuf> {
+    // 1. Steam
+    let mut steam_roots = Vec::new();
+    if let Some(path) = win_reg_read_string(
+        win_reg::HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Valve\Steam",
+        "InstallPath",
+        true,
+    ) {
+        steam_roots.push(PathBuf::from(path));
+    }
+    if let Some(path) = win_reg_read_string(
+        win_reg::HKEY_CURRENT_USER,
+        r"Software\Valve\Steam",
+        "SteamPath",
+        false,
+    ) {
+        steam_roots.push(PathBuf::from(path));
+    }
+    if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
+        steam_roots.push(PathBuf::from(pf86).join("Steam"));
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        steam_roots.push(PathBuf::from(pf).join("Steam"));
+    }
+
+    steam_roots
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn steam_roots() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn discover_linux(catalog: &mut Catalog) {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg_config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+
+    let steam_roots = steam_roots();
     for root in steam_roots {
         catalog.scan_steam_root(&root);
     }
@@ -999,30 +1045,7 @@ fn discover_linux(catalog: &mut Catalog) {
 
 #[cfg(windows)]
 fn discover_windows(catalog: &mut Catalog) {
-    // 1. Steam
-    let mut steam_roots = Vec::new();
-    if let Some(path) = win_reg_read_string(
-        win_reg::HKEY_LOCAL_MACHINE,
-        r"SOFTWARE\Valve\Steam",
-        "InstallPath",
-        true,
-    ) {
-        steam_roots.push(PathBuf::from(path));
-    }
-    if let Some(path) = win_reg_read_string(
-        win_reg::HKEY_CURRENT_USER,
-        r"Software\Valve\Steam",
-        "SteamPath",
-        false,
-    ) {
-        steam_roots.push(PathBuf::from(path));
-    }
-    if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
-        steam_roots.push(PathBuf::from(pf86).join("Steam"));
-    }
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        steam_roots.push(PathBuf::from(pf).join("Steam"));
-    }
+    let steam_roots = steam_roots();
     for root in steam_roots {
         catalog.scan_steam_root(&root);
     }

@@ -215,3 +215,98 @@ fn calibration_and_battery_settings_stay_in_private_storage() {
     assert!(store.save(&lib).is_err());
     assert_eq!(store.load().unwrap().battery_alert, 25);
 }
+
+#[test]
+fn stored_wav_is_content_addressed_and_played_without_exporting_the_label() {
+    use padrelay::feedback::{self, Cue, Player};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let wav = feedback::write_pcm(16000, 1, &[100, 200, -300, 400]);
+    let id = feedback::sound_id(&wav);
+    let sounds = store.sounds_dir();
+    assert!(store.install_sound("../outside", &wav, None).is_err());
+    assert!(store.install_sound(&"0".repeat(64), &wav, None).is_err());
+    store
+        .install_sound(&id, &wav, Some("../personal.wav"))
+        .unwrap();
+    assert!(feedback::read_sound_label(&sounds, &id).is_none());
+    store.install_sound(&id, &wav, Some("Reel.wav")).unwrap();
+    assert_eq!(
+        feedback::read_sound_label(&sounds, &id).as_deref(),
+        Some("Reel.wav")
+    );
+    let on = feedback::switch_cue(
+        &[Cue {
+            on_sound: id.clone(),
+            ..Cue::default()
+        }],
+        &["Fishing"],
+        0,
+        1,
+    )
+    .unwrap();
+    let play = || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let speaker = Player::new(move |pcm| {
+            tx.send(pcm.to_vec()).unwrap();
+        });
+        speaker.play_cue(sounds.clone(), &on);
+        speaker.close();
+        rx.try_recv().unwrap()
+    };
+    assert_eq!(play(), feedback::playback_wav(&wav));
+    let path = sounds.join(feedback::sound_wav_name(&id).unwrap());
+    fs::write(&path, b"unexpected data").unwrap();
+    assert_eq!(play(), feedback::chime(true));
+    assert!(store.install_sound(&id, &wav, None).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"unexpected data");
+}
+
+#[cfg(unix)]
+#[test]
+fn never_open_a_wav_fifo_or_write_into_a_linked_sound_directory() {
+    use padrelay::feedback;
+    use std::{
+        ffi::CString,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    symlink(other.path(), store.sounds_dir()).unwrap();
+    let wav = feedback::write_pcm(16000, 1, &[1, -1, 1, -1]);
+    assert!(
+        store
+            .install_sound(&feedback::sound_id(&wav), &wav, None)
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
+    let pipe = dir.path().join("pipe.wav");
+    let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    assert!(feedback::import_wav(&pipe).is_err());
+}
+
+#[test]
+fn a_different_saved_library_never_goes_live_without_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || Store::open(dir.path()).unwrap();
+    let mut store = open();
+    let absent = store.revision();
+    let mut library = Library::default();
+    assert_eq!(open().load_reviewed(absent).unwrap(), library);
+    store.save(&library).unwrap();
+    let initial = store.revision();
+    assert_ne!(initial, absent);
+    assert!(open().load_reviewed(absent).is_err());
+    library
+        .default
+        .layout
+        .set_binding(0, 0, button(actions::KEYBOARD));
+    let mut external = open();
+    external.save(&library).unwrap();
+    assert!(open().load_reviewed(initial).is_err());
+    assert_eq!(open().load_reviewed(external.revision()).unwrap(), library);
+    fs::remove_file(dir.path().join("preferences.json")).unwrap();
+    assert!(open().load_reviewed(initial).is_err());
+}

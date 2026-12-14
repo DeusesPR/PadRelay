@@ -27,6 +27,7 @@ controller_mappings {
 }"#;
 
 fn parse_import_json(imp: &Import) -> LayoutFile {
+    crate::layout::Layout::decode_exchange(&imp.json).expect("output must open in the Rust editor");
     serde_json::from_slice(&imp.json).expect("output JSON must deserialize as LayoutFile")
 }
 

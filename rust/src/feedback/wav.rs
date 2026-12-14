@@ -234,7 +234,10 @@ pub fn chime(entering: bool) -> &'static [u8] {
 pub fn acceptable_label(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 1024
-        && !name.chars().any(|ch| ch.is_control())
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
         && Path::new(name).file_name().and_then(|part| part.to_str()) == Some(name)
         && Path::new(name)
             .extension()
@@ -300,10 +303,10 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(0x0020_0000 | 0x0010_0000);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(0x20000);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path).map_err(|_| ERR_WAV_FILE)?;
     let meta = file.metadata().map_err(|_| ERR_WAV_FILE)?;

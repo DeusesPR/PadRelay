@@ -2,6 +2,7 @@
 use crate::{
     analog::Tuning,
     calibration::Calibration,
+    feedback,
     layout::{Layout, platform},
 };
 use serde::{Deserialize, Serialize};
@@ -244,9 +245,12 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     }
     Ok(data)
 }
-fn write_bytes(path: &Path, data: &[u8], replace: bool) -> Result<(), String> {
+pub(crate) fn write_bytes(path: &Path, data: &[u8], replace: bool) -> Result<(), String> {
     let dir = path.parent().ok_or("Invalid settings folder.")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if !regular_folder(dir) {
+        return Err("Choose a local settings folder.".into());
+    }
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     tmp.write_all(data)
         .and_then(|_| tmp.as_file().sync_all())
@@ -276,7 +280,7 @@ pub struct Store {
     original: Option<Vec<u8>>,
 }
 
-fn regular_folder(dir: &Path) -> bool {
+pub(crate) fn regular_folder(dir: &Path) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|m| {
         #[cfg(windows)]
         {
@@ -304,6 +308,65 @@ impl Store {
             .as_deref()
             .map_or_else(|| Ok(Library::default()), Library::parse)
     }
+    /// The service reopens the saved library on a different thread. Match the
+    /// exact bytes that the user reviewed before enabling keyboard actions.
+    pub fn revision(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        self.original
+            .as_ref()
+            .map_or([0; 32], |bytes| Sha256::digest(bytes).into())
+    }
+
+    pub fn load_reviewed(&self, expected: [u8; 32]) -> Result<Library, String> {
+        if self.revision() != expected {
+            return Err("Your saved profiles changed outside this window. Reopen PadRelay Next to review them before playing.".into());
+        }
+        self.load()
+    }
+
+    pub fn directory(&self) -> &Path {
+        self.path
+            .parent()
+            .expect("Preferences always have a directory")
+    }
+
+    pub fn sounds_dir(&self) -> PathBuf {
+        self.path.with_file_name("sounds")
+    }
+
+    /// Local labels never travel with a layout. Files are immutable by content id,
+    /// so an abandoned import cannot alter the sound of a saved profile.
+    pub fn install_sound(&self, id: &str, wav: &[u8], label: Option<&str>) -> Result<(), String> {
+        let file = feedback::sound_wav_name(id).ok_or("Invalid sound identifier.")?;
+        if wav.len() > feedback::MAX_WAV_BYTES
+            || feedback::sound_id(wav) != id
+            || feedback::clean_wav(wav)? != wav
+        {
+            return Err("The sound does not match its layout.".into());
+        }
+        let dir = self.sounds_dir();
+        fs::create_dir_all(self.directory()).map_err(|e| e.to_string())?;
+        if !regular_folder(self.directory()) {
+            return Err("Choose a local settings folder.".into());
+        }
+        if let Err(e) = fs::create_dir(&dir)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(e.to_string());
+        }
+        if !regular_folder(&dir) {
+            return Err("The sound folder must be a local directory.".into());
+        }
+        if feedback::read_stored_wav(&dir, id).is_err() {
+            write_bytes(&dir.join(file), wav, false)?;
+        }
+        if let Some(label) = label.filter(|name| feedback::acceptable_label(name)) {
+            // A missing or unwriteable label simply shows as “Custom sound”.
+            let _ = write_bytes(&dir.join(format!("{id}.txt")), label.as_bytes(), false);
+        }
+        Ok(())
+    }
+
     fn backup_dir(&self) -> PathBuf {
         self.path.with_file_name("backups")
     }

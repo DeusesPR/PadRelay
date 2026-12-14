@@ -1,0 +1,198 @@
+use super::*;
+use crate::engine::{Binding, Mode};
+use serde_json::json;
+use std::fs;
+
+#[test]
+fn named_copy_can_move_to_another_machine_without_source_paths() {
+    let local = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let store = Store::open(local.path()).unwrap();
+    let peer = Store::open(dest.path()).unwrap();
+    let mut layout = Layout::default();
+    let n = layout.add_layer("Flight", 4, true, 220).unwrap();
+    let wav = feedback::write_pcm(16000, 1, &[200, -100, 50, 100]);
+    let id = feedback::sound_id(&wav);
+    store
+        .install_sound(&id, &wav, Some("private-title.wav"))
+        .unwrap();
+    layout
+        .set_cue(
+            n,
+            feedback::Cue {
+                on_sound: id.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    layout.set_digital(
+        n,
+        15,
+        Binding {
+            output: 3,
+            mode: Mode::Rapid,
+            rate: 19,
+            ..Default::default()
+        },
+    );
+    let original = Proposal::copy("A private game title", &layout);
+    let path = save_copy(&store, "Night flight", &original).unwrap();
+    let copies = list_copies(local.path()).unwrap();
+    assert_eq!(copies.len(), 1);
+    let data = fs::read_to_string(&path).unwrap();
+    for private in [
+        "private-title.wav",
+        "A private game title",
+        "calibration",
+        "executables",
+        "batteryAlert",
+    ] {
+        assert!(!data.contains(private));
+    }
+    let selected = from_file(&copies[0].path).unwrap().pop().unwrap();
+    assert_eq!(selected.attachments(), 1);
+    assert_eq!(selected.title, "Night flight");
+    assert!(!peer.sounds_dir().exists());
+    let silent = selected.install(&peer, false).unwrap();
+    assert!(!peer.sounds_dir().exists());
+    assert_eq!(silent.cue(n).unwrap().on_sound, "chime");
+    assert_eq!(selected.install(&peer, true).unwrap(), layout);
+    assert_eq!(
+        feedback::read_stored_wav(&peer.sounds_dir(), &id).unwrap(),
+        wav
+    );
+    assert!(!peer.directory().join("preferences.json").exists());
+    assert!(save_copy(&store, "Night flight", &original).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), data);
+    let safe = local.path().join("Public.json");
+    selected.export(&store, &safe, false).unwrap();
+    assert!(!fs::read_to_string(&safe).unwrap().contains(&id));
+    assert!(copies[0].remove(&peer).is_err());
+    copies[0].remove(&store).unwrap();
+    assert!(list_copies(local.path()).unwrap().is_empty());
+}
+
+#[test]
+fn a_layout_name_cannot_escape_or_replace_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let item = Proposal::copy("Aim", &Layout::default());
+    for title in [
+        "",
+        " ",
+        "../Profile",
+        "a/b",
+        r"a\b",
+        "..",
+        "x:y",
+        "NUL",
+        "preferences",
+        "games",
+        "padrelay-next-updates",
+        "hide\u{202e}txt",
+    ] {
+        assert!(save_copy(&store, title, &item).is_err(), "accepted {title}");
+    }
+    for blocked in [
+        "backups/example.json",
+        "sounds/other.json",
+        "padrelay-next-updates.json",
+        "preferences.json",
+    ] {
+        assert!(
+            item.export(&store, &root.path().join(blocked), false)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn bulk_import_does_not_replace_default_or_a_known_game_or_read_unrelated_files() {
+    let base = tempfile::tempdir().unwrap();
+    let old = base.path().join("padrelay");
+    let current = base.path().join("PadRelay-Next");
+    let store = Store::open(&current).unwrap();
+    let games = old.join("games");
+    fs::create_dir_all(&games).unwrap();
+    let a = base.path().join("one.exe");
+    let b = base.path().join("two.exe");
+    fs::write(&a, b"").unwrap();
+    fs::write(&b, b"").unwrap();
+    let conf = "[buttons]\na = x\nb = key-65+mouse-left,rapid,19\n";
+    fs::write(old.join("profile.conf"), conf).unwrap();
+    for id in ["first", "second", "other"] {
+        fs::write(games.join(format!("{id}.conf")), conf).unwrap();
+    }
+    let index = json!({"version":1,"games":{
+        "first":{"name":"First","exe_path":a},
+        "second":{"name":"Second","exe_path":b},
+        "other":{"name":"Removed","exe_path":base.path().join("gone.exe")},
+        "bad":{"name":"No file"}
+    }});
+    let mut library = Library::default();
+    library.add("Existing", a.clone(), None).unwrap();
+    fs::write(old.join("games.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+    let items = earlier_profiles(base.path()).unwrap();
+    assert_eq!(items.len(), 4);
+    assert!(
+        items[0]
+            .warnings
+            .iter()
+            .any(|n| n.contains("could not be read"))
+    );
+    #[cfg(windows)]
+    let items = {
+        // Windows drive letters in a Linux index are ambiguous Wine paths.
+        // Reuse the mappings individually, but never guess an association.
+        assert_eq!(plan_games(&library, &items, &store).unwrap().added, 0);
+        assert!(items.iter().all(|p| p.layout.uses_desktop()));
+        let data = base.path().join("PadRelay/data");
+        fs::create_dir_all(&data).unwrap();
+        let bindings = json!({"a":{"output":"x","mode":"held"},
+            "b":{"output":"key-65","also":"mouse-left","mode":"rapid-held","rate":19}});
+        let win = json!({"default":{}, "games":[
+            {"title":"First","executable":a,"bindings":bindings},
+            {"title":"Second","executable":b,"bindings":bindings},
+            {"title":"Removed","executable":base.path().join("gone.exe"),"bindings":bindings}]});
+        fs::write(
+            data.join("standalone-profiles.json"),
+            serde_json::to_vec(&win).unwrap(),
+        )
+        .unwrap();
+        earlier_profiles(base.path()).unwrap()
+    };
+    let change = plan_games(&library, &items, &store).unwrap();
+    assert!(change.desktop);
+    assert_eq!(change.added, 1);
+    assert_eq!(change.skipped, 2);
+    assert_eq!(change.draft.default, library.default);
+    assert_eq!(change.draft.games[0], library.games[0]);
+    assert_eq!(change.draft.find(&b), Some(2));
+    assert_eq!(
+        change.draft.profile(2).unwrap().layout.digital(0, 1).rate,
+        19
+    );
+    assert_eq!(library.games.len(), 1);
+    assert_eq!(fs::read_to_string(old.join("profile.conf")).unwrap(), conf);
+    assert!(!current.exists());
+}
+
+#[test]
+fn windows_games_from_another_os_can_be_tried_without_reading_their_paths() {
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("standalone-profiles.json");
+    let data = json!({"default":{},"games":[{
+        "title":"Local","executable":"C:\\Private\\Sample.exe",
+        "bindings":{"x":{"output":"open-editor","mode":"held"}}
+    }]});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let incoming = from_file(&path).unwrap();
+    assert_eq!(incoming.len(), 2);
+    let store = Store::open(base.path()).unwrap();
+    let export = base.path().join("Public.json");
+    incoming[1].export(&store, &export, false).unwrap();
+    let wire = fs::read_to_string(export).unwrap();
+    assert!(!wire.contains("Sample") && !wire.contains("Private") && !wire.contains("Local"));
+    assert!(wire.contains("open-editor"));
+    assert!(Layout::load(&path).is_err());
+}

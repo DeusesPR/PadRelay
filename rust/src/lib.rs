@@ -17,7 +17,10 @@ pub mod profiles;
 pub mod relay;
 pub mod runtime;
 pub mod steam_layout;
+pub mod transfer;
 #[cfg(feature = "editor")]
 pub mod tray;
+#[cfg(feature = "editor")]
+pub mod updates;
 #[cfg(windows)]
 mod windows_output;

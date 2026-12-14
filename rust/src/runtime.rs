@@ -22,6 +22,24 @@ pub fn sdl_path() -> Result<PathBuf, String> {
     Ok(exe.with_file_name(file))
 }
 
+/// Button and trigger edges for "Press to edit". This uses the same calibrated
+/// thresholds as gameplay and never feeds a synthetic stage back into SDL.
+pub fn capture_buttons(layout: &Layout, layer: usize, frame: &Frame, previous: u64) -> u64 {
+    let mut held = frame.buttons & 0xfc3f_ffff;
+    for side in 0..2 {
+        let axis = layout.axis(layer, side + 2);
+        let raw = frame.axes[4 + side];
+        let full = 1u64 << (22 + side);
+        let soft = 1u64 << (24 + side);
+        if axes::crossed(raw, axis.threshold, previous & full != 0) {
+            held |= full;
+        } else if axes::crossed(raw, axis.soft_threshold(), previous & soft != 0) {
+            held |= soft;
+        }
+    }
+    held
+}
+
 pub struct Mapper {
     mapping: Engine,
     router: axes::Router,

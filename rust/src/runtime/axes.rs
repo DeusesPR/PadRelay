@@ -39,7 +39,7 @@ pub(super) struct Projected {
     pub motion: [i32; 2],
 }
 
-fn crossed(raw: i16, threshold: u8, was_down: bool) -> bool {
+pub(super) fn crossed(raw: i16, threshold: u8, was_down: bool) -> bool {
     if threshold == 0 {
         return false;
     }

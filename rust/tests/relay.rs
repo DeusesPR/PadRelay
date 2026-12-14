@@ -499,3 +499,44 @@ fn direction_override_only_consumes_its_own_stick_in_the_active_layer() {
     assert_ne!(mapped.buttons & output_bit(&layout, 0, "a"), 0);
     assert_eq!(mapper.update(&frame, 0, 220).axes[0], 32767);
 }
+
+#[test]
+fn only_reachable_clicks_from_the_current_set_can_return_to_play() {
+    use padrelay::{actions::EDITOR, engine::Binding, layout::Layout};
+    let mut layout = Layout::default();
+    let open = Binding {
+        output: EDITOR,
+        ..Binding::default()
+    };
+    for button in [4, 10, 22, 24, 28, 31, 35] {
+        layout.set_digital(0, button, open);
+    }
+    let focus = layout.add_layer("Focus", 4, false, 0).unwrap();
+    let shift = layout.add_layer("Shift", 10, true, 250).unwrap();
+    layout.set_digital(shift, 15, open);
+    layout.set_digital(shift, 10, Default::default());
+    assert_eq!(layout.return_buttons(0), 1 << 10);
+    assert_eq!(layout.return_buttons(focus), 1 << 10);
+    assert_eq!(layout.return_buttons(shift), 1 << 15);
+}
+
+#[test]
+fn a_held_trigger_does_not_retrigger_on_an_unrelated_controller_event() {
+    use padrelay::{input::Frame, layout::Layout, runtime::capture_buttons};
+    let mut layout = Layout::default();
+    let mut trigger = layout.axis(0, 2);
+    trigger.threshold = 90;
+    layout.set_axis(0, 2, trigger).unwrap();
+    let mut press = Frame::default();
+    press.axes[4] = 28000;
+    let soft = capture_buttons(&layout, 0, &press, 0);
+    assert_eq!(soft, 1 << 24);
+    press.axes[4] = 31000;
+    let full = capture_buttons(&layout, 0, &press, soft);
+    assert_eq!(full, 1 << 22);
+    press.axes[4] = 29000;
+    press.buttons = 1 << 10;
+    let next = capture_buttons(&layout, 0, &press, full);
+    assert_eq!(next & !full, 1 << 10);
+    assert_eq!(next, full | 1 << 10);
+}

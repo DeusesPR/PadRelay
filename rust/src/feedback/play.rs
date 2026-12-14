@@ -1,14 +1,38 @@
 //! One worker replaces queued cues. Platform sinks stay off the mapper path.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 pub type AudioOutput = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
+enum Clip {
+    Pcm(Vec<u8>),
+    Cue {
+        directory: PathBuf,
+        id: String,
+        entering: bool,
+    },
+}
+
+impl Clip {
+    fn render(self) -> Vec<u8> {
+        match self {
+            Self::Pcm(bytes) => bytes,
+            Self::Cue {
+                directory,
+                id,
+                entering,
+            } => {
+                let file = super::read_stored_wav(&directory, &id).ok();
+                super::resolve_pcm(&id, entering, file.as_deref())
+            }
+        }
+    }
+}
 struct Shared {
-    pending: Mutex<Option<Vec<u8>>>,
+    pending: Mutex<Option<Clip>>,
     wake: Condvar,
     stop: AtomicBool,
 }
@@ -37,8 +61,27 @@ impl Player {
         if pcm.is_empty() || self.shared.stop.load(Ordering::SeqCst) {
             return;
         }
+        self.enqueue(Clip::Pcm(pcm.to_vec()));
+    }
+
+    /// Resolve and verify custom audio on the playback worker.
+    pub fn play_cue(&self, directory: PathBuf, cue: &super::Switch) {
+        if cue.wants_audio() {
+            self.enqueue(Clip::Cue {
+                directory,
+                id: cue.audio_id().to_owned(),
+                entering: cue.entering,
+            });
+        }
+    }
+
+    fn enqueue(&self, clip: Clip) {
         self.ensure();
-        *lock(&self.shared.pending) = Some(pcm.to_vec());
+        let mut pending = lock(&self.shared.pending);
+        if self.shared.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        *pending = Some(clip);
         self.shared.wake.notify_one();
     }
 
@@ -94,6 +137,7 @@ fn run(shared: Arc<Shared>, output: AudioOutput) {
                     .unwrap_or_else(|err| err.into_inner());
             }
         };
+        let pcm = pcm.render();
         if lock(&shared.pending).is_some() {
             continue;
         }
@@ -105,7 +149,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// Loads `path` (the SDL3 library input already uses), calls `SDL_Init(SDL_INIT_AUDIO)`, never `SDL_Quit`.
+/// Loads `path` (the SDL3 library input already uses), balances its own audio subsystem reference on drop.
 pub fn sdl_output(path: &Path) -> Result<AudioOutput, String> {
     let sink = Arc::new(SdlSink::bind(path)?);
     Ok(Arc::new(move |pcm| sink.play(pcm)))
@@ -120,6 +164,7 @@ pub fn winmm_output() -> Result<AudioOutput, String> {
 
 struct SdlSink {
     init: unsafe extern "C" fn(u32) -> bool,
+    quit_audio: unsafe extern "C" fn(u32),
     open: unsafe extern "C" fn(
         u32,
         *const SdlSpec,
@@ -146,8 +191,7 @@ unsafe impl Send for SdlState {}
 
 #[repr(C)]
 struct SdlSpec {
-    format: u16,
-    _pad: u16,
+    format: i32,
     channels: i32,
     freq: i32,
 }
@@ -158,7 +202,8 @@ impl SdlSink {
             .map_err(|err| format!("SDL3 audio library: {err}"))?;
         unsafe {
             Ok(Self {
-                init: sym(&lib, b"SDL_Init\0")?,
+                init: sym(&lib, b"SDL_InitSubSystem\0")?,
+                quit_audio: sym(&lib, b"SDL_QuitSubSystem\0")?,
                 open: sym(&lib, b"SDL_OpenAudioDeviceStream\0")?,
                 resume: sym(&lib, b"SDL_ResumeAudioStreamDevice\0")?,
                 clear: sym(&lib, b"SDL_ClearAudioStream\0")?,
@@ -198,7 +243,6 @@ impl SdlSink {
             }
             let spec = SdlSpec {
                 format: 0x8010,
-                _pad: 0,
                 channels,
                 freq: rate,
             };
@@ -230,9 +274,13 @@ impl SdlSink {
 
 impl Drop for SdlSink {
     fn drop(&mut self) {
-        let stream = lock(&self.state).stream;
-        if !stream.is_null() {
-            unsafe { (self.destroy)(stream) };
+        let state = lock(&self.state);
+        if !state.stream.is_null() {
+            unsafe { (self.destroy)(state.stream) };
+        }
+        if state.ready {
+            // SDL can own audio threads. Stop them before unloading the library.
+            unsafe { (self.quit_audio)(0x10) };
         }
     }
 }
@@ -262,8 +310,11 @@ struct Winmm {
 #[cfg(windows)]
 impl Winmm {
     fn bind() -> Result<Self, String> {
-        let lib = unsafe { libloading::Library::new("winmm.dll") }
-            .map_err(|err| format!("winmm: {err}"))?;
+        const SYSTEM32: u32 = 0x800;
+        let lib =
+            unsafe { libloading::os::windows::Library::load_with_flags("winmm.dll", SYSTEM32) }
+                .map(libloading::Library::from)
+                .map_err(|err| format!("winmm: {err}"))?;
         Ok(Self {
             play: unsafe { sym(&lib, b"PlaySoundW\0") }?,
             buf: Mutex::new(Vec::new()),
