@@ -77,9 +77,10 @@ impl Preview {
         }
         self.movement.triggers[side] = 0;
     }
-    /// Merge after calibration. A click on a trigger is real travel through its
+    /// A click on a trigger simulates travel through its
     /// stages, including a held modifier, soft cancellation, and analog mixing.
-    pub(super) fn merge(&mut self, layout: &Layout, mut f: Frame) -> (Frame, u64) {
+    pub(super) fn diagram_frame(&mut self, layout: &Layout) -> (Frame, u64) {
+        let mut f = Frame::default();
         let pressed = self.sim | self.assisted;
         self.movement.overlay(&mut f);
         for side in 0..2 {
@@ -102,9 +103,7 @@ impl Preview {
                 self.movement.triggers[side]
             };
             self.travel[side] = pct;
-            if pct != 0 {
-                f.axes[4 + side] = f.axes[4 + side].max(travel(pct));
-            }
+            f.axes[4 + side] = travel(pct);
         }
         (f, pressed & !TRIGGER_BITS)
     }
@@ -156,6 +155,13 @@ impl Editor {
         if !w.get_testing() || w.get_playing() || self.opening || !w.get_page().is_empty() {
             return;
         }
+        let controls = match which {
+            5 | 6 => 5 << (22 + (which - 5)),
+            2 | 3 => 1 << (30 + (which - 2)),
+            0 | 1 | 4 => 0,
+            _ => return,
+        };
+        self.prepare_click(w, controls);
         let p = &mut self.preview;
         match which {
             0..=4 => {
@@ -185,40 +191,34 @@ mod tests {
         draft.layout.add_layer("Zoom", 24, false, 0).unwrap();
         let mut p = Preview::new(&draft);
         p.toggle_input(24);
-        let (f, b) = p.merge(&draft.layout, Frame::default());
+        let (f, b) = p.diagram_frame(&draft.layout);
         assert_eq!(b, 0);
         assert!(f.axes[4] > travel(15) && f.axes[4] < travel(70));
         assert_eq!(p.mapper.update(&f, b, 10).layer, 1);
         p.toggle_input(22);
-        let (f, b) = p.merge(&draft.layout, Frame::default());
+        let (f, b) = p.diagram_frame(&draft.layout);
         assert_eq!(f.axes[4], 32767);
         assert_eq!(p.sim, 1 << 22);
         assert_eq!(p.mapper.update(&f, b, 20).layer, 1);
         p.toggle_input(22);
-        let (f, b) = p.merge(&draft.layout, Frame::default());
+        let (f, b) = p.diagram_frame(&draft.layout);
         assert_eq!(p.mapper.update(&f, b, 30).layer, 0);
         p.movement.triggers[0] = 15;
-        let (f, b) = p.merge(&draft.layout, Frame::default());
+        let (f, b) = p.diagram_frame(&draft.layout);
         assert_eq!(p.mapper.update(&f, b, 40).layer, 1);
     }
     #[test]
-    fn simulated_motion_preserves_other_physical_controls() {
+    fn simulated_motion_starts_from_neutral() {
         let mut p = Preview::new(&Profile::default());
-        let raw = Frame {
-            axes: [812, 171, 2, 3, 10000, 100],
-            buttons: 1,
-            pads: [None, Some((0.1, 0.9))],
-            ..Default::default()
-        };
         p.movement.xy[1] = Some((-100, 100));
         p.movement.xy[2] = Some((-100, 0));
         p.movement.xy[4] = Some((50, 0));
         p.movement.triggers[0] = 11;
-        let (f, mask) = p.merge(&Layout::default(), raw);
+        let (f, mask) = p.diagram_frame(&Layout::default());
         assert_eq!(mask, 0);
-        assert_eq!(f.buttons, 1);
-        assert_eq!(f.axes, [812, 171, -32768, 32767, 10000, 100]);
-        assert_eq!(f.pads, [Some((0., 0.5)), raw.pads[1]]);
+        assert_eq!(f.buttons, 0);
+        assert_eq!(f.axes, [0, 0, -32768, 32767, travel(11), 0]);
+        assert_eq!(f.pads, [Some((0., 0.5)), None]);
         assert_eq!(f.gyro, [0., -1.75, 0.]);
     }
 }

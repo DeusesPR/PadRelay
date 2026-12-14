@@ -203,6 +203,19 @@ class Editor:
             != self.region(rapid, 1020, 195, 310, 450),
             "Test did not replace the mapping inspector",
         )
+        # Exercise the same L4 that we just mapped. The Rapid counter keeps
+        # changing, so sample the steady mint label instead of hashing it.
+        self.click(793, 678)
+        self.app.hover(self.px(714), self.px(25))
+        mint = bytes.fromhex("bfe76c")  # BGRA
+        for _ in range(25):
+            time.sleep(0.08)
+            live = self.app.snapshot()
+            if mint in self.region(live, 1019, 556, 201, 39, channels=4):
+                break
+        else:
+            raise AssertionError("L4 did not use Rapid in the selected test set")
+        self.click(793, 678)
         self.click(253, 29)
         self.size(1020, 640)
         small = self.frame("compact")

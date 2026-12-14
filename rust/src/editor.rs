@@ -207,7 +207,12 @@ impl Editor {
     fn refresh(&self, w: &App) {
         let l = &self.book.profile().layout;
         let mut names = l.names();
-        names[0] = "Base controls".into();
+        names[0] = if w.get_testing() {
+            "Automatic"
+        } else {
+            "Base controls"
+        }
+        .into();
         w.set_sets(strings(&names));
         w.set_layer(self.layer as i32);
         w.set_player(self.slot as i32);
@@ -262,23 +267,28 @@ impl Editor {
         self.book.remember(self.layer, self.source, false, "");
     }
     fn restart(&mut self, w: &App) {
+        self.reset_preview(w, self.layer);
+    }
+    // Reset latches on reconnect, player change or an explicit reset, keeping
+    // the set that was chosen for on-screen tests of this same profile.
+    fn reset_preview(&mut self, w: &App, example: usize) {
         self.live.clear(w);
         self.preview = preview::Preview::new(self.book.profile());
         w.set_listening(false);
         self.preview.update_movement_ui(w);
         w.set_delay_reading("".into());
         w.set_meters("".into());
-        w.set_example(if self.layer > 0 {
-            self.layer as i32
-        } else {
-            (self.book.profile().layout.switch(1).is_some()) as i32
-        });
+        w.set_example(example as i32);
+        w.set_screen_test(false);
         w.set_simulating_switch(false);
         w.set_live_set("Base controls".into());
         w.set_count("".into());
         w.set_result("—".into());
         w.set_input("—".into());
         self.refresh(w);
+        if w.get_testing() && example > 0 && self.snapshot.ids[self.slot].is_none() {
+            self.select_example(w, example);
+        }
     }
 
     fn close_panel(&self, w: &App) {
@@ -345,6 +355,7 @@ impl Editor {
             return;
         }
         if w.get_testing() {
+            self.prepare_click(w, 1 << id);
             self.preview.toggle_input(id);
             self.simulate(w);
             return;
@@ -428,7 +439,7 @@ impl Editor {
                 }
                 self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
                 self.return_buttons = 0;
-                self.restart(w);
+                self.reset_preview(w, w.get_example() as usize);
                 self.status(w);
                 return Ok(());
             }
@@ -436,10 +447,8 @@ impl Editor {
                 return self.library_change(w, key, n);
             }
             "example" => {
-                if n < self.book.profile().layout.names().len() {
-                    self.restart(w);
-                    w.set_example(n as i32);
-                    self.shortcut_hint(w);
+                if w.get_testing() && n < self.book.profile().layout.layer_count() {
+                    self.select_example(w, n);
                 }
                 return Ok(());
             }
@@ -653,8 +662,13 @@ impl Editor {
             }
             "test" | "edit" => {
                 self.close_panel(w);
+                let example = if w.get_testing() && cmd == "test" {
+                    w.get_example() as usize
+                } else {
+                    self.layer
+                };
                 w.set_testing(cmd == "test");
-                self.restart(w);
+                self.reset_preview(w, example);
                 w.set_hint(
                     if w.get_testing() {
                         "Testing only. Nothing goes to your game or desktop."
@@ -1004,7 +1018,7 @@ impl Editor {
                 self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
                 self.return_buttons = 0;
                 if w.get_testing() {
-                    self.restart(w);
+                    self.reset_preview(w, w.get_example() as usize);
                 } else {
                     self.live.clear(w);
                     self.map(w);

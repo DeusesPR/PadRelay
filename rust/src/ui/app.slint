@@ -211,6 +211,7 @@ export component App inherits Window {
     changed focus-face => { self.panel-view = -1; }
     in-out property <int> example;
     in property <bool> simulating-switch;
+    in property <bool> screen-test;
     callback pick(int);
     callback command(string);
     callback change(string,int);
@@ -371,7 +372,7 @@ export component App inherits Window {
                             width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
                             if root.testing : TestPanel {
                                 short:root.short;low:root.low;
-                                connected:root.link-info.connection!="";sets:root.sets;example:root.example;trying:root.simulating-switch;
+                                connected:root.link-info.connection!="";on-screen:root.screen-test;sets:root.sets;example:root.example;trying:root.simulating-switch;
                                 shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
                                 meters:root.meters;timing:root.delay-reading;diagnostic:root.diagnostic;
                                 points:root.positions;left-pull:root.left-pull;right-pull:root.right-pull;

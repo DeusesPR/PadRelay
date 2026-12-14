@@ -1,3 +1,4 @@
+mod diagram;
 mod movement;
 mod timing;
 use super::*;
@@ -5,6 +6,11 @@ use padrelay::{input::Frame, profiles::Profile, runtime::Sample};
 
 pub(super) struct Preview {
     mapper: Mapper,
+    diagram: Option<Box<diagram::Diagram>>,
+    controller_layer: usize,
+    controller_pulses: u64,
+    activity: u64,
+    new_source: bool,
     pub sim: u64,
     pub assisted: u64,
     last: u64,
@@ -32,6 +38,11 @@ impl Preview {
     pub fn new(draft: &Profile) -> Self {
         Self {
             mapper: Mapper::new(&draft.layout, draft.tuning.clone()),
+            diagram: None,
+            controller_layer: 0,
+            controller_pulses: 0,
+            activity: 0,
+            new_source: false,
             sim: 0,
             assisted: 0,
             last: 0,
@@ -96,6 +107,7 @@ impl Preview {
             || self.last != 0
             || self.shown != 0
             || self.recent_motion.is_some()
+            || self.new_source
             || self.sim != 0
             || self.assisted != 0
             || self.release_at.is_some()
@@ -116,6 +128,14 @@ impl Preview {
 
     fn view(&mut self, s: Sample, now: u64) -> bool {
         let out = s.visible_actions();
+        if std::mem::take(&mut self.new_source) {
+            // Finish traces on their own source. A recent tap, old Rapid
+            // count or mouse movement must never spill into the other one.
+            self.shown = s.pressed;
+            self.visible = out;
+            self.recent_motion = None;
+            self.held_repeats = Outputs::default();
+        }
         if !out.is_empty() {
             self.recent = now;
         }
@@ -243,14 +263,6 @@ impl Preview {
 }
 
 impl Editor {
-    pub(super) fn example(&mut self, w: &App) {
-        let n = w.get_example() as usize;
-        let Some(switch) = self.book.profile().layout.switch(n) else {
-            return;
-        };
-        self.preview.try_switch(switch);
-        self.simulate(w);
-    }
     pub(super) fn simulate(&mut self, w: &App) {
         self.preview_frame(
             w,
@@ -268,23 +280,25 @@ impl Editor {
             p.assisted = 0;
             w.set_simulating_switch(false);
         }
-        let held = self
-            .book
-            .profile()
-            .layout
-            .switch(w.get_example() as usize)
-            .is_some_and(|s| p.switch_held(s));
-        if w.get_simulating_switch() != held {
-            w.set_simulating_switch(held);
-        }
         let layer_before = p.layer;
         let lights = p.lights();
         let labels = (p.shown, p.motion, p.travel);
         let readout = p.action_key();
         let repeats = (p.count, p.rate_mask, p.held_repeats);
         let axes = p.axes;
-        let (frame, digital) = p.merge(&self.book.profile().layout, corrected);
-        let sample = p.mapper.update(&frame, digital, now);
+        let layout = &self.book.profile().layout;
+        let connected = self.snapshot.ids[self.slot].is_some();
+        let (frame, sample, previous) = p.read(layout, connected.then_some(corrected), now);
+        let held = layout
+            .switch(w.get_example() as usize)
+            .is_some_and(|s| p.switch_held(s));
+        if w.get_simulating_switch() != held {
+            w.set_simulating_switch(held);
+        }
+        let switched = p.new_source;
+        if switched {
+            w.set_screen_test(p.diagram.is_some());
+        }
         if edge_ms.is_none() {
             p.timing.mapped(self.snapshot.observation, self.slot, now);
             if w.get_page().is_empty() {
@@ -293,22 +307,23 @@ impl Editor {
         }
         let changed = p.view(sample, now);
         p.sense_motion(&frame);
-        if labels.2 != p.travel {
+        if switched || labels.2 != p.travel {
             p.update_movement_ui(w);
         }
-        if !changed && labels == (p.shown, p.motion, p.travel) {
+        if !switched && !changed && labels == (p.shown, p.motion, p.travel) {
             return;
         }
-        if axes != p.axes || w.get_meters().is_empty() {
+        if switched || axes != p.axes || w.get_meters().is_empty() {
             w.set_meters(p.meters().into());
         }
-        if readout != p.action_key() {
+        if switched || readout != p.action_key() {
             w.set_result(p.action().into());
         }
-        if repeats != (p.count, p.rate_mask, p.held_repeats) || layer_before != p.layer {
+        if switched || repeats != (p.count, p.rate_mask, p.held_repeats) || layer_before != p.layer
+        {
             w.set_count(p.rapid().into());
         }
-        if labels != (p.shown, p.motion, p.travel) {
+        if switched || labels != (p.shown, p.motion, p.travel) {
             w.set_input(p.describe_input());
         }
         if layer_before != p.layer {
@@ -320,7 +335,16 @@ impl Editor {
             };
             w.set_live_set(title.into());
             self.shortcut_hint(w);
-            self.on_switch(w, self.slot, self.book.current, layer_before, layer, true);
+        }
+        if previous != self.preview.layer {
+            self.on_switch(
+                w,
+                self.slot,
+                self.book.current,
+                previous,
+                self.preview.layer,
+                true,
+            );
         }
         if layer_before != self.preview.layer {
             self.map(w);
@@ -453,7 +477,7 @@ mod tests {
         let mut p = Preview::new(&draft);
         p.toggle_input(22);
         for ms in [0, 650, 980, 1010, 1810] {
-            let (f, digital) = p.merge(&draft.layout, Frame::default());
+            let (f, digital) = p.diagram_frame(&draft.layout);
             let s = p.mapper.update(&f, digital, ms);
             assert_eq!(s.axes[4] != 0, ms % 1000 < 500);
             p.view(s, ms);
@@ -462,7 +486,7 @@ mod tests {
             assert!(p.rapid().ends_with(if ms < 1000 { "1" } else { "2" }));
         }
         p.toggle_input(22);
-        let (f, digital) = p.merge(&draft.layout, Frame::default());
+        let (f, digital) = p.diagram_frame(&draft.layout);
         let s = p.mapper.update(&f, digital, 1840);
         p.view(s, 1840);
         assert!(p.rapid().is_empty());
