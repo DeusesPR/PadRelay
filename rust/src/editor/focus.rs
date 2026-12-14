@@ -5,8 +5,17 @@ use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
 pub(super) fn show(app: &App) {
     app.window().set_minimized(false);
     // The compositor decides whether a focus request can be honored.
-    app.window()
-        .with_winit_window(|window| window.focus_window());
+    app.window().with_winit_window(|window| {
+        // Wayland does not expose minimized state or honor focus_window().
+        // winit's attention request issues xdg-activation on that backend.
+        #[cfg(target_os = "linux")]
+        if window.is_minimized().is_none() {
+            use slint::winit_030::winit::window::UserAttentionType;
+            window.request_user_attention(Some(UserAttentionType::Informational));
+            return;
+        }
+        window.focus_window();
+    });
 }
 
 pub(super) fn active(app: &App) -> bool {

@@ -960,7 +960,7 @@ impl Editor {
                 self.return_buttons = 0;
                 self.recover_draft(w);
                 w.set_playing(false);
-                w.window().set_minimized(false);
+                focus::show(w);
                 w.set_hint(error.into());
             }
             Notice::Set {
@@ -1059,7 +1059,7 @@ impl Editor {
             self.opening = false;
             self.players.matcher = None;
             w.set_playing(false);
-            w.window().set_minimized(false);
+            focus::show(w);
             let message = self.message.clone().unwrap_or_else(|| {
                 "The controller service closed. You can still edit and test offline.".into()
             });

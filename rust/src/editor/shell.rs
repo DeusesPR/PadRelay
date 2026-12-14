@@ -251,6 +251,17 @@ impl Editor {
             }
         }
     }
+    /// Launching the desktop shortcut again follows the tray's Open editor path.
+    /// Leave the request queued until any in-flight Play/Pause has settled.
+    pub fn activate(&mut self, w: &App, instance: &crate::instance::Instance) {
+        if !self.opening
+            && instance.requested()
+            && let Err(e) = self.tray_command(w, Command::Editor)
+        {
+            w.set_hint(e.into());
+        }
+    }
+
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
         let minimized = w.window().is_minimized();

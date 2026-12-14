@@ -16,8 +16,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let offline = arg.as_deref() == Some(std::ffi::OsStr::new("--offline"));
-    let _instance = match instance::acquire(offline) {
-        Ok(lock) => lock,
+    let login = arg.as_deref() == Some(std::ffi::OsStr::new("--play"));
+    let owner = match instance::acquire(offline, !login) {
+        Ok(Some(lock)) => Rc::new(lock),
+        Ok(None) => return Ok(()),
         Err(e) => {
             let message = if matches!(
                 e.kind(),
@@ -90,19 +92,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         CloseRequestResponse::KeepWindowShown
     });
-    if arg.as_deref() == Some(std::ffi::OsStr::new("--play")) {
+    if login {
         state.borrow_mut().login(&w);
     } else if !offline {
         state.borrow().welcome(&w);
     }
     let timer = Rc::new(Timer::default());
     let control = Rc::downgrade(&timer);
+    let requests = owner.clone();
     let weak = w.as_weak();
     timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
         if let Some(app) = weak.upgrade()
             && let Ok(mut s) = state.try_borrow_mut()
         {
             s.tick(&app);
+            s.activate(&app, &requests);
             art.tick(&app);
             if let Some(timer) = control.upgrade() {
                 let cadence = Duration::from_millis(s.cadence(&app));

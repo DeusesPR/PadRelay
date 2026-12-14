@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from Xlib import XK, X, display
+from Xlib import XK, X, Xatom, display
 from Xlib.ext import xtest
 
 
@@ -111,6 +111,47 @@ class Window:
                     return
             time.sleep(0.01)
         raise TimeoutError("No PadRelay Next window")
+
+    def relaunch(self):
+        # Stand in for the absent window manager on our private X server.
+        # Only map the client again if the editor sends _NET_ACTIVE_WINDOW
+        # with its original window id after the second launch.
+        state = self.d.intern_atom("_NET_WM_STATE")
+        hidden = self.d.intern_atom("_NET_WM_STATE_HIDDEN")
+        active = self.d.intern_atom("_NET_ACTIVE_WINDOW")
+        self.root.change_attributes(event_mask=X.SubstructureNotifyMask)
+        self.win.change_property(state, Xatom.ATOM, 32, [hidden])
+        self.win.unmap()
+        self.d.sync()
+        time.sleep(0.3)
+        while self.d.pending_events():
+            self.d.next_event()
+        if self.win.get_attributes().map_state == X.IsViewable:
+            raise AssertionError("The editor did not hide")
+        subprocess.run(
+            [self.exe, "--offline"],
+            env=self.env,
+            cwd=self.home,
+            check=True,
+            timeout=6,
+        )
+        for _ in range(100):
+            while self.d.pending_events():
+                event = self.d.next_event()
+                if (
+                    event.type == X.ClientMessage
+                    and event.client_type == active
+                    and event.window.id == self.win.id
+                ):
+                    self.win.change_property(state, Xatom.ATOM, 32, [])
+                    self.win.map()
+                    self.win.set_input_focus(X.RevertToParent, X.CurrentTime)
+                    self.root.change_attributes(event_mask=0)
+                    self.d.sync()
+                    time.sleep(0.3)
+                    return
+            time.sleep(0.02)
+        raise AssertionError("Second launch did not restore the original window")
 
     def stop(self):
         if self.app is not None:

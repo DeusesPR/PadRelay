@@ -216,6 +216,7 @@ class Editor:
         )
         choose_existing()
         self.click(1244, 599)  # Edit buttons
+        self.app.relaunch()
         require(
             json.loads(self.file.read_bytes()) == saved,
             "Moving a shortcut bypassed Save",

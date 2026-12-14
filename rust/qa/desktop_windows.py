@@ -147,7 +147,7 @@ class Window:
         enum(self.desktop, examine, 0)
         return self.h
 
-    def start(self, settle=0.6):
+    def _spawn(self):
         p = ProcessInfo()
         s = StartupInfo()
         s.cb = c.sizeof(s)
@@ -184,6 +184,10 @@ class Window:
             )
         )
         close(p.thread)
+        return p
+
+    def start(self, settle=0.6):
+        p = self._spawn()
         self.proc, self.pid = p.proc, p.pid
         self.h = None
         for _ in range(700):
@@ -197,6 +201,39 @@ class Window:
                 time.sleep(settle)
                 return
         raise TimeoutError("No app window on private desktop")
+
+    def relaunch(self):
+        # Minimize only the editor window on this test desktop.
+        iconic = func(u, "IsIconic", BOOL, HWND)
+        require(post(self.h, 0x112, 0xF020, 0))  # WM_SYSCOMMAND / SC_MINIMIZE
+        for _ in range(100):
+            if iconic(self.h):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("The editor did not minimize")
+        p = self._spawn()
+        try:
+            if wait(p.proc, 6000) != 0:
+                terminate(p.proc, 0)
+                wait(p.proc, 5000)
+                raise AssertionError("Second launch did not defer to the first")
+            status = DWORD()
+            require(
+                func(k, "GetExitCodeProcess", BOOL, HANDLE, c.POINTER(DWORD))(
+                    p.proc, c.byref(status)
+                )
+            )
+            if status.value:
+                raise AssertionError("Second launch failed")
+        finally:
+            close(p.proc)
+        for _ in range(100):
+            if not iconic(self.h) and self.find() and wait(self.proc, 0) == 0x102:
+                time.sleep(0.3)
+                return
+            time.sleep(0.02)
+        raise AssertionError("Second launch did not restore the original window")
 
     def stop(self):
         if self.pid:
