@@ -299,17 +299,21 @@ impl Editor {
         }
     }
     pub(super) fn share_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if cmd == "sharing" {
+        if matches!(cmd, "sharing" | "share-earlier") {
             if w.get_creating() {
                 return Err("Finish or cancel the shortcut before opening layouts.".into());
             }
             w.set_capturing(false);
             w.set_listening(false);
             w.set_page("sharing".into());
-            self.sharing.tab(w, &self.book, SAVE);
-            w.set_hint(
-                "Save a reusable copy here. Use Export to share a layout with another player."
-                    .into(),
+            self.sharing.tab(
+                w,
+                &self.book,
+                if cmd == "share-earlier" {
+                    EARLIER
+                } else {
+                    SAVE
+                },
             );
             return Ok(());
         }

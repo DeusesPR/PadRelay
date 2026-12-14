@@ -8,6 +8,7 @@ import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
+import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
 export { GameInfo, Point, Position, ReportLine, AlertForm, ShareData, ShareRow }
 export component App inherits Window {
@@ -26,6 +27,8 @@ export component App inherits Window {
     in-out property <bool> use-audio;
     callback layout-search(string);
     in property <AlertForm> alert-form;
+    in property <bool> welcome;
+    in-out property <bool> connection-guide;
     in property <bool> has-tray;
     in property <bool> can-startup;
     in property <bool> startup;
@@ -158,7 +161,11 @@ export component App inherits Window {
     shortcuts:=FocusScope {
         key-pressed(e)=>{
             if root.capturing {return reject;}
+            if root.page=="guide" && e.text==Key.Return {
+                root.command("close"); return accept;
+            }
             if e.text==Key.Escape {
+                if root.page=="guide" && root.connection-guide {root.connection-guide=false; return accept;}
                 if root.page!="" {root.command("close");}
                 else if root.creating {root.command("cancel-set");}
                 else if root.testing {root.command("edit");}
@@ -366,7 +373,7 @@ export component App inherits Window {
                 padding:root.small ? 16px : 26px; spacing:root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="alerts"?"Vibration & alerts":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if root.page=="sharing" : KeyButton {icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
                     if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
@@ -459,20 +466,14 @@ export component App inherits Window {
                     audio <=> root.use-audio;query <=> root.share-query;copy-name <=> root.copy-name;
                     command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.layout-search(s);}
                 }
-                if root.page=="guide" : VerticalLayout {
-                    spacing:14px;
-                    Heading {text:"Make a controller layout";}
-                    for item in ["1    Connect by USB-C, puck or Bluetooth. You can also edit and test offline.",
-                        "2    Click a control on either picture to change it. Use Add game for a game-specific profile.",
-                        "3    To change several controls together, click a button and choose Switch sets. Choose While held or Toggle, then Edit buttons.",
-                        "4    Try your changes in Test. Click any input to hold it and click again to release.",
-                        "5    Save keeps the editor open. Save & play minimizes PadRelay and starts game input."] : Label {text:item;wrap:word-wrap;}
-                    HorizontalLayout {
-                        spacing:8px;
-                        KeyButton {title:"Customize controls";primary:true;hit=>{root.command("edit");}}
-                        KeyButton {title:"Open Test";hit=>{root.command("test");}}
-                    }
-                    Rectangle {vertical-stretch:1;}
+                if root.page=="guide" : Guide {
+                    photo: root.front-photo;
+                    connected: root.pad-status[root.player] != "Offline";
+                    pad: root.player;
+                    connection: root.pad-status[root.player];
+                    pairing <=> root.connection-guide;
+                    playing: root.playing; creating: root.creating;
+                    command(s) => {root.command(s);}
                 }
                 if root.page=="players" : VerticalLayout {
                     spacing:12px;
@@ -528,11 +529,19 @@ export component App inherits Window {
             KeyButton {icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
             if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
             if root.editing && root.page=="" && !root.creating : KeyButton {icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
-            Label {text:root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
+            Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:#c4cadd;font-size:14px;}
             if !root.playing && root.page=="" : KeyButton {icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
             if !root.playing && root.page=="" && root.can-redo : KeyButton {icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
-            if !root.playing && root.page!="sharing" : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
-            if root.page!="sharing" : KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if root.page=="guide" && !root.creating && !root.testing : KeyButton {
+                title:"Open Test";icon:@image-url("icons/test.svg");hit=>{root.command("test");}
+            }
+            if root.page=="guide" : KeyButton {
+                title:root.testing?"Back to Test":root.playing?"Pause to edit":root.creating || root.details?"Back to editing":"Customize controls";
+                primary:true;
+                hit=>{root.command(root.playing?"edit":"close");}
+            }
+            if !root.playing && root.page!="sharing" && root.page!="guide" : KeyButton {icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating;hit=>{root.command("save");}}
+            if root.page!="sharing" && root.page!="guide" : KeyButton {icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

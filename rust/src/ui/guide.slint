@@ -1,0 +1,130 @@
+import { Ink, Label, Muted, Heading, KeyButton, Divider } from "common.slint";
+
+component Step inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <image> symbol;
+    in property <color> tint: Ink.coral;
+    in property <string> light;
+    spacing: 16px;
+    Rectangle {
+        width: 34px;
+        if root.light == "" : Image {
+            width: 26px; height: 26px;
+            y: (parent.height - self.height) / 2;
+            source: root.symbol; colorize: root.tint;
+            image-fit: contain; accessible-role: none;
+        }
+        if root.light != "" : Rectangle {
+            width: 13px; height: 13px; border-radius: 7px;
+            y: (parent.height - self.height) / 2;
+            background: root.tint;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 14px;
+            Label { text: root.title; font-size: 17px; font-weight: 700; }
+            if root.light != "" : Muted { text: root.light; color: root.tint; horizontal-alignment: right; }
+        }
+        Label { text: root.detail; wrap: word-wrap; color: Ink.muted; }
+    }
+}
+
+export component Guide inherits HorizontalLayout {
+    in property <image> photo;
+    in property <bool> connected;
+    in property <bool> playing;
+    in property <bool> creating;
+    in property <string> connection;
+    in property <int> pad;
+    in-out property <bool> pairing;
+    callback command(string);
+    spacing: 38px;
+    Rectangle {
+        width: 39%;
+        border-radius: 18px;
+        border-width: 1px; border-color: Ink.hairline;
+        background: @linear-gradient(166deg, #262934, #17191f);
+        VerticalLayout {
+            padding-top: 20px; padding-bottom: 20px;
+            spacing: 12px;
+            Rectangle {
+                vertical-stretch: 1;
+                Image {
+                    x: (parent.width - self.width) / 2;
+                    width: parent.width + 34px;
+                    height: parent.height;
+                    source: root.photo; image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "2026 Steam Controller";
+                }
+            }
+            VerticalLayout {
+                spacing: 8px; padding-left: 20px; padding-right: 20px;
+                Heading { text: root.connected ? "Pad " + (root.pad + 1) + " connected" : "2026 Steam Controller"; horizontal-alignment: center; }
+                Label {
+                    text: root.connected ? root.connection : "You can edit and test offline.";
+                    color: root.connected ? Ink.mint : Ink.muted;
+                    horizontal-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                alignment: center; padding-top: 8px; spacing: 8px;
+                KeyButton { title: root.pairing ? "Back to guide" : "How to connect"; hit => { root.pairing = !root.pairing; } }
+                KeyButton { title: "Check setup"; icon: @image-url("icons/health.svg"); hit => { root.command("health"); } }
+            }
+        }
+    }
+    if !root.pairing : VerticalLayout {
+        spacing: 12px;
+        Step {
+            symbol: @image-url("icons/edit.svg"); title: "Pick a control";
+            detail: "In Edit, click any button, paddle or stick. Choose Add game to change the controls for just one game.";
+        }
+        Divider {}
+        Step {
+            symbol: @image-url("icons/press.svg"); title: "Hold a button for different controls";
+            detail: "Pick a button, then Switch sets. Choose While held or Toggle. Add a delay to keep the original action on a tap.";
+        }
+        Divider {}
+        Step {
+            symbol: @image-url("icons/test.svg"); title: "Try your changes in Test";
+            detail: "Press a button on your controller or click it on screen. Click again to release it. Test sends nothing to your game.";
+        }
+        Divider {}
+        Step {
+            symbol: @image-url("icons/play.svg"); title: "Save & play"; tint: Ink.mint;
+            detail: "This saves your controls and minimizes PadRelay. Save changes keeps the editor open with game input paused.";
+        }
+        if !root.playing && !root.creating : HorizontalLayout {
+            height: 40px; spacing: 12px;
+            KeyButton {
+                icon: @image-url("icons/import.svg"); title: "Bring over earlier profiles";
+                hit => { root.command("share-earlier"); }
+            }
+            Muted { text: "Review a copy before saving."; }
+        }
+    }
+    if root.pairing : VerticalLayout {
+        spacing: 14px;
+        Label { text: "Start with your controller turned off."; font-weight: 600; }
+        Step {
+            title: "USB-C"; light: "Green light"; tint: Ink.mint;
+            detail: "Plug the controller directly into your computer with a USB-C data cable. A charging-only cable won’t work.";
+        }
+        Divider {}
+        Step {
+            title: "Paired puck"; light: "White light"; tint: Ink.main;
+            detail: "Connect the puck to your computer. Hold A + R1 + Steam to use the first puck slot.";
+        }
+        Divider {}
+        Step {
+            title: "Bluetooth"; light: "Blue light"; tint: #92c8ff;
+            detail: "Hold B + R1 + Steam through two chimes. When the light flashes blue, choose Steam Ctrl in Bluetooth settings.";
+        }
+        Muted { text: "For the second wireless slot, use L1 instead of R1."; wrap: word-wrap; }
+    }
+}

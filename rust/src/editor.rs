@@ -311,6 +311,12 @@ impl Editor {
         state
     }
 
+    pub fn welcome(&self, w: &App) {
+        if !self.book.recovery && self.book.store.needs_welcome() {
+            w.set_welcome(true);
+            w.set_page("guide".into());
+        }
+    }
     fn refresh(&self, w: &App) {
         let l = &self.book.profile().layout;
         let mut names = l.names();
@@ -696,6 +702,11 @@ impl Editor {
         {
             return Ok(());
         }
+        if w.get_page() == "guide" && cmd != "guide" && w.get_welcome() {
+            // Failure to save this optional marker must never block editing.
+            let _ = self.book.store.dismiss_welcome();
+            w.set_welcome(false);
+        }
         match cmd {
             "test" | "edit" => {
                 if w.get_playing() {
@@ -791,6 +802,9 @@ impl Editor {
                 return self.share_command(w, cmd);
             }
             "tools" | "guide" | "players" => {
+                if cmd == "guide" {
+                    w.set_connection_guide(false);
+                }
                 w.set_capturing(false);
                 w.set_listening(false);
                 w.set_page(cmd.into());

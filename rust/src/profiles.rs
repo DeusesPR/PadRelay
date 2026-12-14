@@ -303,6 +303,27 @@ impl Store {
         };
         Ok(Self { path, original })
     }
+    /// A saved profile implies the user already knows this editor. Opening
+    /// the guide should never create or touch the preferences file.
+    pub fn needs_welcome(&self) -> bool {
+        self.original.is_none()
+            && matches!(fs::symlink_metadata(self.directory().join("welcome.seen")),
+               Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    pub fn dismiss_welcome(&self) -> std::io::Result<()> {
+        let dir = self.directory();
+        fs::create_dir_all(dir)?;
+        if !regular_folder(dir) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        match fs::File::create_new(dir.join("welcome.seen")) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn load(&self) -> Result<Library, String> {
         self.original
             .as_deref()

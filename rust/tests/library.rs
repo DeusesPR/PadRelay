@@ -310,3 +310,26 @@ fn a_different_saved_library_never_goes_live_without_review() {
     fs::remove_file(dir.path().join("preferences.json")).unwrap();
     assert!(open().load_reviewed(initial).is_err());
 }
+
+#[test]
+fn first_run_is_private_and_dismissal_does_not_touch_profiles() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("new-user");
+    let store = Store::open(&dir).unwrap();
+    assert!(store.needs_welcome());
+    assert!(!dir.exists());
+    store.dismiss_welcome().unwrap();
+    assert!(!Store::open(&dir).unwrap().needs_welcome());
+    assert!(!dir.join("preferences.json").exists());
+    assert!(!dir.join("backups").exists());
+
+    let marker = dir.join("welcome.seen");
+    fs::write(&marker, "keep this file").unwrap();
+    store.dismiss_welcome().unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "keep this file");
+    let active = home.path().join("returning-user");
+    let mut returning = Store::open(&active).unwrap();
+    returning.save(&Library::default()).unwrap();
+    assert!(!Store::open(&active).unwrap().needs_welcome());
+    assert!(!active.join("welcome.seen").exists());
+}

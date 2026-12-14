@@ -91,6 +91,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     if arg.as_deref() == Some(std::ffi::OsStr::new("--play")) {
         state.borrow_mut().login(&w);
+    } else if !offline {
+        state.borrow().welcome(&w);
     }
     let timer = Rc::new(Timer::default());
     let control = Rc::downgrade(&timer);
