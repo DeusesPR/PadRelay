@@ -7,6 +7,7 @@
 
 #[cfg(feature = "editor")]
 mod driver {
+    use padrelay::relay::Notice;
     use std::fs::{self, OpenOptions};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
@@ -557,11 +558,14 @@ end
         check_tap(&tap)?;
         let notices = snapshot(&relay.lines);
         if !notices.iter().any(|line| {
-            line.contains("\"Timing\":{\"slot\":0,\"id\":11,")
-                && line.contains("\"total_reports\":2,")
-                && line.contains(&format!("\"avg_interval_ns\":{INTERVAL_NS},"))
-                && line.contains(&format!("\"peak_interval_ns\":{INTERVAL_NS},"))
-                && line.contains("\"streaming\":true")
+            matches!(
+                serde_json::from_str::<Notice>(line),
+                Ok(Notice::Timing { slot: 0, id: ID_A, stats })
+                    if stats.total_reports == 2
+                        && stats.avg_interval_ns == INTERVAL_NS
+                        && stats.peak_interval_ns == INTERVAL_NS
+                        && stats.streaming
+            )
         }) {
             return Err(format!(
                 "interval diagnostics did not record the queued tap\n{}",
@@ -586,29 +590,49 @@ end
     }
 
     fn check_tap(line: &str) -> Result<(), String> {
-        let down_at = line
-            .find("\"time_ms\":1500")
-            .ok_or("queued press timestamp missing")?;
-        let up_at = line
-            .find("\"time_ms\":1750")
-            .ok_or("queued release timestamp missing")?;
-        if down_at >= up_at {
-            return Err("queued tap timestamps were not distinct and ordered".into());
+        // Read exactly what the editor receives, independent of field order
+        // or other telemetry added between buttons and axes.
+        let Notice::Input(snapshot, edges) =
+            serde_json::from_str(line).map_err(|e| format!("invalid input report: {e}"))?
+        else {
+            return Err("expected a controller input snapshot".into());
+        };
+        let [down, up] = edges.as_slice() else {
+            return Err(format!(
+                "expected two queued tap edges, got {}",
+                edges.len()
+            ));
+        };
+        for (edge, pressed, stamp) in [(down, 1, TAP_DOWN_NS), (up, 0, TAP_UP_NS)] {
+            if edge.slot != 0
+                || edge.id != ID_A
+                || edge.frame.buttons != pressed
+                || edge.time_ms != stamp / 1_000_000
+            {
+                return Err(format!("unexpected queued tap edge {edge:?}"));
+            }
         }
-        if !has_number(line, "stamp", TAP_UP_NS) {
+        if !snapshot
+            .observation
+            .is_some_and(|o| o.slot == 0 && o.stamp == TAP_UP_NS)
+        {
             return Err("observation did not keep the SDL release timestamp".into());
         }
-        let head = line.split_once("\"observation\"").unwrap_or((line, "")).0;
-        if !head.contains("\"buttons\":0,\"axes\":[16000,-8000,0,0,0,0]") {
-            return Err(format!("motion snapshot missing\n{}", redact(head)));
+        let moved = snapshot.frames[0].ok_or("missing first controller")?;
+        if moved.buttons != 0 || moved.axes != [16000, -8000, 0, 0, 0, 0] {
+            return Err(format!("unexpected motion snapshot {moved:?}"));
         }
-        if !head.contains("[1.0,-2.0,0.5]") && !head.contains("[1,-2,0.5]") {
-            return Err(format!("gyro snapshot missing\n{}", redact(head)));
+        if moved.stick_sensors != 3 {
+            return Err("both sticks should have touch sensors".into());
         }
-        if !head.contains("\"buttons\":1,\"axes\":[0,0,0,0,0,0]") {
-            return Err(format!("held-button snapshot missing\n{}", redact(head)));
+        if moved.gyro != [1.0, -2.0, 0.5] || moved.gyro_ns != Some(TAP_UP_NS) {
+            return Err(format!("unexpected gyro snapshot {moved:?}"));
         }
-        if !head.contains("\"battery\":80") {
+        let held = snapshot.frames[2].ok_or("missing third controller")?;
+        if held.buttons != 1 || held.axes != [0; 6] {
+            return Err(format!("unexpected held-button snapshot {held:?}"));
+        }
+        if moved.battery != 80 {
             return Err("battery snapshot missing".into());
         }
         Ok(())
