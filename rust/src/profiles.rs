@@ -349,13 +349,25 @@ pub struct Backup {
 pub(crate) const DISPLAY_FILE: &str = "padrelay-next-display.json";
 
 /// Display choices apply immediately and are never part of a controller layout.
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DisplayOptions {
     /// None follows the desktop contrast preference.
     pub contrast: Option<bool>,
     pub open_maximized: bool,
     pub reduce_motion: bool,
+    pub play_on_switch: bool,
+}
+
+impl Default for DisplayOptions {
+    fn default() -> Self {
+        Self {
+            contrast: None,
+            open_maximized: false,
+            reduce_motion: false,
+            play_on_switch: true,
+        }
+    }
 }
 
 pub struct Store {

@@ -4,7 +4,11 @@
 pub mod client;
 mod delivery;
 mod finder;
+mod sounds;
+mod use_notice;
 pub use finder::{Find, FindStatus};
+pub use sounds::Audition;
+pub use use_notice::InputStatus;
 mod timing;
 use crate::{
     actions::{EDITOR, Outputs},
@@ -38,6 +42,11 @@ type Ids = [Option<u32>; SLOTS];
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
+    WatchUse(Option<u32>),
+    SoundCues(Box<[crate::sounds::Cue; 3]>),
+    BlockGoodbye(bool),
+    PreviewSound(Audition),
+    StopSound,
     Locate(Find),
     StopLocator,
     CheckOutput(u32),
@@ -73,6 +82,9 @@ pub struct Edge {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
+    FirstUse(u32, InputStatus),
+    SoundPreview(u32, FindStatus),
+    Speaker(crate::sounds::Event),
     Finder(u32, FindStatus),
     Output(u32, Box<OutputReport>),
     Input(Box<Snapshot>, Vec<Edge>),
@@ -221,6 +233,7 @@ trait Devices {
 
 #[derive(Default)]
 struct Player {
+    block_goodbye: bool,
     mapper: Option<Mapper>,
     profile: usize,
     gate: Gate,
@@ -275,6 +288,7 @@ impl Play {
             }
             let data = lib.profile(profile).unwrap();
             *p = Player {
+                block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
                 profile,
                 gate: frames[slot]
@@ -470,6 +484,11 @@ impl Native {
 }
 
 enum Control {
+    WatchUse(Option<u32>),
+    SoundCues(Box<[crate::sounds::Cue; 3]>),
+    BlockGoodbye(bool),
+    PreviewSound(Audition),
+    StopSound,
     Locate(finder::Search),
     StopLocator,
     CheckOutput(u32),
@@ -495,6 +514,13 @@ fn listen() -> Receiver<Control> {
                 break;
             }
             let cmd = match serde_json::from_slice::<Request>(&line) {
+                Ok(Request::WatchUse(ticket)) => Control::WatchUse(ticket),
+                Ok(Request::SoundCues(cues)) if crate::sounds::Settings::valid_cues(&cues) => {
+                    Control::SoundCues(cues)
+                }
+                Ok(Request::BlockGoodbye(blocked)) => Control::BlockGoodbye(blocked),
+                Ok(Request::PreviewSound(q)) if q.valid() => Control::PreviewSound(q),
+                Ok(Request::StopSound) => Control::StopSound,
                 Ok(Request::Locate(find))
                     if find.slot < SLOTS && find.id != 0 && find.sound.valid() =>
                 {
@@ -612,6 +638,8 @@ impl Puck {
 }
 #[derive(Default)]
 struct Session {
+    watch: Option<use_notice::Watch>,
+    sounds: sounds::Playback,
     finder: finder::Finder,
     signal: Option<Puck>,
     play: Play,
@@ -646,12 +674,38 @@ impl Session {
     }
     fn command(&mut self, command: Control, now: u64, input: &mut Input) -> Result<(), String> {
         match command {
+            Control::WatchUse(ticket) => {
+                self.watch = ticket.map(|t| use_notice::Watch::new(t, &self.current));
+                Ok(())
+            }
+            Control::SoundCues(cues) => {
+                self.sounds.configure(input, cues);
+                Ok(())
+            }
+            Control::BlockGoodbye(blocked) => {
+                self.sounds.editor_blocked = blocked;
+                Ok(())
+            }
+            Control::PreviewSound(q) => {
+                if self.play.running || self.finder.engaged() {
+                    return notify(Notice::SoundPreview(q.ticket, FindStatus::Unavailable));
+                }
+                self.sounds.preview(input, &self.current, q)
+            }
+            Control::StopSound => {
+                self.sounds.stop(input, false);
+                Ok(())
+            }
             Control::Locate(search) => {
                 let q = &search.request;
                 if self.play.running {
                     return notify(Notice::Finder(q.ticket, FindStatus::Unavailable));
                 }
                 self.finder.stop(input, FindStatus::Stopped)?;
+                if self.sounds.busy(q.slot) {
+                    input.stop_sound(q.slot, false);
+                    return notify(Notice::Finder(q.ticket, FindStatus::Unavailable));
+                }
                 if self.current.ids[q.slot] == Some(q.id) {
                     let h = &mut self.haptics[q.slot];
                     h.until = 0;
@@ -664,6 +718,7 @@ impl Session {
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
             Control::Play(mut lib, choices) => {
+                self.sounds.stop(input, true);
                 self.finder.stop(input, FindStatus::Stopped)?;
                 // Steam delivers already calibrated axes. Do not apply the
                 // direct reader's per-slot offsets to that virtual controller.
@@ -733,6 +788,7 @@ impl Session {
                 ),
             )),
             Control::Pause => {
+                self.sounds.stop(input, true);
                 self.finder.stop(input, FindStatus::Stopped)?;
                 self.pause(None)
             }
@@ -829,6 +885,9 @@ impl Session {
         };
         for (i, previous) in ids.into_iter().enumerate() {
             if previous != self.current.ids[i] {
+                if self.sounds.busy(i) {
+                    input.stop_sound(i, true);
+                }
                 if self.signal.as_ref().is_some_and(|s| s.slot == i) {
                     self.signal = None;
                 }
@@ -863,6 +922,20 @@ impl Session {
             self.finder.poll(input, &mut self.current, edges)?;
             frames = self.current.frames;
         }
+        if self.sounds.active() {
+            self.sounds.observe(
+                input,
+                &self.current,
+                edges,
+                &self.play,
+                &self.finder,
+                &self.haptics,
+            )?;
+        }
+        let used = self
+            .watch
+            .as_mut()
+            .and_then(|watch| watch.observe(&self.current, edges));
         if self.play.running {
             for e in edges.iter() {
                 self.step(e.slot, e.frame, e.time_ms)?;
@@ -873,6 +946,14 @@ impl Session {
                 }
             }
             edges.clear();
+        }
+        if let Some((ticket, slot)) = used {
+            self.watch = None;
+            let output = self.devices.report(ms, self.current.ids, self.play.running);
+            notify(Notice::FirstUse(
+                ticket,
+                InputStatus::for_pad(&output, slot),
+            ))?;
         }
         self.devices.check(&self.current.ids, self.play.running)?;
         for (slot, h) in self.haptics.iter_mut().enumerate() {
@@ -903,6 +984,9 @@ impl Session {
                 }
             }
             if let Some((low, high)) = h.update(ms) {
+                if (low, high) != (0, 0) && self.sounds.busy(slot) {
+                    input.stop_sound(slot, false);
+                }
                 input.rumble(slot, low, high, 250);
             }
         }
@@ -955,6 +1039,7 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    session.sounds.stop(&input, false);
                     let _ = session.finder.stop(&mut input, FindStatus::Stopped);
                     let _ = session.play.pause(&mut session.devices);
                     for (slot, h) in session.haptics.iter().enumerate() {

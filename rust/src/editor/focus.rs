@@ -54,6 +54,27 @@ pub(super) fn active(app: &App) -> bool {
             .unwrap_or(false)
 }
 
+/// Ignore transitions through a native dialog, a tray menu or the brief
+/// interval in which Windows has no foreground window. Only a different
+/// application can automatically resume game input.
+pub(super) fn editor_focus(app: &App) -> Option<bool> {
+    if !app.window().is_visible() || app.window().is_minimized() {
+        return None;
+    }
+    app.window()
+        .with_winit_window(|window| {
+            #[cfg(windows)]
+            {
+                platform::editor_focus(window)
+            }
+            #[cfg(not(windows))]
+            {
+                Some(window.has_focus())
+            }
+        })
+        .flatten()
+}
+
 #[derive(Default)]
 pub(super) struct GameWindow {
     #[cfg(windows)]
@@ -105,6 +126,18 @@ mod platform {
         unsafe {
             let front = GetForegroundWindow();
             (front == hwnd || front == 0) && GetActiveWindow() == hwnd && GetFocus() == hwnd
+        }
+    }
+
+    pub(super) fn editor_focus(window: &Window) -> Option<bool> {
+        let hwnd = handle(window)?;
+        // SAFETY: this query takes no pointers and the returned HWND is
+        // only used for identity and a read-only owner lookup.
+        let front = unsafe { GetForegroundWindow() };
+        if front == hwnd || (front == 0 && focused(window)) {
+            Some(true)
+        } else {
+            owner(front).map(|_| false)
         }
     }
 

@@ -5,8 +5,14 @@ Start playing
 -------------
 Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 Open Test to check a button. Click a control in Edit to change its action.
-Play minimizes the window and sends the saved controls to your game.
-Use Save & play after editing. Reopen the app from its icon near the clock.
+Switch from Edit to your game to minimize PadRelay and play with your last
+saved controls. Return from the taskbar, tray or shortcut to continue the
+same draft. Use Save & play to apply your edits. Test stays paused.
+The first press after switching apps briefly shows your input status.
+To switch manually, turn off Tools > Controller input > Play when I switch apps.
+
+PadRelay input is the earlier Standalone mode. It works with Steam closed.
+Open Tools > Controller input to switch back from Steam Input at any time.
 If a controller is missing, choose Tools, then Check setup.
 
 Find a controller
@@ -16,9 +22,15 @@ Press Steam on that pad to stop the sound and return to the editor.
 The search stops after 30 seconds. Steam Input uses vibration. If Steam
 handles the button, click Stop in PadRelay.
 
-Use Preview once to compare sounds, or choose a mono or stereo PCM WAV
-up to 3 seconds long. Listen on PC plays the original recording. Custom
-playback through the controller motors is experimental. Try USB-C first.
+Use Preview once to compare sounds. Choose Import audio to trim a local
+WAV, MP3, FLAC, Ogg Vorbis, M4A or AIFF to 30 seconds or less.
+Listen on PC plays the clip through the computer. Custom playback
+through the controller motors is experimental. Try USB-C first.
+
+Tools > Controller sounds offers optional connection and disconnection
+sounds. A three-second Steam hold can play a 1.5-second goodbye if the
+button is free. Your Steam mappings take priority. Factory startup and
+shutdown sounds stay unchanged. Controller sounds stay on this PC.
 
 Terminal tools
 --------------

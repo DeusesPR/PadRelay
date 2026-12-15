@@ -4,12 +4,15 @@ use padrelay::tray::{self, Command, Tray};
 use slint::ComponentHandle;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 pub(super) struct Shell {
     pub offline: bool,
     pub tray: Option<Tray>,
     popup: Option<crate::popup::Popup>,
     initializing: Option<Receiver<(Option<Tray>, bool)>>,
+    panel_deadline: Instant,
+    deferred: Option<Command>,
     startup: bool,
     minimized: bool,
     status: Option<(bool, bool, bool)>,
@@ -35,6 +38,8 @@ impl Shell {
             tray: None,
             popup: None,
             initializing,
+            panel_deadline: Instant::now() + Duration::from_secs(4),
+            deferred: None,
             startup: false,
             minimized: false,
             status: None,
@@ -122,7 +127,7 @@ impl Editor {
         self.play_saved_revision(w)
     }
 
-    fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
+    pub(super) fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
         // Keep the game's current profile until focus returns from the
         // editor. A transient switch to Default would reset held inputs.
         self.send(Request::Play(
@@ -130,7 +135,9 @@ impl Editor {
             self.book.store.revision(),
         ))?;
         self.players.matcher = Matching::start(&self.book.library, self.players.automatic);
-        self.close_panel(w);
+        if !self.background.parked() {
+            self.close_panel(w);
+        }
         self.opening = true;
         self.after_pause = super::AfterPause::Edit;
         w.set_hint("Starting game input…".into());
@@ -195,7 +202,9 @@ impl Editor {
     }
 
     pub(super) fn recover_draft(&mut self, w: &App) {
-        if let Some(layer) = self.book.unpark(&mut self.players, None) {
+        if !self.restore_view(w, true)
+            && let Some(layer) = self.book.unpark(&mut self.players, None)
+        {
             self.layer = layer;
             self.restart(w);
         }
@@ -301,7 +310,7 @@ impl Editor {
                     && (w.get_can_play() || self.book.dirty() || w.get_creating())
                 {
                     self.request_resume(w)
-                } else if !minimized && w.get_playing() && w.get_page().is_empty() {
+                } else if !minimized && w.get_playing() && self.background.resume_here(w) {
                     self.command(w, "edit")
                 } else {
                     Ok(())
@@ -312,8 +321,20 @@ impl Editor {
                 }
             }
         }
+        if !self.opening
+            && let Some(cmd) = self.shell.deferred.take()
+            && let Err(e) = self.tray_command(w, cmd)
+        {
+            super::focus::show(w);
+            w.set_hint(e.into());
+        }
         while let Some(cmd) = self.shell.tray.as_mut().and_then(Tray::poll) {
             if self.opening && cmd != Command::Quit {
+                // Opening the editor from the tray during sign-in is a real
+                // request. Keep it until Play or Pause has replied.
+                if cmd != Command::Play {
+                    self.shell.deferred = Some(cmd);
+                }
                 continue;
             }
             if let Err(e) = self.tray_command(w, cmd) {
@@ -326,7 +347,7 @@ impl Editor {
         // taskbar entry. A second shortcut launch can always reach the editor.
         if w.get_playing()
             && !w.window().is_visible()
-            && self.shell.initializing.is_none()
+            && (self.shell.initializing.is_none() || Instant::now() >= self.shell.panel_deadline)
             && !w.get_has_tray()
             && super::focus::ensure_visible(w)
         {

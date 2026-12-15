@@ -59,7 +59,7 @@ impl Health {
             Session::Reader(source) => {
                 let title = match source {
                     Source::Steam => "Steam Input",
-                    Source::Direct => "Direct input",
+                    Source::Direct => "PadRelay input",
                 };
                 if let Some(r) = report {
                     let count = r.connected.iter().filter(|&&c| c).count();

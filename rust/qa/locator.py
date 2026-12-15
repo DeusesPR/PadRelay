@@ -60,8 +60,10 @@ class Session(Window):
             "SteamVirtualGamepadInfo": str(self.home / "missing"),
         }
         if WINDOWS:
-            return self._launch((), config)
-        return subprocess.Popen([self.exe], cwd=self.home, env=dict(self.env, **config))
+            return self._launch(handoff, config)
+        return subprocess.Popen(
+            [self.exe, *handoff], cwd=self.home, env=dict(self.env, **config)
+        )
 
 
 def stage(folder, binary):

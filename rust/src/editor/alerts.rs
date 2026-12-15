@@ -30,6 +30,12 @@ impl Alerts {
         self.player.as_ref().is_some_and(Player::take_failure)
     }
 
+    pub(super) fn stop_audio(&self) {
+        if let Some(player) = &self.player {
+            player.stop_playback();
+        }
+    }
+
     fn observe(&mut self, snapshot: &Snapshot, threshold: u8, playing: bool) -> Option<String> {
         let mut low = [0; 4];
         let mut count = 0;

@@ -75,7 +75,9 @@ impl Editor {
                 .into(),
         );
         w.set_page("input".into());
-        w.set_hint("Your choice lasts until you quit PadRelay Next.".into());
+        w.set_hint(
+            "Your input source lasts until you quit. The app switching preference is saved.".into(),
+        );
     }
 
     pub(super) fn input_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
@@ -127,6 +129,20 @@ impl Editor {
         Ok(())
     }
 
+    pub(super) fn retire_input(&mut self) {
+        if let Some(client) = self.client.take() {
+            // Keep the UI usable during the helper's bounded shutdown wait.
+            // Serializing with route changes prevents two live pad readers.
+            self.route.change = thread::Builder::new()
+                .name("padrelay-disconnect".into())
+                .spawn(move || {
+                    drop(client);
+                    Ok(None)
+                })
+                .ok();
+        }
+    }
+
     pub(super) fn input_tick(&mut self, w: &App) {
         if !self
             .route
@@ -138,11 +154,18 @@ impl Editor {
         }
         let result = self.route.change.take().unwrap().join();
         let hint = match result {
+            Ok(Ok(None)) if self.route.source.is_some() => {
+                // An interrupted helper has finished releasing its devices.
+                // Keep the reason and retry guidance already on screen.
+                self.status(w);
+                return;
+            }
             Ok(Ok(client)) => {
                 self.client = client;
+                self.sync_sound_cues(w);
                 match self.route.source {
                     Some(Source::Direct) => {
-                        "Direct input selected. Connect your Steam Controller.".into()
+                        "PadRelay input selected. Connect your Steam Controller.".into()
                     }
                     Some(Source::Steam) => {
                         "Waiting for a Steam Controller mapped by Steam Input.".into()

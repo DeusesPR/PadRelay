@@ -10,6 +10,7 @@ import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
 
 import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
+import { ControllerSounds, SoundForm } from "sounds.slint";
 import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
@@ -19,7 +20,7 @@ import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
 import { GameProfiles, ManagedGames, PlayerProfiles } from "profiles.slint";
-export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, ShareData, ShareRow }
+export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -50,6 +51,7 @@ export component App inherits Window {
     init => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
     changed light-contrast => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
     in property <bool> open-maximized;
+    in property <bool> play-on-switch: true;
     title: "PadRelay Next";
     default-font-family: "Inter";
     default-font-size: 15px;
@@ -67,6 +69,9 @@ export component App inherits Window {
     in property <AlertForm> alert-form;
     in property <FinderInfo> finder-info;
     in property <int> locator-seconds;
+    in property <SoundForm> sound-form;
+    in property <float> sound-progress;
+    in-out property <string> sound-name;
     in property <bool> welcome;
     in-out property <bool> connection-guide;
     in property <bool> has-tray;
@@ -163,6 +168,9 @@ export component App inherits Window {
     in property <bool> input-running;
     in property <string> input-path;
     in property <bool> playing;
+    // Keep the exact inspector and scroll position mounted across an
+    // automatic minimize. All game output still uses the saved profiles.
+    in property <bool> parked-edit;
     in property <bool> ask-resume;
     in property <bool> resume-allowed;
     // Closing a text entry destroys its focus target. Restore the editor's
@@ -210,7 +218,7 @@ export component App inherits Window {
     private property <int> map-view;
     private property <int> panel-view: -1;
     private property <int> last-view: 1;
-    private property <bool> focus-face: side-open && !playing && self.width < 1100px;
+    private property <bool> focus-face: side-open && (!playing || parked-edit) && self.width < 1100px;
     private property <int> selected-face: mark<0 || mark==4 || mark==5 ? last-view :
         (mark>=15 && mark<=18) || (mark>=22 && mark<=25) || mark==28 || mark==29 ? 2 : 1;
     out property <int> side: !focus-face ? map-view : panel-view>=0 ? panel-view :
@@ -228,8 +236,8 @@ export component App inherits Window {
     callback capture(string);
     callback search(string);
     private property <bool> side-open: details || testing || creating || tuning;
-    private property <bool> editing: !testing && !playing;
-    private property <int> mark: testing || playing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
+    private property <bool> editing: !testing && (!playing || parked-edit);
+    private property <int> mark: !editing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
     private property <bool> narrow: self.width < 1150px;
     private property <bool> small: self.height < 715px;
     private property <bool> slim: self.width < 1000px;
@@ -377,7 +385,7 @@ export component App inherits Window {
                     pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.last-view=2;root.pick(n);}
                 }
-                if root.side-open && !root.playing : Rectangle {
+                if root.side-open && (!root.playing || root.parked-edit) : Rectangle {
                     width:root.narrow?330px:356px;
                     background:Ink.panel;
                     clip:true;
@@ -457,9 +465,13 @@ export component App inherits Window {
                 padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
-                    if (root.page=="tools" || root.page=="alerts") && !root.playing : KeyButton {
+                    if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
+                        title:root.slim ? "Sounds" : "Controller sounds"; dense:root.slim; icon:@image-url("icons/sounds.svg");
+                        hit=>{root.command("sounds");}
+                    }
+                    if (root.page=="tools" || root.page=="alerts" || (root.page=="sounds" && !root.sound-form.trimming)) && !root.playing : KeyButton {
                         title:"Find controller"; dense:root.slim; icon:@image-url("icons/ring.svg");
                         hit=>{root.command("locator");}
                     }
@@ -502,11 +514,15 @@ export component App inherits Window {
                         root.page=="games" && root.game-info.title=="" ? 0px :
                         root.page=="players" ? 0px :
                         root.page=="locator" ? 224px :
+                        root.page=="sounds" ? (root.height < 570px ? 234px : root.small ? 376px : 482px) :
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
+                        root.page=="input" ? 530px :
                         444px;
                     if root.page=="input" : ControllerInput {
                         mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
+                        play-on-switch:root.play-on-switch;
+                        auto-play(b)=>{root.change("play-on-switch", b ? 1 : 0);}
                         small:root.small; slim:root.slim; connected:root.can-play; creating:root.creating; path:root.input-path;
                         command(k)=>{root.command(k);}
                     }
@@ -514,6 +530,11 @@ export component App inherits Window {
                         rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
                         search(s)=>{root.search(s);}
                         pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
+                    }
+                    if root.page=="sounds" : ControllerSounds {
+                        data:root.sound-form; player:root.player; slim:root.slim; compact:root.small; low:root.height < 570px;
+                        clip-name <=> root.sound-name; progress:root.sound-progress;
+                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
                     }
                     if root.page=="locator" : ControllerFinder {
                         short:root.short; tight:root.slim;
@@ -661,7 +682,15 @@ export component App inherits Window {
                         }
                         HorizontalLayout {
                             spacing:12px;
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Controller input";detail:root.input-busy?"Switching input…":root.input-mode==1?"Steam Input selected for this session":root.input-mode==2?"Controllers released · Select a source to resume":"Direct input, Steam Input or release controllers";icon:@image-url("icons/input.svg");open=>{root.command("input");}}
+                            MenuItem {
+                                width:(parent.width - 12px) / 2; compact:root.small; short:root.short;
+                                title:"Controller input";
+                                detail:root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
+                                    root.input-mode==2 ? "Controllers released · Select a source to resume" :
+                                    !root.input-running ? "Select a source to reconnect" :
+                                    root.input-mode==1 ? "Steam Input selected for this session" : "PadRelay input selected for this session";
+                                icon:@image-url("icons/input.svg"); open=>{root.command("input");}
+                            }
                             MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
                         }
                         Divider {}
@@ -727,8 +756,8 @@ export component App inherits Window {
                 primary:true;
                 hit=>{root.command(root.playing?"edit":"close");}
             }
-            if !root.playing && root.page!="sharing" && root.page!="guide" && root.page!="locator" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);hit=>{root.command("save");}}
-            if root.page!="sharing" && root.page!="guide" && root.page!="locator" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game)); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
+            if !root.playing && root.page!="sharing" && root.page!="guide" && root.page!="locator" && root.page!="sounds" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);hit=>{root.command("save");}}
+            if root.page!="sharing" && root.page!="guide" && root.page!="locator" && root.page!="sounds" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game)); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

@@ -33,8 +33,9 @@ const MIN_DELAY_MS: u16 = 50;
 const MAX_DELAY_MS: u16 = 3000;
 const MAX_HOLD_MS: u16 = 3000;
 
-const PROTECTED_LIVE_FILENAMES: [&str; 8] = [
+const PROTECTED_LIVE_FILENAMES: [&str; 9] = [
     crate::profiles::DISPLAY_FILE,
+    crate::sounds::SETTINGS_FILE,
     crate::profiles::Store::LOCATOR_FILE,
     "padrelay-next-updates.json",
     "preferences.json",
@@ -645,6 +646,23 @@ impl Layout {
             .filter(|(_, l)| l.shortcut().mask() & (1 << source) != 0)
             .min_by_key(|(_, l)| (!l.instant(), l.second.is_some()))
             .map(|(i, _)| i + 1)
+    }
+
+    /// A goodbye sound only observes an otherwise ordinary Steam hold. Never
+    /// compete with a timed action, a chord, a set switch or gyro activation.
+    /// The editor shortcut is a single press and keeps working as usual.
+    pub fn steam_hold_in_use(&self) -> bool {
+        const GUIDE: usize = 10;
+        self.switch_for(GUIDE).is_some()
+            || (0..self.layer_count()).any(|layer| {
+                let b = self.digital(layer, GUIDE);
+                let gyro = self.axis(layer, 6);
+                (gyro.target != Target::Off && gyro.activation == Some(GUIDE as u8))
+                    || b.also != 0
+                    || b.mode != Mode::Held
+                    || (b.output != default_binding(GUIDE).output
+                        && !matches!(b.output, 0 | EDITOR))
+            })
     }
 
     pub fn uses_desktop(&self) -> bool {

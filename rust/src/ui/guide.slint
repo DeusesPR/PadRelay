@@ -114,7 +114,7 @@ export component Guide inherits HorizontalLayout {
                 Divider {}
                 Step {
                     symbol: @image-url("icons/play.svg"); title: "Save & play"; tint: Ink.mint;
-                    detail: "This saves your controls and minimizes PadRelay. Save changes keeps the editor open with game input paused.";
+                    detail: "Save & play saves your changes and minimizes PadRelay. By default, switching apps from Edit plays with saved controls and keeps your draft.";
                 }
                 if !root.playing && !root.creating : HorizontalLayout {
                     height: 40px; spacing: 12px;

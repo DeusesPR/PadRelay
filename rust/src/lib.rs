@@ -21,6 +21,7 @@ pub mod profiles;
 pub mod relay;
 pub mod runtime;
 pub mod signal;
+pub mod sounds;
 pub mod steam_layout;
 pub mod transfer;
 #[cfg(feature = "editor")]

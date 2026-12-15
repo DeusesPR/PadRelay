@@ -1,4 +1,5 @@
 mod alerts;
+mod background;
 mod diagnostics;
 mod find;
 mod focus;
@@ -13,6 +14,7 @@ mod picker;
 mod preview;
 mod sharing;
 mod shell;
+mod sounds;
 mod tuning;
 mod version;
 pub mod workspace;
@@ -109,8 +111,10 @@ pub struct Editor {
     players: Players,
     tools: diagnostics::Tools,
     alerts: alerts::Alerts,
+    sounds: sounds::Panel,
     finder: locator::Finder,
     shell: shell::Shell,
+    background: background::Background,
     version: version::Version,
     picker: Picker,
     sharing: sharing::Sharing,
@@ -164,7 +168,8 @@ impl Editor {
             Client::new(input).map_err(|e| message = Some(e)).ok()
         };
         let preview = preview::Preview::new(book.profile());
-        let state = Self {
+        let mut state = Self {
+            sounds: sounds::Panel::new(&book.store),
             version: version::Version::new(w, book.store.directory(), offline),
             book,
             layer: 0,
@@ -181,6 +186,7 @@ impl Editor {
             alerts: Default::default(),
             finder: Default::default(),
             shell: shell::Shell::new(offline),
+            background: Default::default(),
             picker: Picker::default(),
             sharing: sharing::Sharing::default(),
             backups: vec![],
@@ -191,10 +197,11 @@ impl Editor {
             message,
         };
         state.refresh(w);
+        state.sync_sound_cues(w);
         state.status(w);
         w.set_hint(
             if state.book.recovery {
-                "Backup loaded for review. Save to recover your profiles."
+                "Review your controls. Save to recover your profiles."
             } else {
                 "Click a control to remap it. Test works with or without a controller."
             }
@@ -423,7 +430,7 @@ impl Editor {
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
         match key {
-            "maximize" | "contrast" | "reduce-motion" => {
+            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }
             "update-format" => {
@@ -436,11 +443,15 @@ impl Editor {
             }
             _ if key.starts_with("alert-") => return self.change_alerts(w, key, n),
             _ if key.starts_with("locator-") => return self.choose_locator(w, key, n),
+            _ if key.starts_with("sound-") => return self.change_sound(w, key, n),
             "cal-tab" => {
                 self.calibration_tab(w, n as i32);
                 return Ok(());
             }
             "player" => {
+                if self.slot != n.min(3) && w.get_page() == "sounds" {
+                    self.stop_sound_preview(w);
+                }
                 if self.slot != n.min(3) && w.get_page() == "locator" {
                     self.cancel_locator()?;
                     self.finder.reset();
@@ -454,6 +465,7 @@ impl Editor {
                 self.reset_preview(w, w.get_example() as usize);
                 self.status(w);
                 self.refresh_locator(w);
+                self.refresh_sounds(w);
                 return Ok(());
             }
             "manage-pick" | "manage-unlink" | "manage-relink" | "pin" | "profile" | "restore"
@@ -633,6 +645,9 @@ impl Editor {
         }
         if w.get_ask_resume() {
             return self.resume_choice(w, cmd);
+        }
+        if w.get_page() == "sounds" && !cmd.starts_with("sound-") {
+            self.leave_sounds(w);
         }
         if w.get_page() == "locator" && !cmd.starts_with("locator-") {
             self.cancel_locator()?;
@@ -816,6 +831,7 @@ impl Editor {
             _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
             _ if cmd == "alerts" || cmd.starts_with("alert-") => self.alert_command(w, cmd)?,
             _ if cmd == "locator" || cmd.starts_with("locator-") => self.locator_command(w, cmd)?,
+            _ if cmd == "sounds" || cmd.starts_with("sound-") => return self.sound_command(w, cmd),
             _ if cmd == "cal" || cmd.starts_with("cal-") || cmd.starts_with("gyro-speed-") => {
                 self.cal_command(w, cmd)?
             }
@@ -826,6 +842,9 @@ impl Editor {
     }
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
+            Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
+            Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),
+            Notice::Speaker(event) => self.connection_sound(w, event),
             Notice::Finder(ticket, status) => self.finder_status(w, ticket, status),
             Notice::Started => {
                 self.opening = false;
@@ -834,6 +853,19 @@ impl Editor {
                 self.book.current = self.players.resolve()[self.slot];
                 w.set_playing(true);
                 w.set_testing(false);
+                if self.background.parked() {
+                    // The player already chose another app. Do not reactivate
+                    // a previously remembered game, or minimize over a quick
+                    // return while the relay was loading the saved revision.
+                    self.game_window = Default::default();
+                    if focus::editor_focus(w) != Some(true) {
+                        w.window().set_minimized(true);
+                    }
+                    w.set_hint(
+                        "Playing with saved controls. Your editor is ready to resume.".into(),
+                    );
+                    return;
+                }
                 self.restart(w);
                 w.set_hint(
                     "Choose Edit to pause game input. Tools lets you switch profiles.".into(),
@@ -849,6 +881,7 @@ impl Editor {
                 layers,
                 state,
             } => {
+                let requested = player.is_some() || (self.opening && w.get_playing());
                 self.opening = false;
                 self.players.matcher = None;
                 let slot = player.unwrap_or(self.slot).min(3);
@@ -868,11 +901,6 @@ impl Editor {
                 } else {
                     0
                 };
-                self.layer = self
-                    .book
-                    .unpark(&mut self.players, player.map(|_| id))
-                    .unwrap_or(0);
-                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
                 self.game_window = Default::default();
                 if player.is_some() {
                     self.game_window.remember();
@@ -880,9 +908,18 @@ impl Editor {
                 w.set_playing(false);
                 let target = std::mem::take(&mut self.after_pause);
                 w.set_testing(matches!(target, AfterPause::Test));
-                self.close_panel(w);
-                self.restart(w);
-                focus::show(w);
+                if !self.restore_view(w, matches!(target, AfterPause::Edit)) {
+                    self.layer = self
+                        .book
+                        .unpark(&mut self.players, player.map(|_| id))
+                        .unwrap_or(0);
+                    self.close_panel(w);
+                    self.restart(w);
+                }
+                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
+                if requested || !self.background.away(w) {
+                    focus::show(w);
+                }
                 if matches!(target, AfterPause::Input) {
                     self.show_input(w);
                     self.refresh(w);
@@ -912,8 +949,7 @@ impl Editor {
                 self.return_buttons = 0;
                 self.recover_draft(w);
                 w.set_playing(false);
-                focus::show(w);
-                w.set_hint(error.into());
+                self.input_issue(w, error);
             }
             Notice::Set {
                 player,
@@ -979,7 +1015,9 @@ impl Editor {
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);
+        self.background_tick(w);
         if self.alerts.playback_failed() {
+            self.pc_preview_failed(w);
             w.set_hint("Couldn’t play the chime. Check your audio output and try again.".into());
         }
         if self.picker.receive() {
@@ -1018,27 +1056,26 @@ impl Editor {
         if inbox.stopped {
             w.set_ask_resume(false);
             self.recover_draft(w);
-            self.client = None;
+            self.retire_input();
             self.snapshot = Snapshot::default();
             self.opening = false;
             self.players.matcher = None;
             w.set_playing(false);
-            focus::show(w);
             let message = self.message.clone().unwrap_or_else(|| {
-                "The controller service closed. You can still edit and test offline.".into()
+                "Controller service closed. Choose a source in Tools → Controller input to retry.".into()
             });
-            w.set_hint(message.into());
+            self.input_issue(w, message);
         }
         let changed_ids = previous.ids != self.snapshot.ids;
-        if changed_ids && self.route.steam() && !w.get_playing() && w.get_page() == "input" {
-            w.set_hint(
-                if self.snapshot.ids.iter().any(Option::is_some) {
-                    "Steam Input connected. Try Test before playing."
-                } else {
-                    "Waiting for a Steam Controller mapped by Steam Input."
-                }
-                .into(),
-            );
+        if changed_ids && self.client.is_some() && !w.get_playing() && w.get_page() == "input" {
+            let connected = self.snapshot.ids.iter().any(Option::is_some);
+            let text = match (self.route.steam(), connected) {
+                (true, true) => "Steam Input connected. Try Test before playing.",
+                (true, false) => "Waiting for a Steam Controller mapped by Steam Input.",
+                (false, true) => "PadRelay input connected. Try Test before playing.",
+                (false, false) => "PadRelay input selected. Connect your Steam Controller.",
+            };
+            w.set_hint(text.into());
         }
         if changed_ids
             || previous.devices != self.snapshot.devices
@@ -1065,11 +1102,15 @@ impl Editor {
             self.check_batteries(w);
         }
         self.diagnostic_tick(w);
+        self.sounds_tick(
+            w,
+            previous.ids[self.slot] != self.snapshot.ids[self.slot] || inbox.stopped,
+        );
         self.locator_tick(
             w,
             previous.ids[self.slot] != self.snapshot.ids[self.slot] || inbox.stopped,
         );
-        if w.get_page() == "locator" {
+        if w.get_page() == "locator" || w.get_page() == "sounds" {
             // Keep a button held during the search from firing as a new
             // press on return. The relay removes the acknowledgement itself.
             if inbox.latest.is_some() {
@@ -1122,7 +1163,7 @@ impl Editor {
         if down == 0 || w.get_ask_resume() {
             return;
         }
-        if w.get_listening() || w.get_creating() {
+        if (w.get_listening() || w.get_creating()) && focus::active(w) {
             if w.get_creating() && combo != 0 {
                 let bits = combo;
                 w.set_first(bits.trailing_zeros() as i32);

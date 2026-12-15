@@ -194,11 +194,11 @@ class Window:
         close(p.thread)
         return p
 
-    def start(self, settle=0.6, handoff=()):
+    def start(self, settle=0.6, handoff=(), timeout=7):
         p = self._spawn(handoff)
         self.proc, self.pid = p.proc, p.pid
         self.h = None
-        for _ in range(700):
+        for _ in range(int(timeout * 100)):
             if wait(p.proc, 10) == 0:
                 status = DWORD()
                 func(k, "GetExitCodeProcess", BOOL, HANDLE, c.POINTER(DWORD))(

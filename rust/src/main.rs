@@ -49,14 +49,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     };
-    let mut draft = Workspace::load().inspect_err(|e| {
+    let Some(mut draft) = Workspace::load().inspect_err(|e| {
         if !offline {
             rfd::MessageDialog::new()
                 .set_title("Could not open PadRelay Next")
                 .set_description(e)
                 .show();
         }
-    })?;
+    })?
+    else {
+        return Ok(());
+    };
     if let Target::Profile(index) = target {
         if draft.library.profile(index).is_none() {
             return Err("The requested profile is no longer available.".into());
@@ -132,6 +135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut deferred = false;
     if let Target::Review(file) = target {
         state.borrow_mut().review_layout(&w, file);
+    } else if let Target::Sound(file) = target {
+        state.borrow_mut().review_sound(&w, file);
     } else if login {
         deferred = state.borrow_mut().login(&w);
     } else if !offline {

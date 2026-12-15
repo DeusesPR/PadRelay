@@ -1,0 +1,592 @@
+"""Switch between a running Slint editor and a second app on a private desktop."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+
+from locator import ROOT, WINDOWS, Editor, Session, settings, stage
+from windows_session import Xbox, stage_sources, until
+from windows_session import build as windows_build
+
+
+def build(folder, prepare=None):
+    if WINDOWS:
+        return windows_build(folder, prepare)
+    crate = stage_sources(folder, prepare)
+    shutil.copyfile(ROOT / "qa/mock_linux/output.rs", crate / "src/linux_output.rs")
+    # Also make the real desktop backend incapable of opening uinput.
+    desktop = crate / "src/desktop/linux.rs"
+    paths = desktop.read_text()
+    assert paths.count('b"/dev/') == 2
+    desktop.write_text(paths.replace('b"/dev/', 'b"/dev/null/'))
+    target = (
+        Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).absolute()
+        / "qa-linux"
+    )
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--offline",
+            "--bin",
+            "padrelay",
+            "--target-dir",
+            target,
+        ],
+        check=True,
+        cwd=crate,
+    )
+    return stage(folder, target / "debug/padrelay")
+
+
+class LinuxSwitch:
+    """Act as the WM on this test's private X server."""
+
+    def __init__(self, app, stack):
+        from Xlib import X
+
+        self.app = app
+        self.desktop = app.d
+        self.hidden = self.desktop.intern_atom("_NET_WM_STATE_HIDDEN")
+        self.state = self.desktop.intern_atom("_NET_WM_STATE")
+        self.active = self.desktop.intern_atom("_NET_ACTIVE_WINDOW")
+        self.change = self.desktop.intern_atom("WM_CHANGE_STATE")
+        self.sent = []
+        app.root.change_attributes(event_mask=X.SubstructureNotifyMask)
+        self.other = app.root.create_window(110, 130, 260, 200, 0, X.CopyFromParent)
+        self.other.set_wm_name("Game")
+        # Map the second window only when leaving. Otherwise it can hide
+        # the View button from real pointer events on this private display.
+        self.desktop.sync()
+
+    def messages(self, kind):
+        from Xlib import X
+
+        while self.desktop.pending_events():
+            event = self.desktop.next_event()
+            if event.type == X.ClientMessage and event.window.id == self.app.win.id:
+                self.sent.append((event.client_type, event.data[1][0]))
+        return any(
+            t == kind and (kind != self.change or arg == 3) for t, arg in self.sent
+        )
+
+    def leave(self):
+        from Xlib import X
+
+        self.messages(self.change)
+        self.sent.clear()
+        self.other.map()
+        self.other.set_input_focus(X.RevertToParent, X.CurrentTime)
+        self.desktop.sync()
+
+    def minimize(self):
+        from Xlib import Xatom
+
+        until("editor's minimize request", lambda: self.messages(self.change))
+        self.app.win.change_property(self.state, Xatom.ATOM, 32, [self.hidden])
+        self.app.win.unmap()
+        self.desktop.sync()
+        time.sleep(0.25)
+
+    def popup(self):
+        from Xlib import X
+
+        assert self.desktop.get_input_focus().focus.id == self.other.id, "Focus stolen"
+        for window in self.app.root.query_tree().children:
+            attrs = window.get_attributes()
+            if attrs.map_state == X.IsViewable and attrs.override_redirect:
+                box = window.get_geometry()
+                if 100 < box.width < 700 and 25 < box.height < 240:
+                    return True
+        return False
+
+    def stays_open(self):
+        assert not self.messages(self.change), "A protected panel started Play"
+        assert self.desktop.get_input_focus().focus.id == self.other.id
+
+    def restore(self, how):
+        from Xlib import X, Xatom
+
+        if how == "launcher":
+            assert self.app._spawn().wait(timeout=6) == 0
+        if how != "taskbar":
+            until("original editor activation", lambda: self.messages(self.active))
+        self.other.unmap()
+        self.app.win.change_property(self.state, Xatom.ATOM, 32, [])
+        self.app.win.map()
+        self.app.win.set_input_focus(X.RevertToParent, X.CurrentTime)
+        self.desktop.sync()
+
+
+class WindowsSwitch:
+    def __init__(self, app, stack):
+        import desktop_windows as w
+
+        self.app = app
+        self.w = w
+        i = w.c.c_int
+        create = w.func(
+            w.u,
+            "CreateWindowExW",
+            w.HWND,
+            w.DWORD,
+            w.LPCWSTR,
+            w.LPCWSTR,
+            w.DWORD,
+            i,
+            i,
+            i,
+            i,
+            w.HWND,
+            w.HANDLE,
+            w.HANDLE,
+            w.HANDLE,
+        )
+        self.other = w.require(
+            create(
+                0, "STATIC", "Game", 0x80C00000, 0, 0, 300, 200, None, None, None, None
+            )
+        )
+        stack.callback(w.func(w.u, "DestroyWindow", w.BOOL, w.HWND), self.other)
+        self.fg = w.func(w.u, "GetForegroundWindow", w.HWND)
+        self.set_fg = w.func(w.u, "SetForegroundWindow", w.BOOL, w.HWND)
+        self.iconic = w.func(w.u, "IsIconic", w.BOOL, w.HWND)
+        self.get_class = w.func(w.u, "GetClassNameW", i, w.HWND, w.LPWSTR, i)
+        self.show = w.func(w.u, "ShowWindow", w.BOOL, w.HWND, i)
+        self.ex_style = w.func(w.u, "GetWindowLongW", w.DWORD, w.HWND, i)
+        # This variable is read exclusively in the disposable QA build.
+        self.app.game = self.other
+
+    def leave(self):
+        self.show(self.other, 5)
+        self.set_fg(self.other)
+        assert self.w.visible(self.other) and self.fg() in (None, self.other)
+
+    def minimize(self):
+        until("Windows auto-minimize", lambda: self.iconic(self.app.h))
+
+    def popup(self):
+        w = self.w
+        windows = []
+        assert self.fg() in (None, self.other), "Focus stolen"
+
+        @w.winproc
+        def examine(h, _):
+            name = w.c.create_unicode_buffer(128)
+            if (
+                w.visible(h)
+                and self.get_class(h, name, 128)
+                and name.value.startswith(f"PadRelayNextPopup_{self.app.pid}_")
+            ):
+                windows.append(h)
+            return 1
+
+        w.enum(self.app.desktop, examine, 0)
+        for popup in windows:
+            required = 0x08000000 | 0x00000020  # NOACTIVATE and TRANSPARENT
+            assert self.ex_style(popup, -20) & required == required
+        return bool(windows)
+
+    def stays_open(self):
+        assert not self.iconic(self.app.h) and self.fg() in (None, self.other)
+
+    def restore(self, how):
+        w = self.w
+        if how == "launcher":
+            process = self.app._spawn()
+            try:
+                if w.wait(process.proc, 6000) != 0:
+                    w.terminate(process.proc, 0)
+                    raise AssertionError("Second launch did not defer to the first")
+            finally:
+                w.close(process.proc)
+        elif how == "taskbar":
+            w.require(w.post(self.app.h, 0x112, 0xF120, 0))  # SC_RESTORE
+        elif how in ("tray", "players"):
+            tray = int((self.app.home / "tray").read_text())
+            pid = w.DWORD()
+            w.require(w.getpid(tray, w.c.byref(pid)))
+            assert pid.value == self.app.pid
+            w.require(w.post(tray, 0x8001, 1, 0x7B if how == "players" else 0x400))
+        until("same window restored", lambda: not self.iconic(self.app.h))
+        self.set_fg(self.app.h)
+        self.show(self.other, 0)
+
+
+class SwitchSession(Session):
+    def _launch(self, arguments, settings):
+        return super()._launch(
+            arguments, dict(settings, PADRELAY_QA_GAME=str(self.game))
+        )
+
+    def stop(self):
+        if WINDOWS and self.pid and (self.home / "tray").is_file():
+            # Lose the private tray before closing. This lets WM_CLOSE quit
+            # and wait for the relay to drop its executable and fixture DLL.
+            import desktop_windows as w
+
+            (self.home / "panel").unlink(missing_ok=True)
+            tray = int((self.home / "tray").read_text())
+            pid = w.DWORD()
+            if w.getpid(tray, w.c.byref(pid)) and pid.value == self.pid:
+                message = w.func(w.u, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)(
+                    "TaskbarCreated"
+                )
+                w.require(w.post(tray, w.require(message), 0, 0))
+                until(
+                    "private tray shutdown", lambda: (self.home / "no-panel").exists()
+                )
+                time.sleep(0.12)
+        super().stop()
+
+
+def run(exe, home, output):
+    home.mkdir()
+    profiles = settings(home, False)
+    (home / "panel").touch()
+    env = dict(
+        os.environ,
+        APPDATA=str(home),
+        LOCALAPPDATA=str(home),
+        HOME=str(home),
+        USERPROFILE=str(home),
+        XDG_CONFIG_HOME=str(home),
+        PADRELAY_QA_DIR=str(home),
+    )
+    for key, action in [("b", "y"), ("guide", "open-editor")]:
+        subprocess.run(
+            [exe, "map", key, action], env=env, cwd=home, check=True, timeout=12
+        )
+    file = profiles / "preferences.json"
+    saved = file.read_bytes()
+    commands = ["add 11 0x28de 0x1302\nstate 11 path first"]
+    for button in (1, 1, 1, 5, 1, 1, 1, 1):
+        commands.extend(f"button 11 {button} {value}" for value in (1, 0))
+    script = ""
+    for index, command in enumerate(commands):
+        clock = 1_000_000_000 + index * 100_000_000
+        stamp = f" {clock}" if index else ""
+        script += f"poll {clock}\n{command}{stamp}\nend\n"
+    (home / "script").write_text(script, encoding="ascii")
+
+    def step(index):
+        (home / "cursor").write_bytes(f"{index}\n".encode())
+        time.sleep(0.15)
+
+    with ExitStack() as stack:
+        app = SwitchSession(exe, home, 1)
+        stack.callback(app.finish)
+        editor = Editor(app, SimpleNamespace(scale=1, output=output))
+        if WINDOWS:
+            switch = WindowsSwitch(app, stack)
+        app.start()
+        editor.size(1360, 810)
+        if not WINDOWS:
+            switch = LinuxSwitch(app, stack)
+        time.sleep(1.5)
+        editor.click(611, 275)  # B
+        time.sleep(0.32)
+        editor.click(1225, 385)  # Xbox X
+        time.sleep(0.32)
+        editor.click(1312, 541)  # More
+        app.hover(385, 16)
+        time.sleep(0.42)
+        draft = editor.frame("draft")
+        assert file.read_bytes() == saved
+
+        def verify_draft(name):
+            app.hover(385, 16)
+            time.sleep(0.42)
+            restored = editor.frame(name)
+            area = (1020, 173, 320, 536)
+            assert editor.region(draft, *area) == editor.region(restored, *area), (
+                f"{name} reset or changed the binding inspector"
+            )
+            assert file.read_bytes() == saved, (
+                "Switching windows wrote an unsaved change"
+            )
+
+        switch.leave()
+        switch.minimize()
+        if WINDOWS:
+            pad = Xbox(stack, home, 1)
+
+            def expect(buttons):
+                pad.expect(buttons << 11)
+        else:
+            path = home / "pad-0"
+
+            def expect(buttons):
+                def reports():
+                    if path.exists():
+                        data = path.read_bytes().splitlines()
+                        return data and data[-1] == str(buttons).encode()
+                    return False
+
+                until(f"buttons {buttons} in virtual Xbox output", reports)
+
+        expect(0)
+        step(1)
+        expect(1 << 4)  # Xbox Y, never the draft X.
+        until("first input corner hint", switch.popup)
+        step(2)
+        expect(0)
+        until("corner hint to disappear", lambda: not switch.popup())
+        step(3)
+        expect(1 << 4)
+        assert not switch.popup(), "Repeated hint on second press"
+        switch.restore("taskbar")  # Still holding B.
+        expect(0)
+        step(4)
+        verify_draft("taskbar")
+        switch.leave()
+        switch.minimize()
+        step(5)
+        expect(1 << 4)
+        if WINDOWS:
+            # The player switcher is the one tray action designed to stay
+            # live. It must not count as returning to the binding inspector.
+            switch.restore("players")
+            time.sleep(0.5)
+            expect(1 << 4)
+            editor.click(1155, 108)
+            switch.minimize()
+            switch.leave()
+        step(6)
+        expect(0)
+        step(7)  # Open editor with the controller's Steam button.
+        switch.restore("controller")
+        step(8)
+        verify_draft("controller")
+        switch.leave()
+        switch.minimize()
+        switch.restore("launcher")
+        verify_draft("launcher")
+        if WINDOWS:
+            switch.leave()
+            switch.minimize()
+            switch.restore("tray")
+            verify_draft("tray")
+        # If another program edits the stored layout, reject the changed
+        # file and keep the game focused. The draft must remain recoverable.
+        changed = saved + b"\n"
+        file.write_bytes(changed)
+        switch.leave()
+        time.sleep(0.55)
+        switch.stays_open()
+        until("paused input warning", switch.popup)
+        assert file.read_bytes() == changed
+        file.write_bytes(saved)
+        switch.restore("taskbar")
+        verify_draft("conflict")
+        editor.click(1201, 772)  # Save
+        until("Save to commit Xbox X", lambda: file.read_bytes() != saved)
+        assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
+        editor.click(338, 30)  # Test
+        time.sleep(0.45)
+        switch.leave()
+        time.sleep(0.4)
+        switch.stays_open()
+        until("previous hint to clear", lambda: not switch.popup())
+        step(9)
+        until("paused Test corner hint", switch.popup)
+        expect(0)
+        step(10)
+        switch.stays_open()
+        switch.restore("taskbar")
+        time.sleep(0.3)
+        editor.click(245, 36)  # Edit
+        time.sleep(0.3)
+        editor.click(54, 774)  # Tools
+        time.sleep(0.3)
+        editor.click(272, 434)  # Controller input
+        app.hover(385, 16)
+        time.sleep(0.45)
+        page = editor.frame("input")
+        switch.leave()
+        switch.minimize()
+        step(11)
+        expect(1 << 3)  # Saved X is now active.
+        step(12)
+        expect(0)
+        switch.restore("taskbar")
+        time.sleep(0.5)
+        now = editor.frame("input-back")
+        body = (165, 188, 480, 308)
+        assert editor.region(page, *body) == editor.region(now, *body)
+        editor.click(165, 594)  # Play when I switch apps
+        display = profiles / "padrelay-next-display.json"
+        until("app switching preference", display.exists)
+        assert json.loads(display.read_bytes())["play_on_switch"] is False
+        switch.leave()
+        time.sleep(0.4)
+        switch.stays_open()
+        until("previous hint to clear", lambda: not switch.popup())
+        step(13)
+        until("manual play hint", switch.popup)
+        expect(0)
+        step(14)
+        switch.stays_open()
+        switch.restore("taskbar")
+        time.sleep(0.35)
+        # Changing who reads the controller must keep the editor reachable,
+        # even when Steam isn't running and there is no Steam virtual pad.
+        for y, name in [(339, "steam"), (462, "released"), (233, "direct")]:
+            editor.click(275, y)
+            app.hover(385, 16)
+            time.sleep(0.85)
+            updated = editor.frame(name)
+            assert (editor.region(updated, *body) == editor.region(page, *body)) == (
+                name == "direct"
+            )
+        assert json.loads(display.read_bytes())["play_on_switch"] is False
+        assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
+        print(
+            "Saved Xbox Y reached Play. Taskbar, controller, and second launch preserved draft X."
+        )
+        print(
+            "Test and manual mode stayed paused. Switched from Steam Input back to PadRelay input."
+        )
+        return editor.region(page, 165, 188, 450, 90)
+
+
+def game_draft(exe, home, output, preferences):
+    """The editor may be working on a different game from the one in Play."""
+    home.mkdir()
+    profiles = settings(home, False)
+    (home / "panel").touch()
+    library = json.loads(preferences.read_bytes())
+    original = library["default"]
+    library["games"] = [
+        {
+            "name": "Harbor racing",
+            "executables": [str(home / "Library" / "Harbor.exe")],
+            "profile": original,
+        }
+    ]
+    file = profiles / "preferences.json"
+    saved = json.dumps(library).encode()
+    file.write_bytes(saved)
+    with ExitStack() as stack:
+        app = SwitchSession(exe, home, 1)
+        stack.callback(app.finish)
+        editor = Editor(app, SimpleNamespace(scale=1, output=output))
+        if WINDOWS:
+            switch = WindowsSwitch(app, stack)
+        app.start(handoff=("--edit-profile", "1"))
+        editor.size(1360, 810)
+        if not WINDOWS:
+            switch = LinuxSwitch(app, stack)
+        time.sleep(1.6)
+        # View > Switch sets > Edit buttons > L4 > Xbox X > Rapid.
+        for point in [
+            (252, 217),
+            (1185, 237),
+            (1242, 609),
+            (1064, 678),
+            (1225, 385),
+            (1227, 542),
+        ]:
+            editor.click(*point)
+            time.sleep(0.24)
+        app.hover(149, 16)
+        draft = editor.frame("game-draft")
+        assert file.read_bytes() == saved
+        switch.leave()
+        switch.minimize()
+        if WINDOWS:
+            pad = Xbox(stack, home, 1)
+            pad.expect(0)
+        switch.restore("launcher")
+        time.sleep(0.7)
+        app.hover(149, 16)
+        restored = editor.frame("game-restored")
+        for area in [(26, 70, 705, 76), (1020, 173, 320, 536)]:
+            assert editor.region(draft, *area) == editor.region(restored, *area), (
+                "Opening PadRelay reset the game, set or Rapid settings"
+            )
+        assert file.read_bytes() == saved
+        editor.click(1201, 772)
+        until("game draft saved", lambda: file.read_bytes() != saved)
+        changed = json.loads(file.read_bytes())
+        assert changed["default"] == original
+        (layer,) = changed["games"][0]["profile"]["sets"]
+        assert layer["hold"] == "back"
+        assert layer["changes"]["l4"] == {
+            "output": "x",
+            "mode": "rapid-held",
+            "rate": 10,
+        }
+        print(
+            "Reopening kept the other game's draft and set. Save changed only that game."
+        )
+
+
+def stalled_startup(exe, home, output, expected):
+    home.mkdir()
+    settings(home, False)
+    (home / "panel").touch()
+    marker = home / "stall"
+
+    class Stalled(SwitchSession):
+        def _launch(self, arguments, options):
+            return super()._launch(
+                arguments, dict(options, PADRELAY_SDL_STALL_ONCE=str(marker))
+            )
+
+    with ExitStack() as stack:
+        app = Stalled(exe, home, 1)
+        stack.callback(app.finish)
+        if WINDOWS:
+            WindowsSwitch(app, stack)
+        else:
+            app.env["PADRELAY_SDL_STALL_ONCE"] = str(marker)
+        editor = Editor(app, SimpleNamespace(scale=1, output=output))
+        start = time.monotonic()
+        app.start(handoff=("--play", "--steam-input"), timeout=20)
+        assert 9 < time.monotonic() - start < 20 and marker.exists()
+        editor.size(1360, 810)
+        editor.click(54, 774)
+        time.sleep(0.45)
+        editor.click(272, 434)
+        time.sleep(0.45)
+        waiting = editor.frame("service-timeout")
+        # Allow the old process its five-second shutdown grace period.
+        time.sleep(max(0, start + 16.5 - time.monotonic()))
+        editor.click(275, 233)
+        app.hover(385, 16)
+        time.sleep(1.2)
+        direct = editor.frame("service-recovered")
+        area = (165, 188, 450, 90)
+        assert editor.region(waiting, *area) != editor.region(direct, *area)
+        assert editor.region(direct, *area) == expected
+        assert not editor.file.exists()
+        print(
+            "A stalled sign-in helper timed out, exposed the editor and allowed PadRelay input."
+        )
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="padrelay-switch-") as directory:
+        root = Path(directory)
+        exe = build(root)
+        expected = run(exe, root / "home", options.output)
+        game_draft(
+            exe,
+            root / "game",
+            options.output,
+            root / "home/PadRelay-Next/preferences.json",
+        )
+        stalled_startup(exe, root / "stall", options.output, expected)

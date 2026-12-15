@@ -419,7 +419,7 @@ impl Editor {
         if self.route.steam()
             && (matches!(key, "cal-start" | "cal-done") || (key == "cal-reset" && tab != 3))
         {
-            return Err("Choose Direct input to calibrate a physical controller.".into());
+            return Err("Choose PadRelay input to calibrate a physical controller.".into());
         }
         match key {
             "cal" => {
@@ -427,7 +427,7 @@ impl Editor {
                 self.calibration_tab(w, 0);
                 w.set_hint(
                     if self.route.steam() {
-                        "Steam handles calibration. Choose Direct input to measure your controller."
+                        "Steam handles calibration. Choose PadRelay input to measure your controller."
                     } else {
                         "Calibration applies to this pad number in every game. Choose Save to keep it."
                     }.into(),

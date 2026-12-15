@@ -17,6 +17,7 @@ fn apply(app: &App, settings: DisplayOptions) {
     };
     app.global::<Ink>().set_preference(pref);
     app.set_open_maximized(settings.open_maximized);
+    app.set_play_on_switch(settings.play_on_switch);
     app.global::<Highlight>()
         .set_reduce_motion(settings.reduce_motion);
 }
@@ -66,6 +67,14 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
                 "Paddles will move straight to the pressed or released position."
             } else {
                 "Paddles will show their press and return in the editor."
+            }
+        }
+        ("play-on-switch", 0..=1) => {
+            next.play_on_switch = value != 0;
+            if next.play_on_switch {
+                "Switch away from Edit to play with saved controls."
+            } else {
+                "Use Play or minimize the editor to resume game input."
             }
         }
         ("maximize", 0..=1) => {

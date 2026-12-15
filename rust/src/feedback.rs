@@ -19,6 +19,7 @@ pub use share::{
     bundle_sounds, check_export_destination, custom_ids, decode_sounds, encode_sounds,
     export_filename_ok, layout_export_name, replace_missing, use_builtin_sounds, validate_sounds,
 };
+pub(crate) use wav::read_bounded;
 pub use wav::{
     Imported, acceptable_label, chime, clean_wav, decode_wave_b64, encode_wave_b64, import_wav,
     playback_wav, read_sound_label, read_stored_wav, sound_id, sound_title, sound_wav_name,

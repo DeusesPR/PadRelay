@@ -3,6 +3,7 @@
 //! the interrupt OUT endpoint, so reuse SDL's HID API on the *same* device
 //! path, without enumerating or probing any other controller.
 use super::*;
+use std::ffi::CString;
 use std::ptr::NonNull;
 
 type Handle = *mut c_void;
@@ -76,8 +77,22 @@ pub(super) struct Port {
     stream: Stream,
 }
 
-impl Port {
-    fn open(input: &Input, index: usize, id: u32) -> Option<Self> {
+/// A worker may open its own HID handle. No SDL gamepad pointer, borrowed
+/// path or open HID handle can cross the thread boundary.
+pub(super) struct Target {
+    path: CString,
+    id: u32,
+    slot: usize,
+    product: u16,
+    open: Open,
+    info: Info,
+    write: Write,
+    read: Read,
+    close: Close,
+}
+
+impl Target {
+    pub(super) fn capture(input: &Input, index: usize, id: u32) -> Option<Self> {
         let slot = input.core.slots.get(index)?.as_ref()?;
         if input.source() != Source::Direct
             || slot.id != id
@@ -103,30 +118,81 @@ impl Port {
             {
                 return None;
             }
-            let handle = NonNull::new(open(path))?;
-            let port = Self {
-                handle,
+            Some(Self {
+                path: CStr::from_ptr(path).to_owned(),
+                slot: index,
+                product: slot.info.product,
+                id,
+                open,
+                info,
                 write,
                 read,
                 close,
+            })
+        }
+    }
+
+    pub(super) fn connect(&self) -> Option<Port> {
+        // SAFETY: Input drops all jobs before the loaded SDL library. The
+        // handle is used and closed only by the thread which opened it.
+        unsafe {
+            let handle = NonNull::new((self.open)(self.path.as_ptr()))?;
+            let port = Port {
+                handle,
+                write: self.write,
+                read: self.read,
+                close: self.close,
                 mode: Mode::Idle,
-                slot: index,
-                id,
+                slot: self.slot,
+                id: self.id,
                 stream: Stream::default(),
             };
             // A device node can be recycled between opening the gamepad and
             // starting a search. Reject a mismatched path or product before
             // sending even one report.
-            let device = info(handle.as_ptr()).as_ref()?;
+            let device = (self.info)(handle.as_ptr()).as_ref()?;
             if device.vendor != VALVE_VENDOR_ID
-                || device.product != slot.info.product
+                || device.product != self.product
                 || device.path.is_null()
-                || CStr::from_ptr(path) != CStr::from_ptr(device.path)
+                || self.path.as_c_str() != CStr::from_ptr(device.path)
             {
                 return None;
             }
             Some(port)
         }
+    }
+}
+
+impl Port {
+    fn open(input: &Input, index: usize, id: u32) -> Option<Self> {
+        Target::capture(input, index, id)?.connect()
+    }
+
+    pub(super) fn detach(&mut self) {
+        self.mode = Mode::Idle;
+    }
+
+    pub(super) fn start(&mut self, format: u8) -> bool {
+        if self.mode != Mode::Idle
+            || !matches!(format, 8 | 9 | 11)
+            || !self.send(&[0x86, 2, 2, format])
+        {
+            return false;
+        }
+        self.mode = Mode::Stream;
+        true
+    }
+
+    pub(super) fn packet(&mut self, packet: &[u8; 64]) -> bool {
+        if packet[0] != 0x88
+            || !(1..=31).contains(&packet[1])
+            || self.mode != Mode::Stream
+            || !self.send(packet)
+        {
+            return false;
+        }
+        self.stream.sent = true;
+        true
     }
 
     fn send(&mut self, packet: &[u8]) -> bool {
@@ -138,7 +204,7 @@ impl Port {
         }
     }
 
-    fn feedback(&mut self) -> Buffer {
+    pub(super) fn feedback(&mut self) -> Buffer {
         // This is a second handle, never the one SDL uses to read buttons.
         // Bound draining even on a noisy device. Some transports supply no
         // buffer reports. They still use the sample clock for pacing.
@@ -223,10 +289,9 @@ impl Input {
         let Some(mut port) = Port::open(self, slot, id) else {
             return false;
         };
-        if !port.send(&[0x86, 2, 2, format]) {
+        if !port.start(format) {
             return false;
         }
-        port.mode = Mode::Stream;
         self.chime_port = Some(port);
         true
     }
@@ -241,15 +306,7 @@ impl Input {
         let Some(port) = self.chime_port.as_mut() else {
             return false;
         };
-        if packet[0] != 0x88
-            || !(1..=31).contains(&packet[1])
-            || port.mode != Mode::Stream
-            || !port.send(packet)
-        {
-            return false;
-        }
-        port.stream.sent = true;
-        true
+        port.packet(packet)
     }
 
     pub(crate) fn end_chime(&mut self) {
@@ -257,7 +314,7 @@ impl Input {
             && self.slot_id(port.slot) != Some(port.id)
         {
             // A different physical pad may already occupy this receiver slot.
-            port.mode = Mode::Idle;
+            port.detach();
         }
     }
 

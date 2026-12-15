@@ -20,6 +20,14 @@ You can follow these steps without a controller or a virtual controller driver. 
 
 Test uses the same mapper as a game. It keeps controller, keyboard and mouse output to other apps paused. **Release all & reset** clears simulated buttons and toggles.
 
+## Switch between a game and the editor
+
+Switch to your game from **Edit** and PadRelay minimizes. Your last saved controls go live. Reopen PadRelay from the taskbar, tray, app shortcut or a controller button to return to the same profile, action set, control and panel. Unsaved edits stay in memory. Use **Save & play** when you want those edits in the game.
+
+On the first deliberate button press, stick movement or trigger squeeze after switching away, a brief corner message tells you whether game input is active or paused. It leaves the game focused. **Test**, calibration, recording a shortcut and open prompts stay paused. Return to **Edit** and switch away again when you're ready.
+
+To control this manually, turn off **Tools → Controller input → Play when I switch apps**. This preference survives a restart. You can still choose **Play** or minimize the editor yourself.
+
 ## Make it yours
 
 - **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
@@ -35,11 +43,21 @@ Test uses the same mapper as a game. It keeps controller, keyboard and mouse out
 2. Click **Find Pad 1** (or the number you picked). The phone ring repeats for up to 30 seconds. Only the selected controller plays it.
 3. Press **Steam** on that pad to stop and return to the editor. That press is used only for the search. The next press follows your normal mapping. **Stop** ends the search from the computer.
 
-Use **Preview once** to compare the phone ring, rising trill, ringback, double buzz and three short melodies. Try **Choose WAV…** to use a local mono or stereo PCM WAV up to 3 seconds and 3 MiB, sampled at 8–96 kHz. **Listen on PC** plays the melody or recording through the computer. **Preview once** plays it on the controller.
+Use **Preview once** to compare built-in sounds or a saved clip on the controller. **Listen on PC** plays the melody or recording through the computer. Choose **Import audio…** to trim your own recording. Saving a clip from Find keeps your automatic sounds unchanged.
 
-Melodies and custom clips use the controller’s haptic motors. This is experimental. Simple notes work well. Try USB-C first, especially if wireless playback sounds rough. The sound and strength are local preferences, separate from layouts. PadRelay leaves controller firmware and startup sounds alone.
+The controller has to be awake and connected. In **Steam Input** mode the search uses vibration. If Steam takes the Steam button, click **Stop**. If the app can't play a sound in **PadRelay input** mode it also tries vibration.
 
-The controller has to be awake and connected. In **Steam Input** mode the search uses vibration. If Steam takes the Steam button, click **Stop**. If the app can't play a sound through a direct connection it also tries vibration.
+### Controller sounds
+
+Open **Tools → Controller sounds**. All three events start off. Choose an event, pick a sound, preview it and check the box to enable it.
+
+- **On connect** plays on the controller or this PC when a pad connects while PadRelay is running.
+- **Steam hold** plays a goodbye of up to 1.5 seconds when you hold Steam alone for three seconds. A Steam button assignment takes priority. PadRelay skips the cue if the layout uses that button for an action, a set shortcut or gyro activation. The cue does not power off the controller.
+- **On disconnect** plays on the PC. Losing the wireless connection can trigger it too.
+
+**Import audio…** accepts local WAV, MP3, FLAC, Ogg Vorbis, M4A (AAC or ALAC) and AIFF files up to 64 MiB. Choose mono or stereo, up to 10 minutes at 48 kHz or 5 minutes at 96 kHz stereo. Click the waveform to set a start point, adjust **Length** and choose **Save clip**. The library holds up to 24 clips of up to 30 seconds each. You can also open a recording with `--review-sound "recording.mp3"`. Opening it starts a review without playing or saving the file.
+
+Melodies and recordings use the controller’s haptic motors. Playback is experimental. Simple notes work best. Try USB-C first, especially if wireless playback sounds rough. The original file stays intact. Controller sounds, Find preferences and clip names stay on this computer and out of shared layouts. The controller's firmware and factory power sounds stay unchanged. **Vibration & alerts** has separate short WAV cues for action sets.
 
 ## Switch computers or bring over a layout
 
@@ -55,7 +73,9 @@ Next keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XD
 
 ## Connect a controller
 
-Start in **Direct input** for USB-C, a paired puck or Bluetooth. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing. **Tools → Controller input** also lets you use a Steam Input layout or release the controllers for another app.
+**PadRelay input** is the Standalone mode from earlier versions. It uses USB-C, a paired puck or Bluetooth and works with Steam closed. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing.
+
+Choose **Tools → Controller input** to switch between **PadRelay input**, **Steam Input** and **Release controllers** at any time. Choosing a source keeps the editor open. You can return to **PadRelay input** even if Steam has quit. The source applies to this session. Launch the app normally to start with PadRelay input, or launch your configured shortcut through Steam for a Steam layout.
 
 | Platform | Live Xbox output | Terminal tools |
 | --- | --- | --- |

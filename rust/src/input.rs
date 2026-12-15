@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use libloading::Library;
 
 mod chimes;
+mod playback;
 pub(crate) use chimes::Buffer;
+pub(crate) use playback::Outcome as AudioOutcome;
 mod source;
 #[cfg(test)]
 pub(crate) mod virtual_pad;
@@ -331,6 +333,9 @@ fn play_wait_compensates_rounding_without_spinning() {
 
 /// Real Steam Controller input session backed by a dynamically loaded SDL3 library.
 pub struct Input {
+    // The audio jobs own only a copied path and SDL HID functions. Join all
+    // of them before closing SDL or unloading those functions.
+    jobs: [Option<playback::Job>; 4],
     // Drop the on-demand haptic port before SDL_Quit and library unload.
     chime_port: Option<chimes::Port>,
     core: InputCore<SdlBackend>,
@@ -342,6 +347,7 @@ impl Input {
     pub fn open(path: &Path) -> Result<Input, String> {
         let backend = SdlBackend::open(path, Source::Direct)?;
         Ok(Input {
+            jobs: Default::default(),
             chime_port: None,
             core: InputCore::new(backend),
         })
@@ -351,6 +357,7 @@ impl Input {
     /// Avoid briefly switching every controller into sensor mode at launch.
     pub(crate) fn open_idle(path: &Path, source: Source, limit: usize) -> Result<Input, String> {
         Ok(Input {
+            jobs: Default::default(),
             chime_port: None,
             core: InputCore::with_limit(SdlBackend::open(path, source)?, 0, source, limit),
         })

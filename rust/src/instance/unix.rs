@@ -32,7 +32,7 @@ impl Wake {
             // A previous process did not close cleanly. The lock is ours.
             fs::remove_file(&path)?;
         }
-        let socket = UnixDatagram::bind(&path)?;
+        let socket = with_socket_path(&path, |name| UnixDatagram::bind(name))?;
         fs::set_permissions(&path, Permissions::from_mode(0o600))?;
         socket.set_nonblocking(true)?;
         let inode = fs::symlink_metadata(&path)?.ino();
@@ -46,11 +46,34 @@ impl Wake {
     fn send(path: &Path) -> io::Result<()> {
         let socket = UnixDatagram::unbound()?;
         socket.set_nonblocking(true)?;
-        super::while_starting(|| {
-            owned_socket(path).is_some_and(|m| m.mode() & 0o077 == 0)
-                && matches!(socket.send_to(b"E", path), Ok(1))
+        with_socket_path(path, |name| {
+            super::while_starting(|| {
+                owned_socket(name).is_some_and(|m| m.mode() & 0o077 == 0)
+                    && matches!(socket.send_to(b"E", name), Ok(1))
+            })
         })
     }
+}
+
+// Linux limits a Unix socket address to 107 bytes. Proton prefixes and
+// nested XDG config directories can be longer. Refer to the same protected
+// directory through a live descriptor for the duration of bind/send.
+fn with_socket_path<T>(path: &Path, action: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    #[cfg(target_os = "linux")]
+    if path.as_os_str().len() >= 108
+        && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+    {
+        use std::os::fd::AsRawFd;
+        let dir = File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_PATH)
+            .open(parent)?;
+        let short = Path::new("/proc/self/fd")
+            .join(dir.as_raw_fd().to_string())
+            .join(name);
+        return action(&short);
+    }
+    action(path)
 }
 
 impl Drop for Wake {
@@ -135,6 +158,20 @@ fn two_launches_share_a_session_but_offline_is_separate() {
     let again = claim(dir, false, true).unwrap().unwrap();
     assert!(claim(dir, false, true).unwrap().is_none());
     assert!(again.requested());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn nested_configuration_still_wakes_the_original_window() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("very-long-prefix-".repeat(9));
+    let original = claim(&dir, false, true).unwrap().unwrap();
+    assert!(claim(&dir, false, false).unwrap().is_none());
+    assert!(!original.requested());
+    assert!(claim(&dir, false, true).unwrap().is_none());
+    assert!(original.requested());
+    drop(original);
+    assert!(!dir.join(".editor.sock").exists());
 }
 
 #[test]

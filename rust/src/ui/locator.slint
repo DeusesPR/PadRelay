@@ -2,8 +2,8 @@ import { Choice, Ink, KeyButton, Label, Muted, Heading, Divider } from "common.s
 import { Highlight, Point } from "deck.slint";
 
 export struct FinderInfo {
-    tones: [string], tone: int, level: int, custom: string,
-    connected: bool, active: bool, preview: bool, streamed: bool, buzz: bool, status: string,
+    tones: [string], tone: int, level: int, custom: bool,
+    connected: bool, active: bool, loading: bool, listening: bool, preview: bool, streamed: bool, buzz: bool, status: string,
 }
 
 export component ControllerFinder inherits HorizontalLayout {
@@ -20,8 +20,8 @@ export component ControllerFinder inherits HorizontalLayout {
     callback measured(int);
     in property <bool> short;
     in property <bool> tight;
-    private property <bool> loaded: data.custom != "";
     private property <bool> active: data.active;
+    private property <bool> ready: !data.active && !data.loading;
     private property <string> pad: "Pad " + (player + 1);
     spacing: tight ? 20px : 38px;
 
@@ -100,30 +100,31 @@ export component ControllerFinder inherits HorizontalLayout {
             height: 38px;
             Choice {
                 field-label: "Controller sound"; model: root.data.tones;
-                selection: root.data.tone; enabled: !root.active;
+                selection: root.data.tone; enabled: root.ready;
                 chosen(n) => {root.change("locator-tone", n);}
             }
             KeyButton {
-                title: root.loaded ? "Change WAV…" : "Choose WAV…";
+                title: root.data.loading ? "Reading…" : "Import audio…";
                 icon: @image-url("icons/import.svg"); dense: root.tight;
-                enabled: !root.active; hit => {root.command("locator-import");}
+                enabled: root.ready; hit => {root.command("locator-import");}
             }
         }
         if root.data.streamed : HorizontalLayout {
             spacing: 8px;
             Label {
-                text: root.loaded ? root.data.custom : "Haptic melody";
+                text: root.data.custom ? "Local clip" : "Haptic melody";
                 horizontal-stretch: 1; overflow: elide;
             }
             KeyButton {
-                title: "Listen on PC"; dense: root.tight; enabled: !root.active && !root.offline;
+                title: root.data.listening ? "Stop playback" : "Listen on PC";
+                dense: root.tight; enabled: root.ready && !root.offline;
                 hit => {root.command("locator-listen");}
             }
         }
         if !root.data.streamed || !root.short : Muted {
-            text: root.steam ? "Steam Input can vibrate. Choose Direct input for controller sounds." :
+            text: root.steam ? "Steam Input can vibrate. Choose PadRelay input for controller sounds." :
                 root.data.streamed ? "Haptic audio is experimental. For clearer playback, try USB-C." :
-                "Play a built-in sound or choose a WAV up to 3 seconds. A simple melody works best.";
+                "Choose a sound or import a recording and trim it to 30 seconds or less.";
             font-size: root.short ? 13px : 14px; wrap: word-wrap;
         }
         HorizontalLayout {
@@ -131,7 +132,7 @@ export component ControllerFinder inherits HorizontalLayout {
             Label {text: "Strength"; font-weight: 600; width: root.tight ? 70px : 92px; }
             for name[i] in ["Quiet","Normal","Strong"] : KeyButton {
                 title: name; dense: root.tight; horizontal-stretch: 1;
-                selected: root.data.level == i; enabled: !root.active;
+                selected: root.data.level == i; enabled: root.ready;
                 hit => {root.change("locator-level",i);}
             }
         }
@@ -145,7 +146,7 @@ export component ControllerFinder inherits HorizontalLayout {
             spacing: 10px; height: root.short ? 38px : 42px;
             if !root.active : KeyButton {
                 dense: root.tight; title:"Preview once"; icon:@image-url("icons/play.svg");
-                enabled:root.data.connected && (!root.steam || root.data.buzz);
+                enabled:root.ready && root.data.connected && (!root.steam || root.data.buzz);
                 hit=>{root.command("locator-preview");}
             }
             KeyButton {
@@ -153,7 +154,7 @@ export component ControllerFinder inherits HorizontalLayout {
                 icon: root.active ? @image-url("icons/stop.svg") : @image-url("icons/ring.svg");
                 title: root.active ? (root.data.preview ? "Stop preview" : "Stop   ·   " + root.seconds + " s") :
                     "Find " + root.pad;
-                enabled: root.active || root.data.connected;
+                enabled: root.active || (root.ready && root.data.connected);
                 hit=>{root.command(root.active ? "locator-stop" : "locator-start");}
             }
         }

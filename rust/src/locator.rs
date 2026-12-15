@@ -43,7 +43,7 @@ impl Tone {
             Self::Beacon => "Beacon",
             Self::Whistle => "Pocket whistle",
             Self::Echo => "Soft echo",
-            Self::Custom => "Custom WAV",
+            Self::Custom => "Local clip",
         }
     }
 
@@ -107,7 +107,10 @@ impl Settings {
     /// render once per request and don't create a sound or profile file.
     pub fn wav(&self, sounds_dir: &std::path::Path) -> Result<Vec<u8>, &'static str> {
         if self.tone == Tone::Custom {
-            feedback::read_stored_wav(sounds_dir, &self.custom)
+            feedback::read_stored_wav(sounds_dir, &self.custom).or_else(|_| {
+                let root = sounds_dir.parent().ok_or(feedback::ERR_WAV_MISSING)?;
+                crate::sounds::load(root, &self.custom)
+            })
         } else {
             self.tone.melody().ok_or("Choose a melody or a WAV first.")
         }
@@ -118,6 +121,7 @@ impl Settings {
             self.tone != Tone::Custom
         } else {
             feedback::valid_custom_id(&self.custom)
+                || crate::sounds::BUILTINS.iter().any(|b| b.id == self.custom)
         }
     }
 }
@@ -141,7 +145,7 @@ impl Store {
 
     pub fn save_finder_settings(&self, settings: &Settings) -> Result<(), String> {
         if !settings.valid() {
-            return Err("Choose a valid WAV clip.".into());
+            return Err("Choose a valid audio clip.".into());
         }
         if self.finder_settings()? != *settings {
             crate::profiles::write_bytes(

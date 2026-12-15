@@ -1,4 +1,4 @@
-import { Ink, Label, Muted, Heading, KeyButton, Divider } from "common.slint";
+import { Ink, Label, Muted, Heading, KeyButton, Divider, Check } from "common.slint";
 import { CopyButton } from "service.slint";
 
 component InputOption inherits Rectangle {
@@ -58,6 +58,8 @@ export component ControllerInput inherits HorizontalLayout {
     in property <bool> offline;
     in property <bool> busy;
     in property <bool> running;
+    in property <bool> play-on-switch;
+    callback auto-play(bool);
     in property <bool> small;
     in property <bool> slim;
     in property <bool> connected;
@@ -71,7 +73,7 @@ export component ControllerInput inherits HorizontalLayout {
         alignment:start;
         Heading { text: "For this session"; font-size:18px; }
         for mode[i] in [
-            {name: "Direct input", description: "Use all the physical buttons, touch sensors and gyro. Disable Steam Input for the same game.", action: "input-direct"},
+            {name: "PadRelay input", description: "Use all buttons, touch sensors and gyro without Steam. Turn off Steam Input for this game.", action: "input-direct"},
             {name: "Steam Input", description: "Use the gamepad controls from your Steam layout. Steam handles calibration and extra buttons.", action:"input-steam"},
             {name: "Release controllers", description: "Let Steam or another app use the controller. Keep editing and testing layouts offline.", action:"input-release"},
         ] : InputOption {
@@ -91,6 +93,17 @@ export component ControllerInput inherits HorizontalLayout {
                 : root.connected ? "Connected"
                 : root.mode==1 ? "Waiting for Steam Input" : "Waiting for a Steam Controller";
         }
+        Divider {}
+        Check {
+            text:"Play when I switch apps"; value:root.play-on-switch;
+            changed-to(b) => {root.auto-play(b);}
+        }
+        Muted {
+            text:root.play-on-switch
+                ? "Leaving Edit minimizes PadRelay and uses saved controls. Reopen it to continue your draft."
+                : "Game input stays paused until you choose Play or minimize the editor.";
+            wrap:word-wrap;
+        }
     }
     Rectangle {width:1px; background:Ink.hairline;}
     VerticalLayout {
@@ -106,7 +119,7 @@ export component ControllerInput inherits HorizontalLayout {
         Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Quit PadRelay Next, then launch it from Steam."; }
         Step { number:3; text:"Select Steam Input here. Check your buttons in Test, then choose Play for your other game."; }
         Divider {}
-        Muted {text:"Prefer direct input? Import a saved Steam layout and review the converted controls before saving.";wrap:word-wrap;}
+        Muted {text:"Prefer PadRelay input? Import a Steam layout and review the controls before saving.";wrap:word-wrap;}
         HorizontalLayout {
             alignment:start; height:36px;
             KeyButton {title:"Browse Steam layouts";enabled:!root.creating;icon:@image-url("icons/import.svg");hit=>{root.command("share-steam");}}

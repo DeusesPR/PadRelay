@@ -151,9 +151,12 @@ pub fn check_export_destination(path: &Path, data_dir: &Path) -> Result<(), &'st
     if !export_filename_ok(base) {
         return Err(ERR_EXPORT_NAME);
     }
+    if base.eq_ignore_ascii_case(crate::sounds::SETTINGS_FILE) {
+        return Err(ERR_EXPORT_RESERVED);
+    }
     match std::fs::metadata(path) {
         Ok(_) => {
-            for name in [PROFILES_FILE, SETTINGS_FILE] {
+            for name in [PROFILES_FILE, SETTINGS_FILE, crate::sounds::SETTINGS_FILE] {
                 let candidate = data_dir.join(name);
                 match std::fs::metadata(&candidate) {
                     Ok(_) if same_path_file(path, &candidate) => return Err(ERR_EXPORT_RESERVED),

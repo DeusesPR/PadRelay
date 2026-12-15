@@ -25,6 +25,9 @@ impl<F: Fn(&[u8]) + Send + Sync> AudioDevice for F {
 
 enum Clip {
     Pcm(Vec<u8>),
+    Preview(Vec<u8>, crate::locator::Level),
+    Local(PathBuf, crate::sounds::Selection),
+    Stop,
     Cue {
         directory: PathBuf,
         id: String,
@@ -36,6 +39,12 @@ impl Clip {
     fn render(self) -> Vec<u8> {
         match self {
             Self::Pcm(bytes) => bytes,
+            Self::Preview(wav, level) => crate::sounds::speaker_wav(wav, level).unwrap_or_default(),
+            Self::Local(root, source) => source
+                .audio(&root)
+                .and_then(|wav| crate::sounds::speaker_wav(wav, source.level))
+                .unwrap_or_default(),
+            Self::Stop => Vec::new(),
             Self::Cue {
                 directory,
                 id,
@@ -91,6 +100,21 @@ impl Player {
         self.enqueue(Clip::Pcm(pcm.to_vec()));
     }
 
+    /// Keep reading, verifying and scaling longer recordings off the UI.
+    pub fn play_local(&self, root: PathBuf, source: crate::sounds::Selection) {
+        self.enqueue(Clip::Local(root, source));
+    }
+
+    /// Transfer the trim buffer to the audio worker without copying or
+    /// applying gain on the editor thread.
+    pub fn preview(&self, wav: Vec<u8>, level: crate::locator::Level) {
+        self.enqueue(Clip::Preview(wav, level));
+    }
+
+    pub fn stop_playback(&self) {
+        self.enqueue(Clip::Stop);
+    }
+
     /// Resolve and verify custom audio on the playback worker.
     pub fn play_cue(&self, directory: PathBuf, cue: &super::Switch) {
         if cue.wants_audio() {
@@ -129,7 +153,7 @@ impl Player {
 
     fn ensure(&self) {
         let mut worker = lock(&self.worker);
-        if worker.is_some() {
+        if worker.is_some() || self.shared.stop.load(Ordering::SeqCst) {
             return;
         }
         let shared = Arc::clone(&self.shared);
@@ -156,13 +180,32 @@ fn run(shared: Arc<Shared>, output: AudioOutput) {
         let mut pending = lock(&shared.pending);
         if let Some(clip) = pending.take() {
             drop(pending);
-            let pcm = clip.render();
-            if lock(&shared.pending).is_some() {
+            if matches!(clip, Clip::Stop) {
+                output.idle();
+                idle = None;
                 continue;
             }
-            let ok = output.play(&pcm);
+            // Short action-set cues and submitted PCM drain on close. A
+            // longer local sound or trim preview should never start on exit.
+            let discard_on_exit = matches!(clip, Clip::Local(..) | Clip::Preview(..));
+            let pcm = clip.render();
+            if lock(&shared.pending).is_some()
+                || (discard_on_exit && shared.stop.load(Ordering::Relaxed))
+            {
+                continue;
+            }
+            let ok = !pcm.is_empty() && output.play(&pcm);
             shared.failed.store(!ok, Ordering::Relaxed);
-            idle = output.idle_after();
+            idle = output.idle_after().map(|timeout| {
+                if let Some((rate, channels, data)) = pcm_of(&pcm) {
+                    let bytes_per_second = rate as u64 * channels as u64 * 2;
+                    timeout.max(Duration::from_secs(
+                        (data.len() as u64).div_ceil(bytes_per_second) + 1,
+                    ))
+                } else {
+                    timeout
+                }
+            });
         } else if shared.stop.load(Ordering::Relaxed) {
             drop(pending);
             output.idle();
@@ -341,7 +384,7 @@ impl AudioDevice for SdlSink {
     }
 
     fn idle_after(&self) -> Option<Duration> {
-        // Cues last at most three seconds. Avoid mixing silence for the rest of a game.
+        // The worker extends this for long clips. Avoid mixing silence for the rest of a game.
         Some(Duration::from_secs(8))
     }
 
@@ -396,6 +439,14 @@ impl Winmm {
 
 #[cfg(windows)]
 impl AudioDevice for Winmm {
+    fn idle(&self) {
+        let mut buf = lock(&self.buf);
+        if !buf.is_empty() {
+            unsafe { (self.play)(std::ptr::null(), std::ptr::null_mut(), 0) };
+            buf.clear();
+        }
+    }
+
     fn play(&self, wav: &[u8]) -> bool {
         let mut buf = lock(&self.buf);
         unsafe { (self.play)(std::ptr::null(), std::ptr::null_mut(), 0) };
@@ -421,6 +472,37 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn stop_silences_a_long_preview_and_allows_a_new_clip() {
+        use crate::{feedback, locator::Level, sounds};
+        use std::sync::mpsc;
+
+        struct Speaker(mpsc::Sender<Option<Vec<u8>>>);
+        impl AudioDevice for Speaker {
+            fn play(&self, bytes: &[u8]) -> bool {
+                self.0.send(Some(bytes.to_vec())).is_ok()
+            }
+            fn idle(&self) {
+                let _ = self.0.send(None);
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let speaker = Player::with_output(Arc::new(Speaker(tx)));
+        let next = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let wav = feedback::write_pcm(8000, 1, &[850, -850].repeat(120_000));
+        let expected = sounds::speaker_wav(wav.clone(), Level::Quiet).unwrap();
+        speaker.preview(wav, Level::Quiet);
+        assert!(next().as_deref() == Some(expected.as_slice()));
+        speaker.stop_playback();
+        assert_eq!(next(), None);
+        speaker.submit(&[3, 4]);
+        assert_eq!(next(), Some(vec![3, 4]));
+        speaker.close();
+        assert_eq!(next(), None);
+        assert!(!speaker.take_failure());
+    }
 
     #[test]
     fn playback_error_is_reported_once_and_an_idle_device_can_recover() {

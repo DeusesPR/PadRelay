@@ -18,11 +18,17 @@ python -B rust/qa/windows_session.py
 
 The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop. The tray thread sends icon operations to a file fixture in place of Explorer. It tests sign-in with a panel, with a failed panel restart and with no panel. It never switches the user's desktop.
 
-The editor and relay run together in Direct mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap, a stick flick and two trackpad swipes completed inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit.
+The editor and relay run together in PadRelay input mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap, a stick flick and two trackpad swipes completed inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit.
 
 The tray test opens **Player profiles** while Pad 4 holds a key and an Xbox button. It changes Pad 1 to a saved game profile, verifies the new output, restores **All automatic**, and checks that Pad 4 stayed down and the preferences file stayed unchanged. It then simulates a lost tray icon immediately before closing. Both outputs must release.
 
 Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
+
+## Switch away from Edit
+
+Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or use `python3` on Linux. These checks use a private Windows desktop or an Xvfb server with a second window acting as the game. The temporary build substitutes a local USB/IP peer on Windows and a report recorder on Linux. It does not inject desktop events into a user session. The private Windows desktop supplies the foreground window for the test when Windows returns no interactive foreground window there.
+
+The game must receive the saved Y while the editor keeps an unsaved X. The first press must show one brief message and leave the game focused. The test reopens the same draft from the taskbar, another launch, the controller and the Windows tray. It also verifies an unsaved Rapid binding in another game’s action set, a changed file on disk, **Test**, manual switching, and the route from **Steam Input** back to **PadRelay input**. A final sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
 
 ## Linux kernel test
 
@@ -63,6 +69,10 @@ bash rust/qa/ubuntu-guest.sh --hid
 This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to both HID motors after a 125 ms delay, the Steam shortcut and disconnect. The guest rejects motor commands that arrive before the requested delay. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
 
 ## Find controller
+
+Run `python -B rust/qa/sounds.py --output dist/sound-check` from the repository root on Windows or use `python3` on Linux. Add `--scale 1.5` for 150% scaling. The test uses the same isolated desktop setup, a synthetic 41.5-second WAV, a file picker fixture, a simulated speaker and two scripted controllers. It checks the trim and cancel paths from **Find controller** and the **Controller sounds** editor, plays and stops a preview, verifies the saved clip and original file, and presses Steam on both controllers. Only the selected controller can acknowledge the search. The native file chooser, physical speakers and controllers are outside this check.
+
+For the real-time 30-second test, run `cargo test --locked --test session full_length_clips_finish_on_all_four_transports -- --ignored --nocapture` inside `rust`. It counts every frame sent to simulated USB-C, Bluetooth and both puck types. Use an unloaded machine for this timing test. To test decoding a local file, set `PADRELAY_CHECK_AUDIO_FILE` to its absolute path and run `cargo test --locked --lib sounds::tests::check_local_audio_fixture -- --nocapture`. The test uses a temporary library and does not play the recording.
 
 Run `cargo test --locked --test session` in `rust` for a scripted SDL session. It checks the selected pad, a different player's Steam button, release and re-press, timeout, replacement, busy audio, rejected HID paths, Steam Input fallback and the last stop on exit. The Linux `--hid` guest additionally checks the ring, Steam acknowledgement and streamed audio through the packaged SDL library, then checks normal game output and rumble.
 

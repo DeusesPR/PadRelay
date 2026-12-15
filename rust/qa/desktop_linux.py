@@ -120,9 +120,9 @@ class Window:
             [self.exe, *handoff, "--offline"], env=self.env, cwd=self.home
         )
 
-    def start(self, settle=0.6, handoff=()):
+    def start(self, settle=0.6, handoff=(), timeout=10):
         self.app = self._spawn(handoff)
-        for _ in range(1000):
+        for _ in range(int(timeout * 100)):
             if self.app.poll() is not None:
                 raise RuntimeError("Editor exited before painting")
             for w in self.root.query_tree().children:

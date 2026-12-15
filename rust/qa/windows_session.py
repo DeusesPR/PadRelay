@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(directory):
+def stage_sources(directory, prepare=None):
     # Separate source and target directories. Even an interrupted test must
     # never produce an editor with a dummy driver in the package build.
     stage = directory / "rust"
@@ -30,11 +30,19 @@ def build(directory):
         "standalone/art/front.png",
         "standalone/art/rear.png",
         "assets/logo/padrelay.ico",
+        "assets/logo/padrelay-32.png",
         "assets/logo/padrelay-128.png",
     ):
         dest = directory / asset
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT.parent / asset, dest)
+    if prepare is not None:
+        prepare(stage)
+    return stage
+
+
+def build(directory, prepare=None):
+    stage = stage_sources(directory, prepare)
 
     def replace(path, old, new):
         p = stage / "src" / path
@@ -43,23 +51,43 @@ def build(directory):
             raise RuntimeError(f"Check the test override in {path} before running.")
         p.write_text(s.replace(old, new), encoding="utf8")
 
-    # Keep the lock local to the test process and the tray off the real shell.
+    # Share the lock across re-launches in just this temporary profile.
     replace(
         "instance/windows.rs",
         "claim(LIVE, activate)",
-        'claim(&format!("{LIVE}.QA.{}", std::process::id()), activate)',
+        """{
+            use sha2::{Digest, Sha256};
+            let path = crate::profiles::root().map_err(io::Error::other)?;
+            let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
+            claim(&format!("{LIVE}.QA.{hash:x}"), activate)
+        }""",
     )
     replace(
         "editor/shell.rs",
         "(Tray::start().ok(), tray::startup_enabled())",
         "(Tray::start().ok(), false)",
     )
+    # Windows returns NULL for the foreground HWND on an inactive desktop.
+    # Simulate only that lookup when app_switch has supplied a second window.
+    # The ownership check, minimize, popup and reactivation still use Win32.
+    replace(
+        "editor/focus.rs",
+        "let front = unsafe { GetForegroundWindow() };",
+        """let mut front = unsafe { GetForegroundWindow() };
+        if front == 0 {
+            unsafe extern "system" { fn IsWindowVisible(window: isize) -> i32; }
+            if let Some(game) = std::env::var("PADRELAY_QA_GAME").ok()
+                .and_then(|id| id.parse::<isize>().ok()) {
+                front = if unsafe { IsWindowVisible(game) } != 0 { game } else { hwnd };
+            }
+        }""",
+    )
     # One run delivers startup, controller connection and the opening Steam
     # press in a single tick, as when the player presses it during startup.
     # Other runs deliver reports immediately as normal.
     replace(
         "relay/client.rs",
-        "std::mem::take(&mut *self.inbox.lock().unwrap())",
+        "self.inbox.lock().unwrap().drain()",
         """use std::sync::atomic::{AtomicBool, Ordering};
         static OPENED: AtomicBool = AtomicBool::new(false);
         let mut inbox = self.inbox.lock().unwrap();
@@ -70,7 +98,7 @@ def build(directory):
             }
             OPENED.store(true, Ordering::Relaxed);
         }
-        std::mem::take(&mut *inbox)""",
+        inbox.drain()""",
     )
     # Keep the normal Win32 tray thread and taskbar restart handling. Its
     # only shell-facing function writes to this test's scratch directory.

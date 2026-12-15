@@ -292,7 +292,7 @@ pub fn read_sound_label(dir: &Path, id: &str) -> Option<String> {
     acceptable_label(text).then(|| text.to_string())
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
     if !clean_absolute(path) || !ancestors_local(path) || !local_volume(path) {
         return Err(ERR_WAV_FILE);
     }

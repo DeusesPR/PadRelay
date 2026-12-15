@@ -115,7 +115,7 @@ pub(super) fn verify(revision: [u8; 32]) {
         let direct = run(Source::Direct);
         direct.wait(|n| matches!(n, Notice::Input(s,_) if s.ids == [None;4]));
     }
-    println!("Direct input ignored Steam's virtual gamepad");
+    println!("PadRelay input ignored Steam's virtual gamepad");
     metadata(0x045e, 0x028e, 502);
     let mut relay = run(Source::Steam);
     relay.wait(|n| matches!(n, Notice::Input(s,_) if s.ids == [None;4]));

@@ -1,2 +1,4 @@
 /target/
 /bridge/out/
+!/assets/chimes/*-on.wav
+!/assets/chimes/*-off.wav

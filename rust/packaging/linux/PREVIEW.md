@@ -14,6 +14,8 @@ Quit any other controller relay before testing this preview. Test keeps game, ke
 
 Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The stable profile directory is left alone.
 
+**PadRelay input** works with Steam closed. Choose **Tools → Controller input** to switch back from **Steam Input** at any time. By default, switching away from **Edit** minimizes the editor and plays with saved controls. Reopen the app to continue the same draft. **Test** stays paused. The first input after switching apps prompts a brief status message on supported desktops. To control this manually, turn off **Play when I switch apps** under **Controller input**.
+
 ## Device permissions
 
 The `.deb` and `.rpm` packages install a session udev rule and an `uinput` module-load snippet under PadRelay Next's own filenames, then reload udev. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root. It writes only the PadRelay Next files under `/etc`.
@@ -36,7 +38,9 @@ If you enable start at sign-in, turn it off before removing the app. Your person
 
 Choose the connected pad in the editor, then **Tools → Find controller → Find**. Press **Steam** on that pad to return to the editor. The search stops after 30 seconds. Steam Input uses vibration. If Steam handles the button, click **Stop** in PadRelay.
 
-Use **Preview once** to compare sounds, or choose a mono or stereo PCM WAV up to 3 seconds long. **Listen on PC** plays the original recording. Custom playback through the controller motors is experimental. Try USB-C first.
+Use **Preview once** to compare sounds. Choose **Import audio…** to trim a local WAV, MP3, FLAC, Ogg Vorbis, M4A or AIFF recording to 30 seconds or less. **Listen on PC** plays the clip through the computer. Custom playback through the controller motors is experimental. Try USB-C first.
+
+**Tools → Controller sounds** offers optional connection and disconnection sounds. A three-second Steam hold can play a 1.5-second goodbye if the button is free. Your Steam mappings take priority. Factory startup and shutdown sounds stay unchanged. Controller sounds stay on this PC.
 
 ## Test coverage
 

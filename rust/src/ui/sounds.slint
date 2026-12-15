@@ -1,0 +1,262 @@
+import { Choice, Check, Divider, Heading, Ink, KeyButton, Label, Muted, Slider, TextField } from "common.slint";
+
+export struct SoundForm {
+    event-index: int, enabled: bool, on-pc: bool, level: int,
+    choices: [string], choice: int, current: [string], states: [bool],
+    custom: bool, ready: bool, connected: bool, desktop: bool, steam: bool, reserved: bool,
+    status: string, duration: string, loading: bool, preview: int,
+    trimming: bool, total: int, start: int, length: int, start-label: string, length-label: string,
+    wave: [float],
+}
+
+component EventCard inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> selected;
+    in property <bool> active;
+    in property <bool> compact;
+    in property <bool> low;
+    callback hit();
+    height: low ? 44px : compact ? 60px : 78px;
+    border-radius: 12px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : touch.has-hover ? Ink.stroke(#777d90) : Ink.hairline;
+    background: selected ? Ink.surface(#332328) : touch.has-hover ? Ink.surface(#282b35) : Ink.panel;
+    HorizontalLayout {
+        padding-left: root.compact ? 12px : 18px; padding-right: self.padding-left; spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1; alignment: center; spacing: 5px;
+            Label { text: root.title; color: root.selected ? Ink.coral : Ink.main; font-weight: 700; font-size: root.compact ? 15px : 16px; }
+            if !root.low : Muted { text: root.detail; font-size: root.compact ? 13px : 14px; }
+        }
+        Label { text: root.active ? "On" : "Off"; font-weight: 600; font-size: 13px; color: root.active ? Ink.mint : Ink.muted; width: 24px; }
+    }
+    forward-focus: keys;
+    touch := TouchArea { mouse-cursor: pointer; clicked => {root.hit();} }
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return {root.hit(); return accept;}
+            return reject;
+        }
+    }
+    accessible-role: button;
+    accessible-label: title + ", " + detail + (active ? ", on" : ", off") + (selected ? ", selected" : "");
+    accessible-action-default => {hit();}
+}
+
+component Waveform inherits Rectangle {
+    in property <SoundForm> data;
+    in property <float> progress;
+    callback position(int);
+    private property <float> start: data.trimming ? data.start / max(1,data.total) : 0;
+    private property <float> length: data.trimming ? data.length / max(1,data.total) : 1;
+    background: Ink.surface(#121319);
+    border-color: Ink.hairline;
+    border-width: 1px;
+    border-radius: 10px;
+    min-height: 62px; max-height: 206px; vertical-stretch: 1;
+    accessible-role: image;
+    accessible-label: data.trimming ? "Selected audio from " + data.start-label + " for " + data.length-label : "Audio waveform, " + data.duration;
+    bars := Rectangle {
+        x: 12px; width: parent.width - 24px;
+        y: 9px; height: parent.height - 18px; clip: true;
+        private property <length> step: self.width / max(1, root.data.wave.length);
+        if root.data.trimming : Rectangle {
+            x: parent.width * root.start; width: max(2px, parent.width * root.length);
+            background: Ink.surface(#39252a);
+        }
+        for v[i] in root.data.wave : Rectangle {
+            x: bars.step * (i + 0.15);
+            width: max(1phx,bars.step * 0.7);
+            height: max(2px, v * (bars.height - 4px)); y: (bars.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: (self.x + self.width < root.start * bars.width || self.x > (root.start + root.length) * bars.width)
+                ? Ink.stroke(#414450) : self.x < (root.start + root.progress * root.length) * bars.width ? Ink.mint : Ink.coral;
+        }
+        if root.data.trimming : Rectangle { x:root.start * bars.width; width:2px; background: Ink.coral; }
+        if root.data.trimming : Rectangle { x:(root.start + root.length) * bars.width - 2px; width:2px; background: Ink.coral; }
+        if root.data.preview != 0 : Rectangle { x:(root.start + root.progress * root.length) * bars.width; width:2px; background:Ink.main; }
+        TouchArea {
+            enabled: root.data.trimming && root.data.preview == 0;
+            mouse-cursor: pointer;
+            function seek() {
+                root.position(clamp(round(self.mouse-x / max(1px,self.width) * root.data.total),0,root.data.total - 10));
+            }
+            pointer-event(e) => { if e.button==PointerEventButton.left && e.kind==PointerEventKind.down { self.seek(); } }
+            moved => { if self.pressed { self.seek(); } }
+        }
+    }
+}
+
+component Listen inherits HorizontalLayout {
+    in property <SoundForm> data;
+    in property <int> player;
+    in property <bool> slim;
+    callback command(string);
+    height: 38px; spacing: 10px;
+    if data.preview == 0 : KeyButton {
+        title: "Play on Pad " + (root.player + 1); dense:root.slim;
+        icon:@image-url("icons/play.svg"); primary:true;
+        enabled: root.data.ready && root.data.connected && !root.data.steam && !root.data.loading;
+        hit => {root.command("sound-pad");}
+    }
+    if data.preview == 0 : KeyButton {
+        title: "Play on PC"; dense:root.slim;
+        icon:@image-url("icons/play.svg");
+        enabled: root.data.ready && root.data.desktop && !root.data.loading;
+        hit => {root.command("sound-pc");}
+    }
+    if data.preview != 0 : KeyButton {
+        title: "Stop playback"; dense:root.slim;
+        icon:@image-url("icons/stop.svg"); primary:true;
+        hit => {root.command("sound-stop");}
+    }
+    Muted {
+        horizontal-stretch: 1;
+        text: root.data.preview == 2 ? "Playing on Pad " + (root.player + 1) : root.data.preview == 1 ? "Playing on PC" :
+              root.data.steam ? "Use PadRelay input for pad audio" : root.data.connected ? "" : "Pad " + (root.player + 1) + " disconnected";
+        horizontal-alignment:right; wrap:word-wrap; font-size:root.slim ? 13px : 14px;
+    }
+}
+
+export component ControllerSounds inherits VerticalLayout {
+    in property <SoundForm> data;
+    in property <int> player;
+    in property <bool> slim;
+    in property <bool> compact;
+    in property <bool> low;
+    in property <float> progress;
+    in-out property <string> clip-name;
+    callback command(string);
+    callback change(string,int);
+    private property <bool> idle: data.preview == 0 && !data.loading;
+    private property <bool> hold: data.event-index == 1;
+    private property <bool> loss: data.event-index == 2;
+    spacing: low ? 6px : compact ? 8px : 14px;
+    if !data.trimming : HorizontalLayout {
+        spacing: root.slim ? 20px : 38px;
+        VerticalLayout {
+            width: 29%; spacing: root.low ? 6px : root.compact ? 8px : 12px;
+            Heading { text: "When to play"; font-size: 17px; height: root.low ? 24px : 30px; }
+            for name[i] in ["On connect", "Steam hold", "On disconnect"] : EventCard {
+                title: name; compact:root.compact || root.slim; low:root.low;
+                selected: root.data.event-index == i;
+                detail: root.data.current[i]; active: root.data.states[i];
+                hit => {root.change("sound-event",i);}
+            }
+            Rectangle { vertical-stretch: 1; }
+            KeyButton {
+                title:"Restore defaults"; dense:root.slim; icon:@image-url("icons/undo.svg");
+                enabled:root.idle; hit=>{root.command("sound-reset");}
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch:1; spacing:root.low ? 6px : root.compact ? 8px : 14px;
+            HorizontalLayout {
+                height: 36px; spacing: 10px;
+                Check {
+                    text: root.hold ? "Play after holding Steam for 3 seconds" : root.loss ? "Play on this PC after a disconnect" : "Play when a pad connects";
+                    value: root.data.enabled; enabled: root.idle && root.data.ready;
+                    changed-to(on) => {root.change("sound-enabled",on ? 1 : 0);}
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.data.event-index == 0 : Choice {
+                    width: root.slim ? 142px : 170px;
+                    field-label:"Play connection sound on"; model:["Controller","This PC"];
+                    selection:root.data.on-pc ? 1 : 0; enabled:root.idle;
+                    chosen(n) => {root.change("sound-output",n);}
+                }
+            }
+            Muted {
+                wrap:word-wrap; vertical-stretch:0; font-size:root.low ? 13px : 14px;
+                color: root.hold && root.data.reserved ? Ink.coral : Ink.muted;
+                text: root.low && root.data.status != "" ? root.data.status : root.hold ?
+                    (root.data.reserved ? "Your Steam mapping takes priority. The goodbye sound is skipped for this profile." :
+                    "Hold Steam alone. A goodbye lasts up to 1.5 seconds. Mapped holds take priority.") :
+                    root.loss ? "The disconnected pad can’t play audio. A lost wireless link also triggers this sound." :
+                    "Plays once per connection while PadRelay is running. Game vibration takes priority.";
+            }
+            HorizontalLayout {
+                spacing:10px; height:38px;
+                Choice {
+                    field-label:"Sound"; model:root.data.choices; selection:root.data.choice;
+                    enabled:root.idle; chosen(n)=>{root.change("sound-choice",n);}
+                }
+                KeyButton {
+                    title:root.data.loading ? "Reading…" : "Import audio…"; icon:@image-url("icons/import.svg");
+                    dense:root.slim; enabled:root.idle; hit=>{root.command("sound-import");}
+                }
+            }
+            if !root.low : Waveform {data:root.data; progress:root.progress;}
+            if root.low : Rectangle {vertical-stretch:1;}
+            HorizontalLayout {
+                height:32px; spacing:8px;
+                Muted {text:root.data.duration;horizontal-stretch:1;}
+                if root.data.custom : KeyButton {
+                    title:"Remove clip"; compact:true; dense:root.slim; enabled:root.idle; quiet:true;
+                    width:root.slim ? 102px : 122px;
+                    hit=>{root.command("sound-delete");}
+                }
+                KeyButton {
+                    title:"Use for Find"; compact:true; dense:root.slim; enabled:root.idle && root.data.ready;
+                    width:root.slim ? 110px : 136px;
+                    hit=>{root.command("sound-finder");}
+                }
+            }
+            HorizontalLayout {
+                height:36px; spacing:8px;
+                Label {text: "Strength";font-weight:600;width: root.slim ? 76px : 96px;}
+                for name[i] in ["Quiet","Normal","Strong"] : KeyButton {
+                    title:name; horizontal-stretch:1; dense:root.slim; selected:root.data.level==i;
+                    enabled:root.idle;hit=>{root.change("sound-level",i);}
+                }
+            }
+            Listen {data:root.data; player:root.player; slim:root.slim; command(k)=>{root.command(k);}}
+        }
+    }
+    if data.trimming : VerticalLayout {
+        spacing:root.low ? 6px : root.compact ? 9px : 15px;
+        HorizontalLayout {
+            spacing:14px; height:38px;
+            Label {text:"Clip name";font-weight:600;width:86px;}
+            TextField {field-label:"Clip name";text <=> root.clip-name;placeholder-text:"My sound";}
+            Muted {text: root.data.duration; horizontal-alignment:right;}
+        }
+        Waveform {data:root.data;progress:root.progress;position(n)=>{root.change("sound-start",n);}}
+        for field[i] in ["Start","Length"] : HorizontalLayout {
+            height:32px; spacing:10px;
+            Label {text: field; width:82px; font-weight:600;}
+            Slider {
+                enabled:root.idle; minimum:i == 0 ? 0 : 10;
+                maximum:i == 0 ? max(0,root.data.total - 10) : min(30000,root.data.total - root.data.start);
+                value:i == 0 ? root.data.start : root.data.length;
+                step:1; accessible-label: i == 0 ? "Start time in milliseconds" : "Clip length in milliseconds";
+                changed(n)=>{root.change(i == 0 ? "sound-start" : "sound-length", n);}
+            }
+            Label {text:i == 0 ? root.data.start-label : root.data.length-label; horizontal-alignment:right; width:110px;}
+        }
+        if !root.low : Muted {
+            text: "Choose up to 30 seconds. Only this section is saved. The original file stays untouched.";
+            wrap:word-wrap;
+        }
+        HorizontalLayout {
+            spacing:10px; height:38px;
+            Listen {data:root.data; player:root.player; slim:root.slim; command(k)=>{root.command(k);}}
+            KeyButton {title:"Cancel";dense:root.slim;hit=>{root.command("sound-cancel");}}
+            KeyButton {
+                title:"Save clip";dense:root.slim; icon:@image-url("icons/save.svg");primary:true;
+                enabled:root.idle && root.clip-name!="";
+                hit=>{root.command("sound-add");}
+            }
+        }
+    }
+    if !root.low : Divider {}
+    if !root.low : Muted {
+        text: root.data.status != "" ? root.data.status :
+            root.data.trimming ? "Select a start point on the waveform. Use the arrow keys on either slider for precise edits." :
+            "These sounds stay on this PC. The controller’s built-in chimes are unchanged.";
+        color:root.data.status != "" ? Ink.mint : Ink.muted;
+        wrap: word-wrap; vertical-stretch:0;
+    }
+}

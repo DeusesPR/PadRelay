@@ -8,6 +8,7 @@ pub enum Target {
     Play,
     Profile(usize),
     Review(PathBuf),
+    Sound(PathBuf),
     Terminal,
     Relay,
 }
@@ -48,12 +49,16 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Launch, &'stati
                     .ok_or("Choose the number of a saved profile.")?;
                 launch.target = Target::Profile(number);
             }
-            Some("--review-layout") if start => {
+            Some(option @ ("--review-layout" | "--review-sound")) if start => {
                 let file = args
                     .next()
                     .filter(|v| !v.is_empty() && !v.as_encoded_bytes().starts_with(b"--"))
-                    .ok_or("Choose a layout to review.")?;
-                launch.target = Target::Review(file.into());
+                    .ok_or("Choose a file to review.")?;
+                launch.target = if option == "--review-sound" {
+                    Target::Sound(file.into())
+                } else {
+                    Target::Review(file.into())
+                };
             }
             _ if first => {
                 launch.target = Target::Terminal;
@@ -93,6 +98,17 @@ mod tests {
 
     #[test]
     fn keep_file_and_profile_handoffs_separate_from_command_flags() {
+        assert_eq!(
+            parse(
+                ["--review-sound", "a sound.mp3", "--offline"]
+                    .into_iter()
+                    .map(OsString::from)
+            ),
+            Ok(Launch {
+                target: Target::Sound("a sound.mp3".into()),
+                access: Access::Offline,
+            })
+        );
         let layout = parse(
             ["--review-layout", "Travel copy.json", "--offline"]
                 .map(OsString::from)
@@ -131,6 +147,9 @@ mod tests {
             "--play --play",
             "--play --review-layout path",
             "--review-layout --offline",
+            "--review-sound --play",
+            "--review-sound track.mp3 --play",
+            "--review-sound track.mp3 --review-layout layout.json",
             "--edit-profile",
             "--edit-profile bad",
             "--edit-profile 2 --play",

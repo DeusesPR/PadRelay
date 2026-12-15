@@ -232,6 +232,10 @@ end
         include!("fixtures/finder.rs");
     }
 
+    mod sounds {
+        include!("fixtures/sounds.rs");
+    }
+
     fn spawn_script(temp: &Path, options: &[&str], script: &str) -> Result<Relay, String> {
         let source = PathBuf::from(env!("CARGO_BIN_EXE_padrelay"));
         let exe_name = source.file_name().ok_or("relay binary has no file name")?;

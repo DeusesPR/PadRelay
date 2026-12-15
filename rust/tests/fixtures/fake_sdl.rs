@@ -87,8 +87,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, Mutex};
 
 const SENTINEL_PATH: &str = "padrelay-fake-sdl-private-path";
 const MAX_POLLS: usize = 64;
@@ -337,6 +337,7 @@ struct World {
     cursor_path: Option<PathBuf>,
     cursor_cache: usize,
     rumble_path: PathBuf,
+    hid_log: Option<Arc<Mutex<fs::File>>>,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -819,6 +820,7 @@ impl World {
             cursor_path,
             cursor_cache,
             rumble_path,
+            hid_log: None,
         })
     }
 
@@ -1094,6 +1096,13 @@ fn handle_id(handle: *mut c_void) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn SDL_Init(_flags: u32) -> bool {
+    // Simulate an unresponsive input library at sign-in. Only the first
+    // helper is held, so selecting a source after the timeout can recover.
+    if let Some(flag) = std::env::var_os("PADRELAY_SDL_STALL_ONCE")
+        && std::fs::File::create_new(flag).is_ok()
+    {
+        std::thread::sleep(std::time::Duration::from_secs(40));
+    }
     match World::open() {
         Ok(world) => {
             *WORLD.lock().unwrap_or_else(|err| err.into_inner()) = Some(world);
@@ -1447,6 +1456,8 @@ struct FakeHid {
     product: u16,
     id: u32,
     reject: bool,
+    _path: CString,
+    log: Arc<Mutex<fs::File>>,
 }
 
 #[unsafe(no_mangle)]
@@ -1472,12 +1483,30 @@ pub unsafe extern "C" fn SDL_hid_open_path(path: *const c_char) -> *mut c_void {
         } else {
             pad.vendor
         };
+        // Keep the device identity valid across scripted detach and reattach.
+        // Open the shared trace once. Thousands of synchronous filesystem
+        // opens per clip would measure the logging overhead on Windows.
+        let owned = pad.path.clone();
+        let log = match &world.hid_log {
+            Some(log) => log.clone(),
+            None => {
+                let path = world.rumble_path.with_extension("hid");
+                let Ok(file) = fs::OpenOptions::new().append(true).create(true).open(path) else {
+                    return ptr::null_mut();
+                };
+                let log = Arc::new(Mutex::new(file));
+                world.hid_log = Some(log.clone());
+                log
+            }
+        };
         Box::into_raw(Box::new(FakeHid {
-            path: pad.path.as_ptr(),
+            path: owned.as_ptr(),
             vendor,
             product: pad.product,
             id,
             reject: path.to_bytes().ends_with(b"-busy"),
+            _path: owned,
+            log,
         }))
         .cast()
     })
@@ -1496,18 +1525,20 @@ pub unsafe extern "C" fn SDL_hid_write(h: *mut c_void, data: *const u8, len: usi
     }
     // SAFETY: synchronous call using the owned fake handle and byte slice.
     let (pad, bytes) = unsafe { (&*h.cast::<FakeHid>(), std::slice::from_raw_parts(data, len)) };
-    with_world(|world| {
-        let path = world.rumble_path.with_extension("hid");
-        let Ok(mut file) = fs::OpenOptions::new().append(true).create(true).open(path) else {
-            return -1;
-        };
-        let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        if writeln!(file, "{} {hex}", pad.id).is_err() {
-            return -1;
-        }
-        len as c_int
-    })
-    .unwrap_or(-1)
+    // Don't take the input lock. Publish complete trace lines so an editor
+    // test can acknowledge a tone while other players are still streaming.
+    let mut line = Vec::with_capacity(140);
+    write!(line, "{} ", pad.id).unwrap();
+    const HEX: &[u8] = b"0123456789abcdef";
+    for &byte in bytes {
+        line.push(HEX[(byte >> 4) as usize]);
+        line.push(HEX[(byte & 15) as usize]);
+    }
+    line.push(b'\n');
+    let Ok(mut file) = pad.log.lock() else {
+        return -1;
+    };
+    file.write_all(&line).map_or(-1, |_| len as c_int)
 }
 
 #[unsafe(no_mangle)]

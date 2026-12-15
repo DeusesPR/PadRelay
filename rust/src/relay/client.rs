@@ -9,16 +9,65 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A hidden login window must still be recoverable when SDL or an output
+// driver stops replying. An idle controller is not a failed transition.
+const RESPONSE_LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy)]
+enum Reply {
+    Initial,
+    Playing,
+    Editing,
+}
+
+fn transition(n: &Notice) -> bool {
+    matches!(
+        n,
+        Notice::Started | Notice::Editing { .. } | Notice::Error(_)
+    )
+}
+
 #[derive(Default)]
 pub struct Inbox {
     pub latest: Option<Snapshot>,
     pub edges: VecDeque<Edge>,
     pub events: VecDeque<Notice>,
     pub stopped: bool,
+    waiting: Option<(Reply, Instant)>,
 }
 
 impl Inbox {
+    fn expect(&mut self, reply: Reply) {
+        self.waiting = Some((reply, Instant::now() + RESPONSE_LIMIT));
+    }
+
+    fn drain(&mut self) -> Self {
+        let mut batch = std::mem::take(self);
+        if let Some((reply, deadline)) = batch.waiting.take()
+            && !batch.stopped
+        {
+            if Instant::now() < deadline {
+                self.waiting = Some((reply, deadline));
+            } else {
+                batch.stopped = true;
+                batch.events.push_back(Notice::Error(
+                    "Controller service timed out. Choose a source in Tools → Controller input to retry.".into(),
+                ));
+            }
+        }
+        batch
+    }
+
     fn push(&mut self, n: Notice) {
+        if matches!(
+            (&self.waiting, &n),
+            (Some((Reply::Initial, _)), Notice::Input(..))
+                | (Some((Reply::Playing, _)), Notice::Started)
+                | (Some((Reply::Editing, _)), Notice::Editing { .. })
+                | (_, Notice::Error(_))
+        ) {
+            self.waiting = None;
+        }
         match n {
             Notice::Input(s, edges) => {
                 if self.latest.is_some_and(|prior| prior.ids != s.ids) {
@@ -46,7 +95,15 @@ impl Inbox {
                     _ => {}
                 }
                 if self.events.len() >= 64 {
-                    self.events.pop_front();
+                    // A long native file dialog can accumulate many timing or
+                    // set notices. Never lose the latest play/pause reply.
+                    if let Some(i) = self.events.iter().position(|n| !transition(n)) {
+                        self.events.remove(i);
+                    } else if transition(&other) {
+                        self.events.pop_front();
+                    } else {
+                        return;
+                    }
                 }
                 self.events.push_back(other);
             }
@@ -102,7 +159,9 @@ impl Client {
             .spawn()
             .map_err(|e| format!("Could not start the controller service. {e}"))?;
         let mut reader = BufReader::new(child.stdout.take().ok_or("Missing controller pipe.")?);
-        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let mut initial = Inbox::default();
+        initial.expect(Reply::Initial);
+        let inbox = Arc::new(Mutex::new(initial));
         let queue = inbox.clone();
         std::thread::spawn(move || {
             let mut bytes = Vec::with_capacity(2048);
@@ -124,11 +183,16 @@ impl Client {
         Ok(Self { child, inbox })
     }
     pub fn read(&self) -> Inbox {
-        std::mem::take(&mut *self.inbox.lock().unwrap())
+        self.inbox.lock().unwrap().drain()
     }
     pub fn send(&mut self, command: Request) -> Result<(), String> {
         let mut data = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
         data.push(b'\n');
+        match command {
+            Request::Play(..) => self.inbox.lock().unwrap().expect(Reply::Playing),
+            Request::Pause => self.inbox.lock().unwrap().expect(Reply::Editing),
+            _ => {}
+        }
         self.child
             .stdin
             .as_mut()
@@ -155,6 +219,43 @@ impl Drop for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_hung_transition_expires_but_an_idle_editor_never_does() {
+        let mut inbox = Inbox::default();
+        for reply in [Reply::Initial, Reply::Playing, Reply::Editing] {
+            inbox.expect(reply);
+            assert!(!inbox.drain().stopped);
+            inbox.waiting = Some((reply, Instant::now()));
+            let batch = inbox.drain();
+            assert!(batch.stopped);
+            assert!(
+                matches!(batch.events.back(), Some(Notice::Error(s)) if s.contains("Controller input"))
+            );
+        }
+        inbox.expect(Reply::Initial);
+        inbox.push(Notice::Input(Box::default(), vec![]));
+        assert!(inbox.waiting.is_none());
+        inbox.expect(Reply::Playing);
+        inbox.push(Notice::Started);
+        for i in 0..400 {
+            inbox.push(Notice::Warning(i.to_string()));
+        }
+        assert!(inbox.waiting.is_none());
+        let batch = inbox.drain();
+        assert_eq!(batch.events.len(), 64);
+        assert!(matches!(batch.events.front(), Some(Notice::Started)));
+        inbox.expect(Reply::Editing);
+        inbox.push(Notice::Input(Box::default(), vec![]));
+        assert!(inbox.waiting.is_some());
+        inbox.push(Notice::Editing {
+            player: None,
+            profile: 0,
+            layers: [0; 4],
+            state: Box::default(),
+        });
+        assert!(inbox.waiting.is_none());
+        assert!(!inbox.drain().stopped);
+    }
     #[test]
     fn coalescing_keeps_press_release_order_and_drops_stale_ids() {
         let mut queue = Inbox::default();

@@ -5,7 +5,9 @@ use padrelay::{
     locator::{LIMIT_SECONDS, Level, Settings, Tone},
     relay::{Find, FindStatus},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const HINT: &str = "Sound choices stay on this PC and don’t change your layouts.";
 
 #[derive(Default)]
 pub(super) struct Finder {
@@ -13,11 +15,16 @@ pub(super) struct Finder {
     ticket: u32,
     pending: Option<Instant>,
     preview: bool,
+    speaker_until: Option<Instant>,
     message: String,
     custom_title: String,
 }
 
 impl Finder {
+    pub(super) fn listening(&self) -> bool {
+        self.speaker_until.is_some()
+    }
+
     fn active(&self) -> bool {
         self.pending.is_some()
     }
@@ -28,7 +35,17 @@ impl Finder {
 }
 
 impl Editor {
+    pub(super) fn stop_locator_pc(&mut self) {
+        if self.finder.speaker_until.take().is_some() {
+            self.alerts.stop_audio();
+        }
+    }
+
     pub(super) fn cancel_locator(&mut self) -> Result<(), String> {
+        if self.sounds.reading_for_find() {
+            self.sounds.cancel_read();
+        }
+        self.stop_locator_pc();
         if self.finder.active() {
             self.finder.reset();
             self.send(Request::StopLocator)?;
@@ -64,7 +81,7 @@ impl Editor {
             FindStatus::TimedOut => "Search ended after 30 seconds",
             FindStatus::Disconnected => "Search ended. Pad disconnected.",
             FindStatus::NoAudio => "Can’t play this sound. Try USB-C or Double buzz.",
-            FindStatus::InvalidClip => "Choose a WAV with a clear, audible sound.",
+            FindStatus::InvalidClip => "Choose a clip with a clear, audible sound.",
             FindStatus::Unavailable => "Can’t reach this pad. Check the connection.",
         }
         .to_owned();
@@ -76,10 +93,19 @@ impl Editor {
 
     pub(super) fn locator_tick(&mut self, w: &App, pad_changed: bool) {
         if w.get_page() != "locator" {
-            if self.finder.active() {
+            if self.finder.active() || self.finder.listening() {
                 let _ = self.cancel_locator();
             }
             return;
+        }
+        if self
+            .finder
+            .speaker_until
+            .is_some_and(|t| Instant::now() >= t)
+        {
+            self.finder.speaker_until = None;
+            w.set_hint(HINT.into());
+            self.refresh_locator(w);
         }
         if self.client.is_none() || (pad_changed && self.snapshot.ids[self.slot].is_some()) {
             self.finder.reset();
@@ -103,30 +129,52 @@ impl Editor {
             return;
         };
         let connected = self.client.is_some() && self.snapshot.ids[self.slot].is_some();
-        let names = Tone::ALL
+        // Keep the original seven finder choices first, followed by the
+        // shared local library and any pre-library WAV the player chose.
+        let mut names: Vec<&str> = Tone::ALL
             .into_iter()
-            .filter(|t| *t != Tone::Custom || !settings.custom.is_empty())
-            .map(Tone::title);
+            .take(Tone::Custom.index())
+            .map(Tone::title)
+            .collect();
         let custom = settings.tone == Tone::Custom;
+        let mut tone = settings.tone.index();
+        for (id, name) in self.locator_clips(settings) {
+            if custom && settings.custom == id {
+                tone = names.len();
+            }
+            names.push(name);
+        }
         w.set_finder_info(FinderInfo {
             connected,
+            loading: self.sounds.reading_for_find(),
             active: self.finder.active(),
+            listening: self.finder.listening(),
             preview: self.finder.preview,
             streamed: settings.tone.streamed(),
             buzz: settings.tone == Tone::Buzz,
             tones: strings(names),
-            tone: settings.tone.index() as i32,
+            tone: tone as i32,
             level: Level::ALL
                 .iter()
                 .position(|l| l == &settings.level)
                 .unwrap() as i32,
-            custom: if custom {
-                self.finder.custom_title.as_str().into()
-            } else {
-                "".into()
-            },
+            custom,
             status: self.finder.message.as_str().into(),
         });
+    }
+
+    fn locator_clips<'a>(
+        &'a self,
+        settings: &'a Settings,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let legacy = (!settings.custom.is_empty()
+            && !self.sounds.settings.contains(&settings.custom))
+        .then_some((settings.custom.as_str(), self.finder.custom_title.as_str()));
+        self.sounds
+            .settings
+            .sounds()
+            .map(|(id, name, _)| (id, name))
+            .chain(legacy)
     }
 
     fn save_locator(&mut self, w: &App, settings: Settings) -> Result<(), String> {
@@ -138,18 +186,32 @@ impl Editor {
     }
 
     pub(super) fn choose_locator(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
-        if w.get_page() != "locator" || self.finder.active() || w.get_playing() {
+        if w.get_page() != "locator"
+            || self.finder.active()
+            || self.sounds.reading_for_find()
+            || w.get_playing()
+        {
             return Ok(());
         }
         let Some(mut settings) = self.finder.settings.clone() else {
             return Ok(());
         };
         match key {
-            "locator-tone" if n < Tone::ALL.len() => settings.tone = Tone::ALL[n],
+            "locator-tone" if n < Tone::Custom.index() => settings.tone = Tone::ALL[n],
+            "locator-tone" => {
+                let index = n - Tone::Custom.index();
+                let Some((id, _)) = self.locator_clips(&settings).nth(index) else {
+                    return Ok(());
+                };
+                settings.custom = id.to_owned();
+                settings.tone = Tone::Custom;
+            }
             "locator-level" if n < Level::ALL.len() => settings.level = Level::ALL[n],
             _ => return Ok(()),
         }
         if settings.valid() {
+            self.stop_locator_pc();
+            w.set_hint(HINT.into());
             self.save_locator(w, settings)?;
         }
         Ok(())
@@ -166,7 +228,7 @@ impl Editor {
             w.set_listening(false);
             w.set_capturing(false);
             w.set_page("locator".into());
-            w.set_hint("Sound choices stay on this PC and don’t change your layouts.".into());
+            w.set_hint(HINT.into());
             self.refresh_locator(w);
             return Ok(());
         }
@@ -179,27 +241,33 @@ impl Editor {
             self.refresh_locator(w);
             return Ok(());
         }
-        if self.finder.active() {
+        if self.finder.active() || self.sounds.reading_for_find() {
             return Ok(());
+        }
+        if self.finder.listening() {
+            self.stop_locator_pc();
+            self.refresh_locator(w);
+            w.set_hint(HINT.into());
+            if cmd == "locator-listen" {
+                return Ok(());
+            }
         }
         let Some(mut settings) = self.finder.settings.clone() else {
             return Ok(());
         };
         match cmd {
             "locator-import" => {
-                let Some(id) = super::alerts::import_sound(self)? else {
-                    return Ok(());
-                };
-                settings.custom = id;
-                settings.tone = Tone::Custom;
-                let result = self.save_locator(w, settings);
-                self.load_custom_label();
+                self.sounds.pick_audio(Some(settings.level))?;
                 self.refresh_locator(w);
-                result?;
             }
             "locator-listen" if settings.tone.streamed() && !self.shell.offline => {
                 let wav = settings.wav(&self.book.store.sounds_dir())?;
-                self.alerts.speaker()?.submit(&feedback::playback_wav(&wav));
+                let ms = padrelay::sounds::duration_ms(&wav).ok_or("Choose another sound.")?;
+                self.alerts.speaker()?.preview(wav, settings.level);
+                self.finder.speaker_until =
+                    Some(Instant::now() + Duration::from_millis(u64::from(ms) + 100));
+                self.finder.message.clear();
+                self.refresh_locator(w);
                 w.set_hint("Playing on this PC. The controller will sound different.".into());
             }
             "locator-start" | "locator-preview" => {
@@ -232,9 +300,14 @@ impl Editor {
     fn load_custom_label(&mut self) {
         if let Some(s) = &self.finder.settings
             && !s.custom.is_empty()
+            && !self.sounds.settings.contains(&s.custom)
         {
             let name = feedback::read_sound_label(&self.book.store.sounds_dir(), &s.custom);
             self.finder.custom_title = feedback::sound_title(&s.custom, name.as_deref());
         }
+    }
+
+    pub(super) fn reload_finder(&mut self) {
+        self.finder.settings = None;
     }
 }

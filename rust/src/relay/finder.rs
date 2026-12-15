@@ -115,7 +115,10 @@ impl Search {
         if self.found {
             return Some(FindStatus::Found);
         }
-        if now.saturating_sub(self.start) >= LIMIT_SECONDS * SECOND {
+        // The last sample still has to leave the device buffer. A single
+        // 30-second preview gets a brief drain window. Find always stops at 30.
+        let limit = LIMIT_SECONDS * SECOND + if q.preview { 350_000 } else { 0 };
+        if now.saturating_sub(self.start) >= limit {
             return Some(FindStatus::TimedOut);
         }
         if now < self.next {

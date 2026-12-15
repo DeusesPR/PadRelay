@@ -15,6 +15,7 @@ impl Clip {
     /// Use a lower packet rate on the radio. Stream only to the internal
     /// actuators, leaving both trackpads free. Format 8..11 is G.711 µ-law.
     pub(crate) fn encode(wav: &[u8], product: u16, level: Level) -> Option<Self> {
+        crate::sounds::duration_ms(wav)?;
         let rate = match product {
             feedback::WIRED_PRODUCT => 8000,
             0x1304 | 0x1305 => 4000,
@@ -31,7 +32,8 @@ impl Clip {
             || !(8000..=96000).contains(&source_rate)
             || data.is_empty()
             || !data.len().is_multiple_of(channels * 2)
-            || data.len() / (channels * 2) > source_rate as usize * 3
+            || data.len() / (channels * 2)
+                > source_rate as usize * (crate::sounds::MAX_MS / 1000) as usize
         {
             return None;
         }

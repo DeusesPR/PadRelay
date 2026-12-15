@@ -57,30 +57,34 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn load() -> Result<Self, String> {
-        let store = Store::open(&root()?)?;
+    pub fn load() -> Result<Option<Self>, String> {
+        Self::review(Store::open(&root()?)?, confirm)
+    }
+
+    fn review(store: Store, ask: impl FnOnce(&str, &str) -> bool) -> Result<Option<Self>, String> {
         let library = match store.load() {
             Ok(lib) => lib,
-            Err(error) => {
-                let Some(newest) = store.list().into_iter().next() else {
-                    return Err(format!(
-                        "{error}\nNo backup was found. Your settings have been left untouched."
-                    ));
+            Err(_) => {
+                let backup = store.list().into_iter().next();
+                let prompt = if backup.is_some() {
+                    "PadRelay could not open the settings file. Load the newest backup for review? The original stays untouched until you choose Save."
+                } else {
+                    "PadRelay could not open the settings file and found no usable backup. Open the default controls for review? Saving will preserve the original file in Backups before replacing it."
                 };
-                if !confirm(
-                    "Recover saved profiles?",
-                    "PadRelay could not open the settings file. Load the newest backup for review? The damaged file stays untouched until you choose Save.",
-                ) {
-                    return Err("Recovery cancelled. Your saved profiles are unchanged.".into());
+                if !ask("Recover saved profiles?", prompt) {
+                    return Ok(None);
                 }
-                let lib = store.restore(&newest)?;
+                let lib = backup
+                    .map(|b| store.restore(&b))
+                    .transpose()?
+                    .unwrap_or_default();
                 let mut workspace = Self::new(store, Library::default());
                 workspace.library = lib;
                 workspace.recovery = true;
-                return Ok(workspace);
+                return Ok(Some(workspace));
             }
         };
-        Ok(Self::new(store, library))
+        Ok(Some(Self::new(store, library)))
     }
     fn new(store: Store, library: Library) -> Self {
         Self {
@@ -357,6 +361,41 @@ pub fn confirm(title: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn broken_preferences_without_backups_can_be_reviewed_and_saved_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = dir.path().join("preferences.json");
+        let bytes = b"{unfinished settings";
+        std::fs::write(&prefs, bytes).unwrap();
+        let store = || Store::open(dir.path()).unwrap();
+        assert!(Workspace::review(store(), |_, _| false).unwrap().is_none());
+        let mut book = Workspace::review(store(), |_, text| {
+            assert!(text.contains("default controls"));
+            true
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(std::fs::read(&prefs).unwrap(), bytes);
+        assert!(book.recovery && book.dirty());
+        assert!(book.park(&mut Players::default(), 0).is_err());
+        assert_eq!(book.library, Library::default());
+        book.save().unwrap();
+        assert!(!book.dirty());
+        assert!(
+            std::fs::read_dir(dir.path().join("backups"))
+                .unwrap()
+                .flatten()
+                .any(|p| p.file_name().to_string_lossy().starts_with("damaged-")
+                    && std::fs::read(p.path()).unwrap() == bytes)
+        );
+        assert_eq!(store().load().unwrap(), Library::default());
+        std::fs::write(&prefs, b"{bad again").unwrap();
+        let recovered = Workspace::review(store(), |_, text| text.contains("newest backup"))
+            .unwrap()
+            .unwrap();
+        assert!(recovered.recovery);
+        assert_eq!(std::fs::read(&prefs).unwrap(), b"{bad again");
+    }
     #[test]
     fn undo_all_is_one_reversible_edit_across_profiles() {
         let temp = tempfile::tempdir().unwrap();
