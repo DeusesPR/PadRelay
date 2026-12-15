@@ -49,8 +49,8 @@ end
 
 
 class Session(Window):
-    def _spawn(self, handoff=()):
-        config = {
+    def _session_environment(self):
+        return {
             "PADRELAY_QA_DIR": str(self.home),
             "PADRELAY_SDL_SCRIPT": str(self.home / "script"),
             "PADRELAY_SDL_CURSOR": str(self.home / "cursor"),
@@ -59,6 +59,9 @@ class Session(Window):
             "SteamAppId": "0",
             "SteamVirtualGamepadInfo": str(self.home / "missing"),
         }
+
+    def _spawn(self, handoff=()):
+        config = self._session_environment()
         if WINDOWS:
             return self._launch(handoff, config)
         return subprocess.Popen(

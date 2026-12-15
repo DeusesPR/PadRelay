@@ -629,6 +629,63 @@ def game_draft(exe, home, output, preferences):
         )
 
 
+def launch_sources(exe, home, output):
+    """A shortcut must not make Steam sticky for future desktop launches."""
+    home.mkdir()
+    settings(home, False)
+    info = home / "virtualgamepadinfo.txt"
+    info.write_bytes(b"")
+    # Expose both types at the same time. Only the selected reader can claim
+    # an SDL handle, so the controller card identifies the actual connection.
+    (home / "script").write_text(
+        "poll 1000000000\n"
+        "add 11 0x28de 0x1302\nstate 11 path direct\n"
+        "add 12 0x28de 0x1302\nstate 12 path shortcut\nstate 12 steam 9001\nend\n",
+        encoding="ascii",
+    )
+
+    def launch(label, game_id=False, metadata=False):
+        class Launch(Session):
+            def _session_environment(self):
+                return dict(
+                    super()._session_environment(),
+                    SteamGameId="4294967612" if game_id else "0",
+                    SteamVirtualGamepadInfo=str(info) if metadata else "",
+                )
+
+        app = Launch(exe, home, 1)
+        try:
+            editor = Editor(app, SimpleNamespace(scale=1, output=output))
+            app.start(timeout=12)
+            editor.size(1360, 810)
+            time.sleep(0.5)
+            editor.click(54, 774)
+            time.sleep(0.4)
+            editor.click(272, 434)
+            app.hover(149, 16)
+            time.sleep(1.2)
+            view = editor.frame("launch-" + label)
+            assert has_return_button(editor, view) == (game_id and metadata), label
+            assert not editor.file.exists(), "Controller source leaked into the profile"
+            return (
+                editor.region(view, 173, 573, 360, 71),
+                editor.region(view, 594, 280, 553, 237),
+            )
+        finally:
+            app.finish()
+
+    direct = launch("ordinary")
+    assert launch("metadata", metadata=True) == direct
+    assert launch("game-id", game_id=True) == direct
+    steam = launch("steam", game_id=True, metadata=True)
+    assert steam[0] != direct[0], "Steam never took over the controller"
+    assert launch("after-steam") == direct
+    assert info.read_bytes() == b""
+    print(
+        "Five launches in one profile passed. The desktop always used PadRelay input."
+    )
+
+
 def stalled_startup(exe, home, output, expected):
     home.mkdir()
     settings(home, False)
@@ -695,3 +752,4 @@ if __name__ == "__main__":
             root / "home/PadRelay-Next/preferences.json",
         )
         stalled_startup(exe, root / "stall", options.output, expected)
+        launch_sources(exe, root / "launches", options.output)
