@@ -14,7 +14,9 @@ Quit any other controller relay before testing this preview. Test keeps game, ke
 
 Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The stable profile directory is left alone.
 
-**PadRelay input** works with Steam closed. Choose **Tools → Controller input** to switch back from **Steam Input** at any time. By default, switching away from **Edit** minimizes the editor and plays with saved controls. Reopen the app to continue the same draft. **Test** stays paused. The first input after switching apps prompts a brief status message on supported desktops. To control this manually, turn off **Play when I switch apps** under **Controller input**.
+**PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
+
+By default, switching away from **Edit** minimizes the editor and plays with saved controls. Reopen the app to continue the same draft. **Test** stays paused. The first input after switching apps prompts a brief status message on supported desktops. To control this manually, turn off **Play when I switch apps** under **Controller input**.
 
 ## Device permissions
 

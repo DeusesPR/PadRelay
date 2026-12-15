@@ -8,6 +8,10 @@ One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Us
 
 Hover over a label or a control in the photo to see its white outline. Click to select it in coral. Live input lights up in mint. Each line stops at the edge of the control, even as it moves. The small dot on a label marks a remap, and a diamond marks a set shortcut.
 
+## Play without Steam
+
+Launch PadRelay Next normally. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
+
 ## Try a layout in a minute
 
 You can follow these steps without a controller or a virtual controller driver. Launch with `--offline` to leave connected devices alone.
@@ -24,7 +28,7 @@ Test uses the same mapper as a game. It keeps controller, keyboard and mouse out
 
 Switch to your game from **Edit** and PadRelay minimizes. Your last saved controls go live. Reopen PadRelay from the taskbar, tray, app shortcut or a controller button to return to the same profile, action set, control and panel. Unsaved edits stay in memory. Use **Save & play** when you want those edits in the game.
 
-On the first deliberate button press, stick movement or trigger squeeze after switching away, a brief corner message tells you whether game input is active or paused. It leaves the game focused. **Test**, calibration, recording a shortcut and open prompts stay paused. Return to **Edit** and switch away again when you're ready.
+On the first deliberate button press, stick movement or trigger squeeze after switching away, a brief corner message tells you whether game input is active or paused. It leaves the game focused. **Test**, calibration, recording a shortcut, Advanced input and open prompts stay paused. Return to **Edit** and switch away again when you're ready.
 
 To control this manually, turn off **Tools → Controller input → Play when I switch apps**. This preference survives a restart. You can still choose **Play** or minimize the editor yourself.
 
@@ -75,7 +79,18 @@ Next keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XD
 
 **PadRelay input** is the Standalone mode from earlier versions. It uses USB-C, a paired puck or Bluetooth and works with Steam closed. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing.
 
-Choose **Tools → Controller input** to switch between **PadRelay input**, **Steam Input** and **Release controllers** at any time. Choosing a source keeps the editor open. You can return to **PadRelay input** even if Steam has quit. The source applies to this session. Launch the app normally to start with PadRelay input, or launch your configured shortcut through Steam for a Steam layout.
+If another source is active, open **Tools → Controller input → Use PadRelay input**. This works even if Steam has quit.
+
+<details>
+<summary>Advanced input options</summary>
+
+- **Use a saved Steam layout**. Import its VDF file through **Layouts & sharing**. Check the conversion notes, test it and save. After that, PadRelay runs the supported controls itself.
+- **Have Steam run the layout**. Use this option if you want Steam to handle the layout during play. Open **Tools → Controller input → Advanced → Watch setup** for the illustrated [shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC) and [controller layout](https://store.steampowered.com/news/group/45479024/view/508485755865138098) steps. The offline guide pauses when you switch apps. Use Space to pause or play, the arrow keys to step through it and Esc to go back. **Copy app path** copies the path only when you click it.
+- **Release controllers**. Give another app control while keeping PadRelay open for offline editing.
+
+Advanced input choices last for this session. Opening the tutorial never starts Steam or changes your settings.
+
+</details>
 
 | Platform | Live Xbox output | Terminal tools |
 | --- | --- | --- |

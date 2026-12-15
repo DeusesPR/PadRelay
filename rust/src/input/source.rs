@@ -15,15 +15,18 @@ pub enum Source {
 
 impl Source {
     pub fn launch() -> Self {
-        let has_info =
-            env::var_os("SteamVirtualGamepadInfo").is_some_and(|path| usable(Path::new(&path)));
-        let id = ["SteamGameId", "SteamAppId"].into_iter().any(|name| {
-            env::var(name)
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
-                .is_some_and(|i| i != 0)
+        let info = env::var_os("SteamVirtualGamepadInfo").map(PathBuf::from);
+        let ids = ["SteamGameId", "SteamAppId"].map(|key| env::var(key).ok());
+        Self::from_launch(info.as_deref(), ids.each_ref().map(|v| v.as_deref()))
+    }
+
+    // A running Steam client, a game id, or a cached controller file alone
+    // must never take control of an ordinary desktop launch.
+    fn from_launch(info: Option<&Path>, ids: [Option<&str>; 2]) -> Self {
+        let has_id = ids.into_iter().flatten().any(|id| {
+            id.bytes().all(|ch| ch.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|i| i != 0)
         });
-        if has_info && id {
+        if has_id && info.is_some_and(usable) {
             Self::Steam
         } else {
             Self::Direct
@@ -74,6 +77,27 @@ fn usable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_steam_shortcut_with_both_launch_signals_selects_steam() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = dir.path().join("virtualgamepadinfo.txt");
+        let select = Source::from_launch;
+        let id = Some("1234567");
+        assert_eq!(select(None, [None, None]), Source::Direct);
+        assert_eq!(select(None, [id, id]), Source::Direct);
+        assert_eq!(select(Some(Path::new("info")), [id, id]), Source::Direct);
+        assert_eq!(select(Some(dir.path()), [id, id]), Source::Direct);
+        for invalid in [None, Some("0"), Some(""), Some("bad"), Some("+7")] {
+            assert_eq!(select(Some(&info), [invalid, None]), Source::Direct);
+            assert_eq!(select(Some(&info), [None, invalid]), Source::Direct);
+        }
+        // Steam may create the file just after it starts the shortcut.
+        assert_eq!(select(Some(&info), [id, None]), Source::Steam);
+        std::fs::write(&info, b"").unwrap();
+        assert_eq!(select(Some(&info), [None, id]), Source::Steam);
+        assert_eq!(select(Some(&info), [None, None]), Source::Direct);
+    }
 
     #[test]
     fn child_environment_keeps_input_sources_exclusive() {

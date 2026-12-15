@@ -55,3 +55,7 @@ debug = 0
 strip = "symbols"
 
 [workspace]
+
+[[example]]
+name = "steam_tutorial"
+required-features = ["editor"]

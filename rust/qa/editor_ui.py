@@ -81,6 +81,7 @@ class Editor:
         if name in (
             "controls",
             "compact",
+            "controller-input",
             "binding",
             "laptop-press",
             "scaled-desktop",
@@ -255,13 +256,7 @@ class Editor:
             != self.region(controller_input, 520, 144, 320, 225),
             "Controller input did not open",
         )
-        # The platform accent varies. This tick belongs to the shared
-        # editor palette and must sit before the label even on narrow screens.
-        switch_box = self.region(controller_input, 14, 474, 24, 66)
-        require(
-            switch_box.count(bytes.fromhex("ff7767")) > 70,
-            "Play when I switch apps did not show its coral checkbox on the left",
-        )
+        self.input_setup(controller_input)
         self.click(55, 610)
         self.click(646, 90)
         reverted = self.frame("revert")
@@ -769,6 +764,87 @@ class Editor:
             self.click(524, 178)
         else:
             self.app.key("Escape")
+
+    def input_setup(self, overview):
+        # The normal view should have the shared coral preference and no
+        # active Steam controls. Exercise setup without Steam or a controller.
+        check = self.region(overview, 442, 338, 26, 100)
+        require(
+            check.count(bytes.fromhex("ff7767")) > 70,
+            "Play when I switch apps is missing from Controller input",
+        )
+        existing = self.file.read_bytes() if self.file.exists() else None
+        self.click(836, 89)  # Advanced
+        self.app.hover(self.px(12), self.px(55))
+        advanced = self.frame("advanced-input")
+        sources = (20, 160, 460, 307)
+        require(
+            self.region(advanced, *sources) != self.region(overview, *sources),
+            "Advanced input did not open separately",
+        )
+        self.click(896, 139)  # Watch setup
+        self.app.hover(self.px(12), self.px(55))
+        time.sleep(0.35)
+        self.app.key("End")
+        end = self.frame("setup-last")
+        # A full track and a stable replay button mean the timer stopped.
+        require(
+            self.region(end, 36, 543, 805, 15).count(bytes.fromhex("ff7767")) > 1500,
+            "Could not reach the end of the Steam lesson",
+        )
+        self.app.key("Home")
+        start = self.frame("setup-first")
+        require(
+            self.region(start, 32, 168, 394, 216)
+            != self.region(end, 32, 168, 394, 216),
+            "Home did not rewind the tutorial",
+        )
+        self.size(800, 400)
+        self.app.key("Right")
+        menu = self.frame("setup-compact")
+        self.click(337, 371)  # Next
+        self.app.hover(self.px(9), self.px(51))
+        browse = self.frame()
+        caption = (67, 107, 272, 187)
+        require(
+            self.region(menu, *caption) != self.region(browse, *caption),
+            "Next did not change the step",
+        )
+        self.click(90, 371)  # Previous
+        self.app.hover(self.px(9), self.px(51))
+        require(self.frame() == menu, "Previous did not reproduce the same frame")
+        self.click(696, 371)  # Back to input
+        self.size(1020, 640)
+        self.app.hover(self.px(12), self.px(55))
+        paused = self.frame()
+        require(
+            self.region(advanced, *sources) == self.region(paused, *sources),
+            "Watching setup changed the input source",
+        )
+        require(
+            self.region(advanced, 832, 123, 149, 30)
+            != self.region(paused, 832, 123, 149, 30),
+            "A partially watched lesson should offer Resume setup",
+        )
+        self.click(896, 139)
+        self.app.hover(self.px(12), self.px(55))
+        time.sleep(0.3)
+        self.app.key("End")
+        require(self.frame() == end, "Resuming the lesson broke keyboard navigation")
+        self.click(911, 594)  # Back to input
+        self.app.hover(self.px(12), self.px(55))
+        require(self.frame() == advanced, "Completing setup did not reset the lesson")
+        self.click(963, 88)  # Back to Controller input
+        time.sleep(0.48)
+        self.app.hover(self.px(12), self.px(55))
+        require(
+            self.region(self.frame(), 425, 238, 540, 196)
+            == self.region(overview, 425, 238, 540, 196),
+            "Back did not restore the normal controller page",
+        )
+        after = self.file.read_bytes() if self.file.exists() else None
+        require(existing == after, "Setup wrote profile data")
+        print("Controller input, Advanced, playback, seeking, resume and return passed")
 
     def keyboard(self):
         # XTEST is confined to this script's own Xvfb server. The Windows

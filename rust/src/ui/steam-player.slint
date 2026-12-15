@@ -1,0 +1,112 @@
+import { Ink, Label, Muted, KeyButton, Slider } from "common.slint";
+import { SteamLesson, SteamMovie } from "steam-movie.slint";
+import { CopyButton } from "service.slint";
+
+// The film occupies the editor while open. None of the demonstrated
+// controls can invoke a command in PadRelay or the desktop.
+export component SteamPlayer inherits Rectangle {
+    in property <bool> reduced-motion;
+    in-out property <bool> running;
+    callback leave();
+    private property <bool> short: self.height < 520px;
+    in property <string> path;
+    in-out property <int> position;
+    private property <bool> finished: position >= SteamLesson.length-ms;
+    private property <duration> last;
+    private property <length> controls-height: short ? 79px : 110px;
+    private property <length> margin: max(20px, (self.width - max(720px, movie.height * 2.05)) / 2);
+    background: Ink.base;
+    forward-focus: keys;
+    init => { keys.focus(); root.last = animation-tick(); }
+
+    pure function clock(seconds: int) -> string {
+        let ss = mod(seconds, 60);
+        return floor(seconds / 60) + ":" + (ss < 10 ? "0" : "") + ss;
+    }
+    function toggle() {
+        if root.finished { root.position = 0; }
+        root.running = !root.running;
+        root.last = animation-tick();
+    }
+    function seek(ms: int) {
+        root.position = clamp(ms, 0, SteamLesson.length-ms);
+        root.last = animation-tick();
+        if root.finished { root.running = false; }
+    }
+    function skip(delta: int) {
+        // When stepping through a paused film show the completed gesture.
+        let i = clamp(movie.step + delta, 0, SteamLesson.shots.length - 1);
+        root.seek(i * SteamLesson.step-ms + (root.running ? 0 : SteamLesson.step-ms - 1500));
+    }
+    Timer {
+        running: root.running;
+        interval: 40ms;
+        triggered => {
+            let now = animation-tick();
+            // Never jump over instructions after suspension or a system stall.
+            root.seek(root.position + clamp(round((now - root.last) / 1ms), 1, 200));
+        }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {root.leave();return accept;}
+            if e.text == Key.Space || e.text == Key.Return {root.toggle();return accept;}
+            if e.text == Key.LeftArrow {root.skip(-1);return accept;}
+            if e.text == Key.RightArrow {root.skip(1);return accept;}
+            if e.text == Key.Home {root.seek(0);return accept;}
+            if e.text == Key.End {root.seek(SteamLesson.length-ms);return accept;}
+            return reject;
+        }
+        movie := SteamMovie {
+            x: 0px; y: 0px;
+            width: root.width; height: root.height - root.controls-height;
+            position-ms: root.position; reduced-motion: root.reduced-motion;
+        }
+        Rectangle {
+            y: movie.height; height: root.controls-height;
+            x: root.margin; width: root.width - root.margin * 2;
+            HorizontalLayout {
+                y: root.short ? 0px : 6px; height: 28px; spacing: 16px;
+                Slider {
+                    accessible-label: "Video position in seconds";
+                    minimum: 0; maximum: SteamLesson.length-ms / 1000;
+                    value: floor(root.position / 1000);
+                    changed(s) => {root.seek(s * 1000);}
+                }
+                Label {
+                    text: root.clock(floor(root.position / 1000)) + "  /  " + root.clock(SteamLesson.length-ms / 1000);
+                    width: 110px; font-weight: 550; horizontal-alignment: right;
+                }
+            }
+            HorizontalLayout {
+                y: root.short ? 32px : 44px; height: root.short ? 37px : 44px;
+                spacing: root.width < 920px ? 8px : 12px;
+                KeyButton {
+                    title: "Previous"; icon: @image-url("icons/left.svg"); width: 121px;
+                    enabled: movie.step > 0; hit => {root.skip(-1);}
+                }
+                KeyButton {
+                    title: root.finished ? "Replay" : root.running ? "Pause" : "Play";
+                    icon: root.finished ? @image-url("icons/undo.svg") : root.running ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                    width: 120px; primary: true; hit => {root.toggle();}
+                }
+                KeyButton {
+                    title: "Next"; icon: @image-url("icons/right.svg"); width: 103px;
+                    enabled: movie.step < SteamLesson.shots.length - 1; hit => {root.skip(1);}
+                }
+                Muted {
+                    horizontal-stretch: 1; horizontal-alignment: center;
+                    text: root.width - root.margin * 2 > 1064px ? "Space to play or pause    ·    Arrows to step" : root.width - root.margin * 2 > 889px ? "Space to play or pause" : "";
+                }
+                CopyButton {
+                    width: 144px; action: "Copy app path"; data: root.path;
+                    changed copied => { if self.copied { root.running = false; } }
+                }
+                KeyButton {
+                    title: "Back to input"; icon: @image-url("icons/close.svg"); width: 157px;
+                    hit => {root.leave();}
+                }
+            }
+        }
+    }
+}

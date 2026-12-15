@@ -1,0 +1,325 @@
+// The player and the optional video export use this same, seekable timeline.
+// The illustrations are deliberately inert. No account, clipboard or Steam
+// session is ever needed to render a frame.
+import { Ink, Label } from "common.slint";
+
+struct Stop { label: string, x: int, y: int, wide: int }
+struct Shot {
+    first: Stop,
+    last: Stop,
+    heading: string,
+    caption: string,
+    location: string,
+    steam: bool,
+}
+
+export global SteamLesson {
+    out property <int> step-ms: 6000;
+    out property <int> length-ms: step-ms * shots.length;
+    out property <[Shot]> shots: [
+        {heading: "Copy the app path", location: "Controller input", steam: false,
+         caption: "To let Steam apply your layout, open Tools → Controller input → Advanced. Click Copy app path.",
+         first:{label:"Advanced", x:273, y:82, wide:194}, last:{label:"Copy app path", x:28, y:211, wide:218}},
+        {heading: "Add a shortcut", location: "Steam", steam: true,
+         caption: "In the Steam desktop app, open Games. Choose Add a Non-Steam Game.",
+         first:{label:"Games", x:216, y:76, wide:112}, last:{label:"Add a Non-Steam Game to My Library…", x:27, y:207, wide:446}},
+        {heading: "Find the app", location: "Add a Game", steam: true,
+         caption: "Choose Browse and paste the path into the file picker. On Linux, press Ctrl+L before pasting.",
+         first:{label:"Browse…", x:302, y:82, wide:170}, last:{label:"Paste app path", x:28, y:212, wide:444}},
+        {heading: "Add it to Steam", location: "Add a Game", steam: true,
+         caption: "Open the file. Check PadRelay Next in the list, then click Add Selected Programs.",
+         first:{label:"PadRelay Next", x:28, y:114, wide:444}, last:{label:"Add Selected Programs", x:166, y:216, wide:306}},
+        {heading: "Open Properties", location: "Steam Library", steam: true,
+         caption: "In your Steam Library, right-click the new PadRelay Next shortcut. Choose Properties.",
+         first:{label:"PadRelay Next", x:30, y:83, wide:230}, last:{label:"Properties…", x:183, y:216, wide:271}},
+        {heading: "Enable Steam Input", location: "PadRelay Next  /  Properties", steam: true,
+         caption: "Choose Controller. In the override menu for PadRelay Next, select Enable Steam Input.",
+         first:{label:"Controller", x:24, y:90, wide:166}, last:{label:"Enable Steam Input", x:212, y:205, wide:264}},
+        {heading: "Open the layout", location: "Steam Library", steam: true,
+         caption: "Connect your controller. On the shortcut’s Library page, click the controller icon, then the current layout.",
+         first:{label:"", x:398, y:80, wide:70}, last:{label:"Current layout", x:32, y:212, wide:436}},
+        {heading: "Pick a gamepad", location: "Controller Layout", steam: true,
+         caption: "Under Templates, select Gamepad or a layout that sends gamepad buttons. Choose Apply Layout.",
+         first:{label:"Gamepad", x:29, y:133, wide:442}, last:{label:"Apply Layout", x:238, y:220, wide:233}},
+        {heading: "Quit and reopen", location: "PadRelay Next", steam: false,
+         caption: "Save your edits. Quit from Tools → Updates & startup. Then open PadRelay Next from your Steam Library.",
+         first:{label:"Updates & startup", x:28, y:112, wide:285}, last:{label:"Quit PadRelay Next", x:182, y:222, wide:290}},
+        {heading: "Launch from Steam", location: "Steam Library", steam: true,
+         caption: "Select PadRelay Next in your Steam Library and click Play. Steam can now apply the shortcut’s layout.",
+         first:{label:"PadRelay Next", x:26, y:83, wide:221}, last:{label:"PLAY", x:276, y:191, wide:190}},
+        {heading: "Check the source", location: "Controller input", steam: false,
+         caption: "In Tools → Controller input, open Advanced. Select Steam Input if needed. Look for Connected.",
+         first:{label:"Advanced", x:273, y:82, wide:194}, last:{label:"Steam Input", x:28, y:211, wide:255}},
+        {heading: "Try a button", location: "PadRelay Next", steam: false,
+         caption: "Open Test. Press A. With the default mapping, you should see Xbox A.",
+         first:{label:"Test", x:29, y:84, wide:150}, last:{label:"A", x:68, y:209, wide:82}},
+        {heading: "Start playing", location: "PadRelay Next", steam: false,
+         caption: "Choose Edit, then Play. PadRelay minimizes. Open your game and leave PadRelay running.",
+         first:{label:"Edit", x:28, y:82, wide:146}, last:{label:"Play", x:303, y:221, wide:169}},
+        {heading: "Switch back", location: "PadRelay Next  /  Tools", steam: false,
+         caption: "In Tools → Controller input, click “Use PadRelay input”. Next time, open PadRelay Next outside Steam.",
+         first:{label:"Controller input", x:28, y:82, wide:244}, last:{label:"Use PadRelay input", x:28, y:211, wide:264}},
+    ];
+}
+
+// Diagram coordinates use a 500 by 310 canvas. The button shapes, text and
+// cursor share the same unit, so the callouts stay aligned at fractional DPI.
+component ExampleButton inherits Rectangle {
+    in property <length> u;
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> lit;
+    in property <bool> checked;
+    in property <bool> selected;
+    in property <bool> steam;
+    in property <bool> play;
+    in property <bool> small;
+    private property <color> accent: Ink.high ? Ink.coral : steam ? #80d2ff : Ink.coral;
+    height: 54 * u;
+    border-radius: (steam ? 4 : 9) * u;
+    border-width: lit ? max(2px, 2 * u) : max(1px, u);
+    border-color: lit ? accent : Ink.high ? Ink.hairline : play ? #6eb533 : steam ? #475e77 : #474b58;
+    background: Ink.high ? Ink.base : play ? #457f25 :
+        steam ? (lit ? #245780 : #2c425a) : lit ? #472f30 : #272a34;
+    HorizontalLayout {
+        padding-left: 12 * root.u; padding-right: 12 * root.u;
+        spacing: 10 * root.u; alignment: center;
+        if root.icon.width > 0 : Image {
+            width: 26 * root.u; source: root.icon; image-fit: contain; colorize: Ink.main;
+        }
+        if root.checked : Rectangle {
+            width: 22 * root.u;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 22 * root.u; height: 22 * root.u; border-radius: root.selected ? self.height / 2 : 4 * root.u;
+                background: root.accent;
+                if root.selected : Rectangle {
+                    x: 5 * root.u; y: self.x; width: 12 * root.u; height: self.width; border-radius: 8 * root.u;
+                    background: Ink.base;
+                }
+                if !root.selected : Label {
+                    text: "✓"; horizontal-alignment: center; font-size: 18 * root.u;
+                    color: Ink.base; font-weight: 750;
+                }
+            }
+        }
+        if root.text != "" : Label {
+            text: root.text; font-size: (root.small ? 18 : 21) * root.u;
+            color: Ink.main; font-weight: 600; horizontal-alignment: center;
+        }
+    }
+}
+
+component Pointer inherits Rectangle {
+    in property <length> u;
+    in property <int> ms;
+    in property <bool> still;
+    in property <bool> second;
+    in property <float> first-x;
+    in property <float> first-y;
+    in property <float> last-x;
+    in property <float> last-y;
+    private property <int> elapsed: second ? ms - 2600 : ms;
+    private property <float> fraction: still ? 1 : clamp((elapsed - 180) / 770, 0, 1);
+    private property <float> ease: fraction * fraction * (3 - 2 * fraction);
+    private property <float> wave: still ? 0 : clamp((elapsed - 1030) / 520, 0, 1);
+    x: ((second ? first-x : 421) * (1 - ease) + (second ? last-x : first-x) * ease) * u;
+    y: ((second ? first-y : 248) * (1 - ease) + (second ? last-y : first-y) * ease) * u;
+    width: 1px; height: 1px;
+    if root.wave > 0 && root.wave < 1 : Rectangle {
+        width: (18 + 54 * root.wave) * root.u; height: self.width;
+        x: -self.width / 2; y: self.x; border-radius: self.width / 2;
+        border-width: 3 * root.u; border-color: Ink.main; opacity: 1 - root.wave;
+    }
+    Image {
+        x: -2 * root.u; y: self.x;
+        width: (root.wave > 0 && root.wave < 0.28 ? 24 : 31) * root.u; height: self.width * 38 / 32;
+        source: @image-url("icons/tutorial-pointer.svg"); image-fit: contain;
+    }
+}
+
+
+component Diagram inherits Rectangle {
+    in property <int> step;
+    in property <int> ms;
+    in property <bool> still;
+    private property <length> u: max(0.01px, self.width / 500);
+    private property <image> blank;
+    private property <Shot> scene: SteamLesson.shots[step];
+    private property <bool> second: ms >= 2600;
+    private property <bool> done: ms >= 3630;
+    private property <color> blue: Ink.high ? Ink.mint : #87d7ff;
+    height: 310 * u;
+    border-radius: (scene.steam ? 7 : 14) * u;
+    border-color: Ink.stroke(scene.steam ? #47627c : #404655);
+    border-width: max(1px,u);
+    background: Ink.surface(scene.steam ? #172637 : #1b1d25);
+    Rectangle {
+        x: root.u; y: self.x; width: parent.width - 2 * root.u; height: 54 * root.u;
+        border-top-left-radius: parent.border-radius; border-top-right-radius: parent.border-radius;
+        background: Ink.surface(root.scene.steam ? #101923 : #242731);
+        if !root.scene.steam : Image {
+            x: 22 * root.u; width: 29 * root.u; height: parent.height;
+            source: @image-url("../../../assets/logo/padrelay-128.png"); image-fit: contain;
+        }
+        Label {
+            x: (root.scene.steam ? 26 : 65) * root.u; height: parent.height;
+            text: root.scene.location; font-size: 20 * root.u; font-weight: 650;
+            color: root.scene.steam ? root.blue : Ink.main;
+        }
+        for i in [0,1,2] : Rectangle {
+            x: (431 + i * 15) * root.u; y: 24 * root.u; width: 7 * root.u; height: self.width;
+            border-radius: 4 * root.u; background: Ink.stroke(root.scene.steam ? #55718a : #71778b);
+        }
+    }
+    if step == 0 || step == 10 || step == 13 : Label {
+        x: 28 * root.u; y: 158 * root.u; height: 38 * root.u;
+        text: root.step == 0 ? "Use a Steam layout" : root.step == 10 ? "Input source" : "Steam Input";
+        font-size: 20 * root.u; color: Ink.muted;
+    }
+    if step == 0 && done : Label {
+        x: 273 * root.u; y: 212 * root.u; height: 52 * root.u;
+        text: "Path copied"; color: Ink.mint; font-size: 20 * root.u;
+    }
+    if step == 1 : Rectangle {
+        Label { x: 28 * root.u; y: 76 * root.u; height: 54 * root.u; text:"View     Friends"; font-size: 21 * root.u; color: Ink.muted; }
+        Label { x: 358 * root.u; y: 76 * root.u; height: 54 * root.u; text:"Help"; font-size: 21 * root.u; color: Ink.muted; }
+        if root.ms >= 1030 : Label {
+            x: 48 * root.u; y: 148 * root.u; height: 40 * root.u; font-size: 19 * root.u;
+            text: "Activate a Product on Steam…"; color: Ink.muted;
+        }
+    }
+    if step == 2 : Rectangle {
+        Label { x: 28 * root.u; y: 82 * root.u; height: 54 * root.u; text: "Find a program"; font-size: 21 * root.u; }
+        Label { x: 28 * root.u; y: 158 * root.u; height: 40 * root.u; text: "File name  /  Location"; font-size: 19 * root.u; color: Ink.muted; }
+    }
+    if step == 3 : Label {
+        x: 28 * root.u; y: 69 * root.u; height: 39 * root.u; text: "Programs"; font-size: 19 * root.u; color: Ink.muted;
+    }
+    if step == 4 : Rectangle {
+        Label { x: 289 * root.u; y: 83 * root.u; height: 54 * root.u; text: "Right-click"; color: root.blue; font-weight: 600; font-size: 20 * root.u; }
+        if root.ms >= 1030 : Label { x: 255 * root.u; y: 158 * root.u; height: 50 * root.u; text: "Manage"; color: Ink.muted; font-size: 20 * root.u; }
+    }
+    if step == 5 : Rectangle {
+        Rectangle { x:200 * root.u; y: 66 * root.u; width: root.u; height: 228 * root.u; background: Ink.stroke(#39516a); }
+        Label { x: 224 * root.u; y: 92 * root.u; width: 247 * root.u; text:"Override for\nPadRelay Next"; font-size: 21 * root.u; color: Ink.muted; }
+    }
+    if step == 6 : Rectangle {
+        Label { x: 32 * root.u; y: 80 * root.u; height: 54 * root.u; text: "PadRelay Next"; font-size: 26 * root.u; font-weight: 650; }
+        if root.ms >= 1030 : Label { x: 32 * root.u; y: 157 * root.u; height: 40 * root.u; text:"Controller Layout"; font-size: 20 * root.u; color: root.blue; }
+    }
+    if step == 7 : Rectangle {
+        Label { x: 30 * root.u; y: 68 * root.u; height: 52 * root.u; text: "Templates"; font-size: 21 * root.u; color: root.blue; font-weight: 650; }
+        Rectangle { x: 30 * root.u; y: 115 * root.u; width: 112 * root.u; height: 3 * root.u; background: root.blue; }
+        Label { x: 177 * root.u; y: 68 * root.u; height: 52 * root.u; text: "Community Layouts"; font-size: 20 * root.u; color: Ink.muted; }
+    }
+    if step == 8 : Rectangle {
+        Label { x: 28 * root.u; y: 63 * root.u; height: 41 * root.u; text:"Tools"; font-size: 22 * root.u; font-weight: 650; }
+        Rectangle { x:28 * root.u; y:194 * root.u; width:444 * root.u; height:root.u; background:Ink.hairline; }
+    }
+    if step == 9 : Rectangle {
+        Rectangle { x:256 * root.u; y:66 * root.u; width:root.u; height:228 * root.u; background:Ink.stroke(#39516a); }
+        Label { x: 278 * root.u; y: 96 * root.u; height: 58 * root.u; text:"PadRelay Next"; font-size: 22 * root.u; font-weight: 650; }
+    }
+    if (step == 10 || step == 13) && done : Label {
+        x: 318 * root.u; y: 211 * root.u; height: 54 * root.u;
+        text: "Connected"; font-size: 20 * root.u; color: Ink.mint;
+    }
+    if step == 11 : Rectangle {
+        Label { x: 36 * root.u; y: 156 * root.u; height: 45 * root.u; text:"Controller"; font-size: 19 * root.u; color:Ink.muted; }
+        Label { x: 285 * root.u; y: 156 * root.u; height: 45 * root.u; text:"Output"; font-size: 19 * root.u; color:Ink.muted; }
+        Image { x: 183 * root.u; y: 222 * root.u; width: 42 * root.u; height: 30 * root.u; source:@image-url("icons/right.svg");colorize:Ink.muted; }
+        Label { x: 283 * root.u; y: 211 * root.u; height: 50 * root.u; text:root.done ? "Xbox A" : "—"; font-size: 24 * root.u; color: Ink.mint; font-weight: 700; }
+    }
+    if step == 12 : Rectangle {
+        Label { x: 30 * root.u; y: 207 * root.u; height: 70 * root.u; text:"Saved"; font-size: 21 * root.u; color:Ink.mint; }
+        Rectangle { x:28 * root.u; y:194 * root.u; width:444 * root.u; height:root.u; background:Ink.hairline; }
+    }
+    first := ExampleButton {
+        u: root.u; steam: root.scene.steam;
+        x: root.scene.first.x * u; y: root.scene.first.y * u; width: root.scene.first.wide * u;
+        text: root.scene.first.label; lit: !root.second;
+        checked: root.step == 3 && root.ms >= 1030;
+        icon: root.step == 0 || root.step == 10 ? @image-url("icons/tools.svg")
+             : root.step == 6 || root.step == 7 ? @image-url("icons/tutorial-pad.svg")
+             : root.step == 8 ? @image-url("icons/update.svg") : root.step == 11 ? @image-url("icons/test.svg")
+             : root.step == 12 ? @image-url("icons/edit.svg") : root.blank;
+    }
+    last := ExampleButton {
+        u: root.u; steam: root.scene.steam;
+        x: root.scene.last.x * u; y: root.scene.last.y * u; width: root.scene.last.wide * u;
+        visible: root.ms >= 1030 || root.step == 3 || root.step == 9 || root.step == 12;
+        text: root.step == 2 && root.done ? "App path pasted" : root.scene.last.label;
+        lit: root.second; small: root.step == 1; play: root.step == 9;
+        selected: root.step == 10; checked: self.selected && root.done;
+        icon: root.step == 9 || root.step == 12 ? @image-url("icons/play.svg") : root.blank;
+    }
+    // A button press in Test is physical. Highlight the virtual A button
+    // without suggesting that clicking on this screen injects input.
+    if root.step != 11 || !root.second : Pointer {
+        u: root.u; ms: root.ms; still: root.still; second: root.second;
+        first-x: (first.x + first.width * 0.78) / root.u; first-y: first.y / root.u + 40;
+        last-x: (last.x + last.width * 0.8) / root.u; last-y: last.y / root.u + 40;
+    }
+}
+
+// A 16:9 export and a short laptop window use the same composition. The
+// stage keeps the text and pointer vector-sharp instead of scaling a bitmap.
+export component SteamMovie inherits Rectangle {
+    in property <int> position-ms;
+    in property <bool> reduced-motion;
+    out property <int> step: clamp(floor(position-ms / SteamLesson.step-ms), 0, SteamLesson.shots.length - 1);
+    out property <string> heading: scene.heading;
+    out property <string> caption: scene.caption;
+    private property <Shot> scene: SteamLesson.shots[step];
+    private property <length> u: min(self.width / 960, self.height / 435);
+    private property <length> top: (self.height - 435 * u) / 2;
+    private property <length> margin: (self.width - 898 * u) / 2;
+    background: Ink.base;
+    accessible-role:groupbox;
+    accessible-label: "Steam setup. Step " + (step + 1) + " of " + SteamLesson.shots.length + ". " + heading + ". " + caption;
+    Image {
+        x: root.margin; y: root.top + 17 * root.u; height: 35 * root.u; width: self.height;
+        source: @image-url("../../../assets/logo/padrelay-128.png"); image-fit: contain;
+    }
+    Label {
+        x: root.margin + 48 * root.u; y: root.top; height: 68 * root.u;
+        text: "PadRelay Next"; font-size: 22 * root.u; font-weight: 700;
+    }
+    Rectangle {
+        x: root.margin + 226 * root.u; y: root.top + 22 * root.u;
+        height: 25 * root.u; width: max(1px,root.u); background: Ink.stroke(#424753);
+    }
+    Label {
+        x: root.margin + 247 * root.u; y: root.top; height: 68 * root.u;
+        text: "Optional Steam setup"; font-size: 21 * root.u; color: Ink.muted;
+    }
+    Label {
+        x: root.width - root.margin - self.width; y: root.top; height: 68 * root.u;
+        text: "Illustrated demo"; color: Ink.muted; font-size: 18 * root.u; font-weight:500;
+    }
+    Rectangle {
+        x: root.margin; width: 898 * root.u; height: max(1px,root.u);
+        y: root.top + 73 * root.u; background: Ink.hairline;
+    }
+    Rectangle {
+        x:root.margin; y:root.top + 105 * root.u; width:376 * root.u; height:310 * root.u;
+        Label {
+            x: 0px; y: 8 * root.u; text: "STEP " + (root.step + 1) + "   /   " + SteamLesson.shots.length;
+            font-size: 17 * root.u; font-weight: 700; letter-spacing: root.u; color: Ink.coral;
+        }
+        title := Label {
+            x: 0px; y: 49 * root.u; width: parent.width; text: root.heading; font-size: 33 * root.u;
+            font-weight: 730; wrap: word-wrap;
+        }
+        body := Label {
+            x: 0px; y: title.y + title.height + 18 * root.u; width: parent.width - 10 * root.u;
+            text: root.caption; font-size: 22 * root.u; wrap: word-wrap; color: Ink.text(#d5d9e4);
+        }
+    }
+    Diagram {
+        x: root.margin + 398 * root.u; y: root.top + 105 * root.u; width: 500 * root.u;
+        step: root.step; ms: max(0, root.position-ms - root.step * SteamLesson.step-ms);
+        still: root.reduced-motion;
+    }
+}

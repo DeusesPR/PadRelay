@@ -793,6 +793,8 @@ impl Editor {
                     );
                 }
             }
+            "close" if w.get_page() == "steam-tutorial" => self.show_advanced_input(w),
+            "close" if w.get_page() == "input-advanced" => self.show_input(w),
             "close" => {
                 let quick_switch = w.get_playing() && w.get_page() == "players";
                 w.set_page("".into());
@@ -821,8 +823,13 @@ impl Editor {
                 w.set_page(if cmd == "connect" { "guide" } else { cmd }.into());
             }
             "input" => self.show_input(w),
+            "input-advanced" if w.get_page() == "input" => self.show_advanced_input(w),
+            "steam-tutorial" if w.get_page() == "input-advanced" => {
+                w.set_tutorial_running(true);
+                w.set_page("steam-tutorial".into());
+            }
             "input-direct" | "input-steam" | "input-release" => self.input_command(w, cmd)?,
-            "input-library" if !self.shell.offline => {
+            "input-library" if !self.shell.offline && w.get_page() == "input-advanced" => {
                 version::steam_library()?;
                 w.set_hint("In Steam, choose Games → Add a Non-Steam Game.".into());
             }
@@ -1020,6 +1027,13 @@ impl Editor {
         self.input_tick(w);
         self.shell_tick(w);
         self.background_tick(w);
+        // Let the viewer follow a step in Steam without missing the next one.
+        if w.get_page() == "steam-tutorial"
+            && w.get_tutorial_running()
+            && (w.window().is_minimized() || focus::editor_focus(w) == Some(false))
+        {
+            w.set_tutorial_running(false);
+        }
         if self.alerts.playback_failed() {
             self.pc_preview_failed(w);
             w.set_hint("Couldn’t play the chime. Check your audio output and try again.".into());
@@ -1071,7 +1085,11 @@ impl Editor {
             self.input_issue(w, message);
         }
         let changed_ids = previous.ids != self.snapshot.ids;
-        if changed_ids && self.client.is_some() && !w.get_playing() && w.get_page() == "input" {
+        if changed_ids
+            && self.client.is_some()
+            && !w.get_playing()
+            && matches!(w.get_page().as_str(), "input" | "input-advanced")
+        {
             let connected = self.snapshot.ids.iter().any(Option::is_some);
             let text = match (self.route.steam(), connected) {
                 (true, true) => "Steam Input connected. Try Test before playing.",

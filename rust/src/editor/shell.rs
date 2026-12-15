@@ -308,6 +308,7 @@ impl Editor {
             if self.client.is_some() {
                 let result = if minimized
                     && !w.get_playing()
+                    && !matches!(w.get_page().as_str(), "input-advanced" | "steam-tutorial")
                     && (w.get_can_play() || self.book.dirty() || w.get_creating())
                 {
                     self.request_resume(w)

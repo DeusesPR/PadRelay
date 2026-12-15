@@ -30,6 +30,8 @@ Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or u
 
 The game must receive the saved Y while the editor keeps an unsaved X. The first press must show one brief message and leave the game focused. The test reopens the same draft from the taskbar, another launch, the controller and the Windows tray. It holds back one Pause reply until the game has focus again. The editor must stay in the background and resume play. The test also verifies an unsaved Rapid binding in another game’s action set, a changed file on disk, **Test**, manual switching, and the route from **Steam Input** back to **PadRelay input**. A final sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
 
+The controller page includes a shortcut back to **PadRelay input** even after **Release controllers**. Switching away from **Advanced** or its walkthrough must leave the game paused. The walkthrough must pause at the current step and leave the controller source and saved profiles alone.
+
 ## Linux kernel test
 
 This test builds PadRelay in release mode, compiles a scripted SDL input library, and boots them in a temporary x86-64 Linux guest with QEMU. The relay runs as user 1000. Its game-side reader uses evdev. The guest uses a memory filesystem without a disk, a network adapter, a shared directory or any physical controller.
@@ -167,6 +169,19 @@ For a separate measurement run `python3 -B rust/qa/editor_cost.py path/to/padrel
 Add `--resize 3840x2160` for a 4K resize after the idle sample. Choose a release build and repeat on the same machine. `resize_cpu_ms` covers the resize through 1.5 seconds after the request settles, including controller artwork and redraws. `resized_mib` is the process footprint then. `resized_peak_mib` is the highest resident footprint since launch. The requested client dimensions are physical pixels, independent of `--scale`.
 
 Add `--motion --scale 1.5` to exercise **Test → Movement**. In a 1360 × 810 logical window, the pointer steers the left stick in circles, then sweeps L2 through both pull stages. Each drag sends 197 movements at 60 Hz. The check compares artwork before and after each drag, outside the timed interval. The `stick_cpu_us` and `trigger_cpu_us` fields measure editor process CPU per requested move, including any redraw work in the 180 ms settling period. On Windows the output also includes process cycles. A nonzero `late_moves` count means the test driver fell at least one interval behind. This measures the cost of processing a repeatable input sequence. It does not count displayed frames or measure physical input latency.
+
+### Optional Steam walkthrough
+
+The editor checks open **Tools → Controller input → Advanced → Watch setup**. They compare the first and last steps, exercise keyboard seeking and the small window controls, then verify resume, return and replay. Watching the lesson requires neither Steam nor a video player.
+
+To export the same illustrated lesson as a 1080p MP4 with a WebVTT transcript, run these commands from the repository root. Use the executable with the `.exe` suffix on Windows. Only the export needs FFmpeg with the libx264 encoder.
+
+```sh
+cargo build --manifest-path rust/Cargo.toml --locked --release --example steam_tutorial
+python3 -B rust/qa/steam_video.py rust/target/release/examples/steam_tutorial dist/guides
+```
+
+The export decodes the result and checks the total frame count. Add `--compact` for a smaller 540p preview. Use a separate output directory to keep both sizes.
 
 ## Linux tray and notifications
 

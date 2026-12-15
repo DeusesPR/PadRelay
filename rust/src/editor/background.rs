@@ -231,6 +231,13 @@ impl Editor {
                 },
             ),
             InputStatus::Playing => return,
+            InputStatus::Paused if w.get_page() == "steam-tutorial" => (
+                "PadRelay · Setup guide open",
+                "Go back to Advanced input to play",
+            ),
+            InputStatus::Paused if w.get_page() == "input-advanced" => {
+                ("PadRelay · Advanced input open", "Choose Play in PadRelay")
+            }
             InputStatus::Paused if w.get_testing() => {
                 ("PadRelay · Test is open", "Switch to Edit to play")
             }

@@ -4,6 +4,7 @@ PadRelay Next 0.1.0-dev (Preview) - First-Use Guide
 Start playing
 -------------
 Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
+Choose Play and open your game. PadRelay input works with Steam closed.
 Open Test to check a button. Click a control in Edit to change its action.
 Switch from Edit to your game to minimize PadRelay and play with your last
 saved controls. Return from the taskbar, tray or shortcut to continue the
@@ -11,8 +12,8 @@ same draft. Use Save & play to apply your edits. Test stays paused.
 The first press after switching apps briefly shows your input status.
 To switch manually, turn off Tools > Controller input > Play when I switch apps.
 
-PadRelay input is the earlier Standalone mode. It works with Steam closed.
-Open Tools > Controller input to switch back from Steam Input at any time.
+To switch back, choose Tools > Controller input > Use PadRelay input.
+For live Steam layouts, open Tools > Controller input > Advanced > Watch setup.
 If a controller is missing, choose Tools, then Check setup.
 
 Find a controller

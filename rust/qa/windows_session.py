@@ -22,7 +22,7 @@ def stage_sources(directory, prepare=None):
     # Separate source and target directories. Even an interrupted test must
     # never produce an editor with a dummy driver in the package build.
     stage = directory / "rust"
-    for sub in ("src", "assets"):
+    for sub in ("src", "assets", "examples"):
         shutil.copytree(ROOT / sub, stage / sub)
     for file in ("build.rs", "Cargo.toml", "Cargo.lock"):
         shutil.copyfile(ROOT / file, stage / file)

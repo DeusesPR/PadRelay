@@ -1,5 +1,6 @@
 import { Ink, Label, Muted, Heading, KeyButton, Divider, Check } from "common.slint";
 import { CopyButton } from "service.slint";
+import { ControllerCard } from "guide.slint";
 
 component InputOption inherits Rectangle {
     in property <string> title;
@@ -53,13 +54,12 @@ component Step inherits HorizontalLayout {
     Label { text: root.text; wrap:word-wrap; horizontal-stretch:1; }
 }
 
-export component ControllerInput inherits HorizontalLayout {
+export component AdvancedInput inherits HorizontalLayout {
     in property <int> mode;
     in property <bool> offline;
     in property <bool> busy;
     in property <bool> running;
-    in property <bool> play-on-switch;
-    callback auto-play(bool);
+    in property <bool> resume-tutorial;
     in property <bool> small;
     in property <bool> slim;
     in property <bool> connected;
@@ -71,10 +71,10 @@ export component ControllerInput inherits HorizontalLayout {
         width: (root.width - root.spacing) * (root.slim ? 0.475 : 0.49);
         spacing:root.small || root.slim ? 10px : 14px;
         alignment:start;
-        Heading { text: "For this session"; font-size:18px; }
+        Heading { text: "Input source"; font-size:18px; height:36px; }
         for mode[i] in [
-            {name: "PadRelay input", description: "Use all buttons, touch sensors and gyro without Steam. Turn off Steam Input for this game.", action: "input-direct"},
-            {name: "Steam Input", description: "Use the gamepad controls from your Steam layout. Steam handles calibration and extra buttons.", action:"input-steam"},
+            {name: "PadRelay input", description: "The default for all games. Use the buttons, touch sensors and gyro with Steam closed.", action: "input-direct"},
+            {name: "Steam Input", description: "Let Steam apply a layout while you play. Steam handles calibration and extra buttons.", action:"input-steam"},
             {name: "Release controllers", description: "Let Steam or another app use the controller. Keep editing and testing layouts offline.", action:"input-release"},
         ] : InputOption {
             title:mode.name; detail:mode.description;
@@ -93,36 +93,112 @@ export component ControllerInput inherits HorizontalLayout {
                 : root.connected ? "Connected"
                 : root.mode==1 ? "Waiting for Steam Input" : "Waiting for a Steam Controller";
         }
-        Divider {}
-        Check {
-            text:"Play when I switch apps"; value:root.play-on-switch;
-            changed-to(b) => {root.auto-play(b);}
-        }
-        Muted {
-            text:root.play-on-switch
-                ? "Leaving Edit minimizes PadRelay and uses saved controls. Reopen it to continue your draft."
-                : "Game input stays paused until you choose Play or minimize the editor.";
-            wrap:word-wrap;
-        }
     }
     Rectangle {width:1px; background:Ink.hairline;}
     VerticalLayout {
         horizontal-stretch:1;
+        padding-right: 18px;
         alignment:start; spacing:root.small || root.slim ? 13px : 18px;
-        Heading {text:"Use a Steam layout";font-size:18px;}
-        Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Browse to PadRelay Next and add it."; }
+        HorizontalLayout {
+            spacing: 8px; height: 36px;
+            Heading { text: "Use a Steam layout"; font-size: root.slim ? 16px : 18px; horizontal-stretch: 1; }
+            KeyButton {
+                title: root.resume-tutorial ? "Resume setup" : "Watch setup"; icon: @image-url("icons/play.svg");
+                width: root.slim ? 146px : 159px; type-size: root.slim ? 13px : 14px;
+                hit => { root.command("steam-tutorial"); }
+            }
+        }
+        Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Add PadRelay Next as a shortcut."; }
         HorizontalLayout {
             padding-left:root.slim?14px:28px; spacing:10px; height:36px; alignment:start;
             CopyButton {width:root.slim?130px:148px; dense:root.slim; action:"Copy app path"; data:root.path;}
             KeyButton {width:root.slim?152px:180px; dense:root.slim; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
         }
-        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Quit PadRelay Next, then launch it from Steam."; }
-        Step { number:3; text:"Select Steam Input here. Check your buttons in Test, then choose Play for your other game."; }
+        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Save your edits. Quit PadRelay Next from Tools → Updates & startup, then launch it from Steam."; }
+        Step { number:3; text:"Check that Steam Input is selected here. Try your buttons in Test, then choose Play."; }
         Divider {}
-        Muted {text:"Prefer PadRelay input? Import a Steam layout and review the controls before saving.";wrap:word-wrap;}
+        Muted {text:"Prefer to play without Steam? Import a saved layout and review the controls before saving.";wrap:word-wrap;}
         HorizontalLayout {
             alignment:start; height:36px;
             KeyButton {title:"Browse Steam layouts";enabled:!root.creating;icon:@image-url("icons/import.svg");hit=>{root.command("share-steam");}}
+        }
+    }
+}
+
+// Everyday play has no Steam setup step. Keep recovery on the first page
+// even if the Steam session ended or a previous connection failed.
+export component ControllerInput inherits HorizontalLayout {
+    in property <int> mode;
+    in property <bool> offline;
+    in property <bool> busy;
+    in property <bool> running;
+    in property <bool> play-on-switch;
+    in property <bool> short;
+    in property <bool> slim;
+    in property <bool> connected;
+    in property <string> connection;
+    in property <int> pad;
+    in property <image> photo;
+    in property <bool> dirty;
+    in property <bool> testing;
+    callback auto-play(bool);
+    callback command(string);
+    callback measured(int);
+    private property <bool> recover: !offline && !busy && (!running || mode != 0);
+    spacing: slim ? 22px : 38px;
+    ControllerCard {
+        width: 41%; photo: root.photo; measured(w) => { root.measured(w); }
+        connected: root.connected; connection: root.connection; pad: root.pad;
+        short: root.short; slim: root.slim;
+        status: root.busy ? "Switching input…" : root.offline ? "Offline preview" :
+            root.mode == 2 ? "Controllers released" : !root.running ? "Controller input stopped" :
+            root.mode == 1 ? "Waiting for Steam Input" : "Waiting for a controller";
+        connect => { root.command("connect"); }
+        check => { root.command("health"); }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1; alignment: center;
+        padding-right: root.short ? 16px : 0px;
+        spacing: root.short ? 10px : 22px;
+        VerticalLayout {
+            spacing: root.short ? 6px : 12px;
+            Heading {
+                font-size: root.short ? 19px : root.slim ? 22px : 25px;
+                text:root.busy ? "Switching input…" : root.mode == 2 ? "Controllers released" :
+                    root.mode == 1 ? "Steam Input" : "PadRelay input";
+            }
+            Label {
+                font-size: root.short ? 14px : 16px; wrap: word-wrap;
+                text:root.offline ? "You can edit and test offline. Open PadRelay Next normally to play without Steam." :
+                    root.busy ? "Wait a moment while PadRelay reconnects." :
+                    root.mode == 2 ? "Another app can use the controller. Switch back here to play with PadRelay." :
+                    !root.running ? "The controller service stopped. Reconnect to play without Steam." :
+                    root.mode == 1 && !root.connected ? "Waiting for a controller from Steam. Switch back here to play with Steam closed." :
+                    root.mode == 1 ? "Steam handles your layout for this session. You can switch back here at any time." :
+                    (root.connected ? "Choose " : "Connect your controller, choose ") +
+                    (root.dirty ? "Save & play" : "Play") + ", then open your game. Steam can stay closed.";
+            }
+            if root.recover : HorizontalLayout {
+                height: 38px; alignment: start;
+                KeyButton {
+                    title: "Use PadRelay input"; primary: true; icon: @image-url("icons/input.svg");
+                    hit => { root.command("input-direct"); }
+                }
+            }
+        }
+        Divider {}
+        VerticalLayout {
+            spacing: 7px;
+            Check {
+                text: "Play when I switch apps"; value:root.play-on-switch;
+                changed-to(b) => {root.auto-play(b);}
+            }
+            Muted {
+                text:root.testing ? "Test keeps game input paused. Choose Play or return to Edit when you’re done." :
+                    root.play-on-switch ? "Leaving Edit minimizes PadRelay and uses saved controls. Reopen it to continue your draft."
+                    : "Game input stays paused until you choose Play or minimize the editor.";
+                wrap:word-wrap;
+            }
         }
     }
 }

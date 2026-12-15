@@ -34,6 +34,55 @@ component Step inherits HorizontalLayout {
     }
 }
 
+export component ControllerCard inherits Rectangle {
+    in property <image> photo;
+    in property <string> connection;
+    in property <string> status: "You can edit and test offline.";
+    in property <int> pad;
+    in property <bool> connected;
+    in property <bool> slim;
+    in property <bool> short;
+    in property <bool> alternate;
+    callback measured(int);
+    callback connect();
+    callback check();
+    init => {root.measured(controller.pixels);}
+    border-radius: 18px;
+    border-width: 1px; border-color: Ink.hairline;
+    background: @linear-gradient(166deg, Ink.surface(#262934), Ink.surface(#17191f));
+    VerticalLayout {
+        padding-top: root.short ? 10px : 20px; padding-bottom: self.padding-top;
+        spacing: root.short ? 4px : 12px;
+        Rectangle {
+            vertical-stretch: 1;
+            controller := Image {
+                x: (parent.width - self.width) / 2;
+                width: parent.width + 34px;
+                height: parent.height;
+                property <int> pixels: round(min(self.width, self.height * 16 / 9) / 1phx);
+                changed pixels => {root.measured(self.pixels);}
+                source: root.photo; image-fit: contain;
+                accessible-role: image;
+                accessible-label: "2026 Steam Controller";
+            }
+        }
+        VerticalLayout {
+            spacing: 8px; padding-left: 20px; padding-right: 20px;
+            Heading { font-size:root.slim?18px:21px; text: root.connected ? "Pad " + (root.pad + 1) + " connected" : "2026 Steam Controller"; horizontal-alignment: center; }
+            Label {
+                text: root.connected ? root.connection : root.status;
+                color: root.connected ? Ink.mint : Ink.muted;
+                horizontal-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center; padding-top: 8px; spacing: 8px;
+            KeyButton { dense:root.slim; title: root.alternate ? "Back to guide" : "How to connect"; hit => { root.connect(); } }
+            KeyButton { dense:root.slim; title: "Check setup"; icon: @image-url("icons/health.svg"); hit => { root.check(); } }
+        }
+    }
+}
+
 export component Guide inherits HorizontalLayout {
     in property <image> photo;
     in property <bool> connected;
@@ -43,47 +92,17 @@ export component Guide inherits HorizontalLayout {
     in property <int> pad;
     in-out property <bool> pairing;
     callback measured(int);
-    init => {root.measured(controller.pixels);}
     callback command(string);
     in property <bool> slim;
     in property <bool> short;
     spacing: slim ? 18px : 38px;
-    Rectangle {
-        width: 39%;
-        border-radius: 18px;
-        border-width: 1px; border-color: Ink.hairline;
-        background: @linear-gradient(166deg, Ink.surface(#262934), Ink.surface(#17191f));
-        VerticalLayout {
-            padding-top: root.short ? 10px : 20px; padding-bottom: self.padding-top;
-            spacing: root.short ? 4px : 12px;
-            Rectangle {
-                vertical-stretch: 1;
-                controller := Image {
-                    x: (parent.width - self.width) / 2;
-                    width: parent.width + 34px;
-                    height: parent.height;
-                    property <int> pixels: round(min(self.width, self.height * 16 / 9) / 1phx);
-                    changed pixels => {root.measured(self.pixels);}
-                    source: root.photo; image-fit: contain;
-                    accessible-role: image;
-                    accessible-label: "2026 Steam Controller";
-                }
-            }
-            VerticalLayout {
-                spacing: 8px; padding-left: 20px; padding-right: 20px;
-                Heading { font-size:root.slim?18px:21px; text: root.connected ? "Pad " + (root.pad + 1) + " connected" : "2026 Steam Controller"; horizontal-alignment: center; }
-                Label {
-                    text: root.connected ? root.connection : "You can edit and test offline.";
-                    color: root.connected ? Ink.mint : Ink.muted;
-                    horizontal-alignment: center;
-                }
-            }
-            HorizontalLayout {
-                alignment: center; padding-top: 8px; spacing: 8px;
-                KeyButton { dense:root.slim; title: root.pairing ? "Back to guide" : "How to connect"; hit => { root.pairing = !root.pairing; } }
-                KeyButton { dense:root.slim; title: "Check setup"; icon: @image-url("icons/health.svg"); hit => { root.command("health"); } }
-            }
-        }
+    ControllerCard {
+        width: 39%; photo: root.photo; measured(w) => { root.measured(w); }
+        connected: root.connected; connection: root.connection; pad: root.pad;
+        short: root.short; slim: root.slim;
+        alternate: root.pairing;
+        connect => { root.pairing = !root.pairing; }
+        check => { root.command("health"); }
     }
     steps := ScrollView {
         horizontal-stretch: 1;

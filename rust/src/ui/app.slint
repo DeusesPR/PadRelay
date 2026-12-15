@@ -15,7 +15,9 @@ import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
-import { ControllerInput } from "input.slint";
+import { ControllerInput, AdvancedInput } from "input.slint";
+import { SteamPlayer } from "steam-player.slint";
+import { SteamLesson } from "steam-movie.slint";
 import { Connection, LinkInfo } from "connection.slint";
 import { Guide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
@@ -162,6 +164,15 @@ export component App inherits Window {
     in property <string> meters;
     in-out property <bool> listening;
     in property <bool> dirty;
+    in-out property <bool> tutorial-running;
+    private property <int> tutorial-position;
+    changed page => {
+        if (page=="" || page=="tools" || page=="guide" || page=="input" || page=="input-advanced") && !ask-resume {shortcuts.focus();}
+        if root.page != "steam-tutorial" {
+            root.tutorial-running = false;
+            if root.tutorial-position >= SteamLesson.length-ms { root.tutorial-position = 0; }
+        }
+    }
     in property <int> input-mode;
     in property <bool> input-offline;
     in property <bool> input-busy;
@@ -175,7 +186,6 @@ export component App inherits Window {
     in property <bool> resume-allowed;
     // Closing a text entry destroys its focus target. Restore the editor's
     // shortcuts without taking focus from a newly opened search field.
-    changed page => { if (page=="" || page=="tools" || page=="guide") && !ask-resume {shortcuts.focus();} }
     changed ask-resume => { if !self.ask-resume {shortcuts.focus();} }
     in property <bool> testing;
     in property <bool> can-play;
@@ -281,7 +291,12 @@ export component App inherits Window {
             if e.text==Key.F1 {root.command("guide");return accept;}
             return reject;
         }
-    VerticalLayout {
+    if root.page=="steam-tutorial" : SteamPlayer {
+        running <=> root.tutorial-running; reduced-motion: Highlight.immediate;
+        position <=> root.tutorial-position; path:root.input-path;
+        leave => {root.command("close");}
+    }
+    if root.page!="steam-tutorial" : VerticalLayout {
         x: 0px; y: 0px; width: 100%; height: 100%;
         HorizontalLayout {
             height: round(root.header-height / 1phx) * 1phx - root.bar-line;
@@ -465,7 +480,7 @@ export component App inherits Window {
                 padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
                         title:root.slim ? "Sounds" : "Controller sounds"; dense:root.slim; icon:@image-url("icons/sounds.svg");
@@ -501,10 +516,14 @@ export component App inherits Window {
                         title:"Export for older versions…";hit=>{root.command("share-older");}
                     }
                     if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
+                    if root.page=="input" : KeyButton {
+                        title: "Advanced"; icon: @image-url("icons/tools.svg"); width: 134px;
+                        hit => {root.command("input-advanced");}
+                    }
                     KeyButton {
                         dense:root.slim;
-                        title:root.playing && root.page=="players" ? "Minimize" : "Close";
-                        icon:root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
+                        title:root.page=="input-advanced" ? "Back" : root.playing && root.page=="players" ? "Minimize" : "Close";
+                        icon:root.page=="input-advanced" ? @image-url("icons/left.svg") : root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
                         hit=>{root.command("close");}
                     }
                 }
@@ -517,13 +536,22 @@ export component App inherits Window {
                         root.page=="sounds" ? (root.height < 570px ? 234px : root.small ? 376px : 482px) :
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
-                        root.page=="input" ? 530px :
+                        root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
+                        root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
                         444px;
                     if root.page=="input" : ControllerInput {
                         mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
-                        play-on-switch:root.play-on-switch;
+                        play-on-switch:root.play-on-switch; dirty:root.dirty; testing:root.testing;
                         auto-play(b)=>{root.change("play-on-switch", b ? 1 : 0);}
-                        small:root.small; slim:root.slim; connected:root.can-play; creating:root.creating; path:root.input-path;
+                        short:root.short; slim:root.slim;
+                        photo:root.front-photo; measured(w)=>{root.guide-width=w;}
+                        connected:root.link-info.connection!=""; connection:root.pad-status[root.player]; pad:root.player;
+                        command(k)=>{root.command(k);}
+                    }
+                    if root.page=="input-advanced" : AdvancedInput {
+                        mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
+                        resume-tutorial:root.tutorial-position>0;
+                        small:root.small; slim:root.slim; connected:root.link-info.connection!=""; creating:root.creating; path:root.input-path;
                         command(k)=>{root.command(k);}
                     }
                     if root.page=="find" : FindControl {
@@ -688,7 +716,7 @@ export component App inherits Window {
                                 detail:root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
                                     root.input-mode==2 ? "Controllers released · Select a source to resume" :
                                     !root.input-running ? "Select a source to reconnect" :
-                                    root.input-mode==1 ? "Steam Input selected for this session" : "PadRelay input selected for this session";
+                                    root.input-mode==1 ? "Steam Input active · Switch back to PadRelay" : "PadRelay input · Play without Steam";
                                 icon:@image-url("icons/input.svg"); open=>{root.command("input");}
                             }
                             MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}

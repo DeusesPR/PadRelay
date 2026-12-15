@@ -67,6 +67,19 @@ impl Editor {
     pub(super) fn show_input(&self, w: &App) {
         w.set_capturing(false);
         w.set_listening(false);
+        w.set_page("input".into());
+        w.set_hint(if self.route.change.is_some() {
+            "Waiting for the previous connection to close.".into()
+        } else if self.route.steam() || self.route.source.is_none() {
+            "You can switch back without starting Steam.".into()
+        } else if !self.shell.offline && self.client.is_none() {
+            "Select “Use PadRelay input” to reconnect.".into()
+        } else {
+            "Use Test to check the controls before playing.".into()
+        });
+    }
+
+    pub(super) fn show_advanced_input(&self, w: &App) {
         w.set_input_path(
             std::env::current_exe()
                 .ok()
@@ -74,16 +87,15 @@ impl Editor {
                 .unwrap_or_default()
                 .into(),
         );
-        w.set_page("input".into());
-        w.set_hint(
-            "Your input source lasts until you quit. The app switching preference is saved.".into(),
-        );
+        w.set_page("input-advanced".into());
+        w.set_hint("Optional sources apply only to this session.".into());
     }
 
     pub(super) fn input_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if self.shell.offline
             || self.route.change.is_some()
-            || w.get_page() != "input"
+            || !(w.get_page() == "input-advanced"
+                || (w.get_page() == "input" && cmd == "input-direct"))
             || w.get_playing()
             || self.opening
         {
@@ -168,7 +180,7 @@ impl Editor {
                         "PadRelay input selected. Connect your Steam Controller.".into()
                     }
                     Some(Source::Steam) => {
-                        "Waiting for a Steam Controller mapped by Steam Input.".into()
+                        "Waiting for Steam. Choose PadRelay input to play without it.".into()
                     }
                     None => {
                         "Controllers released. You can keep editing and testing offline.".into()

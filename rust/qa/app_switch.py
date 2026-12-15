@@ -275,6 +275,12 @@ class SwitchSession(Session):
         super().stop()
 
 
+def has_return_button(editor, frame):
+    # Only the button that restores PadRelay input fills this area in coral.
+    area = editor.region(frame, 600, 376, 207, 90)
+    return area.count(bytes.fromhex("ff7767")) > 1800
+
+
 def run(exe, home, output):
     home.mkdir()
     profiles = settings(home, False)
@@ -324,13 +330,13 @@ def run(exe, home, output):
         editor.click(1225, 385)  # Xbox X
         time.sleep(0.32)
         editor.click(1312, 541)  # More
-        app.hover(385, 16)
+        app.hover(149, 16)
         time.sleep(0.42)
         draft = editor.frame("draft")
         assert file.read_bytes() == saved
 
         def verify_draft(name):
-            app.hover(385, 16)
+            app.hover(149, 16)
             time.sleep(0.42)
             restored = editor.frame(name)
             area = (1020, 173, 320, 536)
@@ -447,7 +453,7 @@ def run(exe, home, output):
         editor.click(54, 774)  # Tools
         time.sleep(0.3)
         editor.click(272, 434)  # Controller input
-        app.hover(385, 16)
+        app.hover(149, 16)
         time.sleep(0.45)
         page = editor.frame("input")
         switch.leave()
@@ -459,9 +465,44 @@ def run(exe, home, output):
         switch.restore("taskbar")
         time.sleep(0.5)
         now = editor.frame("input-back")
-        body = (165, 188, 480, 308)
+        body = (604, 316, 589, 208)
         assert editor.region(page, *body) == editor.region(now, *body)
-        editor.click(165, 594)  # Play when I switch apps
+
+        # Following the instructions in a second app pauses the demonstration.
+        # No game output or edits are allowed to escape from this screen.
+        before = file.read_bytes()
+        editor.click(1036, 108)  # Advanced
+        advanced = editor.frame("advanced")
+        switch.leave()
+        time.sleep(0.45)
+        switch.stays_open()
+        switch.restore("taskbar")
+        time.sleep(0.35)
+        editor.click(1093, 164)  # Watch setup
+        app.hover(149, 16)
+        time.sleep(0.5)
+        switch.leave()
+        time.sleep(0.45)
+        switch.stays_open()
+        switch.restore("taskbar")
+        time.sleep(0.38)
+        paused = editor.frame("tutorial-paused")
+        assert editor.region(paused, *body) != editor.region(advanced, *body)
+        time.sleep(1.35)
+        assert editor.frame() == paused, "Lost focus but the lesson kept running"
+        expect(0)
+        editor.click(1261, 765)  # Back to input
+        previous = editor.frame("tutorial-back")
+        source = (158, 191, 470, 363)
+        assert editor.region(previous, *source) == editor.region(advanced, *source)
+        editor.click(1160, 108)  # Back to the normal controller page
+        assert editor.region(editor.frame(), *body) == editor.region(page, *body)
+        assert file.read_bytes() == before
+        print(
+            "Following Advanced setup paused the lesson and left input and profiles alone."
+        )
+
+        editor.click(617, 462)  # Play when I switch apps
         display = profiles / "padrelay-next-display.json"
         until("app switching preference", display.exists)
         assert json.loads(display.read_bytes())["play_on_switch"] is False
@@ -478,14 +519,33 @@ def run(exe, home, output):
         time.sleep(0.35)
         # Changing who reads the controller must keep the editor reachable,
         # even when Steam isn't running and there is no Steam virtual pad.
-        for y, name in [(339, "steam"), (462, "released"), (233, "direct")]:
+        # Keep hover out of the comparison and check the card status as well.
+        app.hover(149, 16)
+        time.sleep(0.25)
+        baseline = editor.frame("manual")
+        assert not has_return_button(editor, baseline)
+        link_status = (172, 570, 376, 74)
+        for y, name in [(363, "steam"), (475, "released")]:
+            editor.click(1036, 108)  # Advanced
+            time.sleep(0.35)
             editor.click(275, y)
-            app.hover(385, 16)
             time.sleep(0.85)
-            updated = editor.frame(name)
-            assert (editor.region(updated, *body) == editor.region(page, *body)) == (
-                name == "direct"
-            )
+            editor.click(1160, 108)  # Back
+            app.hover(149, 16)
+            waiting = editor.frame(name)
+            assert editor.region(waiting, *body) != editor.region(baseline, *body)
+            assert has_return_button(editor, waiting), f"No way back from {name}"
+            editor.click(700, 423)  # Use PadRelay input on the first page
+            app.hover(149, 16)
+            time.sleep(0.85)
+            restored = editor.frame("direct-after-" + name)
+            # Returning from an Advanced screen clears keyboard focus on the
+            # checkbox. Compare the mode, connection and saved toggle instead.
+            description = (604, 318, 585, 124)
+            for region in (description, link_status):
+                assert editor.region(restored, *region) == editor.region(
+                    baseline, *region
+                )
         assert json.loads(display.read_bytes())["play_on_switch"] is False
         assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
         print(
@@ -494,7 +554,7 @@ def run(exe, home, output):
         print(
             "Test and manual mode stayed paused. Switched from Steam Input back to PadRelay input."
         )
-        return editor.region(page, 165, 188, 450, 90)
+        return editor.region(page, 604, 320, 550, 104)
 
 
 def game_draft(exe, home, output, preferences):
@@ -597,14 +657,19 @@ def stalled_startup(exe, home, output, expected):
         time.sleep(0.45)
         editor.click(272, 434)
         time.sleep(0.45)
+        # The stalled helper has up to five seconds to exit. Do not click
+        # while it is still closing and both input sources are unavailable.
+        until(
+            "Use PadRelay input after a stall",
+            lambda: has_return_button(editor, editor.frame()),
+            timeout=9,
+        )
         waiting = editor.frame("service-timeout")
-        # Allow the old process its five-second shutdown grace period.
-        time.sleep(max(0, start + 16.5 - time.monotonic()))
-        editor.click(275, 233)
-        app.hover(385, 16)
+        editor.click(700, 423)  # Use PadRelay input
+        app.hover(149, 16)
         time.sleep(1.2)
         direct = editor.frame("service-recovered")
-        area = (165, 188, 450, 90)
+        area = (604, 320, 550, 104)
         assert editor.region(waiting, *area) != editor.region(direct, *area)
         assert editor.region(direct, *area) == expected
         assert not editor.file.exists()

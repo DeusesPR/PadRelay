@@ -4,7 +4,7 @@ import { Ink, KeyButton, Label, Muted, Heading, Divider, Field } from "common.sl
 export component CopyButton inherits KeyButton {
     in property <string> action: "Copy summary";
     in property <string> data;
-    property <bool> copied:false;
+    out property <bool> copied:false;
     title: copied?"Copied":action;
     // Keep the backing multi-line text out of the surrounding layout.
     preferred-width: 148px;
