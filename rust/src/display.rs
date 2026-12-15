@@ -26,6 +26,8 @@ pub fn initialize(app: &App, store: &Store) {
     #[cfg(windows)]
     windows::follow(app);
     #[cfg(target_os = "linux")]
+    follow_wayland_restore(app);
+    #[cfg(target_os = "linux")]
     if std::env::var_os("GTK_THEME").is_some_and(|name| {
         name.to_string_lossy().split(':').next().is_some_and(|x| {
             x.eq_ignore_ascii_case("HighContrast") || x.eq_ignore_ascii_case("HighContrastInverse")
@@ -34,6 +36,24 @@ pub fn initialize(app: &App, store: &Store) {
         desktop_contrast(app, true);
     }
     apply(app, store.display_options().unwrap_or_default());
+}
+
+#[cfg(target_os = "linux")]
+fn follow_wayland_restore(app: &App) {
+    use slint::winit_030::{EventResult, winit::event::WindowEvent};
+
+    // Wayland accepts a minimize request but cannot report the inverse
+    // transition. Without this, Slint keeps its last requested value and
+    // the editor can stay in Play even after it gets keyboard focus back.
+    app.window().on_winit_window_event(|window, event| {
+        if matches!(event, WindowEvent::Focused(true))
+            && window.is_minimized()
+            && window.with_winit_window(|w| w.is_minimized().is_none()) == Some(true)
+        {
+            window.set_minimized(false);
+        }
+        EventResult::Propagate
+    });
 }
 
 #[cfg(target_os = "linux")]

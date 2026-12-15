@@ -15,6 +15,34 @@ from windows_session import Xbox, stage_sources, until
 from windows_session import build as windows_build
 
 
+def delay_pause_reply(crate):
+    # This barrier lives only in the disposable build. Let the game receive
+    # neutral input before the editor learns that Pause completed.
+    relay = crate / "src/relay.rs"
+    source = relay.read_text(encoding="utf8")
+    event = "notify(Notice::Editing {"
+    if source.count(event) != 1:
+        raise RuntimeError("Check the pause acknowledgement in the relay")
+    relay.write_text(
+        source.replace(
+            event,
+            """if player.is_none() {
+            let home = std::path::PathBuf::from(std::env::var_os("PADRELAY_QA_DIR").unwrap());
+            let barrier = home.join("delay-pause");
+            if barrier.exists() {
+                std::fs::write(home.join("paused"), b"").unwrap();
+                let start = std::time::Instant::now();
+                while barrier.exists() && start.elapsed().as_secs() < 5 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        notify(Notice::Editing {""",
+        ),
+        encoding="utf8",
+    )
+
+
 def build(folder, prepare=None):
     if WINDOWS:
         return windows_build(folder, prepare)
@@ -342,9 +370,21 @@ def run(exe, home, output):
         step(3)
         expect(1 << 4)
         assert not switch.popup(), "Repeated hint on second press"
-        switch.restore("taskbar")  # Still holding B.
+        # Return while still holding B, then switch away *before* Pause
+        # replies. A late focus request used to yank the editor forward.
+        barrier = home / "delay-pause"
+        barrier.touch()
+        switch.restore("taskbar")
+        until("neutral report sent before Pause reply", (home / "paused").exists)
+        expect(0)
+        switch.leave()
+        barrier.unlink()
+        switch.minimize()
+        if not WINDOWS:
+            assert not switch.messages(switch.active), "Late Pause took focus"
         expect(0)
         step(4)
+        switch.restore("taskbar")
         verify_draft("taskbar")
         switch.leave()
         switch.minimize()
@@ -581,7 +621,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="padrelay-switch-") as directory:
         root = Path(directory)
-        exe = build(root)
+        exe = build(root, delay_pause_reply)
         expected = run(exe, root / "home", options.output)
         game_draft(
             exe,

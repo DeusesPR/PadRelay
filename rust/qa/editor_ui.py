@@ -255,6 +255,13 @@ class Editor:
             != self.region(controller_input, 520, 144, 320, 225),
             "Controller input did not open",
         )
+        # The platform accent varies. This tick belongs to the shared
+        # editor palette and must sit before the label even on narrow screens.
+        switch_box = self.region(controller_input, 14, 474, 24, 66)
+        require(
+            switch_box.count(bytes.fromhex("ff7767")) > 70,
+            "Play when I switch apps did not show its coral checkbox on the left",
+        )
         self.click(55, 610)
         self.click(646, 90)
         reverted = self.frame("revert")

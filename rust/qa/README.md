@@ -28,7 +28,7 @@ Look for **Windows relay and controller shortcut checks passed**. Real driver at
 
 Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or use `python3` on Linux. These checks use a private Windows desktop or an Xvfb server with a second window acting as the game. The temporary build substitutes a local USB/IP peer on Windows and a report recorder on Linux. It does not inject desktop events into a user session. The private Windows desktop supplies the foreground window for the test when Windows returns no interactive foreground window there.
 
-The game must receive the saved Y while the editor keeps an unsaved X. The first press must show one brief message and leave the game focused. The test reopens the same draft from the taskbar, another launch, the controller and the Windows tray. It also verifies an unsaved Rapid binding in another game’s action set, a changed file on disk, **Test**, manual switching, and the route from **Steam Input** back to **PadRelay input**. A final sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
+The game must receive the saved Y while the editor keeps an unsaved X. The first press must show one brief message and leave the game focused. The test reopens the same draft from the taskbar, another launch, the controller and the Windows tray. It holds back one Pause reply until the game has focus again. The editor must stay in the background and resume play. The test also verifies an unsaved Rapid binding in another game’s action set, a changed file on disk, **Test**, manual switching, and the route from **Steam Input** back to **PadRelay input**. A final sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
 
 ## Linux kernel test
 
@@ -90,7 +90,9 @@ Run **Test the controller return shortcut on X11** in the development workspace 
 bash rust/qa/ubuntu-guest.sh --x11
 ```
 
-This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. With **Open maximized** enabled, pressing the simulated Steam button must fill the available desktop with the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses. The last pass minimizes the editor with the window manager and checks that game input resumes.
+This boots an isolated desktop with Xvfb, Openbox and a game window that reads the virtual Xbox controller. PadRelay runs as a regular user with a temporary game profile. With **Open maximized** enabled, pressing the simulated Steam button must fill the available desktop with the editor. Pressing it again must bring back the game, keep the same Xbox device and retain its A to B remap. The test repeats with a game that minimizes itself on focus loss. A stick flick and a trackpad swipe each return to neutral within a single poll. The game must see both of their mapped button presses.
+
+The guest also minimizes the editor from the title bar, then switches between windows using Openbox. Returning to the editor must release a held button. Switching right back to the game must keep the game focused and the controller connected. The game must receive the next fresh press exactly once.
 
 The test uses the kernel prerequisites plus `xvfb`, `x11-xkb-utils`, `xkb-data`, `util-linux`, `fonts-dejavu-core`, `libxkbcommon-x11-0` and the editor runtime libraries. It extracts Openbox into the private build cache. Look for **PadRelay X11 controller and focus checks passed**.
 
@@ -104,7 +106,9 @@ bash rust/qa/ubuntu-guest.sh --wayland
 
 The test verifies the checksum of the local `.deb`, extracts its files and boots a fresh guest with Sway. There is no X11 server. It launches the installed menu command as a regular user and checks the Wayland application ID. A second launch must return to the same window. A virtual pointer inside the guest creates a View shortcut, maps L4 to Rapid Xbox X and saves the layout. The test reads the temporary profile and checks for a redraw. It does not install packages on the host or send the host any pointer events.
 
-In addition to the kernel test requirements, use `libwayland-dev`, `libwayland-bin`, `xkb-data`, `fonts-dejavu-core`, GCC and the locked Cargo dependencies. The script caches Sway and Grim alongside QEMU. Look for **PadRelay Wayland desktop checks passed**. These checks exercise the packaged application, independent of any graphics acceleration, portal service, real display scaling or hardware on a player's desktop.
+A second copy of the packaged executable uses a scripted SDL library on another workspace. A private virtual keyboard supplies the Wayland focus events without sending any keystrokes. Sway switches workspaces while Xbox A is held. The test reads the guest kernel’s virtual controller to check that returning to the editor releases A, resuming the game leaves it released and a fresh press works.
+
+In addition to the kernel test requirements, use `libwayland-dev`, `libwayland-bin`, `libxkbcommon-dev`, `xkb-data`, `fonts-dejavu-core`, GCC and the locked Cargo dependencies. The script caches Sway and Grim alongside QEMU. Look for **PadRelay Wayland desktop checks passed**. These checks exercise the packaged application, independent of any graphics acceleration, portal service, real display scaling or hardware on a player's desktop.
 
 ## Reader and mapper cost
 

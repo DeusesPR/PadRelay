@@ -302,9 +302,10 @@ impl Editor {
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
         let minimized = w.window().is_minimized();
-        if minimized != self.shell.minimized {
+        // Keep a minimize or restore that happened while Pause was pending.
+        if !self.opening && minimized != self.shell.minimized {
             self.shell.minimized = minimized;
-            if self.client.is_some() && !self.opening {
+            if self.client.is_some() {
                 let result = if minimized
                     && !w.get_playing()
                     && (w.get_can_play() || self.book.dirty() || w.get_creating())

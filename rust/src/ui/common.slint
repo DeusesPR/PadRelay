@@ -1,4 +1,4 @@
-import { ComboBox, CheckBox, LineEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
 
 // Keep the native text and selection widgets (including keyboard and screen
 // reader support) and draw the extra outline outside their built-in style.
@@ -54,14 +54,6 @@ export component Choice inherits Rectangle {
     changed selection => {root.sync();}
     changed model => {root.sync();}
 }
-export component Check inherits CheckBox {
-    in property <bool> value;
-    callback changed-to(bool);
-    init => {root.checked=root.value;}
-    changed value => {root.checked=root.value;}
-    toggled => {root.changed-to(root.checked);root.checked=root.value;}
-}
-
 export struct ContrastStyle {
     enabled: bool,
     light: bool,
@@ -104,6 +96,62 @@ export component Label inherits Text {
 }
 export component Muted inherits Label { color: Ink.muted; font-size: 14px; }
 export component Heading inherits Label { font-size: 21px; font-weight: 700; }
+// Use the same accent and focus ring as the rest of the editor. The
+// caller owns the setting, so a rejected change never leaves a false tick.
+export component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> value;
+    in property <bool> enabled: true;
+    callback changed-to(bool);
+    forward-focus: keys;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.value;
+    accessible-action-default => { if root.enabled { root.changed-to(!root.value); } }
+    min-height: max(18px, caption.preferred-height);
+    preferred-width: caption.preferred-width + 30px;
+    horizontal-stretch: 0; vertical-stretch: 0;
+    opacity: !root.enabled ? (Ink.high ? 0.7 : 0.6) : touch.pressed ? 0.84 : 1;
+    Rectangle {
+        x: 0px; y: (parent.height - self.height) / 2;
+        width: 18px; height: 18px; border-radius: 4px;
+        background: root.value ? Ink.coral : Ink.field;
+        border-width: root.value ? 0px : 1px;
+        border-color: touch.has-hover ? Ink.coral : Ink.muted;
+        if root.value : Image {
+            x: 2px; y: 2px; width: 14px; height: 14px;
+            source: @image-url("icons/save.svg"); colorize: Ink.on-accent;
+            accessible-role: none;
+        }
+        if keys.has-focus || touch.has-hover : Rectangle {
+            x: -3px; y: -3px; width: 24px; height: 24px;
+            border-radius: 6px; border-width: 1px;
+            border-color: keys.has-focus ? Ink.main : Ink.coral;
+        }
+    }
+    caption := Label {
+        x: 30px; width: max(0px, root.width - 30px);
+        text: root.text;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        clicked => { root.changed-to(!root.value); }
+    }
+    keys := FocusScope {
+        width: 0px; enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return {
+                root.changed-to(!root.value);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
 export component KeyButton inherits Rectangle {
     in property <string> title;
     in property <image> icon;

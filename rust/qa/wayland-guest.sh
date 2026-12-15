@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 download="$PWD/qa/download-guest.sh"
 : "${QEMU:?Run ubuntu-guest.sh --wayland}"
 : "${PADRELAY_GUEST_KERNEL:?Missing test kernel}" "${PADRELAY_QEMU_DATA:?Missing QEMU data}"
-for tool in wayland-scanner gcc setpriv sha256sum ldd; do
+for tool in wayland-scanner gcc setpriv sha256sum ldd rustc; do
     command -v "$tool" >/dev/null || { echo "Missing test tool: $tool" >&2; exit 1; }
 done
 pkg="$PWD/../dist/rust-next-linux-packages/PadRelay-Next-linux-x86_64.deb"
@@ -42,13 +42,25 @@ xml=wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml
 paths=("$cargo_home"/registry/src/*/wayland-protocols-wlr-"$version"/"$xml")
 proto=${paths[0]}
 [[ -f $proto ]] || { echo 'Missing protocol XML. Fetch the locked Cargo dependencies first.' >&2; exit 1; }
+misc=$(awk '/name = "wayland-protocols-misc"/ {getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+keyboards=("$cargo_home"/registry/src/*/wayland-protocols-misc-"$misc"/protocols/virtual-keyboard-unstable-v1.xml)
+[[ -f ${keyboards[0]} ]] || { echo 'Missing Wayland keyboard XML. Fetch the locked Cargo dependencies first.' >&2; exit 1; }
 root="$wr/root"
 umask 022
 mkdir -p "$root"/{bin,lib,lib64,etc,dev,proc,sys,run,tmp,home/test,usr/share}
 dpkg-deb -x "$pkg" "$root"
 wayland-scanner client-header "$proto" "$wr/pointer.h"
 wayland-scanner private-code "$proto" "$wr/pointer.c"
-gcc -std=c11 -Wall -Werror -Wextra -O2 -I"$wr" "$wr/pointer.c" qa/wayland-guest.c -lwayland-client -o "$root/bin/trace-wayland"
+wayland-scanner client-header "${keyboards[0]}" "$wr/keyboard.h"
+wayland-scanner private-code "${keyboards[0]}" "$wr/keyboard.c"
+gcc -std=c11 -Wall -Werror -Wextra -O2 -I"$wr" "$wr/pointer.c" "$wr/keyboard.c" qa/wayland-guest.c \
+    -lwayland-client -lxkbcommon -o "$root/bin/trace-wayland"
+# Give a separate copy of the packaged binary a scripted input library.
+# The first editor continues to use the unmodified desktop package.
+mkdir "$root/relay"
+cp "$root/usr/lib/padrelay-next/padrelay-next" "$root/relay/"
+rustc --edition 2024 --crate-type cdylib --crate-name sdl3 -C panic=abort -C opt-level=2 \
+    tests/fixtures/fake_sdl.rs -o "$root/relay/libSDL3.so.0"
 cp "$(command -v busybox)" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
 ln -s /bin/busybox "$root/usr/bin/env"
@@ -96,12 +108,25 @@ mount -t tmpfs tmpfs /dev/shm
 chmod 1777 /tmp /dev/shm
 chmod 0700 /run
 chown 1000:1000 /home/test /run
+# The guest has no host devices. Grant the simulated seat only its virtual pad.
+chown 1000:1000 /dev/uinput
+(
+    while :; do
+        for event in /sys/class/input/event*; do
+            if [ -f "$event/device/name" ] && [ "$(cat "$event/device/name")" = "Microsoft X-Box 360 pad" ]; then
+                chown 1000:1000 "/dev/input/${event##*/}" && exit 0
+            fi
+        done
+        sleep .1
+    done
+) &
 if /bin/droppriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs /bin/bash /desktop; then
     echo 'PadRelay Wayland desktop checks passed.'
 else
     echo 'Wayland test failed'
     tail -30 /home/test/sway.log
     tail -30 /home/test/editor.log
+    tail -20 /home/test/live.log /home/test/seat.log
 fi
 poweroff -f
 INIT
@@ -156,6 +181,73 @@ grim -t png saved.png
 [[ -s saved.png && -s initial.png ]]
 if cmp -s initial.png saved.png; then echo 'Editor never redrew.'; exit 1; fi
 echo 'One Wayland window. View holds Custom. L4 repeats Xbox X at 10 Hz.'
+
+# Keep the first editor on workspace 1 as a second real window. Open the
+# live editor on workspace 2 and switch between them without a key event.
+: >seat.log
+trace-wayland seat >seat.log 2>&1 &
+seat=$!
+for _ in {1..100}; do
+    kill -0 "$seat"
+    if grep -q 'Seat ready' seat.log; then break; fi
+    sleep .1
+done
+grep -q 'Seat ready' seat.log
+cat > fake.script <<'EVENTS'
+poll 1000000000
+add 11 0x28de 0x1302
+end
+poll 1100000000
+button 11 0 1 1100000000
+end
+poll 1200000000
+button 11 0 0 1200000000
+end
+poll 1300000000
+button 11 0 1 1300000000
+end
+EVENTS
+echo 0 >fake.cursor
+swaymsg -q workspace number 2
+PADRELAY_SDL_SCRIPT="$PWD/fake.script" PADRELAY_SDL_CURSOR="$PWD/fake.cursor" \
+    /relay/padrelay-next >live.log 2>&1 &
+live=$!
+trap 'kill "$seat" "$live" "$app" "$display" 2>/dev/null || true' EXIT
+for _ in {1..150}; do
+    kill -0 "$live"
+    swaymsg -r -t get_tree >windows.json
+    if grep -q "\"pid\": $live," windows.json; then break; fi
+    sleep .1
+done
+grep -q "\"pid\": $live," windows.json
+sleep 1
+swaymsg -q workspace number 1
+for _ in {1..120}; do
+    kill -0 "$live"
+    for event in /sys/class/input/event*; do
+        if [[ -f $event/device/name && $(<"$event/device/name") == "Microsoft X-Box 360 pad" ]]; then
+            pad=/dev/input/${event##*/}
+            if [[ -r $pad ]]; then break 2; fi
+        fi
+    done
+    sleep .1
+done
+[[ -n ${pad:-} && -r $pad ]] || { echo 'No virtual controller after leaving Edit'; exit 1; }
+echo 1 >fake.cursor
+trace-wayland down "$pad"
+echo 'A reached the game. Returning to the live editor while holding A.'
+swaymsg -q workspace number 2
+trace-wayland up "$pad"
+echo 'The editor released A. Switching back to the game.'
+swaymsg -q workspace number 1
+sleep .5
+trace-wayland up "$pad"
+echo 2 >fake.cursor
+sleep .25
+echo 3 >fake.cursor
+trace-wayland down "$pad"
+kill -0 "$live"
+echo 'Wayland workspace changes resumed saved controls and cleared held input on return.'
 DESKTOP
 chmod 755 "$root/init" "$root/desktop"
 (cd "$root" && find . -print0 | cpio -o --null --quiet --owner=0:0 -H newc | gzip -1) > "$wr/guest.gz"

@@ -79,6 +79,20 @@ impl Background {
 }
 
 impl Editor {
+    fn stop_watching(&mut self) {
+        if self.background.watch.take().is_some() {
+            let _ = self.send(Request::WatchUse(None));
+        }
+    }
+
+    // A taskbar restore, a tray command or an editor click has already
+    // brought the editor back. Record the visit before waiting for Pause.
+    // Focus can move to the game again before the relay acknowledges it.
+    pub(super) fn editor_returning(&mut self) {
+        self.background.focus.update(Instant::now(), Some(true));
+        self.stop_watching();
+    }
+
     fn can_auto_play(&self, w: &App) -> bool {
         w.get_play_on_switch()
             && !self.book.recovery
@@ -167,9 +181,7 @@ impl Editor {
                 }
             }
             Some(Change::Return) => {
-                if self.background.watch.take().is_some() {
-                    let _ = self.send(Request::WatchUse(None));
-                }
+                self.stop_watching();
                 // Wayland compositors need not expose minimized state.
                 if w.get_playing()
                     && self.background.parked()
@@ -187,9 +199,7 @@ impl Editor {
     // draft, leave the game focused, and keep a minimized editor reachable.
     pub(super) fn input_issue(&mut self, w: &App, message: String) {
         if self.background.away(w) {
-            if self.background.watch.take().is_some() {
-                let _ = self.send(Request::WatchUse(None));
-            }
+            self.stop_watching();
             self.notify(
                 "PadRelay · Input paused",
                 "Open PadRelay to check setup",

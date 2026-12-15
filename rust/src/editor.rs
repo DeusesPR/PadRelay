@@ -686,6 +686,7 @@ impl Editor {
         match cmd {
             "test" | "edit" | "input" if w.get_playing() => {
                 self.send(Request::Pause)?;
+                self.editor_returning();
                 self.after_pause = match cmd {
                     "test" => AfterPause::Test,
                     "input" => AfterPause::Input,
@@ -881,7 +882,7 @@ impl Editor {
                 layers,
                 state,
             } => {
-                let requested = player.is_some() || (self.opening && w.get_playing());
+                let returning = self.opening && w.get_playing();
                 self.opening = false;
                 self.players.matcher = None;
                 let slot = player.unwrap_or(self.slot).min(3);
@@ -917,7 +918,10 @@ impl Editor {
                     self.restart(w);
                 }
                 self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
-                if requested || !self.background.away(w) {
+                // A controller shortcut still needs to bring us forward.
+                // Reactivating on a late Pause reply can steal focus back
+                // from a game the user just switched to.
+                if player.is_some() || (!returning && !self.background.away(w)) {
                     focus::show(w);
                 }
                 if matches!(target, AfterPause::Input) {

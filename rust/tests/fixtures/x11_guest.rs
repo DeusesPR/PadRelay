@@ -160,20 +160,26 @@ impl Game {
                 == MapState::VIEWABLE)
                 .then_some(())
         });
-        let activate = ClientMessageEvent::new(32, id, active, [1, 0, 0, 0, 0]);
-        game.server
+        println!("Game mapped on X11. Requesting initial focus.");
+        game.activate(id);
+        game.expect_game();
+        game
+    }
+
+    fn activate(&self, id: Window) {
+        // A task switcher asks the window manager to activate the target,
+        // leaving the previous window open and letting the app minimize it.
+        let activate = ClientMessageEvent::new(32, id, self.active, [2, 0, 0, 0, 0]);
+        self.server
             .send_event(
                 false,
-                desktop,
+                self.desktop,
                 EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
                 activate,
             )
             .unwrap()
             .check()
             .unwrap();
-        println!("Game mapped on X11. Requesting initial focus.");
-        game.expect_game();
-        game
     }
 
     fn property(&self, id: Window, property: Atom, kind: Atom) -> Option<u32> {
@@ -242,6 +248,10 @@ impl Game {
             .unwrap()
             .check()
             .unwrap();
+        self.expect_minimized(window);
+    }
+
+    fn expect_minimized(&self, window: Window) {
         let state = self.atom(b"WM_STATE");
         wait("window to minimize", || {
             (self.property(window, state, state)? == 3).then_some(())
@@ -309,8 +319,9 @@ touch 11 0 0 1 0 0.5 2495000000
 touch 11 0 0 0 0 0.5 2500000000
 end\n",
     );
-    // The user minimizes the editor with the title bar after this Steam press.
-    for (i, button) in [5, 0].into_iter().enumerate() {
+    // First use the title bar, then switch apps without touching the editor.
+    // Keep A held across the last round trip to catch stuck or replayed keys.
+    for (i, button) in [5, 0, 5, 0, 0].into_iter().enumerate() {
         for n in [0, 1] {
             let t = (26_u64 + 2 * i as u64 + n) * 100_000_000;
             s.push_str(&format!(
@@ -419,6 +430,36 @@ fn controller_round_trip() {
     game_action(&mut pad, 18);
     assert_eq!(devices(PAD, 1), std::slice::from_ref(&path));
     println!("Window-manager minimize resumed the saved game controls.");
+
+    step(20);
+    let editor_id = game.expect_editor(&editor);
+    step(21);
+    game.expect_maximized(editor_id);
+    println!("Switching from Edit to the game without using Minimize.");
+    game.activate(game.id);
+    game.expect_game();
+    game.expect_minimized(editor_id);
+    step(22);
+    pad.event(1, 0x131, 1);
+    pad.confirm_held(0x131);
+    assert_eq!(game.foreground(), Some(game.id));
+    println!("Returning to the editor while holding A.");
+    game.activate(editor_id);
+    assert_eq!(game.expect_editor(&editor), editor_id);
+    pad.event(1, 0x131, 0);
+    game.expect_maximized(editor_id);
+    println!("Switching straight back to the game with A still held.");
+    game.activate(game.id);
+    game.expect_game();
+    game.expect_minimized(editor_id);
+    assert!(!pad.held(0x131), "Resuming replayed the previous hold");
+    step(23);
+    game_action(&mut pad, 24);
+    assert_eq!(game.foreground(), Some(game.id));
+    assert_eq!(devices(PAD, 1), std::slice::from_ref(&path));
+    println!(
+        "Switching apps resumed play, released held input on return and kept the Xbox device."
+    );
     drop(editor);
     assert!(devices(PAD, 0).is_empty());
     println!("PadRelay X11 controller and focus checks passed.");

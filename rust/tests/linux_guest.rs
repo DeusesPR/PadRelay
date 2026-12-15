@@ -291,16 +291,16 @@ impl Reader {
     }
 
     fn confirm_held(&self, code: usize) {
+        assert!(self.held(code), "key {code} unexpectedly released");
+    }
+
+    fn held(&self, code: usize) -> bool {
         // EVIOCGKEY(64) queries the kernel's state, even for shared holds
         // whose first press preceded this reader.
         let mut keys = [0_u8; 64];
         let result = unsafe { libc::ioctl(self.0.as_raw_fd(), 0x80404518, keys.as_mut_ptr()) };
         assert!(result > 0, "EVIOCGKEY: {}", io::Error::last_os_error());
-        assert_ne!(
-            keys[code / 8] & (1 << (code % 8)),
-            0,
-            "key {code} unexpectedly released"
-        );
+        keys[code / 8] & (1 << (code % 8)) != 0
     }
 
     fn rumble(&mut self, delay_ms: u16, mut check: impl FnMut((u16, u16))) {

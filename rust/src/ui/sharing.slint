@@ -1,5 +1,5 @@
-import { CheckBox, ListView, ScrollView } from "std-widgets.slint";
-import { TextField, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Check, TextField, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
 
 export struct ShareRow { title:string, detail:string, before:string, kind:int, }
 export struct ShareData {
@@ -260,10 +260,10 @@ export component Sharing inherits VerticalLayout {
                     vertical-stretch:1;horizontal-alignment:center;wrap:word-wrap;
                     text:root.data.loading ? "Reading layouts…" : root.data.message;
                 }
-                if root.data.ready && root.data.has-audio : CheckBox {
+                if root.data.ready && root.data.has-audio : Check {
                     text:root.save ? "Include custom sounds in export" : root.data.copying ? "Include custom sounds in this copy" : "Use custom sounds for this layout and export";
-                    checked <=> root.audio;
-                    toggled=>{root.change("share-audio",self.checked?1:0);}
+                    value: root.audio;
+                    changed-to(on)=>{root.audio=on;root.change("share-audio",on?1:0);}
                 }
                 if !root.save && root.data.ready && !root.data.copying : Divider {}
                 if !root.save && root.data.ready && !root.data.copying : HorizontalLayout {
