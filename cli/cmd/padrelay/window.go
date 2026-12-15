@@ -18,7 +18,8 @@ func (s *PadRelay) createWindow() (*sdl.Window, sdl.Renderer, error) {
 		return nil, nil, err
 	}
 
-	flags := sdl.WindowFlagVulkan | sdl.WindowFlagTransparent | sdl.WindowFlagHidden | sdl.WindowFlagBorderless
+	// Let SDL choose the renderer. The Windows build excludes Vulkan.
+	flags := sdl.WindowFlagTransparent | sdl.WindowFlagHidden | sdl.WindowFlagBorderless
 	window, renderer, err := sdl.CreateWindowAndRenderer("PadRelay", 1280, 720, flags)
 	if err != nil {
 		slog.Error("Failed to create window", "error", err)

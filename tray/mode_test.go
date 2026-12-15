@@ -67,6 +67,41 @@ func TestModeChangeCommitsOnlyWhenReady(t *testing.T) {
 	}
 }
 
+func TestSteamActivationBeforeLoginCanReopenStandalone(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		want := settings.Default()
+		want.Standalone = false
+		want.AutoUpdate = false
+		want.Overlay = true
+		want.LastUpdateCheck = 1234
+		path := filepath.Join(t.TempDir(), "padrelay.json")
+		if err := want.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		opened := false
+		tr := tray{Options: Options{
+			Settings: want, SettingsPath: path,
+			OpenStandalone: func() {
+				got, _, err := settings.Load(path)
+				if err != nil || !got.Standalone {
+					t.Fatal("editor activated before save")
+				}
+				opened = true
+			},
+		}, confirmBox: func(text string, flags uintptr) bool {
+			if !strings.Contains(text, "Standalone") || flags&mbDefButton2 == 0 {
+				t.Fatal("missing recovery choice")
+			}
+			return accept
+		}}
+		tr.handleActivation(t.Context())
+		want.Standalone = accept
+		if got, _, err := settings.Load(path); err != nil || got != want || opened != accept {
+			t.Fatalf("accept=%v, got=%+v, opened=%v, err=%v", accept, got, opened, err)
+		}
+	}
+}
+
 func TestQuitAndSwitchAskTheEditorFirst(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		quits, restarts, prepares := 0, 0, 0

@@ -3,8 +3,8 @@
 1 ICON "../../assets/logo/padrelay.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,2,0,0
- PRODUCTVERSION 1,2,0,0
+ FILEVERSION 1,2,1,0
+ PRODUCTVERSION 1,2,1,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -17,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "PadRelay contributors"
             VALUE "FileDescription", "PadRelay"
-            VALUE "FileVersion", "1.2.0.0"
+            VALUE "FileVersion", "1.2.1.0"
             VALUE "InternalName", "PadRelay"
             VALUE "LegalCopyright", "Copyright 2025-2026 Peter Repukat and PadRelay contributors"
             VALUE "OriginalFilename", "PadRelay.exe"
             VALUE "ProductName", "PadRelay"
-            VALUE "ProductVersion", "1.2.0.0"
+            VALUE "ProductVersion", "1.2.1.0"
             VALUE "Comments", "GPL-3.0-or-later. See NOTICE.md for credits and licenses."
         END
     END

@@ -26,7 +26,9 @@ PadRelay makes your controller appear as an Xbox 360 controller. Play games with
 2. [Connect your controller](docs/guide.md#connect-your-controller) and open PadRelay. Use the default controls or edit them, then try **Test**. Choose **Save & play** to save and minimize, or **Save** (**Save changes** while offline) to keep editing.
 3. With default controls, choose **Minimize to play** and start your game. Click the PadRelay icon near the clock to return. Game input pauses while the editor is open.
 
-**The 1.2.0 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
+**Stuck in Steam Input on Windows?** Install 1.2.1 over your copy, open PadRelay from Start and choose **Yes** to return to Standalone with your saved profiles.
+
+**The 1.2.1 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 
 ## Performance
 
@@ -48,7 +50,7 @@ Set-Location PadRelay
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
 ```
 
-The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.0/PadRelay-v1.2.0-source.zip) includes SDL and the Go dependencies.
+The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-v1.2.1-source.zip) includes SDL and the Go dependencies.
 
 ## License
 

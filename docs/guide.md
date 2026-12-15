@@ -60,7 +60,7 @@ To get a low-battery pop-up while playing, open **Vibration & alerts → Battery
 
 ### Verify your download
 
-PadRelay 1.2.0 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
+PadRelay 1.2.1 is unsigned. See the [Code signing policy](signing.md). Windows may identify the publisher as unknown. Use the [project release page](https://github.com/DeusesPR/PadRelay/releases/latest) and check the installer against its **SHA256SUMS.txt** file. In PowerShell, from the folder where you saved the installer, run
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\PadRelay-Setup-x64.exe
@@ -203,9 +203,11 @@ Sounds play through Windows. Choose **Built-in chime** or a local mono or stereo
 
 ## Steam Input
 
+**Return to PadRelay** by opening PadRelay from Start and choosing **Yes** to switch to Standalone and open your saved profiles. You can also click the PadRelay icon near the Windows clock and choose **Switch to Standalone mode**. This works while Steam is closed, starting, waiting for login or unavailable. Opening PadRelay with Steam Input saved leaves a closed Steam client alone.
+
 Prefer editing in Steam? Finish playing, sign in to Steam and turn off **Standalone mode** in the tray. Keep Steam running. Switching modes restarts PadRelay and briefly disconnects the virtual controller.
 
-PadRelay adds a **PadRelay Marker** shortcut to Steam. If the tray offers **Restart Steam to set up Steam Input**, save your game first. If you confirm, PadRelay closes Steam and starts it with local browser debugging enabled so it can create the shortcut. PadRelay remembers this permission for later launches of Steam. Choose **Edit layout in Steam** from the tray. Turn **Standalone mode** back on for PadRelay profiles and Test.
+PadRelay adds a **PadRelay Marker** shortcut to Steam. If the tray offers **Restart Steam to set up Steam Input**, save your game first. If you confirm, PadRelay closes Steam and starts it with local browser debugging enabled so it can create the shortcut. PadRelay remembers this permission for later launches of Steam. Choose **Edit layout in Steam** from the tray. Choose **Switch to Standalone mode** for PadRelay profiles and Test.
 
 If a game sees extra controllers, check whether Steam is also mapping the virtual Xbox controller. In Steam Input mode, when Windows supplies only a generic Xbox slot with no physical identity, PadRelay skips a new slot that matches an output it is already creating or using. Connect any other physical Xbox controllers first or use Standalone for the Steam Controllers.
 
