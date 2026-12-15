@@ -108,10 +108,16 @@ class Editor:
             time.sleep(0.16)
             raw = self.app.snapshot()
             if raw == last:
-                # A slow disk can leave two identical frames of the pressed
-                # Save changes button before the Saved state is painted.
-                if name == "saved":
-                    face = self.region(raw, 846, 618, 16, 5, channels=4)
+                # A slow repaint can leave the previous view on screen for
+                # several samples. Require the selected tab or disabled Save
+                # button before comparing the full, unmodified frame.
+                if name == "tools":
+                    tab = self.region(raw, 25, 598, 33, 20, channels=4)
+                    if bytes.fromhex("2e2c49") not in tab:  # selected Tools, BGRA
+                        continue
+                if name in ("saved", "reassigned"):
+                    x, y = (846, 618) if name == "saved" else (1194, 785)
+                    face = self.region(raw, x, y, 15, 5, channels=4)
                     disabled = bytes.fromhex("28201d")  # BGRA on the test surface
                     if not self.file.is_file() or disabled not in face:
                         continue
