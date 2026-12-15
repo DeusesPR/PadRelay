@@ -387,6 +387,7 @@ mod tests {
     fn zero_frame() -> Frame {
         Frame {
             buttons: 0,
+            stick_sensors: 0,
             axes: [0; 6],
             battery: 100,
             gyro: [0.0; 3],

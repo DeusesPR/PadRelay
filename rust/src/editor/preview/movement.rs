@@ -122,7 +122,7 @@ impl Preview {
 
     // Show physical movement without representing it as a stick click in
     // either the bindings or the readout. Ignore resting sensor noise here.
-    pub(super) fn sense_motion(&mut self, f: &Frame) {
+    pub(super) fn sense_motion(&mut self, f: &Frame, gyro_active: bool) {
         let mut mask = 0;
         for i in 0..2 {
             if f.axes[2 * i]
@@ -136,7 +136,7 @@ impl Preview {
                 mask |= 1 << (2 + i);
             }
         }
-        if f.gyro[0].abs().max(f.gyro[1].abs()) >= 0.14 {
+        if gyro_active {
             mask |= 16;
         }
         self.motion = mask;

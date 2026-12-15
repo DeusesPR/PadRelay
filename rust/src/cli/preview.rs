@@ -178,7 +178,7 @@ impl Preview {
         force: bool,
         out: &mut impl Write,
     ) -> Result<(), String> {
-        let calibrated = raw.map(|f| self.doc.library.calibration[index].apply(&f));
+        let calibrated = raw.map(|f| self.doc.library.calibration[index].for_mapping(&f));
         let (frame, s, count) = self.pads[index].step(calibrated, ms);
         if index != self.selected {
             return Ok(());

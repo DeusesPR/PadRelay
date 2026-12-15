@@ -258,6 +258,29 @@ impl Calibration {
         out
     }
 
+    /// Only suppress a small return-to-center offset after the player lets
+    /// go. A finger on the cap (or a click) preserves the entire aim range,
+    /// even with a zero deadzone. Calibration itself still sees raw movement.
+    #[must_use]
+    pub fn for_mapping(&self, raw: &crate::input::Frame) -> crate::input::Frame {
+        const REST_RADIUS: u32 = i16::MAX as u32 / 20; // 5% of full travel
+        let mut f = self.apply(raw);
+        for side in 0..2 {
+            let contact = (1 << (6 + side)) | (1 << (26 + side));
+            if f.stick_sensors & (1 << side) == 0 || f.buttons & contact != 0 {
+                continue;
+            }
+            let i = 2 * side;
+            let x = u32::from(f.axes[i].unsigned_abs());
+            let y = u32::from(f.axes[i + 1].unsigned_abs());
+            if x * x + y * y <= REST_RADIUS * REST_RADIUS {
+                f.axes[i] = 0;
+                f.axes[i + 1] = 0;
+            }
+        }
+        f
+    }
+
     /// Writes stick centers that were measured while the stick stayed at rest.
     pub fn adopt_sticks(&mut self, readings: [StickReading; 2]) {
         for (slot, reading) in self.sticks.iter_mut().zip(readings) {
@@ -1382,6 +1405,36 @@ mod tests {
         (0i32..=32767)
             .find(|&raw| trigger_percent(raw as i16) >= target)
             .unwrap_or(32767) as i16
+    }
+
+    #[test]
+    fn resting_sticks_are_quiet_only_when_untouched_and_near_the_measured_center() {
+        let mut cal = Calibration::default();
+        let mut raw = frame([984, -655, 655, -655, 987, 6521], [0.2, -0.4, 0.1]);
+        // Virtual controllers, simulated frames and older SDL libraries have
+        // no contact information. Zero deadzone must still mean passthrough.
+        assert_eq!(cal.for_mapping(&raw), raw);
+        raw.stick_sensors = 1;
+        assert_eq!(cal.for_mapping(&raw).axes, [0, 0, 655, -655, 987, 6521]);
+        raw.stick_sensors = 3;
+        let resting = cal.for_mapping(&raw);
+        assert_eq!(resting.axes, [0, 0, 0, 0, 987, 6521]);
+        assert_eq!(resting.gyro, raw.gyro);
+        assert_eq!(cal.apply(&raw), raw, "diagnostics keep the real readings");
+        for contact in [1 << 26, 1 << 6] {
+            raw.buttons = contact;
+            assert_eq!(cal.for_mapping(&raw).axes[..4], [984, -655, 0, 0]);
+        }
+        raw.buttons = 1 << 27;
+        assert_eq!(cal.for_mapping(&raw).axes[..4], [0, 0, 655, -655]);
+        raw.buttons = 0;
+        raw.axes = [1638, 0, 1639, 0, 0, 0];
+        assert_eq!(cal.for_mapping(&raw).axes[..4], [0, 0, 1639, 0]);
+        raw.axes = [1200, -1200, i16::MIN, i16::MIN, 0, 0];
+        assert_eq!(cal.for_mapping(&raw), raw);
+        cal.sticks[0].x = 0.1;
+        raw.axes[..4].copy_from_slice(&[3650, 29, 0, 0]);
+        assert_eq!(cal.for_mapping(&raw).axes[..4], [0; 4]);
     }
 
     #[test]

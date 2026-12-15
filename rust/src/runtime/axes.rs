@@ -90,6 +90,7 @@ pub(super) struct Projected {
     pub digital: Derived,
     pub axes: [i16; 6],
     pub motion: [i32; 2],
+    pub gyro_active: bool,
 }
 
 pub(super) fn crossed(raw: i16, threshold: u8, was_down: bool) -> bool {
@@ -332,6 +333,7 @@ impl Router {
             state.gyro.suspend(f.gyro_ns);
         } else if let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, dt) {
             let v = gyro.vector(-f.gyro[1] / 3.5, -f.gyro[0] / 3.5);
+            result.gyro_active = v != [0.0; 2];
             if gyro.target == Target::Mouse {
                 let scale = elapsed * 0.7;
                 state.delta[0] += v[0] * scale;

@@ -291,9 +291,9 @@ impl Play {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
                 profile,
-                gate: frames[slot]
-                    .as_ref()
-                    .map_or_else(Gate::default, |f| Gate::at(&lib.calibration[slot].apply(f))),
+                gate: frames[slot].as_ref().map_or_else(Gate::default, |f| {
+                    Gate::at(&lib.calibration[slot].for_mapping(f))
+                }),
                 layer: 0,
             };
         }
@@ -318,7 +318,7 @@ impl Play {
             return Ok(None);
         }
         let p = &mut self.players[slot];
-        let f = lib.calibration[slot].apply(&f);
+        let f = lib.calibration[slot].for_mapping(&f);
         let mapper = p.mapper.get_or_insert_with(|| {
             let data = lib.profile(p.profile).expect("validated profile");
             p.gate = Gate::at(&f);

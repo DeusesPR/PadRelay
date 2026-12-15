@@ -1426,6 +1426,11 @@ pub unsafe extern "C" fn SDL_GetGamepadSensorData(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn SDL_GamepadHasCapSense(_handle: *mut c_void, sensor: c_int) -> bool {
+    (0..4).contains(&sensor)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn SDL_GetGamepadCapSense(handle: *mut c_void, sensor: c_int) -> bool {
     let id = handle_id(handle);
     with_world(|world| {

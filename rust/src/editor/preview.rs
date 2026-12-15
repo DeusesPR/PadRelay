@@ -271,7 +271,7 @@ impl Editor {
         );
     }
     pub(super) fn preview_frame(&mut self, w: &App, frame: &Frame, edge_ms: Option<u64>) {
-        let corrected = self.calibration().apply(frame);
+        let corrected = self.calibration().for_mapping(frame);
         let p = &mut self.preview;
         let age = edge_ms.map_or(0, |ms| self.snapshot.time_ms.saturating_sub(ms));
         let now = p.edge_time(p.now(), age);
@@ -306,7 +306,7 @@ impl Editor {
             }
         }
         let changed = p.view(sample, now);
-        p.sense_motion(&frame);
+        p.sense_motion(&frame, sample.gyro_active);
         if switched || labels.2 != p.travel {
             p.update_movement_ui(w);
         }
@@ -417,6 +417,51 @@ mod tests {
         assert_eq!(p.layer, 0);
         assert!(p.rapid().is_empty());
         assert_eq!(p.action(), "—");
+    }
+
+    #[test]
+    fn idle_sticks_and_a_disabled_gyro_do_not_claim_actions_in_test() {
+        use padrelay::{axis::Target, calibration::Calibration};
+        let mut draft = Profile::default();
+        let mut raw = Frame {
+            stick_sensors: 3,
+            axes: [984, -655, 655, -655, 0, 0],
+            gyro: [0.42, -0.37, 0.0],
+            gyro_ns: Some(120_000_000),
+            ..Default::default()
+        };
+        let mut p = Preview::new(&draft);
+        let update = |p: &mut Preview, f: &Frame, t| {
+            let f = Calibration::default().for_mapping(f);
+            let s = p.mapper.update(&f, 0, t);
+            p.view(s, t);
+            p.sense_motion(&f, s.gyro_active);
+        };
+        update(&mut p, &raw, 0);
+        assert_eq!(p.action(), "—");
+        assert_eq!(p.describe_input(), "—");
+        assert_eq!(p.axes, [0; 6]);
+        raw.buttons = 1 << 27;
+        update(&mut p, &raw, 8);
+        assert_eq!(p.action(), "Xbox right stick");
+        raw.buttons = 0;
+        update(&mut p, &raw, 300);
+        assert_eq!(p.action(), "—");
+        let mut g = draft.layout.axis(0, 6);
+        g.target = Target::RightStick;
+        g.activation = Some(4);
+        draft.layout.set_axis(0, 6, g).unwrap();
+        let mut p = Preview::new(&draft);
+        update(&mut p, &raw, 0);
+        assert_eq!(p.describe_input(), "—");
+        raw.buttons = 1 << 4;
+        raw.gyro_ns = Some(125_000_000);
+        update(&mut p, &raw, 5);
+        assert!(p.describe_input().contains("Gyro"));
+        assert!(p.action().contains("Xbox right stick"));
+        update(&mut p, &raw, 90);
+        assert!(!p.describe_input().contains("Gyro"));
+        assert!(!p.action().contains("stick"));
     }
 
     #[test]

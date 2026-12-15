@@ -84,7 +84,7 @@ impl Plan {
                         return Err(format!("player {player} calibration is not a real offset"));
                     }
                     let raw = Frame::default();
-                    if cal.apply(&raw) == raw {
+                    if cal.for_mapping(&raw) == raw {
                         return Err(format!(
                             "player {player} calibration did not change a resting frame"
                         ));
@@ -511,7 +511,7 @@ fn cycle_pos(frame: u64, player: usize) -> u64 {
 fn cooked_frame(plan: &Plan, frame: u64, player: usize) -> Frame {
     let raw = raw_frame(plan.workload, frame, player);
     match plan.calibrations.get(player) {
-        Some(cal) => cal.apply(&raw),
+        Some(cal) => cal.for_mapping(&raw),
         None => raw,
     }
 }
@@ -579,6 +579,7 @@ fn raw_frame(workload: Workload, frame: u64, player: usize) -> Frame {
 fn pack(buttons: u64, axes: [i16; 6], gyro: [f32; 3], pads: [Option<(f32, f32)>; 2]) -> Frame {
     Frame {
         buttons,
+        stick_sensors: 3,
         axes,
         battery: -1,
         gyro,

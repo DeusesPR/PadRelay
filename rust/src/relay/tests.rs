@@ -34,6 +34,7 @@ struct Mock {
     buttons: [u64; 4],
     axes: [[i16; 6]; 4],
     keys: Vec<DesktopState>,
+    movement: [i32; 2],
     unplugged: Vec<usize>,
     pauses: usize,
 }
@@ -44,7 +45,9 @@ impl Devices for Mock {
         self.axes[slot] = axes;
         Ok(())
     }
-    fn keys(&mut self, d: DesktopState, _: [i32; 2]) -> Result<(), String> {
+    fn keys(&mut self, d: DesktopState, delta: [i32; 2]) -> Result<(), String> {
+        self.movement[0] += delta[0];
+        self.movement[1] += delta[1];
         self.keys.push(d);
         Ok(())
     }
@@ -224,6 +227,64 @@ fn short_cue_mixes_with_game_and_expires() {
     m.game = (0, 0);
     assert_eq!(m.update(501), Some((0, 0)));
     assert_eq!(m.update(900), None);
+}
+
+#[test]
+fn resting_sticks_stay_neutral_in_play_without_clipping_small_aim_movements() {
+    use crate::axis::{Axis, Target};
+    let (mut play, mut d, mut lib) = (Play::default(), Mock::default(), Library::default());
+    let mut f = Frame {
+        stick_sensors: 3,
+        axes: [984, -655, 655, -655, 0, 0],
+        ..Default::default()
+    };
+    play.select(&mut d, &lib, [0; 4], &[Some(f); 4], [true; 4])
+        .unwrap();
+    play.sample(&mut d, &lib, 0, f, 0).unwrap();
+    assert_eq!(d.axes[0], [0; 6]);
+    f.buttons = 1 << 27;
+    play.sample(&mut d, &lib, 0, f, 5).unwrap();
+    assert_eq!(d.axes[0], [0, 0, 655, -655, 0, 0]);
+    f.buttons = 0;
+    play.sample(&mut d, &lib, 0, f, 10).unwrap();
+    assert_eq!(d.axes[0], [0; 6]);
+    // A pad without touch sensing must retain its configured zero deadzone.
+    play.sample(
+        &mut d,
+        &lib,
+        1,
+        Frame {
+            stick_sensors: 0,
+            ..f
+        },
+        15,
+    )
+    .unwrap();
+    assert_eq!(d.axes[1], f.axes);
+
+    lib.default
+        .layout
+        .set_axis(
+            0,
+            1,
+            Axis {
+                target: Target::Mouse,
+                ..Axis::stock(1)
+            },
+        )
+        .unwrap();
+    play.pause(&mut d).unwrap();
+    play.select(&mut d, &lib, [0; 4], &[Some(f); 4], [true; 4])
+        .unwrap();
+    for i in 0..100 {
+        play.sample(&mut d, &lib, 0, f, i * 5).unwrap();
+    }
+    assert_eq!(d.movement, [0; 2]);
+    f.buttons = 1 << 27;
+    for i in 100..200 {
+        play.sample(&mut d, &lib, 0, f, i * 5).unwrap();
+    }
+    assert!(d.movement[0] > 0 && d.movement[1] < 0);
 }
 
 #[test]

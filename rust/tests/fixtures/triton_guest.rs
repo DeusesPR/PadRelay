@@ -272,6 +272,7 @@ pub(super) fn verify(revision: [u8; 32]) {
         if frame.axes[0] != 19000 {
             return false;
         }
+        assert_eq!(frame.stick_sensors, 3, "both physical thumb sensors");
         assert_eq!(&frame.axes[..4], &[19000, -8000, -22000, -9000]);
         assert!(frame.axes[4].abs_diff(16384) <= 1 && frame.axes[5].abs_diff(24576) <= 1);
         assert_eq!(frame.pads, [Some((0.75, 0.25)), Some((0.25, 0.75))]);

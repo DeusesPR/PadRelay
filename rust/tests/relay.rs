@@ -424,6 +424,7 @@ fn blank() -> Frame {
 fn frame(buttons: u64, axes: [i16; 6]) -> Frame {
     Frame {
         buttons,
+        stick_sensors: 0,
         axes,
         battery: 0,
         gyro: [0.0; 3],

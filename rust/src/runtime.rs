@@ -48,6 +48,8 @@ pub struct Mapper {
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
     pub pressed: u64,
+    /// A fresh gyro sample passed the active set's enable and deadzone checks.
+    pub gyro_active: bool,
     pub buttons: u64,
     pub axes: [i16; 6],
     pub layer: usize,
@@ -99,6 +101,7 @@ impl Mapper {
         self.router.travel(&self.mapping, buttons, &mut sample.axes);
         Sample {
             pressed: sample.digital.pressed,
+            gyro_active: sample.gyro_active,
             buttons: buttons & !(3 << 16),
             axes: sample.axes,
             layer: self.mapping.active_layer(),

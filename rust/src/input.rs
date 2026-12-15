@@ -243,6 +243,10 @@ pub struct Frame {
     /// Hardware button, capsense, and touchpad-touch bitmask.
     /// Trigger stages (bits 22..25) and directional bits (32..47) are left unset.
     pub buttons: u64,
+    /// Bit 0/1 means SDL can actually sense a finger on the left/right
+    /// stick. An absent sensor must never be interpreted as an idle stick.
+    #[serde(default)]
+    pub stick_sensors: u8,
     /// `[left_x, left_y, right_x, right_y, left_trigger, right_trigger]`.
     pub axes: [i16; 6],
     /// Battery charge percentage `0..=100`, or `-1` when unknown or unavailable.
@@ -671,6 +675,7 @@ struct SdlFns {
     gamepad_has_sensor: unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool,
     set_gamepad_sensor_enabled: unsafe extern "C" fn(*mut SdlGamepad, c_int, bool) -> bool,
     get_gamepad_capsense: Option<unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool>,
+    gamepad_has_capsense: Option<unsafe extern "C" fn(*mut SdlGamepad, c_int) -> bool>,
     rumble_gamepad: unsafe extern "C" fn(*mut SdlGamepad, u16, u16, u32) -> bool,
 }
 
@@ -725,6 +730,7 @@ impl SdlFns {
                 gamepad_has_sensor: load_symbol(lib, b"SDL_GamepadHasSensor\0")?,
                 set_gamepad_sensor_enabled: load_symbol(lib, b"SDL_SetGamepadSensorEnabled\0")?,
                 get_gamepad_capsense,
+                gamepad_has_capsense: load_symbol(lib, b"SDL_GamepadHasCapSense\0").ok(),
                 rumble_gamepad: load_symbol(lib, b"SDL_RumbleGamepad\0")?,
             })
         }
@@ -806,6 +812,9 @@ trait Backend {
     fn gamepad_connected(&mut self, handle: Self::Handle) -> bool;
     fn button(&mut self, handle: Self::Handle, button: c_int) -> bool;
     fn capsense(&mut self, handle: Self::Handle, sensor: c_int) -> bool;
+    fn stick_sensors(&self, _handle: Self::Handle) -> u8 {
+        0
+    }
     fn axis(&mut self, handle: Self::Handle, axis: c_int) -> i16;
     fn battery(&mut self, handle: Self::Handle) -> (i32, i32);
     fn num_touchpads(&mut self, handle: Self::Handle) -> c_int;
@@ -1056,6 +1065,18 @@ impl Backend for SdlBackend {
         }
     }
 
+    fn stick_sensors(&self, handle: Self::Handle) -> u8 {
+        let (Some(has), Some(_)) = (self.fns.gamepad_has_capsense, self.fns.get_gamepad_capsense)
+        else {
+            return 0;
+        };
+        // SAFETY: the pad is open. Check both capabilities once on attach.
+        unsafe {
+            u8::from(has(handle, SDL_GAMEPAD_CAPSENSE_LEFT_STICK))
+                | (u8::from(has(handle, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK)) << 1)
+        }
+    }
+
     fn axis(&mut self, handle: Self::Handle, axis: c_int) -> i16 {
         // SAFETY: `handle` is a live opened `SDL_Gamepad*`.
         unsafe { (self.fns.get_gamepad_axis)(handle, axis) }
@@ -1297,6 +1318,11 @@ impl<B: Backend> InputCore<B> {
             scanned_ns: 0,
             state: Frame {
                 gyro_ns: Some(0),
+                stick_sensors: if steam {
+                    0
+                } else {
+                    self.backend.stick_sensors(handle)
+                },
                 ..Frame::default()
             },
         };
