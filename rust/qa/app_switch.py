@@ -199,6 +199,10 @@ class LinuxSwitch:
             assert self.app._spawn().wait(timeout=6) == 0
         if how != "taskbar":
             until("original editor activation", lambda: self.messages(self.active))
+        if how == "controller":
+            # A window manager can leave HIDDEN set until after the editor
+            # receives its pause reply and handles the activation request.
+            time.sleep(0.2)
         self.other.unmap()
         self.app.root.change_property(self.active, Xatom.WINDOW, 32, [self.app.win.id])
         self.app.win.change_property(self.state, Xatom.ATOM, 32, [])
@@ -369,8 +373,8 @@ def run(exe, home, output):
     saved = json.dumps(library).encode()
     file.write_bytes(saved)
     commands = ["add 11 0x28de 0x1302\nstate 11 path first"]
-    # B, Steam (open/return to the editor), three prompt choices and Test.
-    for button in (1, 1, 1, 5, 5, 5, 5, 1, 1, 1, 1, 1):
+    # B, Steam (open/return), prompt choices, a second return and Test.
+    for button in (1, 1, 1, 5, 5, 5, 5, 1, 5, 5, 1, 1, 1, 1):
         commands.extend(f"button 11 {button} {value}" for value in (1, 0))
     script = ""
     for index, command in enumerate(commands):
@@ -518,8 +522,17 @@ def run(exe, home, output):
         expect(1 << 4)  # Previous Y, not draft X.
         step(16)
         expect(0)
-        switch.restore("taskbar")
+        # A delayed minimize from Play without saving must not reopen
+        # the prompt when the controller brings back the same draft.
+        switch.leave()
+        step(17)
+        switch.restore("controller")
+        step(18)
         verify_draft("unsaved-return")
+        prompt(19)
+        app.key("Return")  # Cancel has initial keyboard focus.
+        verify_draft("enter-cancelled")
+        print("Controller return kept the draft open. Enter cancelled the next prompt.")
         print(
             "Cancel and Escape kept the draft. Play without saving used Y "
             "and restored the same inspector with X."
@@ -557,19 +570,19 @@ def run(exe, home, output):
         ready = home / "watch-ready"
         until("first Test watch", ready.exists)
         ready.unlink()
-        step(17)
+        step(21)
         until("paused Test corner hint", switch.popup)
         expect(0)
         until("Test hint to expire", lambda: not switch.popup())
         until("next Test watch", ready.exists)
         time.sleep(0.4)
         assert not switch.popup(), "A held button repeated the Test reminder"
-        step(18)
+        step(22)
         assert not switch.popup(), "A release repeated the Test reminder"
-        step(19)
+        step(23)
         until("Test reminder after a new press", switch.popup)
         expect(0)
-        step(20)
+        step(24)
         print("Test reminded on a fresh press, with no repeat from a hold or release.")
         switch.stays_open()
         switch.restore("taskbar")
@@ -584,9 +597,9 @@ def run(exe, home, output):
         page = editor.frame("input")
         switch.leave()
         switch.minimize()
-        step(21)
+        step(25)
         expect(1 << 4)  # The saved game still uses Y, even after saving X in Default.
-        step(22)
+        step(26)
         expect(0)
         switch.restore("taskbar")
         time.sleep(0.5)
@@ -638,10 +651,10 @@ def run(exe, home, output):
         time.sleep(0.4)
         switch.stays_open()
         until("previous hint to clear", lambda: not switch.popup())
-        step(23)
+        step(27)
         until("manual play hint", switch.popup)
         expect(0)
-        step(24)
+        step(28)
         switch.stays_open()
         switch.restore("taskbar")
         time.sleep(0.35)

@@ -15,6 +15,7 @@ pub(super) struct Shell {
     deferred: Option<Command>,
     startup: bool,
     minimized: bool,
+    restoring: bool,
     status: Option<(bool, bool, bool)>,
 }
 
@@ -42,8 +43,13 @@ impl Shell {
             deferred: None,
             startup: false,
             minimized: false,
+            restoring: false,
             status: None,
         }
+    }
+    pub(super) fn restore_from_controller(&mut self, w: &App) {
+        self.restoring = true;
+        super::focus::show(w);
     }
     fn ready(&mut self, w: &App) {
         let Some(rx) = &self.initializing else { return };
@@ -305,6 +311,13 @@ impl Editor {
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
         let minimized = w.window().is_minimized();
+        // A controller can reopen Edit before the window manager has
+        // acknowledged the previous Play's minimize. Consume that late
+        // transition until Edit gets focus, or a new Play takes over.
+        if self.shell.restoring {
+            self.shell.minimized = minimized;
+            self.shell.restoring = !w.get_playing() && !super::focus::active(w);
+        }
         // Keep a minimize or restore that happened while Pause was pending.
         if !self.opening && minimized != self.shell.minimized {
             self.shell.minimized = minimized;

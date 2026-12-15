@@ -8,6 +8,12 @@ The combined package task also exchanges real files between the staged Windows a
 
 Windows exports an older-compatible layout. Linux imports it, changes the left stick to radial response, adds a long press and sends the new format back. Both apps must reproduce each file byte for byte under the same name. Simulated presses check the Steam editor action, Rapid timing, a dual keyboard and mouse action, a delayed two-button shortcut, two-stage trigger behavior, stick direction and the new long press. No controller or desktop input is sent.
 
+## Switch between a game and an unsaved draft
+
+Run `python -B rust/qa/app_switch.py` on Windows or `python3 -B rust/qa/app_switch.py` on Linux with Xvfb and Python Xlib. Use the same build dependencies as the desktop tests below. Add `--output <directory>` to keep the screenshots. The test builds a temporary copy with simulated controllers and output on a private desktop.
+
+With Xbox Y saved and Xbox X in the draft, the test switches to an unrelated window and then to a saved game. Only the game should receive Y. The controller shortcut reopens the same inspector. **Play without saving** must preserve X, even when the desktop reports a late minimize. Another press should open the prompt once. **Cancel**, Esc and Enter with initial focus must leave the file unchanged. Test mode must stay paused and repeat its reminder only after a fresh press.
+
 ## Windows controller shortcut and Xbox reports
 
 Run **Test four Windows players on a private desktop** in the [development workspace](../../tools/PadRelay.code-workspace) or use this command in PowerShell with Python 3.10 or later and Rust MSVC. Run `cargo fetch --locked --manifest-path rust/Cargo.toml` first if the dependencies are missing.

@@ -945,7 +945,9 @@ impl Editor {
                 // A controller shortcut still needs to bring us forward.
                 // Reactivating on a late Pause reply can steal focus back
                 // from a game the user just switched to.
-                if player.is_some() || (!returning && !self.background.away(w)) {
+                if player.is_some() {
+                    self.shell.restore_from_controller(w);
+                } else if !returning && !self.background.away(w) {
                     focus::show(w);
                 }
                 if matches!(target, AfterPause::Input) {
