@@ -1,0 +1,144 @@
+import { Ink, KeyButton, Label, Muted, Heading, Divider } from "common.slint";
+import { Point, Deck, Paddles } from "deck.slint";
+import { Position } from "test.slint";
+import { TileGrid } from "binding.slint";
+
+// An isolated walk-through. Only the final "Edit" button navigates to a
+// real binding. Selecting, testing and resetting never touch the draft.
+export component MappingLesson inherits VerticalLayout {
+    in property <image> photo;
+    in property <[Point]> points;
+    in property <[Position]> pose;
+    in property <string> result;
+    in property <bool> short;
+    in property <bool> slim;
+    in property <bool> low;
+    callback measured(int);
+    pure callback locate(float, float, Paddles) -> int;
+    callback practice(int,int,bool);
+    callback change(string,int);
+    callback leave();
+
+    private property <int> paddle: 16;
+    private property <int> output;
+    private property <bool> picked;
+    private property <bool> wrong;
+    private property <string> name: ["R4","L4","R5","L5"][paddle - 15];
+    private property <string> action: ["","A","B","X","Y"][output];
+    private property <bool> done: root.result != "";
+    private property <int> step: !picked ? 1 : output==0 ? 2 : done ? 4 : 3;
+
+    function reset() {
+        root.paddle=16;
+        root.output=0;
+        root.picked=false;
+        root.wrong=false;
+        root.practice(16,0,false);
+    }
+    function select(id:int) {
+        root.wrong = id<15 || id>18;
+        if root.wrong { return; }
+        if id==root.paddle && root.output>0 {
+            root.practice(id,root.output,true);
+        } else {
+            root.paddle=id;
+            root.picked=true;
+            root.output=0;
+            root.practice(id,0,false);
+        }
+    }
+
+    HorizontalLayout {
+        height: root.short ? 52px : 76px;
+        padding-left:root.slim ? 12px : 24px; padding-right:self.padding-left;
+        padding-top:root.short ? 8px : 18px; padding-bottom:self.padding-top;
+        spacing:12px;
+        Heading { text:"Practice a remap"; font-size:root.short ? 18px : 21px; }
+        if !root.slim : Muted {text:"Your own controls stay unchanged."; }
+        Rectangle { horizontal-stretch:1; }
+        KeyButton { title:"Start over"; dense:root.slim; quiet:true; enabled:root.picked || root.wrong; hit=>{root.reset();} }
+        KeyButton { title:"Back to Edit"; dense:root.slim; icon:@image-url("icons/left.svg"); hit=>{root.leave();} }
+    }
+    Divider {}
+    HorizontalLayout {
+        vertical-stretch:1;
+        Deck {
+            horizontal-stretch:1;
+            single:true; front:false; title:"Back"; chosen:root.paddle;
+            points:root.points; pose:root.pose; photo:root.photo;
+            measured(w)=>{root.measured(w);}
+            locate(x,y,depth)=>{return root.locate(x,y,depth);}
+            pick(n)=>{root.select(n);}
+            summary:root.wrong ? "Choose a rear paddle for this example." :
+                root.done ? root.name + "   →   " + root.result :
+                root.output>0 ? "Click " + root.name + " to try it" :
+                root.picked ? root.name + " selected" : "L4 is the upper paddle on the right in this view.";
+        }
+        Rectangle { width:1px; background:Ink.hairline; }
+        Rectangle {
+            width:root.slim ? 328px : clamp(parent.width * 0.34, 360px, 460px);
+            background:Ink.panel;
+            VerticalLayout {
+                padding-left:root.slim ? 16px : 32px; padding-right:self.padding-left;
+                padding-top:root.short ? 12px : 24px; padding-bottom:self.padding-top;
+                spacing:root.low ? 8px : root.short ? 12px : 16px;
+                Rectangle {vertical-stretch:1;}
+                Label {
+                    color:root.done ? Ink.mint : Ink.coral; font-weight:600; font-size:14px;
+                    text:root.done ? "Practice complete" : "Step " + root.step + " of 3";
+                }
+                HorizontalLayout {
+                    height:3px; spacing:4px;
+                    for n in [1,2,3] : Rectangle {
+                        horizontal-stretch:1; border-radius:2px;
+                        background:root.done ? Ink.mint : root.step>=n ? Ink.coral : Ink.hairline;
+                    }
+                }
+                Heading {
+                    font-size:root.slim ? 19px : 22px; wrap:word-wrap;
+                    text:root.step==1 ? "Choose a paddle" : root.step==2 ? "Give " + root.name + " an action" :
+                        root.done ? root.name + "   →   " + root.result : "Try your new control";
+                }
+                Label {
+                    wrap:word-wrap; font-size:root.short ? 14px : 16px;
+                    text:root.step==1 ? "Click L4 on the picture or its label. You can also try any of the four rear paddles." :
+                        root.step==2 ? "Choose the Xbox button you want the game to receive. Try A." :
+                        root.done ? "Pressing " + root.name + " would send Xbox " + root.action + ". To use it for real, open " + root.name + " in Edit, choose Xbox → " + root.action + ", then Save & play." :
+                        "Click " + root.name + " again to see what a game would receive. This practice press stays in PadRelay.";
+                }
+                if root.step==1 : KeyButton {
+                    title:"Select L4"; icon:@image-url("icons/press.svg"); hit=>{root.select(16);}
+                }
+                if root.step==2 : VerticalLayout {
+                    spacing:8px;
+                    Muted {text:"Xbox";}
+                    TileGrid {
+                        names:["A","B","X","Y"]; rows:[[1,2,3,4]]; first:1; current:root.output;
+                        clicked(n)=>{root.output=n; root.wrong=false; root.practice(root.paddle,n,false);}
+                    }
+                }
+                if root.step==3 : KeyButton {
+                    title:"Test " + root.name; primary:true; icon:@image-url("icons/test.svg");
+                    hit=>{root.select(root.paddle);}
+                }
+                if root.done : KeyButton {
+                    title:"Open " + root.name + " in Edit"; primary:true; icon:@image-url("icons/edit.svg");
+                    hit=>{root.change("practice-edit",root.paddle);}
+                }
+                if !root.short : Divider {}
+                if !root.short : Muted {
+                    text:root.done ? "Opening the button leaves its current action intact." :
+                        root.step==1 ? "Use “Controls for” to pick a game. A simple remap doesn’t need a button set." :
+                        root.step==2 ? "In Edit you can also assign keyboard keys, mouse clicks or PadRelay shortcuts." :
+                        "Use the Test tab to check your own layout before saving.";
+                    wrap:word-wrap;
+                }
+                Rectangle {vertical-stretch:1;}
+            }
+        }
+    }
+    if root.slim : HorizontalLayout {
+        height:36px; padding-left:16px; padding-right:16px;
+        Muted {text:"Practice only. Your own controls stay unchanged.";}
+    }
+}

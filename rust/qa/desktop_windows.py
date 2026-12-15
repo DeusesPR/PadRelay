@@ -329,15 +329,18 @@ class Window:
             raise RuntimeError("Editor test window closed")
 
     def key(self, name):
-        # Extended navigation keys, sent directly to the private HWND.
+        # Keys go directly to the private test HWND.
         vk, scan = {
+            "Escape": (0x1B, 0x01),
+            "Return": (0x0D, 0x1C),
             "Home": (0x24, 0x47),
             "End": (0x23, 0x4F),
             "Left": (0x25, 0x4B),
             "Right": (0x27, 0x4D),
         }[name]
         self.check_target()
-        key_info = 1 | (scan << 16) | (1 << 24)
+        extended = name in ("Home", "End", "Left", "Right")
+        key_info = 1 | (scan << 16) | (int(extended) << 24)
         require(post(self.h, 0x100, vk, key_info))
         require(post(self.h, 0x101, vk, key_info | (3 << 30)))
         time.sleep(0.1)

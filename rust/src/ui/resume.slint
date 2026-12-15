@@ -42,16 +42,16 @@ export component ResumePrompt inherits Rectangle {
                 }
                 Muted {
                     text: root.allow-saved ?
-                        "Save all edits to use them now, or play with your last saved controls. Your draft will be here when you return." :
-                        "Save your recovered profiles to use them in the game. You can keep editing to review them first.";
+                        "“Play without saving” uses your last saved controls. Your edits will still be here when you return." :
+                        "Save your recovered controls before playing, or cancel to review them first.";
                     wrap:word-wrap; font-size:16px;
                 }
                 HorizontalLayout {
                     height:42px; spacing:10px;
-                    cancel := KeyButton {title:"Keep editing";quiet:true;height:42px;hit=>{root.command("resume-cancel");}}
+                    cancel := KeyButton {title:"Cancel";quiet:true;height:42px;hit=>{root.command("resume-cancel");}}
                     Rectangle {horizontal-stretch:1;}
                     previous := KeyButton {
-                        title:"Play saved controls"; visible:root.allow-saved; enabled:root.allow-saved;
+                        title:"Play without saving"; visible:root.allow-saved; enabled:root.allow-saved;
                         height:42px;hit=>{root.command("resume-saved");}
                     }
                     save := KeyButton {

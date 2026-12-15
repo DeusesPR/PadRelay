@@ -182,8 +182,13 @@ grim -t png saved.png
 if cmp -s initial.png saved.png; then echo 'Editor never redrew.'; exit 1; fi
 echo 'One Wayland window. View holds Custom. L4 repeats Xbox X at 10 Hz.'
 
-# Keep the first editor on workspace 1 as a second real window. Open the
-# live editor on workspace 2 and switch between them without a key event.
+# In the guest only, register the first editor's executable as our saved
+# game. An empty workspace must not start play even while it is running.
+profile=$(sed -n 's/^{"version":2,"default":\(.*\),"games":\[\],.*/\1/p' "$prefs")
+[[ -n $profile ]]
+printf '{"version":2,"default":%s,"games":[{"name":"Test game","executables":["/usr/lib/padrelay-next/padrelay-next"],"profile":%s}]}' \
+    "$profile" "$profile" >"$prefs"
+# Open the live editor on workspace 2 and switch without a key event.
 : >seat.log
 trace-wayland seat >seat.log 2>&1 &
 seat=$!
@@ -221,6 +226,15 @@ for _ in {1..150}; do
 done
 grep -q "\"pid\": $live," windows.json
 sleep 1
+swaymsg -q workspace number 3
+sleep 1
+for event in /sys/class/input/event*; do
+    if [[ -f $event/device/name && $(<"$event/device/name") == "Microsoft X-Box 360 pad" ]]; then
+        echo 'A saved game behind an empty workspace started Play'
+        exit 1
+    fi
+done
+echo 'An empty workspace left the editor paused while a saved game was running.'
 swaymsg -q workspace number 1
 for _ in {1..120}; do
     kill -0 "$live"

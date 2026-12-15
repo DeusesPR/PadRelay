@@ -187,6 +187,9 @@ impl Editor {
                 }
                 self.start_play(w)
             }
+            "resume-saved" if w.get_page().is_empty() && !w.get_testing() => {
+                self.play_preserving_view(w, None)
+            }
             "resume-saved" => {
                 self.book.park(&mut self.players, self.layer)?;
                 self.layer = 0;

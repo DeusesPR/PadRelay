@@ -80,6 +80,10 @@ class Editor:
         # photographs sometimes arrive a few frames after the initial thumbnails.
         if name in (
             "controls",
+            "practice",
+            "practice-complete",
+            "practice-small",
+            "steam-button",
             "compact",
             "controller-input",
             "binding",
@@ -142,11 +146,62 @@ class Editor:
             for j in range(self.px(y), self.px(y + height))
         )
 
+    def practice(self, home):
+        """Real control geometry, lesson mapper and exit, without saving."""
+        self.click(615, 119)  # How to remap
+        self.app.hover(self.px(100), self.px(15))
+        initial = self.frame("practice")
+        body = (935, 320, 380, 275)
+        self.click(612, 512)  # L4 in the photo
+        self.app.hover(self.px(100), self.px(15))
+        choosing = self.frame("practice-button")
+        require(
+            self.region(choosing, *body) != self.region(initial, *body),
+            "Practice did not recognize the L4 paddle",
+        )
+        self.click(979, 529)  # Xbox A
+        self.click(495, 750)  # L4 label must exercise that mapping
+        self.app.hover(self.px(100), self.px(15))
+        complete = self.frame("practice-complete")
+        mint = bytes.fromhex("6ce7bf")
+        require(
+            self.region(complete, 930, 320, 400, 93).count(mint) > 150,
+            "Practice did not return Xbox A",
+        )
+        self.size(800, 400)
+        small = self.frame("practice-small")
+        require(
+            self.region(small, 488, 260, 296, 60).count(bytes.fromhex("ff7767")) > 750,
+            "Practice lost the Edit button at minimum size",
+        )
+        self.size(1360, 810)
+        self.click(1125, 520)  # Open L4 in Edit
+        self.app.hover(self.px(100), self.px(15))
+        opened = self.frame()
+        require(
+            bytes.fromhex("492c2e") in self.region(opened, 760, 661, 72, 32)
+            and bytes.fromhex("492c2e") not in self.region(opened, 1024, 370, 69, 24),
+            "Opening the lesson paddle did not leave it unassigned",
+        )
+        self.click(1300, 190)  # Done
+        self.click(337, 216)   # Steam defaults to Guide and warns about Game Bar.
+        self.app.hover(self.px(100), self.px(15))
+        self.frame("steam-button")
+        self.click(1300, 190)
+        self.app.hover(self.px(100), self.px(15))
+        closed = self.frame()
+        save = (1100, 755, 230, 35)
+        require(
+            self.region(closed, *save) == self.region(home, *save) and not self.file.exists(),
+            "Practice dirtied or saved the real layout",
+        )
+
     def verify(self):
         self.app.start()
         self.size(1360, 810)
         start = self.frame("controls")
-        # View -> Switch sets -> Edit buttons -> L4 -> Xbox X -> Rapid
+        self.practice(start)
+        # View -> Use as a set shortcut -> Edit buttons -> L4 -> Xbox X -> Rapid
         for point in [
             (252, 217),
             (1185, 237),
@@ -184,7 +239,7 @@ class Editor:
         require(
             self.region(start, 396, 108, 112, 23)
             != self.region(rapid, 396, 108, 112, 23),
-            "Editing set still displays Base after creating Custom",
+            "Button set to edit still displays Base after creating Custom",
         )
         self.press_settings()
         # Common effective sizes on laptops using display scaling. A
@@ -414,7 +469,7 @@ class Editor:
 
         def choose_existing():
             self.click(974, 678)  # R4
-            self.click(1185, 237)  # Switch sets
+            self.click(1185, 237)  # Use as a set shortcut
             self.click(1328, 244)
             self.click(1177, 290)  # Custom, formerly assigned to View
             self.click(1310, 525)  # Keep tap at 250 ms
@@ -771,7 +826,7 @@ class Editor:
         check = self.region(overview, 442, 338, 26, 100)
         require(
             check.count(bytes.fromhex("ff7767")) > 70,
-            "Play when I switch apps is missing from Controller input",
+            "Play when I switch to a saved game is missing from Controller input",
         )
         existing = self.file.read_bytes() if self.file.exists() else None
         self.click(836, 89)  # Advanced

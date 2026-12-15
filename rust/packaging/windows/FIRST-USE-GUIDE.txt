@@ -5,12 +5,19 @@ Start playing
 -------------
 Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 Choose Play and open your game. PadRelay input works with Steam closed.
-Open Test to check a button. Click a control in Edit to change its action.
-Switch from Edit to your game to minimize PadRelay and play with your last
-saved controls. Return from the taskbar, tray or shortcut to continue the
-same draft. Use Save & play to apply your edits. Test stays paused.
-The first press after switching apps briefly shows your input status.
-To switch manually, turn off Tools > Controller input > Play when I switch apps.
+Try Edit > How to remap to practice without changing your settings.
+To remap L4, choose Controls for > All games, click L4, then choose Xbox > A.
+Check the result in Test. Choose Save & play to use it in your game.
+
+Use Add game and save for game-specific controls. Switching from Edit to
+that game starts play with saved controls. Other apps leave Edit open.
+Turn this off in Tools > Controller input > Play when I switch to a saved game.
+Test stays paused. A fresh press after the reminder clears shows it again.
+
+If asked to save, Cancel returns to editing. Play without saving uses the
+last saved controls. Reopen PadRelay to continue your draft.
+The Steam button sends Xbox Guide by default, which can open Game Bar.
+To change it, choose Edit > Steam > PadRelay > Open PadRelay editor.
 
 To switch back, choose Tools > Controller input > Use PadRelay input.
 For live Steam layouts, open Tools > Controller input > Advanced > Watch setup.

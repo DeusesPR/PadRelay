@@ -1,5 +1,5 @@
-//! One status update per trip away from the editor. Observe the same ordered
-//! button edges and samples as the mapper, without consuming or replaying any.
+//! One status update per watch. Test can rearm after a hint clears.
+//! Observe the mapper’s ordered edges and samples without consuming them.
 use super::{Edge, Frame, OutputReport, SLOTS, Snapshot};
 use serde::{Deserialize, Serialize};
 

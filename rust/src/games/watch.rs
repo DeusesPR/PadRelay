@@ -21,6 +21,16 @@ impl Drop for Matching {
 }
 impl Matching {
     pub fn start(lib: &Library, initial: usize) -> Option<Self> {
+        Self::spawn(lib, initial, false)
+    }
+
+    /// While Edit is in the background, only the exact foreground game
+    /// can start play. Never retain a previous game over an owned window.
+    pub fn foreground(lib: &Library) -> Option<Self> {
+        Self::spawn(lib, 0, true)
+    }
+
+    fn spawn(lib: &Library, initial: usize, foreground_only: bool) -> Option<Self> {
         if lib.games.is_empty() {
             return None;
         }
@@ -29,9 +39,16 @@ impl Matching {
         let (tx, updates) = mpsc::channel();
         std::thread::spawn(move || {
             let mut matcher = games::Matcher::new(&paths);
+            if foreground_only && !matcher.can_identify_foreground() {
+                return;
+            }
             let mut last = initial;
             loop {
-                let n = profile_for(matcher.poll(), &indices, last);
+                let n = if foreground_only {
+                    profile_for(matcher.foreground(), &indices, 0)
+                } else {
+                    profile_for(matcher.poll(), &indices, last)
+                };
                 if n != last {
                     if tx.send(n).is_err() {
                         break;

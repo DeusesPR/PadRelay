@@ -1,12 +1,13 @@
 //! Follow a deliberate switch out of Edit. A background play session keeps
 //! the current inspector mounted and the uncommitted layout in the editor.
 //! The relay only receives the revision and indices of saved profiles.
-use super::{App, Editor, Request, focus};
+use super::{App, Editor, Matching, Request, focus};
 use padrelay::relay::InputStatus;
 use slint::{ComponentHandle, SharedString};
 use std::time::{Duration, Instant};
 
 const SETTLE: Duration = Duration::from_millis(90);
+const HINT_MS: u32 = 2400;
 
 #[derive(Default)]
 struct Focus {
@@ -51,19 +52,26 @@ struct View {
     profile: usize,
     layer: usize,
     page: SharedString,
+    automatic: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Background {
     focus: Focus,
     view: Option<View>,
+    games: Option<Matching>,
     serial: u32,
     watch: Option<u32>,
+    next_test_press: Option<Instant>,
 }
 
 impl Background {
     pub fn parked(&self) -> bool {
         self.view.is_some()
+    }
+
+    pub fn auto_started(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.automatic)
     }
 
     // Players and Updates may be opened from the tray during play. Those
@@ -79,7 +87,18 @@ impl Background {
 }
 
 impl Editor {
+    fn watch_next_press(&mut self) {
+        self.background.next_test_press = None;
+        let ticket = self.background.serial.wrapping_add(1);
+        self.background.serial = ticket;
+        if self.send(Request::WatchUse(Some(ticket))).is_ok() {
+            self.background.watch = Some(ticket);
+        }
+    }
+
     fn stop_watching(&mut self) {
+        self.background.games = None;
+        self.background.next_test_press = None;
         if self.background.watch.take().is_some() {
             let _ = self.send(Request::WatchUse(None));
         }
@@ -106,14 +125,26 @@ impl Editor {
             && matches!(w.get_page().as_str(), "" | "tools" | "input" | "alerts")
     }
 
-    fn auto_play(&mut self, w: &App) -> Result<(), String> {
+    /// Keep the exact inspector mounted until Edit returns. Only a match
+    /// from the foreground watcher should replace the current game's index.
+    pub(super) fn play_preserving_view(
+        &mut self,
+        w: &App,
+        saved_game: Option<usize>,
+    ) -> Result<(), String> {
         let view = View {
             profile: self.book.current,
             layer: self.layer,
             page: w.get_page(),
+            automatic: saved_game.is_some(),
         };
         if self.book.dirty() {
             self.book.park(&mut self.players, self.layer)?;
+        }
+        // Resolve against the saved library after parking the draft. A
+        // reordered draft may have a completely different game at this index.
+        if let Some(game) = saved_game {
+            self.players.automatic = game;
         }
         self.layer = 0;
         self.background.view = Some(view);
@@ -146,7 +177,7 @@ impl Editor {
     pub(super) fn background_tick(&mut self, w: &App) {
         if self.shell.offline || self.client.is_none() {
             self.background.focus = Focus::default();
-            self.background.watch = None;
+            self.stop_watching();
             return;
         }
         // A real minimize, a login session and an explicit Play already
@@ -156,29 +187,26 @@ impl Editor {
         }
         if w.get_playing() && !self.background.parked() {
             self.background.focus = Focus::default();
+            self.stop_watching();
             return;
         }
         if w.window().is_minimized() || !w.window().is_visible() {
             self.background.focus.seen = false;
             self.background.focus.lost = None;
+            if !self.background.parked() {
+                self.stop_watching();
+            }
             return;
         }
-        let change = self
-            .background
-            .focus
-            .update(Instant::now(), focus::editor_focus(w));
+        let now = Instant::now();
+        let active = focus::editor_focus(w);
+        let change = self.background.focus.update(now, active);
         match change {
             Some(Change::Leave) if !w.get_playing() => {
-                if self.can_auto_play(w)
-                    && let Err(e) = self.auto_play(w)
-                {
-                    w.set_hint(e.into());
+                if self.can_auto_play(w) {
+                    self.background.games = Matching::foreground(&self.book.saved);
                 }
-                let ticket = self.background.serial.wrapping_add(1);
-                self.background.serial = ticket;
-                if self.send(Request::WatchUse(Some(ticket))).is_ok() {
-                    self.background.watch = Some(ticket);
-                }
+                self.watch_next_press();
             }
             Some(Change::Return) => {
                 self.stop_watching();
@@ -192,6 +220,26 @@ impl Editor {
                 }
             }
             _ => {}
+        }
+        if active != Some(false) || !self.background.focus.away || w.get_playing() {
+            return;
+        }
+        if let Some(game) = self.background.games.as_ref().and_then(Matching::latest)
+            && game != 0
+            && self.can_auto_play(w)
+        {
+            self.stop_watching();
+            match self.play_preserving_view(w, Some(game)) {
+                Ok(()) => self.watch_next_press(),
+                Err(e) => self.input_issue(w, e),
+            }
+        } else if self.background.next_test_press.is_some_and(|at| now >= at) {
+            self.background.next_test_press = None;
+            if w.get_testing() && w.get_page().is_empty() {
+                // Take a fresh snapshot of held inputs. A timer by itself,
+                // drift or a long hold must never generate another hint.
+                self.watch_next_press();
+            }
         }
     }
 
@@ -238,8 +286,17 @@ impl Editor {
             InputStatus::Paused if w.get_page() == "input-advanced" => {
                 ("PadRelay · Advanced input open", "Choose Play in PadRelay")
             }
-            InputStatus::Paused if w.get_testing() => {
-                ("PadRelay · Test is open", "Switch to Edit to play")
+            InputStatus::Paused if w.get_testing() && w.get_page().is_empty() => {
+                self.background.next_test_press =
+                    Some(Instant::now() + Duration::from_millis(HINT_MS.into()));
+                (
+                    "PadRelay · Test mode",
+                    if self.book.dirty() {
+                        "Click Save & play to resume"
+                    } else {
+                        "Click Play to resume game input"
+                    },
+                )
             }
             InputStatus::Paused if self.book.recovery => {
                 ("PadRelay · Input paused", "Review and save your controls")
@@ -255,7 +312,7 @@ impl Editor {
                 "PadRelay · Input paused",
                 "Finish the open step in PadRelay",
             ),
-            InputStatus::Paused => ("PadRelay · Input paused", "Return to Edit to play"),
+            InputStatus::Paused => ("PadRelay · Input paused", "Choose Play in PadRelay"),
             InputStatus::Starting => ("PadRelay · Connecting", "Preparing Xbox input"),
             InputStatus::Unavailable => ("PadRelay · Xbox unavailable", "Open Tools → Check setup"),
             InputStatus::DesktopBlocked => (
@@ -263,7 +320,7 @@ impl Editor {
                 "Open Tools → Check setup",
             ),
         };
-        self.notify(title, text, 0, 2400, false);
+        self.notify(title, text, 0, HINT_MS, false);
     }
 }
 

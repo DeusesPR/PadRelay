@@ -8,6 +8,7 @@ import { Choice, Check, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Na
 import { Cap, Point, Deck, Highlight, Pen, Trace, Overlay, Paddles } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { BindingPanel } from "binding.slint";
+import { MappingLesson } from "practice.slint";
 
 import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
 import { ControllerSounds, SoundForm } from "sounds.slint";
@@ -75,6 +76,8 @@ export component App inherits Window {
     in property <float> sound-progress;
     in-out property <string> sound-name;
     in property <bool> welcome;
+    in property <[Point]> practice-points;
+    in property <string> practice-result;
     in-out property <bool> connection-guide;
     in property <bool> has-tray;
     in property <bool> can-startup;
@@ -238,6 +241,7 @@ export component App inherits Window {
     in property <bool> simulating-switch;
     in property <bool> screen-test;
     callback pick(int);
+    callback practice(int,int,bool);
     callback command(string);
     callback change(string,int);
     callback create(string,bool,int);
@@ -341,22 +345,30 @@ export component App inherits Window {
                 padding-bottom: root.low ? 8px : root.short ? 5px : root.small ? 8px : 14px;
                 spacing:root.slim ? 7px : root.narrow ? 12px : 24px;
                 Field {
-                    title:"Game profile"; inline:root.low;
+                    title:"Controls for"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {field-label:"Game profile";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
+                        Choice {field-label:"Controls for";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
                             chosen(index)=>{root.change("profile",index);}}
                         if root.editing : KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
                     }
                 }
                 if root.editing : Field {
-                    title:"Editing set"; inline:root.low;
+                    title:root.sets.length>1 ? "Button set to edit" : "Extra controls (optional)"; inline:root.low;
                     HorizontalLayout {
                         spacing:6px;
-                        Choice {field-label:"Editing set";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
+                        if root.sets.length>1 : Choice {field-label:"Button set to edit";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
                             chosen(index)=>{root.change("set",index);}}
-                        KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"New set"; enabled:!root.creating;hit=>{root.command("new");}}
+                        KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:root.sets.length>1 || root.slim ? "New set" : "New button set"; enabled:!root.creating;hit=>{root.command("new");}}
                         if root.layer>0 : KeyButton {dense:root.slim;title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
+                    }
+                }
+                if root.editing && (root.sets.length==1 || root.width>=1270px) : VerticalLayout {
+                    Rectangle {}
+                    KeyButton {
+                        dense:root.slim; icon:@image-url("icons/guide.svg"); quiet:true;
+                        title:root.slim ? "Try a remap" : "How to remap";
+                        enabled:!root.creating; hit=>{root.command("practice");}
                     }
                 }
                 if !root.editing : Field {
@@ -472,7 +484,18 @@ export component App inherits Window {
                 }
             }
         }
-        if root.page!="" : Rectangle {
+        if root.page=="practice" : MappingLesson {
+            vertical-stretch:1;
+            short:root.short; slim:root.slim; low:root.low;
+            points:root.practice-points; result:root.practice-result;
+            photo:root.rear-photo; pose:root.pose;
+            measured(w)=>{root.rear-width=w;}
+            locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
+            practice(source,output,test)=>{root.practice(source,output,test);}
+            change(k,n)=>{root.change(k,n);}
+            leave=>{root.command("close");}
+        }
+        if root.page!="" && root.page!="practice" : Rectangle {
             background:Ink.base;
             vertical-stretch:1;
             VerticalLayout {
@@ -506,6 +529,10 @@ export component App inherits Window {
                     if root.page=="manage" : KeyButton {
                         title:"Add game"; icon:@image-url("icons/add.svg"); dense:root.slim;
                         enabled:!root.renaming-game; hit=>{root.command("games");}
+                    }
+                    if root.page=="guide" && !root.creating && !root.testing && !root.playing : KeyButton {
+                        dense:root.slim; icon:@image-url("icons/press.svg"); title:"Try a remap";
+                        hit=>{root.command("practice");}
                     }
                     if root.page=="guide" : KeyButton {dense:root.slim;
                         icon:@image-url("icons/guide.svg");title:"Help with a control…";
@@ -754,7 +781,7 @@ export component App inherits Window {
             }
         }
         Divider { height:root.bar-line; }
-        HorizontalLayout {
+        if root.page!="practice" : HorizontalLayout {
             height: round(root.footer-height / 1phx) * 1phx - root.bar-line;
             padding-left:root.slim ? 12px : 16px; padding-right:self.padding-left; spacing:root.slim ? 6px : 8px;
             padding-top: root.short ? 6px : root.small ? 10px : 15px; padding-bottom:self.padding-top;

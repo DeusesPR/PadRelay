@@ -104,6 +104,8 @@ pub struct Matcher {
     paths: ProcIndex,
     #[cfg(all(target_os = "linux", feature = "editor"))]
     display: Option<super::x11::Display>,
+    #[cfg(all(target_os = "linux", feature = "editor"))]
+    sway: Option<super::sway::Display>,
     fast: bool,
 }
 
@@ -122,16 +124,41 @@ impl Matcher {
             } else {
                 super::x11::Display::open()
             },
+            #[cfg(all(target_os = "linux", feature = "editor"))]
+            sway: (!empty).then(super::sway::Display::open).flatten(),
             fast: cfg!(windows),
         }
     }
 
     /// Only use the shorter interval if the OS supplied a specific process.
     pub fn interval(&self) -> std::time::Duration {
+        #[cfg(all(target_os = "linux", feature = "editor"))]
+        if self.sway.is_some() && self.display.is_none() {
+            return std::time::Duration::from_millis(450);
+        }
         std::time::Duration::from_millis(if self.fast { 180 } else { 1200 })
     }
 
+    pub(super) fn can_identify_foreground(&self) -> bool {
+        #[cfg(all(target_os = "linux", feature = "editor"))]
+        return self.display.is_some() || self.sway.is_some();
+        #[cfg(not(all(target_os = "linux", feature = "editor")))]
+        cfg!(windows)
+    }
+
     pub fn poll(&mut self) -> Focus {
+        self.lookup(false)
+    }
+
+    /// Starting play is different from selecting a profile during play.
+    /// A running game is never proof that the player switched to it.
+    pub(super) fn foreground(&mut self) -> Focus {
+        self.lookup(true)
+    }
+
+    fn lookup(&mut self, foreground_only: bool) -> Focus {
+        #[cfg(not(target_os = "linux"))]
+        let _ = foreground_only;
         if self.empty {
             return Focus::Other;
         }
@@ -149,10 +176,16 @@ impl Matcher {
         #[cfg(target_os = "linux")]
         {
             #[cfg(feature = "editor")]
-            let pid = self.display.as_ref().and_then(|d| d.pid());
+            let pid = match &self.display {
+                Some(x11) => x11.pid(),
+                None => self.sway.as_ref().and_then(super::sway::Display::pid),
+            };
             #[cfg(not(feature = "editor"))]
             let pid = None;
-            self.fast = pid.is_some();
+            self.fast = foreground_only || pid.is_some();
+            if foreground_only && pid.is_none() {
+                return Focus::Other;
+            }
             self.paths.search(
                 Path::new("/proc"),
                 std::process::id(),

@@ -78,6 +78,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let w = ui::App::new()?;
     display::initialize(&w, &draft.store);
     w.on_locate(editor::locate);
+    let practice = w.as_weak();
+    w.on_practice(move |source, action, test| {
+        if let Some(w) = practice.upgrade() {
+            editor::practice(&w, source as usize, action as u8, test);
+        }
+    });
     editor::bind_highlights(&w);
     // Login can run for an entire session without opening the editor. Keep
     // the two preview images and drawing worker lazy on that path.

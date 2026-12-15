@@ -7,7 +7,14 @@ use padrelay::{games::valid_executable, profiles::Library};
 impl Editor {
     pub(super) fn refresh_library(&self, w: &App) {
         let lib = &self.book.library;
-        w.set_profiles(strings(lib.names()));
+        // Explain where the shared controls apply. Keep the stored profile
+        // and its index unchanged, including after adding the first game.
+        let general = if lib.games.is_empty() {
+            "All games"
+        } else {
+            "All other games"
+        };
+        w.set_profiles(strings(std::iter::once(general).chain(lib.names().skip(1))));
         w.set_profile(self.book.current as i32);
         w.set_automatic_profile(lib.title(self.players.automatic).into());
         w.set_pin_choices(strings(std::iter::once("Automatic").chain(lib.names())));
@@ -30,7 +37,11 @@ impl Editor {
         self.layer = 0;
         self.close_panel(w);
         self.restart(w);
-        w.set_hint(format!("Editing {}.", self.book.library.title(index)).into());
+        w.set_hint(if index == 0 {
+            "These controls apply to every game without its own layout.".into()
+        } else {
+            format!("Changes apply only to {}.", self.book.library.title(index)).into()
+        });
     }
 
     pub fn search(&mut self, w: &App, q: &str) {

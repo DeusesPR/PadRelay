@@ -187,6 +187,44 @@ fn point(
     }
 }
 
+/// Practice is independent of the editor, the profile store and the
+/// hardware relay. Use the same mapper and control geometry as Edit.
+pub(crate) fn practice(w: &App, paddle: usize, output: u8, test: bool) {
+    if w.get_page() != "practice" || !(15..=18).contains(&paddle) || output > 4 {
+        return;
+    }
+    let stock = Layout::default();
+    let mut draft = stock.clone();
+    draft.set_binding(
+        0,
+        paddle,
+        Binding {
+            output,
+            ..Default::default()
+        },
+    );
+    let pressed = if test && output != 0 { 1 << paddle } else { 0 };
+    let result = if pressed == 0 {
+        ""
+    } else {
+        let mut mapper = Mapper::new(&draft, Default::default());
+        let sample = mapper.update(&Default::default(), pressed, 0);
+        let button = sample.buttons.trailing_zeros() as usize;
+        OUTPUT.get(button).copied().unwrap_or("")
+    };
+    let names = draft.names();
+    let points = model(REAR.iter().enumerate().map(|(i, &(id, x, y))| {
+        let mut p = point(&draft, &stock, &names, 0, id, false, pressed);
+        p.rank = column_row(false, false, id);
+        p.cap = photo::cap(false, i);
+        p.cx = x as f32;
+        p.cy = y as f32;
+        p
+    }));
+    w.set_practice_points(points);
+    w.set_practice_result(result.into());
+}
+
 impl Editor {
     fn points(
         &self,

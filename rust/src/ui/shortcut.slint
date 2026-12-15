@@ -21,7 +21,7 @@ export component ShortcutPanel inherits VerticalLayout {
     private property <bool> replacing: root.choose && root.selection > 0;
     spacing: 11px;
 
-    Heading { text: root.choose ? "Switch sets" : root.selection > 0 ? "Edit switch shortcut" : "New action set"; }
+    Heading { text: root.choose ? "Switch sets" : root.selection > 0 ? "Edit switch shortcut" : "New button set"; }
     if root.choose : Field {
         title: "Switch to";
         Choice {
@@ -34,7 +34,8 @@ export component ShortcutPanel inherits VerticalLayout {
         color: Ink.mint; wrap: word-wrap;
     }
     if !root.choose : Muted {
-        text: "Click a control or press it on your pad. Hold two together for a pair.";
+        text: root.latch ? "Press the shortcut once to switch buttons. Press again to go back." :
+            "Hold the shortcut to use this set of controls. Release to go back.";
         wrap: word-wrap;
     }
     if !root.replacing : Field {

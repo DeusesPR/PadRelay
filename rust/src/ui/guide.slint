@@ -117,13 +117,13 @@ export component Guide inherits HorizontalLayout {
             if !root.pairing : VerticalLayout {
                 spacing: 12px;
                 Step {
-                    symbol: @image-url("icons/edit.svg"); title: "Pick a control";
-                    detail: "In Edit, click any button, paddle or stick. Choose Add game to change the controls for just one game.";
+                    symbol: @image-url("icons/edit.svg"); title: "Choose where to use your controls";
+                    detail: "Start with “All games” under “Controls for”. Choose “Add game” to give one game its own controls.";
                 }
                 Divider {}
                 Step {
-                    symbol: @image-url("icons/press.svg"); title: "Hold a button for different controls";
-                    detail: "Pick a button, then Switch sets. Choose While held or Toggle. Add a delay to keep the original action on a tap.";
+                    symbol: @image-url("icons/press.svg"); title: "Map a button";
+                    detail: "In Edit, click the L4 paddle, then choose Xbox → A. You only need a button set if you want a shortcut to switch controls.";
                 }
                 Divider {}
                 Step {
@@ -133,7 +133,7 @@ export component Guide inherits HorizontalLayout {
                 Divider {}
                 Step {
                     symbol: @image-url("icons/play.svg"); title: "Save & play"; tint: Ink.mint;
-                    detail: "Save & play saves your changes and minimizes PadRelay. By default, switching apps from Edit plays with saved controls and keeps your draft.";
+                    detail: "Save & play applies your changes. Switching from Edit to a saved game uses your last save and keeps your draft.";
                 }
                 if !root.playing && !root.creating : HorizontalLayout {
                     height: 40px; spacing: 12px;

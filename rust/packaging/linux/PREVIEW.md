@@ -16,7 +16,11 @@ Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME`
 
 **PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
 
-By default, switching away from **Edit** minimizes the editor and plays with saved controls. Reopen the app to continue the same draft. **Test** stays paused. The first input after switching apps prompts a brief status message on supported desktops. To control this manually, turn off **Play when I switch apps** under **Controller input**.
+Choose **Edit → How to remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
+
+**Play** works on any supported desktop. On X11 and Sway, switching from **Edit** to a game you added and saved can start play automatically. Other apps leave Edit open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** under **Controller input**.
+
+If asked to save, **Cancel** returns to editing. **Play without saving** uses your last saved controls and keeps your draft in memory. **Save & play** applies your edits. **Test** stays paused when you switch apps. On supported desktops a fresh press can repeat the reminder after it clears.
 
 ## Device permissions
 

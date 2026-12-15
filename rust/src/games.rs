@@ -12,8 +12,8 @@
 //!   - Windows: matches the exact foreground window executable path via native
 //!     Win32 FFI (`GetForegroundWindow`, `GetWindowThreadProcessId`,
 //!     `OpenProcess`, `QueryFullProcessImageNameW`).
-//!   - Linux: looks up the active X11 window when available. Otherwise it
-//!     falls back to scanning the current user's processes in `/proc`,
+//!   - Linux: looks up the active X11 or Sway window when available. During
+//!     play it can fall back to scanning the current user's processes in `/proc`,
 //!     matching native binaries and Wine/Proton targets while ignoring desktop,
 //!     Steam, and Wine background helpers and avoiding arbitrary command-line
 //!     argument false positives.
@@ -26,6 +26,8 @@ mod watch;
 pub use match_proc::{Focus, Matcher};
 pub use watch::{Matching, Players};
 mod select;
+#[cfg(all(target_os = "linux", feature = "editor"))]
+mod sway;
 pub(crate) mod vdf;
 #[cfg(all(target_os = "linux", feature = "editor"))]
 mod x11;

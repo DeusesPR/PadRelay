@@ -12,31 +12,32 @@ Hover over a label or a control in the photo to see its white outline. Click to 
 
 Launch PadRelay Next normally. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
 
-## Try a layout in a minute
+## Remap your first button
 
-You can follow these steps without a controller or a virtual controller driver. Launch with `--offline` to leave connected devices alone.
+Want to try it without changing anything? Choose **Edit → How to remap** or **Guide → Try a remap**. Click a rear paddle, choose an Xbox button, then try it on the picture. Practice uses the real mapper and leaves your settings untouched. You can also start the app with `--offline` to leave connected devices alone.
 
-1. Open **Edit**, click **View** above the front of the controller and choose **Switch sets**.
-2. Keep **While held** and the instant shortcut. Choose **Edit buttons**.
-3. Click the rear paddle **L4**. Choose **Xbox → X → Rapid**. The slider sets the number of presses per second.
-4. Open **Test**. Check that your new set is selected under **Set to test**, then click **L4**. Watch the mapped action and press count. Click again to release it. Use **Try shortcut** to check how you enter the set.
-5. **Save changes** keeps the editor open. **Save & play** saves and minimizes it for live play.
+1. Under **Controls for**, leave **All games** selected. To change just one game, choose **Add game** and select its executable. **All other games** is the shared layout for games without their own controls.
+2. Click the **L4** paddle on the back of the controller or click its label. Choose **Xbox → A**. Pressing L4 will now do the same thing as pressing A.
+3. Open **Test** and press L4, or click its label to simulate a press. Look for **Xbox A**. Click again to release it. Test keeps game, keyboard and mouse output paused. **Release all & reset** clears simulated presses and toggles.
+4. **Save changes** keeps the editor open. **Save & play** saves and minimizes it for live play.
 
-Test uses the same mapper as a game. It keeps controller, keyboard and mouse output to other apps paused. **Release all & reset** clears simulated buttons and toggles.
+A **button set** is optional. Use one when the same paddle needs a second action. For example, select **L5 → Use as a set shortcut**, keep **While held**, and choose **Edit buttons**. Map **L4 → Xbox → X** in the new set. L4 sends X while you hold L5 and A when you release it. Use **Button set to edit** to go back to **Base controls**. Test lets you check the shortcut and both actions.
 
 ## Switch between a game and the editor
 
-Switch to your game from **Edit** and PadRelay minimizes. Your last saved controls go live. Reopen PadRelay from the taskbar, tray, app shortcut or a controller button to return to the same profile, action set, control and panel. Unsaved edits stay in memory. Use **Save & play** when you want those edits in the game.
+**Play** works with any game. By default, switching from **Edit** to a game you added and saved also starts play. PadRelay minimizes and uses your last saved controls. Other apps, including screenshot tools, leave Edit open. Return from the taskbar, tray, app shortcut or a controller button to continue the same draft.
 
-On the first deliberate button press, stick movement or trigger squeeze after switching away, a brief corner message tells you whether game input is active or paused. It leaves the game focused. **Test**, calibration, recording a shortcut, Advanced input and open prompts stay paused. Return to **Edit** and switch away again when you're ready.
+To start play yourself every time, turn off **Tools → Controller input → Play when I switch to a saved game**. Automatic play needs the focused game's executable. Windows, supported X11 desktops and Sway can provide that information. On desktops that cannot, choose **Play**.
 
-To control this manually, turn off **Tools → Controller input → Play when I switch apps**. This preference survives a restart. You can still choose **Play** or minimize the editor yourself.
+When you minimize with unsaved changes, **Cancel** returns to editing. **Play without saving** uses your last save and keeps your edits in memory until you return. **Save & play** saves all edits and uses them immediately. To discard all pending edits, cancel and choose **Tools → Undo all**.
+
+A brief corner message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. In Test, another press after the message clears can bring it back. Holding a button won't repeat it.
 
 ## Make it yours
 
 - **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
-- **Steam button shortcut**. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. If there are edits, Next asks what to do with them.
-- **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
+- The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. If there are edits, Next asks what to do with them.
+- **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. Next also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
 - **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for Next releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update.

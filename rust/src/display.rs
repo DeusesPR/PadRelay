@@ -92,7 +92,7 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
         ("play-on-switch", 0..=1) => {
             next.play_on_switch = value != 0;
             if next.play_on_switch {
-                "Switch away from Edit to play with saved controls."
+                "Switch from Edit to a game you’ve added and saved to play."
             } else {
                 "Use Play or minimize the editor to resume game input."
             }

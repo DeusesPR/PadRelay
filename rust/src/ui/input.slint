@@ -190,12 +190,12 @@ export component ControllerInput inherits HorizontalLayout {
         VerticalLayout {
             spacing: 7px;
             Check {
-                text: "Play when I switch apps"; value:root.play-on-switch;
+                text: "Play when I switch to a saved game"; value:root.play-on-switch;
                 changed-to(b) => {root.auto-play(b);}
             }
             Muted {
                 text:root.testing ? "Test keeps game input paused. Choose Play or return to Edit when you’re done." :
-                    root.play-on-switch ? "Leaving Edit minimizes PadRelay and uses saved controls. Reopen it to continue your draft."
+                    root.play-on-switch ? "Use Add game in Edit, then save. Other apps leave Edit open. Return to PadRelay to continue your draft."
                     : "Game input stays paused until you choose Play or minimize the editor.";
                 wrap:word-wrap;
             }

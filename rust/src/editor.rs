@@ -8,6 +8,7 @@ mod library;
 mod live;
 mod locator;
 mod map;
+pub(crate) use map::practice;
 mod photo;
 pub(crate) use photo::{bind_highlights, locate_live as locate};
 mod picker;
@@ -203,7 +204,7 @@ impl Editor {
             if state.book.recovery {
                 "Review your controls. Save to recover your profiles."
             } else {
-                "Click a control to remap it. Test works with or without a controller."
+                "Click a button, then choose its action. Try L4 → Xbox → A."
             }
             .into(),
         );
@@ -429,6 +430,10 @@ impl Editor {
         }
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
+        if w.get_page() == "practice" && key == "practice-edit" && (15..=18).contains(&n) {
+            self.digital_page(w, n);
+            return Ok(());
+        }
         match key {
             "maximize" | "contrast" | "reduce-motion" | "play-on-switch" => {
                 return crate::display::change(w, &self.book.store, key, n);
@@ -781,6 +786,12 @@ impl Editor {
                 }
             }
             "undo" | "redo" => self.travel(w, cmd == "redo"),
+            "practice" if !w.get_creating() && !w.get_testing() && !w.get_playing() => {
+                w.set_capturing(false);
+                w.set_listening(false);
+                w.set_page("practice".into());
+                practice(w, 16, 0, false);
+            }
             "find" => self.find_controls(w),
             "undo-all" if !w.get_creating() => {
                 if self.book.revert(&mut self.players, self.layer, self.source) {
@@ -862,12 +873,18 @@ impl Editor {
                 w.set_playing(true);
                 w.set_testing(false);
                 if self.background.parked() {
-                    // The player already chose another app. Do not reactivate
-                    // a previously remembered game, or minimize over a quick
-                    // return while the relay was loading the saved revision.
-                    self.game_window = Default::default();
-                    if focus::editor_focus(w) != Some(true) {
+                    if self.background.auto_started() {
+                        // An automatic transition must not reactivate an old
+                        // game or minimize over a quick return to the editor.
+                        self.game_window = Default::default();
+                        if focus::editor_focus(w) != Some(true) {
+                            w.window().set_minimized(true);
+                        }
+                    } else {
+                        // Explicitly choosing Play without saving is a request
+                        // to minimize, even while the prompt still has focus.
                         w.window().set_minimized(true);
+                        self.game_window.resume();
                     }
                     w.set_hint(
                         "Playing with saved controls. Your editor is ready to resume.".into(),

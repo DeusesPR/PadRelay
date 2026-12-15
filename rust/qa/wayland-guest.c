@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
     struct zwlr_virtual_pointer_v1 *mouse =
         zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager, NULL);
     flush(display, mouse);
-    // View, Switch sets, Edit buttons, L4, Xbox X, Rapid, Save changes.
+    // View, Use as a set shortcut, Edit buttons, L4, Xbox X, Rapid, Save changes.
     const uint32_t points[][2] = {
         {252,217}, {1185,237}, {1242,609}, {1064,678},
         {1225,385}, {1227,542}, {1125,772}

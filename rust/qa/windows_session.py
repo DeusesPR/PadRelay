@@ -320,18 +320,24 @@ class Timeline:
         self.cursor.write_text("0", encoding="ascii")
 
     def step(self, i):
-        temp = self.home / "next"
-        temp.write_text(str(i), encoding="ascii")
+        advance_cursor(self.home, i)
 
-        def move():
-            try:
-                temp.replace(self.cursor)
-                return True
-            except PermissionError:
-                return False
 
-        until("controller script step", move)
-        time.sleep(0.15)
+def advance_cursor(home, index):
+    # The test SDL library reads the file on every poll. Windows can deny
+    # replacement for the duration of that read. Never expose a partial step.
+    temp = home / "next"
+    temp.write_text(str(index), encoding="ascii")
+
+    def move():
+        try:
+            temp.replace(home / "cursor")
+            return True
+        except PermissionError:
+            return False
+
+    until("controller script step", move)
+    time.sleep(0.15)
 
 
 def startup(exe, home, arguments):

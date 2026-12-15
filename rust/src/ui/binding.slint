@@ -3,7 +3,7 @@ import { StepSlider } from "tuning.slint";
 
 // Each row fits a group of related actions. The ids are independent of the
 // display order so the same choice works on a short screen or a large one.
-component TileGrid inherits VerticalLayout {
+export component TileGrid inherits VerticalLayout {
     in property <[string]> names;
     in property <[[int]]> rows;
     in property <int> first;
@@ -138,7 +138,8 @@ export component BindingPanel inherits VerticalLayout {
     if !root.advanced && root.reserved == "" : VerticalLayout {
         spacing:root.compact ? 8px : 10px;
         if !root.compact && root.shortcut-eligible && root.switch-name == "" : KeyButton {
-            title: "Switch sets  ·  Hold or toggle"; hit => {root.command("new-here");}
+            title: "Use as a set shortcut"; quiet:true; icon:@image-url("icons/press.svg");
+            hit => {root.command("new-here");}
         }
         if !root.compact : Divider {}
         HorizontalLayout {
@@ -149,7 +150,7 @@ export component BindingPanel inherits VerticalLayout {
                 hit=>{root.advanced=true;}
             }
             if root.compact && root.shortcut-eligible && root.switch-name=="" : KeyButton {
-                dense:true;height:32px;title:"Switch sets";hit=>{root.command("new-here");}
+                dense:true;height:32px;title:"Set shortcut";hit=>{root.command("new-here");}
             }
             KeyButton {title:"Clear";dense:root.low;height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
         }
@@ -166,6 +167,10 @@ export component BindingPanel inherits VerticalLayout {
             rows:root.short ? [[1,2,3,4,5,6],[7,8,9,10,11],[12,13,14,15,16,17]] :
                 [[1,2,3,4],[5,6,16,17],[7,8,9,10,11],[12,13,14,15]];
             first:1;current:root.output;clicked(n)=>{root.change("output",n);}
+        }
+        if root.family==0 && (root.output==11 || root.also==11) : Muted {
+            text:"Xbox Guide can open Game Bar on Windows. Choose PadRelay to open this editor instead.";
+            wrap:word-wrap;
         }
         if root.family==1 : VerticalLayout {
             spacing:6px;

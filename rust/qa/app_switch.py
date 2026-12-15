@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import ExitStack
@@ -11,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from locator import ROOT, WINDOWS, Editor, Session, settings, stage
-from windows_session import Xbox, stage_sources, until
+from windows_session import Xbox, advance_cursor, stage_sources, until
 from windows_session import build as windows_build
 
 
@@ -41,6 +42,53 @@ def delay_pause_reply(crate):
         ),
         encoding="utf8",
     )
+    # Wait for the service to capture its baseline, especially after a
+    # synchronous display preference write on a slow VM. A press before
+    # that baseline is a held button, not a new input.
+    arm = "self.watch = ticket.map(|t| use_notice::Watch::new(t, &self.current));"
+    source = relay.read_text(encoding="utf8")
+    assert source.count(arm) == 1
+    relay.write_text(
+        source.replace(
+            arm, arm + """
+                if ticket.is_some() {
+                    let root = std::path::PathBuf::from(std::env::var_os("PADRELAY_QA_DIR").unwrap());
+                    std::fs::write(root.join("watch-ready"), b"ready").unwrap();
+                }""",
+        ),
+        encoding="utf8",
+    )
+    # Non-interactive Windows desktops have no global foreground window.
+    # Resolve the HWND supplied by this private desktop in the game matcher
+    # too. Keep the real Win32 process image and saved path checks.
+    if WINDOWS:
+        source_file = crate / "src/games/match_proc.rs"
+        source = source_file.read_text(encoding="utf8")
+        read_window = "let hwnd = unsafe { GetForegroundWindow() };"
+        assert source.count(read_window) == 1
+        source_file.write_text(
+            source.replace(
+                read_window,
+                """let mut hwnd = unsafe { GetForegroundWindow() };
+    if let Ok(root) = std::env::var("PADRELAY_QA_DIR") {
+        if let Ok(pid) = std::fs::read_to_string(std::path::Path::new(&root).join("other-pid")) {
+            return pid.parse().ok();
+        }
+    }
+    if hwnd.is_null() {
+        unsafe extern "system" { fn IsWindowVisible(handle: Hwnd) -> i32; }
+        if let Some(id) = std::env::var("PADRELAY_QA_GAME").ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&id| unsafe { IsWindowVisible(id as Hwnd) } != 0) {
+            hwnd = id as Hwnd;
+        } else {
+            // The player picker and the editor belong to this process.
+            return Some(std::process::id());
+        }
+    }""",
+            ),
+            encoding="utf8",
+        )
 
 
 def build(folder, prepare=None):
@@ -105,11 +153,16 @@ class LinuxSwitch:
             t == kind and (kind != self.change or arg == 3) for t, arg in self.sent
         )
 
-    def leave(self):
-        from Xlib import X
+    def leave(self, game=True):
+        from Xlib import X, Xatom
 
         self.messages(self.change)
         self.sent.clear()
+        self.other.change_property(
+            self.desktop.intern_atom("_NET_WM_PID"), Xatom.CARDINAL, 32,
+            [os.getpid() if game else os.getppid()],
+        )
+        self.app.root.change_property(self.active, Xatom.WINDOW, 32, [self.other.id])
         self.other.map()
         self.other.set_input_focus(X.RevertToParent, X.CurrentTime)
         self.desktop.sync()
@@ -147,6 +200,7 @@ class LinuxSwitch:
         if how != "taskbar":
             until("original editor activation", lambda: self.messages(self.active))
         self.other.unmap()
+        self.app.root.change_property(self.active, Xatom.WINDOW, 32, [self.app.win.id])
         self.app.win.change_property(self.state, Xatom.ATOM, 32, [])
         self.app.win.map()
         self.app.win.set_input_focus(X.RevertToParent, X.CurrentTime)
@@ -192,7 +246,12 @@ class WindowsSwitch:
         # This variable is read exclusively in the disposable QA build.
         self.app.game = self.other
 
-    def leave(self):
+    def leave(self, game=True):
+        marker = self.app.home / "other-pid"
+        if game:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.write_text(str(os.getppid()), encoding="ascii")
         self.show(self.other, 5)
         self.set_fg(self.other)
         assert self.w.visible(self.other) and self.fg() in (None, self.other)
@@ -246,6 +305,7 @@ class WindowsSwitch:
         until("same window restored", lambda: not self.iconic(self.app.h))
         self.set_fg(self.app.h)
         self.show(self.other, 0)
+        (self.app.home / "other-pid").unlink(missing_ok=True)
 
 
 class SwitchSession(Session):
@@ -299,9 +359,18 @@ def run(exe, home, output):
             [exe, "map", key, action], env=env, cwd=home, check=True, timeout=12
         )
     file = profiles / "preferences.json"
-    saved = file.read_bytes()
+    library = json.loads(file.read_bytes())
+    executable = str(Path(sys.executable if WINDOWS else "/proc/self/exe").resolve())
+    library["games"] = [{
+        "name": "Saved game",
+        "executables": [str(home / "Other.exe"), executable],
+        "profile": library["default"],
+    }]
+    saved = json.dumps(library).encode()
+    file.write_bytes(saved)
     commands = ["add 11 0x28de 0x1302\nstate 11 path first"]
-    for button in (1, 1, 1, 5, 1, 1, 1, 1):
+    # B, Steam (open/return to the editor), three prompt choices and Test.
+    for button in (1, 1, 1, 5, 5, 5, 5, 1, 1, 1, 1, 1):
         commands.extend(f"button 11 {button} {value}" for value in (1, 0))
     script = ""
     for index, command in enumerate(commands):
@@ -311,8 +380,7 @@ def run(exe, home, output):
     (home / "script").write_text(script, encoding="ascii")
 
     def step(index):
-        (home / "cursor").write_bytes(f"{index}\n".encode())
-        time.sleep(0.15)
+        advance_cursor(home, index)
 
     with ExitStack() as stack:
         app = SwitchSession(exe, home, 1)
@@ -347,6 +415,18 @@ def run(exe, home, output):
                 "Switching windows wrote an unsaved change"
             )
 
+        # The game process is running throughout. Selecting a different app
+        # must not start Play, even if a game was recently used or is visible.
+        switch.leave(game=False)
+        time.sleep(0.75)
+        switch.stays_open()
+        assert file.read_bytes() == saved
+        switch.restore("taskbar")
+        verify_draft("ordinary-app")
+        print("An unrelated window left Edit open while the saved game was running.")
+        switch.leave(game=False)
+        time.sleep(0.5)
+        switch.stays_open()
         switch.leave()
         switch.minimize()
         if WINDOWS:
@@ -411,6 +491,39 @@ def run(exe, home, output):
         switch.restore("controller")
         step(8)
         verify_draft("controller")
+        # The controller's return binding must ask rather than save by
+        # accident. Exercise dismissal with the mouse and keyboard, then
+        # resume with the actual prior mapping and recover the same draft.
+        def prompt(index, name=None):
+            step(index)
+            step(index + 1)
+            app.hover(149, 16)
+            time.sleep(0.4)
+            dialog = editor.frame(name)
+            button = editor.region(dialog, 807, 449, 109, 43)
+            assert button.count(bytes.fromhex("ff7767")) > 850, "No save prompt"
+            assert file.read_bytes() == saved
+            expect(0)
+
+        prompt(9, "save-prompt")
+        editor.click(463, 469)  # Cancel
+        verify_draft("cancelled")
+        prompt(11)
+        app.key("Escape")
+        verify_draft("escaped")
+        prompt(13)
+        editor.click(666, 469)  # Play without saving
+        switch.minimize()
+        step(15)
+        expect(1 << 4)  # Previous Y, not draft X.
+        step(16)
+        expect(0)
+        switch.restore("taskbar")
+        verify_draft("unsaved-return")
+        print(
+            "Cancel and Escape kept the draft. Play without saving used Y "
+            "and restored the same inspector with X."
+        )
         switch.leave()
         switch.minimize()
         switch.restore("launcher")
@@ -441,10 +554,23 @@ def run(exe, home, output):
         time.sleep(0.4)
         switch.stays_open()
         until("previous hint to clear", lambda: not switch.popup())
-        step(9)
+        ready = home / "watch-ready"
+        until("first Test watch", ready.exists)
+        ready.unlink()
+        step(17)
         until("paused Test corner hint", switch.popup)
         expect(0)
-        step(10)
+        until("Test hint to expire", lambda: not switch.popup())
+        until("next Test watch", ready.exists)
+        time.sleep(0.4)
+        assert not switch.popup(), "A held button repeated the Test reminder"
+        step(18)
+        assert not switch.popup(), "A release repeated the Test reminder"
+        step(19)
+        until("Test reminder after a new press", switch.popup)
+        expect(0)
+        step(20)
+        print("Test reminded on a fresh press, with no repeat from a hold or release.")
         switch.stays_open()
         switch.restore("taskbar")
         time.sleep(0.3)
@@ -458,9 +584,9 @@ def run(exe, home, output):
         page = editor.frame("input")
         switch.leave()
         switch.minimize()
-        step(11)
-        expect(1 << 3)  # Saved X is now active.
-        step(12)
+        step(21)
+        expect(1 << 4)  # The saved game still uses Y, even after saving X in Default.
+        step(22)
         expect(0)
         switch.restore("taskbar")
         time.sleep(0.5)
@@ -502,18 +628,20 @@ def run(exe, home, output):
             "Following Advanced setup paused the lesson and left input and profiles alone."
         )
 
-        editor.click(617, 462)  # Play when I switch apps
+        editor.click(617, 462)  # Play when I switch to a saved game
         display = profiles / "padrelay-next-display.json"
         until("app switching preference", display.exists)
         assert json.loads(display.read_bytes())["play_on_switch"] is False
+        ready.unlink(missing_ok=True)
         switch.leave()
+        until("manual play watch", ready.exists)
         time.sleep(0.4)
         switch.stays_open()
         until("previous hint to clear", lambda: not switch.popup())
-        step(13)
+        step(23)
         until("manual play hint", switch.popup)
         expect(0)
-        step(14)
+        step(24)
         switch.stays_open()
         switch.restore("taskbar")
         time.sleep(0.35)
@@ -569,7 +697,8 @@ def game_draft(exe, home, output, preferences):
             "name": "Harbor racing",
             "executables": [str(home / "Library" / "Harbor.exe")],
             "profile": original,
-        }
+        },
+        library["games"][0],
     ]
     file = profiles / "preferences.json"
     saved = json.dumps(library).encode()
@@ -585,7 +714,7 @@ def game_draft(exe, home, output, preferences):
         if not WINDOWS:
             switch = LinuxSwitch(app, stack)
         time.sleep(1.6)
-        # View > Switch sets > Edit buttons > L4 > Xbox X > Rapid.
+        # View > Use as a set shortcut > Edit buttons > L4 > Xbox X > Rapid.
         for point in [
             (252, 217),
             (1185, 237),
