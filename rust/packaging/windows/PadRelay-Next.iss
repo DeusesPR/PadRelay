@@ -15,18 +15,18 @@
 #endif
 
 [Setup]
-; Distinct AppId for PadRelay Next (never collides with stable PadRelay).
+; Distinct AppId for PadRelay (never collides with PadRelay Legacy).
 AppId={{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905}
-AppName=PadRelay Next
+AppName=PadRelay
 AppVersion={#AppVersion}
-AppVerName=PadRelay Next {#AppVersion} (Preview)
-UninstallDisplayName=PadRelay Next ({#AppVersion} Preview)
+AppVerName=PadRelay {#AppVersion} (Preview)
+UninstallDisplayName=PadRelay ({#AppVersion} Preview)
 VersionInfoVersion={#VersionInfoVersion}
-VersionInfoProductName=PadRelay Next
+VersionInfoProductName=PadRelay
 VersionInfoProductVersion={#VersionInfoVersion}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoTextVersion={#AppVersion}
-VersionInfoDescription=PadRelay Next {#AppVersion} Preview Setup for Windows x64
+VersionInfoDescription=PadRelay {#AppVersion} Preview Setup for Windows x64
 VersionInfoCompany=PadRelay contributors
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
@@ -34,7 +34,7 @@ AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
 AppUpdatesURL=https://github.com/DeusesPR/PadRelay/releases
 AppCopyright=Copyright 2025-2026 Peter Repukat and PadRelay contributors
 DefaultDirName={localappdata}\PadRelay-Next
-DefaultGroupName=PadRelay Next
+DefaultGroupName=PadRelay (Preview)
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -51,7 +51,7 @@ WizardImageFile=
 WizardImageFileDynamicDark=
 WizardImageBackColor=#FFF0EC
 WizardImageBackColorDynamicDark=#1B1C23
-UsePreviousTasks=no
+UsePreviousTasks=yes
 Compression=lzma2
 SolidCompression=yes
 LicenseFile={#RepoRoot}\LICENSE.txt
@@ -62,23 +62,23 @@ CloseApplications=no
 
 [Messages]
 WizardSelectDir=Install folder
-SelectDirDesc=Choose where to install PadRelay Next (separate from stable PadRelay).
+SelectDirDesc=Choose where to install PadRelay (separate from PadRelay Legacy).
 WizardSelectTasks=Optional shortcuts
-SelectTasksDesc=Choose optional shortcuts for PadRelay Next.
-SelectTasksLabel2=Sign-in auto-start is optional and managed inside PadRelay Next only. Setup does not change Windows startup entries.
-WizardReady=Ready to install PadRelay Next
-ReadyLabel1=Setup installs PadRelay Next into your per-user folder. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
+SelectTasksDesc=Choose optional shortcuts for PadRelay.
+SelectTasksLabel2=Sign-in auto-start is optional and managed inside PadRelay only. Setup does not change Windows startup entries.
+WizardReady=Ready to install PadRelay
+ReadyLabel1=Setup installs PadRelay into your per-user folder. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
 ReadyLabel2a=Choose Install to continue or Back to review your choices.
 ReadyLabel2b=Choose Install to continue.
 ReadyMemoTasks=Optional shortcuts
-FinishedHeadingLabel=PadRelay Next is installed
-FinishedLabel=PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
-FinishedLabelNoIcons=PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
+FinishedHeadingLabel=PadRelay is installed
+FinishedLabel=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
+FinishedLabelNoIcons=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
 FinishedRestartLabel=The driver installer asked Windows to restart. You can restart later. The editor and mapping tester work before then.%n%nRestart now?
-ClickFinish=Quit any other running PadRelay instance before starting PadRelay Next with a controller.
+ClickFinish=Quit PadRelay Legacy before using a controller with this preview.
 
 [Tasks]
-Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay Next"; GroupDescription: "Shortcuts"; Flags: unchecked
+Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay (Preview)"; GroupDescription: "Shortcuts"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\PadRelay-Next.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -91,17 +91,16 @@ Source: "{#StageDir}\FIRST-USE-GUIDE.txt"; DestDir: "{app}"; Flags: ignoreversio
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\PadRelay Next"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay Next {#AppVersion} Preview"
-Name: "{userdesktop}\PadRelay Next"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay Next {#AppVersion} Preview"; Tasks: desktopicon
+Name: "{userprograms}\PadRelay (Preview)"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion} Preview"; BeforeInstall: UpgradeShortcut('{userprograms}')
+Name: "{userdesktop}\PadRelay (Preview)"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion} Preview"; Tasks: desktopicon; BeforeInstall: UpgradeShortcut('{userdesktop}')
 
 [Run]
 ; Optional launch of this preview only. The usbip-win2 installer is not a [Run] entry.
-Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay Next"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
-; Intentionally no [Registry] section: optional auto-start is managed by the
-; PadRelay Next app itself and this installer never writes or overwrites Run entries.
+; Setup leaves sign-in entries unchanged during installation.
 ; Intentionally no [UninstallDelete] or [UninstallRun] section: uninstall keeps
-; %APPDATA%\PadRelay-Next, stable PadRelay, and any usbip-win2 driver.
+; %APPDATA%\PadRelay-Next, PadRelay Legacy, and any usbip-win2 driver.
 
 [Code]
 var
@@ -113,6 +112,55 @@ var
   RestartRequired: Boolean;
 
 #include "DriverOffer.iss"
+
+// Read the existing link through the Windows shell, without resolving or
+// launching it. The unused methods preserve the COM vtable positions.
+type
+  IShellLinkW = interface(IUnknown)
+    '{000214F9-0000-0000-C000-000000000046}'
+    function GetPath(Path: String; Size: Integer; FindData: THandle; Flags: DWORD): HResult;
+    procedure GetIDList;
+    procedure SetIDList;
+    procedure GetDescription;
+    procedure SetDescription;
+    procedure GetWorkingDirectory;
+    procedure SetWorkingDirectory;
+    function GetArguments(Args: String; Size: Integer): HResult;
+  end;
+  IPersistFile = interface(IUnknown)
+    '{0000010B-0000-0000-C000-000000000046}'
+    procedure GetClassID;
+    procedure IsDirty;
+    function Load(Path: String; Mode: DWORD): HResult;
+  end;
+
+// Only move a shortcut that belongs to this exact install. The original
+// PadRelay.lnk belongs to Legacy and may be in the same Start menu.
+procedure UpgradeShortcut(const Folder: String);
+var
+  OldLink, NewLink, Target, Args: String;
+  Link: IShellLinkW;
+begin
+  OldLink := ExpandConstant(Folder + '\PadRelay Next.lnk');
+  NewLink := ExpandConstant(Folder + '\PadRelay (Preview).lnk');
+  if not FileExists(OldLink) or FileExists(NewLink) then
+    Exit;
+  try
+    Link := IShellLinkW(CreateComObject(StringToGuid('{00021401-0000-0000-C000-000000000046}')));
+    OleCheck(IPersistFile(Link).Load(OldLink, 0));
+    SetLength(Target, 32768);
+    SetLength(Args, 32768);
+    OleCheck(Link.GetPath(Target, Length(Target), 0, 4));
+    OleCheck(Link.GetArguments(Args, Length(Args)));
+    Target := Copy(Target, 1, Pos(#0, Target) - 1);
+    if (Args[1] = #0) and
+       (CompareText(Target, ExpandConstant('{app}\PadRelay-Next.exe')) = 0) then
+      if not RenameFile(OldLink, NewLink) then
+        Log('Kept the previous shortcut because it could not be renamed.');
+  except
+    Log('Kept the previous shortcut because its target could not be verified.');
+  end;
+end;
 
 function UserChoseDriverInstall(): Boolean;
 begin
@@ -128,8 +176,8 @@ begin
     Result := 'Detected usbip-win2 ' + DriverVersionAtStart + '.'
   else
     Result := 'Detected an existing usbip-win2 driver.';
-  Result := Result + ' PadRelay Next will reuse it and will not repair, upgrade, or remove it.' + #13#10#13#10 +
-    'Stable PadRelay and its settings stay in place. Profiles for this preview stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
+  Result := Result + ' PadRelay will reuse it and will not repair, upgrade, or remove it.' + #13#10#13#10 +
+    'PadRelay Legacy and its settings stay in place. Profiles for this preview stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
     'You can edit and test as soon as Setup finishes.';
   if (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
     Result := Result + #13#10#13#10 +
@@ -139,17 +187,17 @@ end;
 function FinishedDriverText(): String;
 begin
   if DriverOutcome = 'unchanged' then
-    Result := 'PadRelay Next is installed. The existing usbip-win2 driver was left unchanged. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'PadRelay is installed. The existing usbip-win2 driver was left unchanged. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
   else if DriverOutcome = 'skip-choice' then
-    Result := 'PadRelay Next is installed without adding usbip-win2. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'PadRelay is installed without adding usbip-win2. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
   else if DriverOutcome = 'success' then
-    Result := 'PadRelay Next is installed. usbip-win2 ' + USBIPVersion + ' is ready. You can edit, test, and use a virtual Xbox controller in games. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'PadRelay is installed. usbip-win2 ' + USBIPVersion + ' is ready. You can edit, test, and use a virtual Xbox controller in games. Profiles stay in %APPDATA%\PadRelay-Next.'
   else if DriverOutcome = 'canceled' then
-    Result := 'PadRelay Next is installed. The USB/IP driver was not changed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'PadRelay is installed. The USB/IP driver was not changed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
   else if DriverOutcome = 'failed' then
-    Result := 'PadRelay Next is installed. The USB/IP driver setup did not finish. You can still edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'PadRelay is installed. The USB/IP driver setup did not finish. You can still edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
   else
-    Result := 'PadRelay Next is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.';
+    Result := 'PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.';
 end;
 
 procedure BrandWizard();
@@ -240,9 +288,9 @@ begin
   if WizardSilent then
     Exit;
   if Outcome = 'canceled' then
-    Text := 'The USB/IP driver was not installed. The download was canceled, or Windows was not given permission. PadRelay Next will still be installed. You can edit profiles and use the mapping tester.'
+    Text := 'The USB/IP driver was not installed. The download was canceled, or Windows was not given permission. PadRelay will still be installed. You can edit profiles and use the mapping tester.'
   else if Outcome = 'failed' then
-    Text := 'The USB/IP driver setup did not finish. PadRelay Next does not remove drivers. PadRelay Next will still be installed, and you can edit and test.'
+    Text := 'The USB/IP driver setup did not finish. PadRelay does not remove drivers. PadRelay will still be installed, and you can edit and test.'
   else
     Exit;
   SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);
@@ -361,8 +409,8 @@ begin
 
   Log('Cannot replace ' + Busy + '. ' + Reason);
   Result :=
-    'PadRelay Next cannot update ' + Busy + ' because the file is currently in use.' + #13#10#13#10 +
-    'Close PadRelay Next (and save any unsaved profile changes), then try again.' + #13#10#13#10 +
+    'PadRelay cannot update ' + Busy + ' because the file is currently in use.' + #13#10#13#10 +
+    'Close PadRelay (and save any unsaved profile changes), then try again.' + #13#10#13#10 +
     Reason;
 end;
 

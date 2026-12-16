@@ -219,7 +219,7 @@ Build the packages first. The workspace tasks below run on Ubuntu x86-64, includ
 
 ## Optional public download check
 
-The normal test suite uses local release data. To test the live GitHub release endpoint, HTTPS redirects and checksums without writing a package or running an installer, run the following command from the repository root. It reads the published stable Windows setup or Linux Debian package, according to the host system. This test never offers a stable package to Next.
+The normal test suite uses local release data. To test the live GitHub release endpoint, HTTPS redirects and checksums without writing a package or running an installer, run the following command from the repository root. It reads the published stable Windows setup or Linux Debian package, according to the host system. The Rust app ignores PadRelay Legacy releases.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml --locked --lib public_asset_stream -- --ignored

@@ -32,7 +32,7 @@ export component ReleasePanel inherits VerticalLayout {
             horizontal-stretch: 1;
             spacing: 4px;
             Heading {
-                text: root.offered ? "PadRelay Next  " + root.info.available : root.status;
+                text: root.offered ? "PadRelay  " + root.info.available : root.status;
                 font-size: 19px;
             }
             Muted { text: "Your version  " + root.installed; }
@@ -115,7 +115,7 @@ export component ReleasePanel inherits VerticalLayout {
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the request." :
                 root.info.saved ? (root.unsaved ? "Save or undo your edits before opening the update." :
                     root.playing ? "Return to Edit before opening the update." :
-                    "Opening the package closes PadRelay Next. Your saved profiles stay on this computer.") :
+                    "Opening the package closes PadRelay. Your saved profiles stay on this computer.") :
                 root.info.formats.length>0 ? "Choose a folder to save the update. Setup only opens when you ask." : "";
         }
         if root.active : KeyButton {

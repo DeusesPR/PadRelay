@@ -1,11 +1,11 @@
-# PadRelay Next preview — session permissions for the 2026 Steam Controller.
+# PadRelay preview — session permissions for the 2026 Steam Controller.
 #
 # Grants the active desktop session (TAG+="uaccess") read/write access to:
 #   1. /dev/uinput (virtual Xbox 360 controllers without root)
 #   2. Valve 2026 Steam Controller hidraw interfaces
 #
 # These rules live in their own file so installing or removing this preview
-# leaves the stable PadRelay rules in place.
+# leaves the PadRelay Legacy rules in place.
 
 # Kernel uinput virtual input device
 KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

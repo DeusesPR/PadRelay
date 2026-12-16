@@ -141,7 +141,7 @@ export component Sharing inherits VerticalLayout {
     spacing:short?7px:tight?12px:18px;
     HorizontalLayout {
         height:38px;spacing:6px;
-        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From older versions"] : KeyButton {dense:root.slim;
+        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy"] : KeyButton {dense:root.slim;
             title:tabtitle;
             selected:root.data.tab==i;
             quiet:!self.selected;
@@ -197,7 +197,7 @@ export component Sharing inherits VerticalLayout {
                     if !root.short : Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
                     if !root.short && root.save : Divider {}
                     if !root.short && root.save : Label {text:"Share with another player";font-weight:700;}
-                    if !root.short && root.save : Muted {text:root.data.extended ? "Export for Next keeps your exact settings on Windows and Linux. Export for earlier versions shows what will change." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                    if !root.short && root.save : Muted {text:root.data.extended ? "Export layout keeps your settings on Windows and Linux. Export for Legacy shows what will change for PadRelay Legacy." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
                     if !root.short : Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
                     Rectangle {vertical-stretch:1;}
                 }
@@ -205,7 +205,7 @@ export component Sharing inherits VerticalLayout {
             if !root.save && !root.data.copying : VerticalLayout {
                 spacing:10px;
                 if !root.short && (root.data.tab==4 || root.data.tab==5) : Muted {
-                    text:root.data.tab==4 ? "Copies controls from the earlier app. Original profiles stay untouched." : "Review the controls before loading a draft.";
+                    text:root.data.tab==4 ? "Copy controls from PadRelay Legacy. Your original profiles stay untouched." : "Review the controls before loading a draft.";
                     wrap:word-wrap;
                 }
                 TextField {

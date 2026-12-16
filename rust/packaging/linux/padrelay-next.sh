@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PadRelay Next desktop launcher.
+# PadRelay desktop launcher.
 # Starts the preview binary only when libSDL3.so.0 sits in the same directory.
 # Does not elevate and does not change udev rules or user settings.
 set -euo pipefail
@@ -32,8 +32,8 @@ program="$bundle/padrelay-next"
 library="$bundle/libSDL3.so.0"
 if [[ ! -f "$library" || -L "$library" || ! -f "$program" ||
       ! -x "$program" || -L "$program" || "$self" -ef "$program" ]]; then
-    show_error "PadRelay Next" \
-"Could not find the PadRelay Next program and libSDL3.so.0 in the same directory.
+    show_error "PadRelay" \
+"Could not find the PadRelay program and libSDL3.so.0 in the same directory.
 
 This preview loads that library from beside its executable. Extract the portable archive and run its padrelay-next launcher, or reinstall the padrelay-next package."
     exit 1

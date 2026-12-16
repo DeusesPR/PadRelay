@@ -31,7 +31,7 @@ pub enum Command {
     Quit,
 }
 
-pub(crate) const APP_NAME: &str = "PadRelay Next";
+pub(crate) const APP_NAME: &str = "PadRelay";
 pub(crate) const LOGIN_FLAG: &str = "--play";
 
 /// Shared tray state mirrored to the native icon tooltip and menu items.
@@ -244,14 +244,14 @@ impl Tray {
     }
 }
 
-/// Reports whether PadRelay Next is currently registered to start at sign-in.
+/// Reports whether PadRelay is currently registered to start at sign-in.
 pub fn startup_enabled() -> bool {
     startup::startup_enabled()
 }
 
-/// Registers or removes PadRelay Next's opt-in sign-in entry (`--play`).
+/// Registers or removes PadRelay's opt-in sign-in entry (`--play`).
 ///
-/// Only replaces or removes entries owned by PadRelay Next; refuses to
+/// Only replaces or removes entries owned by PadRelay; refuses to
 /// overwrite or delete unrelated commands.
 pub fn set_startup(enabled: bool) -> Result<(), String> {
     startup::set_startup(enabled)
@@ -264,14 +264,14 @@ mod tests {
     #[test]
     fn tray_state_tooltips_and_labels() {
         let idle = TrayState::default();
-        assert_eq!(idle.tooltip(), "PadRelay Next — Idle");
+        assert_eq!(idle.tooltip(), "PadRelay — Idle");
 
         let playing = TrayState {
             playing: true,
             startup: true,
             update: false,
         };
-        assert_eq!(playing.tooltip(), "PadRelay Next — Playing");
+        assert_eq!(playing.tooltip(), "PadRelay — Playing");
 
         let playing_update = TrayState {
             playing: true,
@@ -280,7 +280,7 @@ mod tests {
         };
         assert_eq!(
             playing_update.tooltip(),
-            "PadRelay Next — Playing — Update available"
+            "PadRelay — Playing — Update available"
         );
 
         let idle_update = TrayState {
@@ -288,9 +288,6 @@ mod tests {
             startup: false,
             update: true,
         };
-        assert_eq!(
-            idle_update.tooltip(),
-            "PadRelay Next — Idle — Update available"
-        );
+        assert_eq!(idle_update.tooltip(), "PadRelay — Idle — Update available");
     }
 }

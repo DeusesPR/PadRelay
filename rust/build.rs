@@ -62,11 +62,11 @@ fn windows_resources(out: &std::path::Path) {
         })
         .unwrap_or_else(|| "rc.exe".into());
     for (bin, filename, description) in [
-        ("padrelay", "PadRelay-Next.exe", "PadRelay Next"),
+        ("padrelay", "PadRelay-Next.exe", "PadRelay"),
         (
             "padrelay-cli",
             "PadRelay-Next-CLI.exe",
-            "PadRelay Next terminal tools",
+            "PadRelay terminal tools",
         ),
     ] {
         let src = format!("{bin}.rc");
@@ -90,7 +90,7 @@ BEGIN
             VALUE "FileVersion", "{version}\0"
             VALUE "InternalName", "{bin}\0"
             VALUE "OriginalFilename", "{filename}\0"
-            VALUE "ProductName", "PadRelay Next\0"
+            VALUE "ProductName", "PadRelay\0"
             VALUE "ProductVersion", "{version}\0"
         END
     END

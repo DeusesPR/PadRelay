@@ -241,7 +241,7 @@ impl Editor {
             w.set_page("updates".into());
             self.version.refresh(w);
             w.set_hint(
-                "Checks only look for PadRelay Next. You choose when to install an update.".into(),
+                "Checks exclude PadRelay Legacy. You choose when to install updates.".into(),
             );
             return Ok(());
         }

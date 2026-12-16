@@ -39,7 +39,7 @@ d=display.Display()
 root=d.screen().root
 for _ in range(400):
     for w in root.query_tree().children:
-        if w.get_wm_name()!="PadRelay Next" or w.get_attributes().map_state!=X.IsViewable:
+        if w.get_wm_name()!="PadRelay" or w.get_attributes().map_state!=X.IsViewable:
             continue
         pid=w.get_full_property(d.intern_atom("_NET_WM_PID"),X.AnyPropertyType).value[0]
         binary=Path(f"/proc/{pid}/exe").resolve(strict=True)

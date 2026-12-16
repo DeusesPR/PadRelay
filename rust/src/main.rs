@@ -38,12 +38,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 e.kind(),
                 std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock
             ) {
-                "Quit the running copy of PadRelay before starting PadRelay Next.".to_owned()
+                "Another copy is using the controller. Quit PadRelay Legacy or the other copy of PadRelay, then try again.".to_owned()
             } else {
                 format!("Could not start the editor. {e}")
             };
             rfd::MessageDialog::new()
-                .set_title("PadRelay Next")
+                .set_title("PadRelay")
                 .set_description(message)
                 .show();
             return Ok(());
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(mut draft) = Workspace::load().inspect_err(|e| {
         if !offline {
             rfd::MessageDialog::new()
-                .set_title("Could not open PadRelay Next")
+                .set_title("Could not open PadRelay")
                 .set_description(e)
                 .show();
         }

@@ -108,13 +108,13 @@ export component AdvancedInput inherits HorizontalLayout {
                 hit => { root.command("steam-tutorial"); }
             }
         }
-        Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Add PadRelay Next as a shortcut."; }
+        Step { number:1; text:"In Steam, choose Games → Add a Non-Steam Game. Add PadRelay as a shortcut."; }
         HorizontalLayout {
             padding-left:root.slim?14px:28px; spacing:10px; height:36px; alignment:start;
             CopyButton {width:root.slim?130px:148px; dense:root.slim; action:"Copy app path"; data:root.path;}
             KeyButton {width:root.slim?152px:180px; dense:root.slim; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
         }
-        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Save your edits. Quit PadRelay Next from Tools → Updates & startup, then launch it from Steam."; }
+        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Save your edits. Quit PadRelay from Tools → Updates & startup, then launch it from Steam."; }
         Step { number:3; text:"Check that Steam Input is selected here. Try your buttons in Test, then choose Play."; }
         Divider {}
         Muted {text:"Prefer to play without Steam? Import a saved layout and review the controls before saving.";wrap:word-wrap;}
@@ -169,7 +169,7 @@ export component ControllerInput inherits HorizontalLayout {
             }
             Label {
                 font-size: root.short ? 14px : 16px; wrap: word-wrap;
-                text:root.offline ? "You can edit and test offline. Open PadRelay Next normally to play without Steam." :
+                text:root.offline ? "You can edit and test offline. Open PadRelay normally to play without Steam." :
                     root.busy ? "Wait a moment while PadRelay reconnects." :
                     root.mode == 2 ? "Another app can use the controller. Switch back here to play with PadRelay." :
                     !root.running ? "The controller service stopped. Reconnect to play without Steam." :

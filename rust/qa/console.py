@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ def terminal(executable: Path, directory: Path) -> Callable[..., str]:
 
 def verify(executable: Path, directory: Path) -> None:
     run = terminal(executable, directory)
-    if not run("--version").startswith("PadRelay Next "):
+    if not re.match(r"^PadRelay \d+\.\d+\.\d+\b", run("--version")):
         raise RuntimeError("Unexpected terminal version.")
     name = "Travel layout.json"
     run("map", "l4", "x", "--profile", name)

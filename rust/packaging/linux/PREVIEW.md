@@ -1,18 +1,18 @@
-# PadRelay Next for Linux · 0.1.0-dev preview
+# PadRelay for Linux · 0.1.0-dev preview
 
-This is a native x86-64 desktop preview of the Rust and Slint editor. It is packaged as **padrelay-next**. The stable PadRelay Linux package, its menu entry, its udev rules, and its user service stay in place.
+This is a native x86-64 desktop preview of the Rust and Slint editor. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
 The program runs as your desktop user. It is not an elevated app. It loads `libSDL3.so.0` from the same directory as the `padrelay-next` executable. Keep those two files together.
 
 ## Launch
 
-- Installed package: open **PadRelay Next** in the application menu, or run `padrelay-next`.
+- Installed package: open **PadRelay (Preview)** in the application menu, or run `padrelay-next`.
 - Portable archive: run `./padrelay-next` from the extracted folder.
 - Offline editor, without opening a controller: `padrelay-next --offline`.
 
 Quit any other controller relay before testing this preview. Test keeps game, keyboard, and mouse output paused. With a controller and `/dev/uinput` available, **Save & play** starts the relay.
 
-Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The stable profile directory is left alone.
+Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The PadRelay Legacy profile directory is left alone.
 
 **PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
 
@@ -28,7 +28,7 @@ If asked to save, **Cancel** returns to editing. **Keep draft & play** uses save
 
 ## Device permissions
 
-The `.deb` and `.rpm` packages install a session udev rule and an `uinput` module-load snippet under PadRelay Next's own filenames, then reload udev. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root. It writes only the PadRelay Next files under `/etc`.
+The `.deb` and `.rpm` packages install a session udev rule and an `uinput` module-load snippet under PadRelay's own filenames, then reload udev. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root. It writes only the PadRelay files under `/etc`.
 
 The rule grants the active desktop session access to `/dev/uinput` and the 2026 Steam Controller hidraw interfaces: USB-C `28de:1302`, wireless puck `28de:1304` and `28de:1305`, and Bluetooth LE `28de:1303`. Install it only on a computer where you trust the local applications. If the controller was already plugged in, unplug it and connect it again. You can still edit with `--offline` before the rule is installed.
 
@@ -38,7 +38,7 @@ A per-user `./install.sh` copies the editor into your account and does not chang
 
 1. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 2. Choose **Test** and press a button. Try **Movement** for both sticks and triggers, or **Timing** for live events.
-3. In **Edit**, click a control on the picture or choose **Press to edit**. Use **Save & play** to save and minimize. Reopen PadRelay Next to make changes.
+3. In **Edit**, click a control on the picture or choose **Press to edit**. Use **Save & play** to save and minimize. Reopen PadRelay to make changes.
 4. In **Layouts & sharing**, try a Windows or Linux layout, a Steam file or a profile from a previous release. Check the review before you save. Test keeps keyboard, mouse and Xbox output inside the editor.
 5. **Tools** includes player profiles, calibration, backups, setup checks and optional daily update checks.
 

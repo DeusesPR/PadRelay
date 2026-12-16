@@ -262,7 +262,7 @@ fn open_editor(source: Source, index: usize, file: Option<&str>) -> Result<(), S
             .symlink_metadata()
             .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0)
         {
-            return Err("Open the PadRelay Next desktop editor to edit your controls.".into());
+            return Err("Open the PadRelay desktop editor to edit your controls.".into());
         }
         path
     };
@@ -273,7 +273,7 @@ fn open_editor(source: Source, index: usize, file: Option<&str>) -> Result<(), S
             || (std::env::var_os("DISPLAY").is_none()
                 && std::env::var_os("WAYLAND_DISPLAY").is_none())
         {
-            return Err("Open the PadRelay Next desktop editor to edit your controls.".into());
+            return Err("Open the PadRelay desktop editor to edit your controls.".into());
         }
         current
     };

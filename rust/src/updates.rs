@@ -1,4 +1,4 @@
-//! Opt-in update check for PadRelay Next on Windows and Linux.
+//! Opt-in update check for PadRelay on Windows and Linux.
 //!
 //! The editor keeps one [`Updates`] value and calls [`Updates::tick`] from its
 //! timer. The constructor only reads `padrelay-next-updates.json` in the
@@ -103,7 +103,7 @@ enum Source {
     Blocked,
 }
 
-/// PadRelay Next update notice and schedule.
+/// PadRelay update notice and schedule.
 ///
 /// Call every method from the UI thread. [`Updates::tick`] is the only call
 /// that starts work, and it returns without waiting on the network.
@@ -220,7 +220,7 @@ impl Updates {
         self.busy
     }
 
-    /// Newest accepted PadRelay Next version, if one is still offered.
+    /// Newest accepted PadRelay version, if one is still offered.
     pub fn available(&self) -> Option<&str> {
         host_files()?;
         self.notice.as_ref().map(|notice| notice.version.as_str())
@@ -246,7 +246,7 @@ impl Updates {
             return "Update checks are not available on this system.".to_string();
         }
         if self.busy {
-            return "Checking for PadRelay Next updates.".to_string();
+            return "Checking for PadRelay updates.".to_string();
         }
         if let Some(notice) = &self.notice {
             let last = if self.ok == Some(false) {
@@ -254,7 +254,7 @@ impl Updates {
             } else {
                 ""
             };
-            return format!("PadRelay Next {} is available.{last}", notice.version);
+            return format!("PadRelay {} is available.{last}", notice.version);
         }
         match self.ok {
             Some(false) => ERR_CHECK.to_string(),

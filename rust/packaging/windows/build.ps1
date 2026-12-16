@@ -1,4 +1,4 @@
-# Build the separate per-user Windows x64 Inno Setup preview installer for PadRelay Next.
+# Build the separate per-user Windows x64 Inno Setup preview installer for PadRelay.
 # Offline only: never executes the installer, touches user profile data, or downloads drivers.
 param(
     [string]$Iscc,
@@ -234,7 +234,7 @@ try {
     $rev = & git -C $repoRoot rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0 -or $rev -notmatch '^[0-9a-f]{40}$') { throw 'Build from a Git checkout.' }
     $record = @(
-        "PadRelay Next $Version",
+        "PadRelay $Version",
         "Source https://github.com/DeusesPR/PadRelay/tree/$rev",
         "Revision $rev"
     )
@@ -259,7 +259,7 @@ try {
         $issPath
     )
 
-    Write-Host "Compiling PadRelay Next $Version installer with $resolvedIscc ..."
+    Write-Host "Compiling PadRelay $Version installer with $resolvedIscc ..."
     & $resolvedIscc @isccArgs
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC exited with code $LASTEXITCODE."

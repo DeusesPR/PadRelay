@@ -113,7 +113,7 @@ pub(crate) fn evaluate_driver(status: &DriverStatus) -> Line {
     if !status.installed {
         return Line {
             title: "Virtual controller driver missing".to_string(),
-            detail: "The usbip-win2 driver isn't installed, so games won't see a virtual Xbox controller. Run PadRelay Next Setup and choose Install for the driver. Restart Windows if prompted.".to_string(),
+            detail: "The usbip-win2 driver isn't installed, so games won't see a virtual Xbox controller. Run PadRelay Setup and choose Install for the driver. Restart Windows if prompted.".to_string(),
             state: State::Warning,
         };
     }

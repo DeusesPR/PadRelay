@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-time udev setup for the PadRelay Next preview.
-# Writes only PadRelay Next's rule and module-load files.
+# One-time udev setup for the PadRelay preview.
+# Writes only PadRelay's rule and module-load files.
 # Run as root for a real install. Use --prefix for an isolated staging directory.
 set -euo pipefail
 
@@ -17,14 +17,14 @@ usage() {
     cat <<'EOF'
 Usage: setup-udev.sh [--prefix DIR] [--uninstall]
 
-Installs or removes PadRelay Next udev rules and the uinput module-load file.
+Installs or removes PadRelay udev rules and the uinput module-load file.
 A real install needs root and writes:
   /etc/udev/rules.d/60-padrelay-next.rules
   /etc/modules-load.d/padrelay-next-uinput.conf
 
 --prefix DIR  Write under DIR/etc instead, and skip module and udev reloads.
               DIR must be an absolute path other than / or /etc.
---uninstall   Remove those PadRelay Next files.
+--uninstall   Remove those PadRelay files.
 EOF
 }
 
@@ -55,7 +55,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "${RULE_NAME}" != "60-padrelay-next.rules" || "${MOD_NAME}" != "padrelay-next-uinput.conf" ]]; then
-    echo "Refusing to use an unexpected PadRelay Next filename." >&2
+    echo "Refusing to use an unexpected PadRelay filename." >&2
     exit 1
 fi
 
@@ -133,4 +133,4 @@ reload_udev
 echo "Installed:"
 echo "  ${RULE_DST}"
 echo "  ${MOD_DST}"
-echo "PadRelay Next can run as your desktop user. Reconnect a controller that was already plugged in."
+echo "PadRelay can run as your desktop user. Reconnect a controller that was already plugged in."

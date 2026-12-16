@@ -1,4 +1,4 @@
-//! Read-only, on-demand local setup and access diagnostics for PadRelay Next.
+//! Read-only, on-demand local setup and access diagnostics for PadRelay.
 //!
 //! # Guarantees
 //! - **On-demand & read-only**: never polls, never spawns background threads or

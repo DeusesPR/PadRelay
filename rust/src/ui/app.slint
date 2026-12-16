@@ -55,7 +55,7 @@ export component App inherits Window {
     changed light-contrast => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
     in property <bool> open-maximized;
     in property <bool> play-on-switch: true;
-    title: "PadRelay Next";
+    title: "PadRelay";
     default-font-family: "Inter";
     default-font-size: 15px;
     icon: @image-url("../../../assets/logo/padrelay-128.png");
@@ -503,7 +503,7 @@ export component App inherits Window {
                 padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay Next":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
                         title:root.slim ? "Sounds" : "Controller sounds"; dense:root.slim; icon:@image-url("icons/sounds.svg");
@@ -540,9 +540,9 @@ export component App inherits Window {
                     }
                     if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
                     if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {dense:root.slim;
-                        title:"Export for older versions…";hit=>{root.command("share-older");}
+                        title:"Export for Legacy…";hit=>{root.command("share-older");}
                     }
-                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:root.share-data.extended?"Export for Next…":"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
+                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     if root.page=="input" : KeyButton {
                         title: "Advanced"; icon: @image-url("icons/tools.svg"); width: 134px;
                         hit => {root.command("input-advanced");}
@@ -615,7 +615,7 @@ export component App inherits Window {
                             spacing:12px;
                             VerticalLayout {
                                 spacing:5px;horizontal-stretch:1;
-                                Heading {text:"PadRelay Next  ·  " + root.version;font-size:18px;}
+                                Heading {text:"PadRelay  ·  " + root.version;font-size:18px;}
                                 Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
                             }
                             if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
@@ -631,7 +631,7 @@ export component App inherits Window {
                             VerticalLayout {
                                 spacing:7px;horizontal-stretch:1;
                                 Label {text:"Automatic update checks";font-weight:700;}
-                                Muted {text:"Check GitHub daily for stable PadRelay Next releases. You choose when to download.";wrap:word-wrap;}
+                                Muted {text:"Check GitHub daily for stable PadRelay releases. Legacy releases are excluded.";wrap:word-wrap;}
                             }
                             KeyButton {width:180px; height:38px;
                                 title:root.auto-check?"Turn off checks":"Turn on checks";enabled:root.can-check;
@@ -645,7 +645,7 @@ export component App inherits Window {
                             VerticalLayout {
                                 spacing:7px;horizontal-stretch:1;
                                 Label {text:"Start at sign-in";font-weight:700;}
-                                Muted {text:root.startup?"PadRelay Next starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
+                                Muted {text:root.startup?"PadRelay starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
                             }
                             KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
                         }
@@ -663,8 +663,8 @@ export component App inherits Window {
                         Divider {}
                         HorizontalLayout {
                             spacing:12px;
-                            Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay Next.";wrap:word-wrap;}
-                            KeyButton {width:180px; height:38px;title:"Quit PadRelay Next";hit=>{root.command("quit");}}
+                            Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay.";wrap:word-wrap;}
+                            KeyButton {width:180px; height:38px;title:"Quit PadRelay";hit=>{root.command("quit");}}
                         }
                     }
                     if root.page=="health" : Setup {

@@ -1,4 +1,4 @@
-# PadRelay Next for Linux — notices for the 0.1.0-dev preview
+# PadRelay for Linux — notices for the 0.1.0-dev preview
 
 This file describes the Linux x86-64 preview packages (`padrelay-next`). The repository `NOTICE.md` and `LICENSE.txt` are included unchanged under `licenses/PadRelay/` so the project credits stay with the package. Some entries in `NOTICE.md` apply to the Windows build only. They are not shipped as binaries here.
 
@@ -20,7 +20,7 @@ HIDAPI, which SDL3 compiles in, offers GPL-3.0, a BSD-style license, or its orig
 
 ## Components in this Linux package
 
-1. **PadRelay Next executable** (`padrelay-next`)
+1. **PadRelay executable** (`padrelay-next`)
    - Rust package `padrelay` version `0.1.0-dev`, built from this repository.
    - The executable looks up `libSDL3.so.0` in its own directory (`current_exe` with that file name). The launcher starts that pair and does not move the executable away from the library.
    - Direct Rust crates and the Slint winit backend are listed with the versions resolved in `rust/Cargo.lock` in `licenses/Rust/VERSIONS.txt`.

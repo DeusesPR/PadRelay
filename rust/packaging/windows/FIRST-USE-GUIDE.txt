@@ -1,8 +1,9 @@
-PadRelay Next 0.1.0-dev (Preview) - First-Use Guide
+PadRelay 0.1.0-dev (Preview) - First-Use Guide
 ===================================================
 
 Start playing
 -------------
+Open PadRelay (Preview) from Start. Quit PadRelay Legacy if it is running.
 Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 Choose Play and open your game. PadRelay input works with Steam closed.
 Try Edit > How to remap to practice without changing your settings.
@@ -57,15 +58,15 @@ edits in a draft. Type save to keep the changes or quit to discard them.
 
 Separate Preview Installation
 -----------------------------
-PadRelay Next installs into its own per-user folder:
+PadRelay installs into its own per-user folder:
   %LOCALAPPDATA%\PadRelay-Next
 
 Your profiles, game library, and backups are stored separately in:
   %APPDATA%\PadRelay-Next
 
-This preview does not overwrite or disturb a stable PadRelay installation.
-Before starting PadRelay Next with a physical controller, quit any other
-running copy of PadRelay so only one app drives the controller at a time.
+This preview does not overwrite or disturb an installation of PadRelay Legacy.
+If you used PadRelay Next, the preview keeps those settings. Choose
+Guide > Bring over Legacy profiles to copy older controls.
 
 Virtual Controller Driver (usbip-win2)
 --------------------------------------
@@ -73,7 +74,7 @@ The editor, profile manager, and mapping tester work with no driver installed.
 Live Xbox output in games needs usbip-win2. You can also launch with --offline.
 
 Interactive Setup looks for an existing usbip-win2 installation. If it finds
-one, including a driver installed by stable PadRelay, it leaves that driver
+one, including a driver installed by PadRelay Legacy, it leaves that driver
 alone. It does not repair, upgrade, or remove it, even when the installed
 copy is older than 0.9.8.1.
 
@@ -86,14 +87,14 @@ If no usbip-win2 driver is installed, Setup asks you to choose:
   38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
   and the size must be 26083632 bytes. Only a matching file is handed to
   Windows, which then asks for permission to run the driver installer.
-  That installer uses the same options as stable PadRelay and may also
-  install the Visual C++ runtime it needs. PadRelay Next itself stays
+  That installer uses the same options as PadRelay Legacy and may also
+  install the Visual C++ runtime it needs. PadRelay itself stays
   per-user and does not ask for administrator permission.
 - Skip. Setup does not download or install a driver. You can still edit
   profiles and use the mapping tester.
 
 A canceled download, a failed check, or a declined permission prompt does
-not stop the PadRelay Next install.
+not stop the PadRelay install.
 
 Silent Setup does not download the driver and does not start it.
 
@@ -103,7 +104,7 @@ folder as PadRelay-Next-Setup-x64.exe before you choose Install.
 Sign-In Auto-Start
 ------------------
 - This installer does not create or overwrite Windows startup (Run) entries.
-- Optional sign-in auto-start is managed exclusively inside PadRelay Next.
+- Optional sign-in auto-start is managed exclusively inside PadRelay.
 
 Uninstalling and Your Personal Data
 -----------------------------------
@@ -111,6 +112,6 @@ Uninstalling and Your Personal Data
   command if you enabled it.
 - All personal data in %APPDATA%\PadRelay-Next (profiles, backups, and
   preferences) is preserved.
-- Stable PadRelay, personal data in %APPDATA%\PadRelay and
+- PadRelay Legacy, personal data in %APPDATA%\PadRelay and
   %APPDATA%\PadRelay-Next, and any usbip-win2 driver are left in place.
   Uninstall does not remove the driver.

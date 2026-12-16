@@ -213,11 +213,11 @@ impl Layout {
     pub fn earlier_changes(&self) -> Vec<String> {
         let mut changes = Vec::new();
         if self.has_radial() {
-            changes.push("Earlier versions use separate X and Y deadzones. Diagonals and response curves may feel different.".to_owned());
+            changes.push("PadRelay Legacy uses separate X and Y deadzones. Diagonals and response curves may feel different.".to_owned());
         }
         if !self.reduction.is_multiple_of(25) {
             changes.push(format!(
-                "Game vibration will change from {}% to {}%. Earlier versions use 25% steps.",
+                "Game vibration will change from {}% to {}%. PadRelay Legacy uses 25% steps.",
                 100 - self.reduction,
                 100 - self.rounded_reduction()
             ));

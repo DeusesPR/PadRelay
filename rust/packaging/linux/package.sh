@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the PadRelay Next Linux x86_64 preview.
+# Package the PadRelay Linux x86_64 preview.
 #
 # Usage:
 #   bash rust/packaging/linux/package.sh [input directory] [output directory]
@@ -173,7 +173,7 @@ EOF
 chmod 0644 "${HOLD}/SOURCE-REVISION.txt"
 
 {
-    echo "PadRelay Next runtime notes"
+    echo "PadRelay runtime notes"
     echo "The executable loads libSDL3.so.0 by path from its own directory."
     if command -v readelf >/dev/null 2>&1 && readelf -h "${HOLD}/padrelay-next" >/dev/null 2>&1; then
         echo
@@ -266,7 +266,7 @@ install_regular "${SCRIPT_DIR}/padrelay-next-uinput.conf" \
 copy_shared_docs "${PAYLOAD}/usr/share/doc/padrelay-next"
 cat > "${PAYLOAD}/usr/share/doc/padrelay-next/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: PadRelay Next
+Upstream-Name: PadRelay
 Source: https://github.com/DeusesPR/PadRelay
 
 Files: *
@@ -318,13 +318,13 @@ Installed-Size: ${INSTALLED_SIZE}
 Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxi6, libxcursor1, libdbus-1-3, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libudev1, udev, curl, xdg-utils, xdg-desktop-portal
 Recommends: hicolor-icon-theme, libpipewire-0.3-0t64 | libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
 Description: Preview editor for the 2026 Steam Controller
- PadRelay Next is a 0.1.0-dev native Linux preview of the Rust and Slint
- editor. It is a separate package from the stable PadRelay desktop build
+ PadRelay is a 0.1.0-dev native Linux preview of the Rust and Slint
+ editor. It is a separate package from the PadRelay Legacy desktop build
  and leaves that package, its menu entry, and its udev rules in place.
  .
  The editor runs as your desktop user and loads libSDL3.so.0 from the same
  directory as its executable. Settings are stored under PadRelay-Next in
- XDG_CONFIG_HOME, separate from the stable PadRelay profile directory.
+ XDG_CONFIG_HOME, separate from the PadRelay Legacy profile directory.
  A session udev rule can allow access to /dev/uinput and the 2026 Steam
  Controller hidraw devices.
  .
@@ -376,7 +376,7 @@ install -m 0644 "${BUILT_RPM}" "${OUTPUT}/${ARCHIVE_NAME}.rpm"
 )
 
 echo
-echo "PadRelay Next ${VERSION} Linux x86_64 packages (${DEB_VERSION}):"
+echo "PadRelay ${VERSION} Linux x86_64 packages (${DEB_VERSION}):"
 echo "  ${OUTPUT}/${ARCHIVE_NAME}.tar.gz"
 echo "  ${OUTPUT}/${ARCHIVE_NAME}.deb"
 echo "  ${OUTPUT}/${ARCHIVE_NAME}.rpm"

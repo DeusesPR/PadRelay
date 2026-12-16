@@ -1,4 +1,4 @@
-# Timed delivery in PadRelay Next
+# Timed delivery in PadRelay
 
 This test follows a synthetic press or release from the mapper to a simulated reader. Each transport carried **175,000 button changes** in 700,000 mapper calls. All arrived in order. No game, controller, wireless connection, real driver, display, or editor was in the timing path. These numbers cannot predict end-to-end latency in a game.
 

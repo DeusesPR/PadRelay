@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=PadRelay Next
+Name=PadRelay (Preview)
 GenericName=Steam Controller preview
-Comment=PadRelay Next 0.1.0-dev preview editor for the 2026 Steam Controller
+Comment=PadRelay 0.1.0-dev preview editor for the 2026 Steam Controller
 Exec=/usr/bin/padrelay-next
 Icon=padrelay-next
 Terminal=false

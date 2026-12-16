@@ -1,16 +1,20 @@
-# PadRelay Next
+# PadRelay
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-**Development preview.** The [current releases](https://github.com/DeusesPR/PadRelay/tree/main) remain available for everyday play. Next uses its own profile folder. Quit other copies of PadRelay before connecting it to your controller.
+**Development preview** · [Build for Windows or Linux](#build-a-local-preview) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
-![PadRelay Next with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
+This is the Rust edition, previously called **PadRelay Next**. Look for **PadRelay (Preview)** in Start or your application menu. An upgrade keeps your existing preview settings. The setup file, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` so older shortcuts and updates keep working.
+
+The original Windows and Linux editions are now called **PadRelay Legacy** on GitHub. Their installed shortcuts still say **PadRelay**. Quit Legacy before using a controller with the preview. [Copy your controls](#switch-computers-or-bring-over-a-layout) to try the preview while keeping the originals.
+
+![PadRelay with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
 
 Hover over a label or a control in the photo to see its white outline. Click to select it in coral. Live input lights up in mint. Each line stops at the edge of the control, even as it moves. The small dot on a label marks a remap, and a diamond marks a set shortcut.
 
 ## Play without Steam
 
-Launch PadRelay Next normally. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
+Launch **PadRelay (Preview)**. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
 
 ## Remap your first button
 
@@ -44,8 +48,8 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. Game input pauses only when the editor comes to the front. If the game stays in front, keep playing or press **Alt+Tab** to switch to PadRelay.
 - **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
-- **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. Next also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
-- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for Next releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay Next releases on GitHub. Install development previews manually. The build ID beside the version identifies which preview you are running.
+- **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
+- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install development previews manually. The build ID beside the version identifies which preview you are running.
 
 ## Find a controller and try sounds
 
@@ -71,19 +75,19 @@ Melodies and recordings use the controller’s haptic motors. Playback is experi
 
 ## Switch computers or bring over a layout
 
-**Guide → Bring over earlier profiles** lets you review older PadRelay controls before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
+Choose **Guide → Bring over Legacy profiles** to review controls from PadRelay Legacy before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
 
 For a friend or a second computer, use **Layouts & sharing**.
 
-1. Select a layout and choose **Export layout…**. When a layout uses newer options, choose **Export for Next…** to keep them. **Export for older versions…** explains which settings would change for compatibility.
+1. Select a layout and choose **Export layout…** to keep all your settings. If your friend uses PadRelay Legacy and the layout includes newer options, choose **Export for Legacy…** and review what will change.
 2. On the other computer, choose **Import…** and select the JSON file. You can also import supported Steam Input VDF layouts. Review any conversion notes.
 3. Compare **Changes** or **All controls**, then choose **Try in Test** or **Use in editor**. Save when ready. You can keep a separate copy in **My layouts**.
 
-Next keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XDG_CONFIG_HOME/PadRelay-Next` (normally `~/.config/PadRelay-Next`) on Linux. **Tools → Restore a backup** opens one of up to three recent saves as a draft. You can test it before saving.
+PadRelay keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XDG_CONFIG_HOME/PadRelay-Next` (normally `~/.config/PadRelay-Next`) on Linux. **Tools → Restore a backup** opens one of up to three recent saves as a draft. You can test it before saving.
 
 ## Connect a controller
 
-**PadRelay input** is the Standalone mode from earlier versions. It uses USB-C, a paired puck or Bluetooth and works with Steam closed. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing.
+**PadRelay input** is the Standalone mode from PadRelay Legacy. It uses USB-C, a paired puck or Bluetooth and works with Steam closed. Turn off Steam Input for the same game to avoid duplicate controls. See **Guide → How to connect** for pairing.
 
 If another source is active, open **Tools → Controller input → Use PadRelay input**. This works even if Steam has quit.
 
@@ -101,13 +105,15 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 | Platform | Live Xbox output | Terminal tools |
 | --- | --- | --- |
 | Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
-| Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay Next as your desktop user. [Package guide](packaging/linux/README.md) | `padrelay-next help` |
+| Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Package guide](packaging/linux/README.md) | `padrelay-next help` |
 
 ## Build a local preview
 
-Run commands from the repository root with a current stable Rust toolchain. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Start with the [Rust branch](https://github.com/DeusesPR/PadRelay/tree/rust-next) and a current stable Rust toolchain. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 ```sh
+git clone --branch rust-next https://github.com/DeusesPR/PadRelay.git
+cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features
 ```

@@ -1,12 +1,16 @@
 # PadRelay
 
-> **Development branch** · [PadRelay Next](rust/README.md) uses Rust and Slint for a shared Windows and Linux editor. The downloads below are the [current versions on main](https://github.com/DeusesPR/PadRelay/tree/main).
-
 **Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
-[**Download for Windows x64**](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) · [**Linux .deb**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.deb) · [**Linux .rpm**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.rpm) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
+[**PadRelay**](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust) is the new Rust edition for Windows and Linux. The development preview uses the same editor and layouts on both platforms. [Explore the app](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#remap-your-first-button) · [Build the preview](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#build-a-local-preview) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#switch-computers-or-bring-over-a-layout)
 
-PadRelay makes your controller appear as an Xbox 360 controller. Play games with Xbox controller support without adding them to Steam. Your games can still require their own launchers.
+## PadRelay Legacy
+
+The original Windows and Linux editions are now **PadRelay Legacy**. The downloads below still show **PadRelay** on your computer. Existing installations and saved profiles keep working.
+
+[**Download for Windows x64 · 1.2.1**](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) · [**Linux .deb · 0.3.0**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.deb) · [**Linux .rpm · 0.3.0**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.rpm) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
+
+PadRelay Legacy makes your controller appear as an Xbox 360 controller. Play games with Xbox controller support without adding them to Steam. Your games can still require their own launchers.
 
 **Linux desktop preview** · [Install and get started](linux/README.md) with clickable front and back views, per-player profiles, keyboard and mouse actions, offline testing and JSON layouts shared with Windows. Hardware feedback is welcome.
 
@@ -24,11 +28,13 @@ PadRelay makes your controller appear as an Xbox 360 controller. Play games with
 
 ## Start playing
 
-1. [Download PadRelay](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) on Windows 10 version 1903 or later or Windows 11 x64. Keep **Standalone** selected. Setup checks the USB/IP driver and installs it if needed. Windows may ask for administrator permission or a restart.
+1. [Download PadRelay Legacy](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) on Windows 10 version 1903 or later or Windows 11 x64. Keep **Standalone** selected. Setup checks the USB/IP driver and installs it if needed. Windows may ask for administrator permission or a restart.
 2. [Connect your controller](docs/guide.md#connect-your-controller) and open PadRelay. Use the default controls or edit them, then try **Test**. Choose **Save & play** to save and minimize, or **Save** (**Save changes** while offline) to keep editing.
 3. With default controls, choose **Minimize to play** and start your game. Click the PadRelay icon near the clock to return. Game input pauses while the editor is open.
 
-**The 1.2.0 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/latest) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
+**Stuck in Steam Input on Windows?** Install 1.2.1 over your copy, open PadRelay from Start and choose **Yes** to return to Standalone with your saved profiles.
+
+**The 1.2.1 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.1) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 
 ## Performance
 
@@ -42,7 +48,7 @@ With one simulated controller, the relay mapped 99% of decoded events within **2
 
 Stuck setting up a control? [Tell us what you want it to do](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md).
 
-To build on Windows x64, install Git, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake and Ninja. With the tools on your PATH, run
+To build PadRelay Legacy on Windows x64, install Git, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake and Ninja. With the tools on your PATH, run
 
 ```powershell
 git clone --recurse-submodules https://github.com/DeusesPR/PadRelay.git
@@ -50,7 +56,7 @@ Set-Location PadRelay
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
 ```
 
-The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.0/PadRelay-v1.2.0-source.zip) includes SDL and the Go dependencies.
+The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-v1.2.1-source.zip) includes SDL and the Go dependencies.
 
 ## License
 

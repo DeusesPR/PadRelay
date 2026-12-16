@@ -138,7 +138,7 @@ export component Guide inherits HorizontalLayout {
                 if !root.playing && !root.creating : HorizontalLayout {
                     height: 40px; spacing: 12px;
                     KeyButton {
-                        icon: @image-url("icons/import.svg"); title: "Bring over earlier profiles";
+                        icon: @image-url("icons/import.svg"); title: "Bring over Legacy profiles";
                         hit => { root.command("share-earlier"); }
                     }
                     Muted { text: "Review a copy before saving."; wrap: word-wrap; }

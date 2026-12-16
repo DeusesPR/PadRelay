@@ -145,7 +145,7 @@ class Window:
             if getpid(win, c.byref(pid)) and pid.value == self.pid and visible(win):
                 name = c.create_unicode_buffer(226)
                 title(win, name, len(name))
-                if name.value == "PadRelay Next":
+                if name.value == "PadRelay":
                     # Notification cards use the same title as the editor.
                     window_class(win, name, len(name))
                     if not name.value.startswith("PadRelayNextPopup_"):

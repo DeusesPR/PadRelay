@@ -1,4 +1,4 @@
-# Offline checks for the PadRelay Next usbip-win2 offer.
+# Offline checks for the PadRelay usbip-win2 offer.
 # Compiles a probe that cannot elevate or start the driver installer.
 # Does not run PadRelay-Next-Setup, download a driver, or change the machine.
 param(
@@ -71,7 +71,7 @@ try {
     $probeSource = @'
 [Setup]
 AppId={{B7E4A1C2-8F0D-4C55-9A11-6D0E5F3A2B17}
-AppName=PadRelay Next driver offer probe
+AppName=PadRelay driver offer probe
 AppVersion=1
 PrivilegesRequired=lowest
 CreateAppDir=no

@@ -3,18 +3,18 @@
   <id>io.github.deusespr.padrelay-next</id>
   <metadata_license>FSFAP</metadata_license>
   <project_license>GPL-3.0-only</project_license>
-  <name>PadRelay Next</name>
+  <name>PadRelay</name>
   <summary>Preview editor for the 2026 Steam Controller</summary>
   <description>
     <p>
-      PadRelay Next 0.1.0-dev is a native Linux preview of the Rust and Slint
-      editor. It is a separate package from the stable PadRelay desktop build.
-      Installing it leaves the stable program, menu entry, and udev rules in place.
+      PadRelay 0.1.0-dev is a native Linux preview of the Rust and Slint
+      editor. It is a separate package from the PadRelay Legacy desktop build.
+      Installing it leaves PadRelay Legacy, its menu entry and its udev rules in place.
     </p>
     <p>
       The editor runs as your desktop user and loads libSDL3.so.0 from the same
       directory as its executable. Settings are stored in PadRelay-Next under
-      XDG_CONFIG_HOME, separate from the stable PadRelay profile directory.
+      XDG_CONFIG_HOME, separate from the PadRelay Legacy profile directory.
       A session udev rule can allow that user to open /dev/uinput and the 2026
       Steam Controller hidraw devices.
     </p>

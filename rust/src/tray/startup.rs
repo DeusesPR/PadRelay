@@ -1,4 +1,4 @@
-//! Cross-platform opt-in sign-in startup management for PadRelay Next.
+//! Cross-platform opt-in sign-in startup management for PadRelay.
 //!
 //! - Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value
 //!   `"PadRelay Next"`, command `"<exe>" --play` via native `advapi32` calls.
@@ -13,12 +13,15 @@ use std::path::Path;
 #[cfg(any(target_os = "linux", test))]
 use std::path::PathBuf;
 
-use super::{APP_NAME, LOGIN_FLAG};
+#[cfg(any(target_os = "linux", test))]
+use super::APP_NAME;
+use super::LOGIN_FLAG;
 
 #[cfg(windows)]
 pub(crate) const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+// Keep the original value name across upgrades. "PadRelay" belongs to Legacy.
 #[cfg(any(windows, test))]
-pub(crate) const WINDOWS_VALUE_NAME: &str = APP_NAME;
+pub(crate) const WINDOWS_VALUE_NAME: &str = "PadRelay Next";
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) const LINUX_DESKTOP_FILENAME: &str = "padrelay-next.desktop";
@@ -217,7 +220,8 @@ impl<'a> DesktopLogin<'a> {
             if line == LINUX_OWNER_MARKER {
                 marker = true;
             } else if let Some(value) = line.strip_prefix("Name=") {
-                name = value == APP_NAME;
+                // The marker and executable checks still apply to older previews.
+                name = matches!(value, APP_NAME | "PadRelay Next");
             } else if let Some(value) = line.strip_prefix("Exec=") {
                 if program.is_some() {
                     return None;
@@ -733,6 +737,7 @@ mod tests {
         assert!(!windows_startup_enabled_with(&reg, Some(exe)));
 
         // Enable writes only "PadRelay Next" with --play.
+        assert_eq!(WINDOWS_VALUE_NAME, "PadRelay Next");
         windows_set_startup_with(&mut reg, exe, true).unwrap();
         assert!(windows_startup_enabled_with(&reg, Some(exe)));
         assert_eq!(
@@ -818,8 +823,19 @@ mod tests {
         let written = std::fs::read_to_string(&desktop_path).unwrap();
         assert!(written.contains(r#"Exec="/opt/PadRelay Next/padrelay" --play"#));
         assert!(written.contains(LINUX_OWNER_MARKER));
+        assert!(written.lines().any(|line| line == "Name=PadRelay"));
 
-        // Disable removes only PadRelay Next's file.
+        // An upgrade should still find and disable an existing preview entry.
+        let old = written.replace("Name=PadRelay\n", "Name=PadRelay Next\n");
+        std::fs::write(&desktop_path, &old).unwrap();
+        assert!(linux_startup_enabled_at(&desktop_path, exe));
+        assert!(!linux_startup_enabled_at(
+            &desktop_path,
+            Path::new("/opt/other")
+        ));
+        assert!(DesktopLogin::parse(&old.replace(LINUX_OWNER_MARKER, "")).is_none());
+
+        // Disable removes only this installation's file.
         linux_set_startup_at(&desktop_path, exe, false).unwrap();
         assert!(!linux_startup_enabled_at(&desktop_path, exe));
         assert!(!desktop_path.exists());

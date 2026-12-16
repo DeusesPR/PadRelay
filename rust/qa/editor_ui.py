@@ -994,7 +994,7 @@ def main():
                 print("All RGB checksums match")
         finally:
             win.finish()
-    print("PadRelay Next editor checks passed")
+    print("PadRelay editor checks passed")
 
 
 if __name__ == "__main__":

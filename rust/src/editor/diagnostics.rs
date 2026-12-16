@@ -618,7 +618,7 @@ impl Editor {
                 };
                 w.set_cal_status(status.clone().into());
                 w.set_cal_report(if connected{
-                    format!("PadRelay Next {}\n{pad}\nEvent rate {}\nAverage interval {}\nLongest interval {}\nGaps {}\n{status}",padrelay::build_label(),labels[0],labels[1],labels[2],labels[3]).into()
+                    format!("PadRelay {}\n{pad}\nEvent rate {}\nAverage interval {}\nLongest interval {}\nGaps {}\n{status}",padrelay::build_label(),labels[0],labels[1],labels[2],labels[3]).into()
                 }else{"".into()});
             }
             _ => {

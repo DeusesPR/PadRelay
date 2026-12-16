@@ -19,7 +19,7 @@ use document::Document;
 use options::Args;
 use std::io::{self, Write};
 
-const HELP: &str = r#"PadRelay Next · controller tools
+const HELP: &str = r#"PadRelay · controller tools
 
   padrelay-next help | version | controls | profiles
   padrelay-next doctor | devices
@@ -74,7 +74,7 @@ fn controls() -> String {
 
 fn execute(args: Args) -> Result<String, String> {
     match args.verb.as_str() {
-        "version" => Ok(format!("PadRelay Next {}\n", crate::build_label())),
+        "version" => Ok(format!("PadRelay {}\n", crate::build_label())),
         "help" => Ok(HELP.to_owned()),
         "controls" => Ok(controls()),
         "profiles" => Ok(Store::open(&profiles::root()?)?

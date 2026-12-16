@@ -470,7 +470,7 @@ impl Editor {
             notes.push("Some controls may work differently. Review the notes in the preview before you continue.");
         }
         if item.has_audio() && w.get_use_audio() && item.offers_sound_copy() {
-            notes.push("PadRelay Next will copy available custom sounds for this layout. Missing sounds use the built-in chime.");
+            notes.push("PadRelay will copy available custom sounds for this layout. Missing sounds use the built-in chime.");
         }
         if !notes.is_empty()
             && !confirm(
@@ -535,7 +535,7 @@ impl Editor {
         if plan.offers_sound_copy() {
             let copy = confirm(
                 "Copy custom sounds for these games?",
-                "Yes copies verified WAVs from your earlier PadRelay folder. No uses built-in chimes instead. Missing files also use the chime.",
+                "Yes copies verified WAVs from your PadRelay Legacy folder. No uses built-in chimes instead. Missing files also use the chime.",
             );
             plan.choose_sounds(&self.book.store, copy)?;
         }
@@ -566,7 +566,7 @@ fn export(
     if older
         && selection.layout.needs_v2()
         && !confirm(
-            "Export for earlier versions?",
+            "Export for PadRelay Legacy?",
             &format!(
                 "{}\n\nYour current layout stays the same.",
                 selection.layout.earlier_changes().join("\n\n")

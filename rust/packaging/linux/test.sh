@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated checks for the PadRelay Next Linux preview packager.
+# Isolated checks for the PadRelay Linux preview packager.
 # Builds fixture packages under /tmp, extracts them, and does not install
 # them or touch host udev, devices, or private profiles.
 set -euo pipefail
@@ -113,6 +113,8 @@ for sh_file in "${SCRIPT_DIR}/deb-postinst.sh" "${SCRIPT_DIR}/deb-postrm.sh"; do
     fi
 done
 desktop-file-validate "${SCRIPT_DIR}/padrelay-next.desktop"
+grep -Fxq 'Name=PadRelay (Preview)' "${SCRIPT_DIR}/padrelay-next.desktop" || fail "Preview launcher must be distinct from Legacy"
+grep -Fq '<name>PadRelay</name>' "${SCRIPT_DIR}/io.github.deusespr.padrelay-next.metainfo.xml" || fail "Unexpected product name"
 if grep -R -n -E 'pkexec|(^|[[:space:];|&])sudo[[:space:]]' \
     "${SCRIPT_DIR}" --exclude 'test.sh' >/dev/null; then
     grep -R -n -E 'pkexec|(^|[[:space:];|&])sudo[[:space:]]' "${SCRIPT_DIR}" --exclude 'test.sh' >&2 || true
@@ -557,4 +559,4 @@ assert_contains "$(cat "${SCRIPT_DIR}/README.md")" \
     "bash rust/packaging/linux/package.sh [input directory] [output directory]" \
     "README usage"
 
-echo "PASS: PadRelay Next Linux packaging tests succeeded."
+echo "PASS: PadRelay Linux packaging tests succeeded."

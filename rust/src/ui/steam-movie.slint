@@ -27,13 +27,13 @@ export global SteamLesson {
          caption: "Choose Browse and paste the path into the file picker. On Linux, press Ctrl+L before pasting.",
          first:{label:"Browse…", x:302, y:82, wide:170}, last:{label:"Paste app path", x:28, y:212, wide:444}},
         {heading: "Add it to Steam", location: "Add a Game", steam: true,
-         caption: "Open the file. Check PadRelay Next in the list, then click Add Selected Programs.",
-         first:{label:"PadRelay Next", x:28, y:114, wide:444}, last:{label:"Add Selected Programs", x:166, y:216, wide:306}},
+         caption: "Open the file. Check PadRelay in the list, then click Add Selected Programs.",
+         first:{label:"PadRelay", x:28, y:114, wide:444}, last:{label:"Add Selected Programs", x:166, y:216, wide:306}},
         {heading: "Open Properties", location: "Steam Library", steam: true,
-         caption: "In your Steam Library, right-click the new PadRelay Next shortcut. Choose Properties.",
-         first:{label:"PadRelay Next", x:30, y:83, wide:230}, last:{label:"Properties…", x:183, y:216, wide:271}},
-        {heading: "Enable Steam Input", location: "PadRelay Next  /  Properties", steam: true,
-         caption: "Choose Controller. In the override menu for PadRelay Next, select Enable Steam Input.",
+         caption: "In your Steam Library, right-click the new PadRelay shortcut. Choose Properties.",
+         first:{label:"PadRelay", x:30, y:83, wide:230}, last:{label:"Properties…", x:183, y:216, wide:271}},
+        {heading: "Enable Steam Input", location: "PadRelay  /  Properties", steam: true,
+         caption: "Choose Controller. In the override menu for PadRelay, select Enable Steam Input.",
          first:{label:"Controller", x:24, y:90, wide:166}, last:{label:"Enable Steam Input", x:212, y:205, wide:264}},
         {heading: "Open the layout", location: "Steam Library", steam: true,
          caption: "Connect your controller. On the shortcut’s Library page, click the controller icon, then the current layout.",
@@ -41,23 +41,23 @@ export global SteamLesson {
         {heading: "Pick a gamepad", location: "Controller Layout", steam: true,
          caption: "Under Templates, select Gamepad or a layout that sends gamepad buttons. Choose Apply Layout.",
          first:{label:"Gamepad", x:29, y:133, wide:442}, last:{label:"Apply Layout", x:238, y:220, wide:233}},
-        {heading: "Quit and reopen", location: "PadRelay Next", steam: false,
-         caption: "Save your edits. Quit from Tools → Updates & startup. Then open PadRelay Next from your Steam Library.",
-         first:{label:"Updates & startup", x:28, y:112, wide:285}, last:{label:"Quit PadRelay Next", x:182, y:222, wide:290}},
+        {heading: "Quit and reopen", location: "PadRelay", steam: false,
+         caption: "Save your edits. Quit from Tools → Updates & startup. Then open PadRelay from your Steam Library.",
+         first:{label:"Updates & startup", x:28, y:112, wide:285}, last:{label:"Quit PadRelay", x:182, y:222, wide:290}},
         {heading: "Launch from Steam", location: "Steam Library", steam: true,
-         caption: "Select PadRelay Next in your Steam Library and click Play. Steam can now apply the shortcut’s layout.",
-         first:{label:"PadRelay Next", x:26, y:83, wide:221}, last:{label:"PLAY", x:276, y:191, wide:190}},
+         caption: "Select PadRelay in your Steam Library and click Play. Steam can now apply the shortcut’s layout.",
+         first:{label:"PadRelay", x:26, y:83, wide:221}, last:{label:"PLAY", x:276, y:191, wide:190}},
         {heading: "Check the source", location: "Controller input", steam: false,
          caption: "In Tools → Controller input, open Advanced. Select Steam Input if needed. Look for Connected.",
          first:{label:"Advanced", x:273, y:82, wide:194}, last:{label:"Steam Input", x:28, y:211, wide:255}},
-        {heading: "Try a button", location: "PadRelay Next", steam: false,
+        {heading: "Try a button", location: "PadRelay", steam: false,
          caption: "Open Test. Press A. With the default mapping, you should see Xbox A.",
          first:{label:"Test", x:29, y:84, wide:150}, last:{label:"A", x:68, y:209, wide:82}},
-        {heading: "Start playing", location: "PadRelay Next", steam: false,
+        {heading: "Start playing", location: "PadRelay", steam: false,
          caption: "Choose Edit, then Play. PadRelay minimizes. Open your game and leave PadRelay running.",
          first:{label:"Edit", x:28, y:82, wide:146}, last:{label:"Play", x:303, y:221, wide:169}},
-        {heading: "Switch back", location: "PadRelay Next  /  Tools", steam: false,
-         caption: "In Tools → Controller input, click “Use PadRelay input”. Next time, open PadRelay Next outside Steam.",
+        {heading: "Switch back", location: "PadRelay  /  Tools", steam: false,
+         caption: "In Tools → Controller input, click “Use PadRelay input”. Next time, open PadRelay outside Steam.",
          first:{label:"Controller input", x:28, y:82, wide:244}, last:{label:"Use PadRelay input", x:28, y:211, wide:264}},
     ];
 }
@@ -202,10 +202,10 @@ component Diagram inherits Rectangle {
     }
     if step == 5 : Rectangle {
         Rectangle { x:200 * root.u; y: 66 * root.u; width: root.u; height: 228 * root.u; background: Ink.stroke(#39516a); }
-        Label { x: 224 * root.u; y: 92 * root.u; width: 247 * root.u; text:"Override for\nPadRelay Next"; font-size: 21 * root.u; color: Ink.muted; }
+        Label { x: 224 * root.u; y: 92 * root.u; width: 247 * root.u; text:"Override for\nPadRelay"; font-size: 21 * root.u; color: Ink.muted; }
     }
     if step == 6 : Rectangle {
-        Label { x: 32 * root.u; y: 80 * root.u; height: 54 * root.u; text: "PadRelay Next"; font-size: 26 * root.u; font-weight: 650; }
+        Label { x: 32 * root.u; y: 80 * root.u; height: 54 * root.u; text: "PadRelay"; font-size: 26 * root.u; font-weight: 650; }
         if root.ms >= 1030 : Label { x: 32 * root.u; y: 157 * root.u; height: 40 * root.u; text:"Controller Layout"; font-size: 20 * root.u; color: root.blue; }
     }
     if step == 7 : Rectangle {
@@ -219,7 +219,7 @@ component Diagram inherits Rectangle {
     }
     if step == 9 : Rectangle {
         Rectangle { x:256 * root.u; y:66 * root.u; width:root.u; height:228 * root.u; background:Ink.stroke(#39516a); }
-        Label { x: 278 * root.u; y: 96 * root.u; height: 58 * root.u; text:"PadRelay Next"; font-size: 22 * root.u; font-weight: 650; }
+        Label { x: 278 * root.u; y: 96 * root.u; height: 58 * root.u; text:"PadRelay"; font-size: 22 * root.u; font-weight: 650; }
     }
     if (step == 10 || step == 13) && done : Label {
         x: 318 * root.u; y: 211 * root.u; height: 54 * root.u;
@@ -284,7 +284,7 @@ export component SteamMovie inherits Rectangle {
     }
     Label {
         x: root.margin + 48 * root.u; y: root.top; height: 68 * root.u;
-        text: "PadRelay Next"; font-size: 22 * root.u; font-weight: 700;
+        text: "PadRelay"; font-size: 22 * root.u; font-weight: 700;
     }
     Rectangle {
         x: root.margin + 226 * root.u; y: root.top + 22 * root.u;

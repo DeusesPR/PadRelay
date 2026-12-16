@@ -76,7 +76,10 @@ impl Home {
 #[test]
 fn editor_terminal_and_offline_checks_share_controls_without_devices() {
     let h = Home::new();
-    assert!(h.cmd(&["--version"]).starts_with("PadRelay Next "));
+    assert!(
+        h.cmd(&["--version"])
+            .starts_with(concat!("PadRelay ", env!("CARGO_PKG_VERSION")))
+    );
     assert!(h.cmd(&["controls"]).contains("key-65"));
     assert!(h.cmd(&["--help"]).contains("padrelay-next run"));
     assert!(h.unsaved());

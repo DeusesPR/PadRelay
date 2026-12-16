@@ -1,7 +1,7 @@
 #!/bin/sh
-# Post-install hook for the PadRelay Next preview (.deb).
+# Post-install hook for the PadRelay preview (.deb).
 # Reloads udev and desktop caches. Does not change home directories,
-# PadRelay Next settings, or the stable PadRelay configuration.
+# PadRelay settings, or the PadRelay Legacy configuration.
 set -e
 
 case "${1:-}" in

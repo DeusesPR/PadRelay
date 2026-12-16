@@ -127,7 +127,7 @@ class Window:
                 raise RuntimeError("Editor exited before painting")
             for w in self.root.query_tree().children:
                 if (
-                    w.get_wm_name() == "PadRelay Next"
+                    w.get_wm_name() == "PadRelay"
                     and w.get_attributes().map_state == X.IsViewable
                 ):
                     if w.get_wm_class() != ("padrelay-next", "padrelay-next"):
@@ -140,7 +140,7 @@ class Window:
                     time.sleep(settle)
                     return
             time.sleep(0.01)
-        raise TimeoutError("No PadRelay Next window")
+        raise TimeoutError("No PadRelay window")
 
     def relaunch(self):
         # Stand in for the absent window manager on our private X server.

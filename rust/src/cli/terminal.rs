@@ -43,7 +43,7 @@ pub(super) fn line(reader: &mut impl BufRead) -> Result<Option<String>, String> 
 pub(super) fn configure(mut doc: Document) -> Result<String, String> {
     let mut history = std::collections::VecDeque::new();
     eprintln!(
-        "PadRelay Next · {}\nEdit with map, switch, axis or rumble. Type controls for names, show to review, undo to step back, save to finish or quit to discard.\nExample    map l4 a",
+        "PadRelay · {}\nEdit with map, switch, axis or rumble. Type controls for names, show to review, undo to step back, save to finish or quit to discard.\nExample    map l4 a",
         doc.title
     );
     let mut input = io::stdin().lock();

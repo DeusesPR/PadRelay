@@ -44,7 +44,7 @@ pub fn earlier_profiles(config_parent: &Path) -> Result<Vec<Proposal>, String> {
         }
         return Ok(items);
     }
-    Err("No earlier profiles found. Use Import to choose standalone-profiles.json, games.json or a .conf file.".into())
+    Err("No PadRelay Legacy profiles found. Use Import to choose standalone-profiles.json, games.json or a .conf file.".into())
 }
 
 // The Linux editor stores cues under game id and normalized action-set name,

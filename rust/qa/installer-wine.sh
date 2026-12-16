@@ -31,13 +31,19 @@ base=wine/drive_c/users/tester
 app=$base/AppData/Local/PadRelay-Next
 old=$base/AppData/Roaming/PadRelay
 prefs=$base/AppData/Roaming/PadRelay-Next/preferences.json
-panel="$base/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/PadRelay Next.lnk"
-icon="$base/Desktop/PadRelay Next.lnk"
+menu="$base/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+panel="$menu/PadRelay (Preview).lnk"
+icon="$base/Desktop/PadRelay (Preview).lnk"
+prior_panel="$menu/PadRelay Next.lnk"
+prior_icon="$base/Desktop/PadRelay Next.lnk"
 key='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 driver='HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1'
 owned='"C:\users\tester\AppData\Local\PadRelay-Next\PadRelay-Next.exe" --play'
 other='"C:\Portable\PadRelay-Next.exe" --play'
-mkdir -p "$old"
+mkdir -p "$old" "$menu" "$base/Desktop"
+printf 'legacy shortcut\n' > "$menu/PadRelay.lnk"
+printf 'desktop shortcut\n' > "$base/Desktop/PadRelay.lnk"
+sha256sum "$menu/PadRelay.lnk" "$base/Desktop/PadRelay.lnk" >legacy.sha
 printf 'legacy\n' > "$old/standalone-profiles.json"
 wine reg add "$key" /v PadRelay /d legacy /f
 install_app() {
@@ -50,6 +56,7 @@ install_app() {
 }
 check_user() {
     sha256sum -c saved.sha
+    sha256sum -c legacy.sha
     wine reg query "$key" /v PadRelay | grep -F legacy
     wine reg query "$driver" /v DisplayVersion /reg:64 | grep 0.9.7
 }
@@ -75,11 +82,21 @@ wine reg query "$key" /v 'PadRelay Next' | grep -F -- "$owned"
 install_app /TASKS=desktopicon
 test -e "$icon"
 check_user
+# Simulate upgrading the previous shortcuts with both locations enabled.
+mv -- "$panel" "$prior_panel"
+mv -- "$icon" "$prior_icon"
+install_app
+test -f "$icon"
+test ! -e "$prior_panel"
+test ! -e "$prior_icon"
+check_user
 remove_app
 if wine reg query "$key" /v 'PadRelay Next' >/dev/null 2>&1; then echo 'Left stale sign-in command'; exit 1; fi
 wine reg add "$key" /v 'PadRelay Next' /d "$other" /f
+printf 'unrelated shortcut\n' > "$prior_panel"
 install_app
 remove_app
+grep -Fx 'unrelated shortcut' "$prior_panel"
 wine reg query "$key" /v 'PadRelay Next' |grep -F -- "$other"
 echo 'Windows package lifecycle passed in Wine'
 CHECK

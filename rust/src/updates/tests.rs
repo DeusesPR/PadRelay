@@ -57,7 +57,7 @@ fn files(tag: &str, name: &str) -> Vec<serde_json::Value> {
 fn release(tag: &str, draft: bool, pre: bool, assets: Vec<serde_json::Value>) -> serde_json::Value {
     serde_json::json!({
         "tag_name": tag,
-        "name": "PadRelay Next",
+        "name": "PadRelay",
         "draft": draft,
         "prerelease": pre,
         "assets": assets,
@@ -229,7 +229,7 @@ fn parses_only_newer_next_packages() {
     assert!(offer(&body, "0.1.0", &[]).is_none());
 
     let mut named = published(tag, EXE);
-    named["name"] = serde_json::json!("PadRelay Next 9.0.0");
+    named["name"] = serde_json::json!("PadRelay 9.0.0");
     assert!(offer(&list(vec![named]), "0.1.0", WINDOWS_FILES).is_some());
 
     assert!(
@@ -466,7 +466,7 @@ fn sidecar_roundtrip_and_rejected_tags() {
     let kept = fresh(dir.path());
     assert_eq!(kept.available(), Some("9.0.0"));
     assert_eq!(kept.url(), Some(page_url("padrelay-next-9.0.0").as_str()));
-    assert!(kept.summary().contains("PadRelay Next 9.0.0 is available."));
+    assert!(kept.summary().contains("PadRelay 9.0.0 is available."));
     assert_eq!(
         kept.schedule(),
         "Last automatic check   2021-01-01 00:00 UTC\nNext automatic check   2021-01-02 00:00 UTC"
@@ -538,7 +538,7 @@ fn manual_error_withdraw_and_daily_timer() {
     updates.manual();
     assert!(updates.tick());
     assert!(updates.busy());
-    assert_eq!(updates.summary(), "Checking for PadRelay Next updates.");
+    assert_eq!(updates.summary(), "Checking for PadRelay updates.");
     finish(&mut updates);
     assert!(start.elapsed() < Duration::from_secs(2));
     assert_eq!(updates.available(), Some("9.0.0"));

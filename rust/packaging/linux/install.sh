@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-user installer for the PadRelay Next Linux preview.
+# Per-user installer for the PadRelay Linux preview.
 # Copies the editor into the user account. Does not request root, install a
 # systemd unit, or copy the udev setup script into the home directory.
 set -euo pipefail
@@ -39,16 +39,16 @@ for arg in "$@"; do
             UNINSTALL=1
             ;;
         --with-service)
-            echo "PadRelay Next does not install a systemd user service." >&2
-            echo "The stable padrelay user service is left in place." >&2
-            echo "Sign-in startup is optional inside the PadRelay Next editor." >&2
+            echo "PadRelay does not install a systemd user service." >&2
+            echo "The PadRelay Legacy user service is left in place." >&2
+            echo "Sign-in startup is optional inside the PadRelay editor." >&2
             exit 1
             ;;
         -h|--help)
             cat <<'EOF'
 Usage: ./install.sh [--uninstall]
 
-Installs PadRelay Next for the current user, without root:
+Installs PadRelay for the current user, without root:
   launcher, executable, and libSDL3.so.0 kept in the same library directory
   application menu entry and icons named padrelay-next
 
@@ -136,7 +136,7 @@ EXEC_LINE="$(desktop_exec "$LINK")"
 OLD=false
 if [[ -e "$APP_DIR" || -L "$APP_DIR" ]]; then
     [[ -d "$APP_DIR" && ! -L "$APP_DIR" && -f "$APP_DIR/.padrelay-install" && ! -L "$APP_DIR/.padrelay-install" ]] ||
-        fail "No PadRelay Next installation record at $APP_DIR. Nothing was removed."
+        fail "No PadRelay installation record at $APP_DIR. Nothing was removed."
     actual="$(fingerprint "$APP_DIR")" || fail "Unexpected files in $APP_DIR. Nothing was removed."
     [[ "$actual" == "$(cat "$APP_DIR/.padrelay-install")" ]] ||
         fail "Files in $APP_DIR have changed. Move your files to safety before replacing this folder."
@@ -180,7 +180,7 @@ if ((UNINSTALL)); then
     done
     rm -rf -- "$APP_DIR"
     refresh_user_caches
-    echo "Removed PadRelay Next. Settings in $CONFIG_HOME/PadRelay-Next were kept."
+    echo "Removed PadRelay. Settings in $CONFIG_HOME/PadRelay-Next were kept."
     exit 0
 fi
 
@@ -235,5 +235,5 @@ for size in "${icon_sizes[@]}"; do
 done
 install -m 0644 "$stage/desktop" "$DESKTOP"
 refresh_user_caches
-echo "Installed PadRelay Next under $APP_DIR"
-echo "Open PadRelay Next from the application menu, or run $LINK."
+echo "Installed PadRelay under $APP_DIR"
+echo "Open PadRelay (Preview) from the application menu, or run $LINK."

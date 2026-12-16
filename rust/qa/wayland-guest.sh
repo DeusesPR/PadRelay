@@ -158,7 +158,7 @@ check_editor() {
 for _ in {1..250}; do
     kill -0 "$app"
     swaymsg -r -t get_tree > windows.json
-    if grep -q '"name": "PadRelay Next"' windows.json; then break; fi
+    if grep -q '"name": "PadRelay"' windows.json; then break; fi
     sleep .1
 done
 check_editor

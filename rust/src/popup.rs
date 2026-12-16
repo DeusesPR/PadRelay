@@ -1,4 +1,4 @@
-//! Best-effort non-focus-stealing status popups for PadRelay Next.
+//! Best-effort non-focus-stealing status popups for PadRelay.
 //!
 //! Displays compact dark action-set and low-battery overlays in a chosen screen
 //! corner inside the active monitor's work area without stealing focus,
@@ -26,7 +26,7 @@ mod windows;
 #[cfg(windows)]
 pub(crate) use windows::work_area;
 
-/// PadRelay Next dark palette (aligned with `src/ui/common.slint` `Ink`).
+/// PadRelay dark palette (aligned with `src/ui/common.slint` `Ink`).
 pub(crate) const COLOR_PANEL: [u8; 3] = [0x19, 0x1b, 0x22]; // #191b22
 pub(crate) const COLOR_BORDER: [u8; 3] = [0x32, 0x35, 0x40]; // #323540
 pub(crate) const COLOR_TEXT_MAIN: [u8; 3] = [0xf6, 0xf7, 0xfb]; // #f6f7fb
@@ -190,11 +190,7 @@ pub(crate) fn build_request(
     if clean_title.is_empty() && clean_message.is_empty() {
         return None;
     }
-    let default_caption = if battery {
-        "Low battery"
-    } else {
-        "PadRelay Next"
-    };
+    let default_caption = if battery { "Low battery" } else { "PadRelay" };
     let (caption, primary) = match (clean_title.is_empty(), clean_message.is_empty()) {
         (false, false) => (clean_title, clean_message),
         (true, false) => (default_caption.to_string(), clean_message),
@@ -615,7 +611,7 @@ mod tests {
         assert_eq!(r2.duration_ms, DEFAULT_BATTERY_DURATION_MS);
 
         let r3 = build_request("Driving", "", Corner::TopLeft, 10, false).unwrap();
-        assert_eq!(r3.caption, "PadRelay Next");
+        assert_eq!(r3.caption, "PadRelay");
         assert_eq!(r3.primary, "Driving");
         assert_eq!(r3.duration_ms, MIN_DURATION_MS);
     }

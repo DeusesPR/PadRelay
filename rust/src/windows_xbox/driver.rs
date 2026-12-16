@@ -278,7 +278,7 @@ pub(super) fn query_vhci_interface_path() -> Result<Vec<u16>, String> {
         )
     };
     if ok == 0 {
-        return Err("Windows could not find the usbip-win2 driver. Run PadRelay Next Setup and choose to install the driver.".to_string());
+        return Err("Windows could not find the usbip-win2 driver. Run PadRelay Setup and choose to install the driver.".to_string());
     }
 
     let mut required_size = 0u32;

@@ -32,8 +32,8 @@ Recommends:     hicolor-icon-theme
 Recommends:     (pipewire-libs or pulseaudio-libs or alsa-lib or libasound2)
 
 %description
-PadRelay Next is a 0.1.0-dev native Linux preview of the Rust and Slint
-editor. It is packaged as padrelay-next and leaves the stable PadRelay
+PadRelay is a 0.1.0-dev native Linux preview of the Rust and Slint
+editor. It is packaged as padrelay-next and leaves the PadRelay Legacy
 package, menu entry, and udev rules in place.
 
 The editor runs as your desktop user and loads libSDL3.so.0 from the same

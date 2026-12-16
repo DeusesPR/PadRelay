@@ -1,6 +1,6 @@
-# PadRelay Next Linux preview packages
+# PadRelay Linux preview packages
 
-Build Ubuntu 24.04 `.deb`, `.rpm`, and portable `.tar.gz` packages for the native PadRelay Next editor. These packages use the id `padrelay-next`. They keep the stable PadRelay filenames, package names, and config directory.
+Build Ubuntu 24.04 `.deb`, `.rpm`, and portable `.tar.gz` packages for the native PadRelay editor. These packages use the id `padrelay-next`. Installing them leaves all PadRelay Legacy files and settings in place.
 
 The input directory is the `dist/rust-next-linux` tree from `rust/build-linux.sh`. It contains `padrelay-next` and `libSDL3.so.0` in the same directory. The editor loads that library from beside the executable.
 

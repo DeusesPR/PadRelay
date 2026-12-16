@@ -1,4 +1,4 @@
-// Pinned usbip-win2 0.9.8.1 acquisition for PadRelay Next.
+// Pinned usbip-win2 0.9.8.1 acquisition for PadRelay.
 // File name, URL, size, and SHA-256 match installer/Driver.iss.
 // This file verifies only. It does not elevate or start the driver installer.
 const
@@ -187,10 +187,10 @@ begin
       end
       else if Offline then
         Reason := 'Setup could not verify the copy of ' + USBIPFile +
-          ' next to PadRelay Next Setup. Replace it with the original file, or remove it so Setup can download a fresh copy.'
+          ' next to PadRelay Setup. Replace it with the original file, or remove it so Setup can download a fresh copy.'
       else
         Reason := 'Setup could not download and verify the USB/IP driver. Check your internet connection. ' +
-          'To install offline, put ' + USBIPFile + ' next to PadRelay Next Setup.';
+          'To install offline, put ' + USBIPFile + ' next to PadRelay Setup.';
     end;
     if Done or WizardSilent then
       Exit;

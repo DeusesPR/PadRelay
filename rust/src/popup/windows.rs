@@ -849,7 +849,7 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     let seq = CLASS_COUNTER.fetch_add(1, Ordering::Relaxed);
     let class_name = to_wide(&format!("PadRelayNextPopup_{}_{}", std::process::id(), seq));
-    let title = to_wide("PadRelay Next");
+    let title = to_wide("PadRelay");
 
     let wc = WndClassExW {
         cb_size: size_of::<WndClassExW>() as u32,

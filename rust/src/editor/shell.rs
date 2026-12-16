@@ -122,9 +122,9 @@ impl Shell {
         w.set_startup(self.startup);
         w.set_hint(
             if self.startup {
-                "PadRelay Next will start in Play mode at sign-in."
+                "PadRelay will start in Play mode at sign-in."
             } else {
-                "PadRelay Next will start only when you open it."
+                "PadRelay will start only when you open it."
             }
             .into(),
         );
@@ -331,10 +331,7 @@ impl Editor {
             return false;
         }
         !(self.book.dirty() || w.get_creating())
-            || confirm(
-                "Quit PadRelay Next?",
-                "Discard the unsaved changes and quit?",
-            )
+            || confirm("Quit PadRelay?", "Discard the unsaved changes and quit?")
     }
 
     pub(super) fn quit(&mut self, w: &App) -> Result<(), String> {
@@ -381,10 +378,7 @@ impl Editor {
             Command::Quit => {
                 if self.book.dirty() || w.get_creating() {
                     super::focus::show(w);
-                    if !confirm(
-                        "Quit PadRelay Next?",
-                        "Discard the unsaved changes and quit?",
-                    ) {
+                    if !confirm("Quit PadRelay?", "Discard the unsaved changes and quit?") {
                         return Ok(());
                     }
                 }

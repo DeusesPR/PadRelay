@@ -435,7 +435,7 @@ impl Store {
 
     pub fn load_reviewed(&self, expected: [u8; 32]) -> Result<Library, String> {
         if self.revision() != expected {
-            return Err("Your saved profiles changed outside this window. Reopen PadRelay Next to review them before playing.".into());
+            return Err("Your saved profiles changed outside this window. Reopen PadRelay to review them before playing.".into());
         }
         self.load()
     }

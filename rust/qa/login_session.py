@@ -189,7 +189,7 @@ def run(app, bus, action):
             for w in app.root.query_tree().children:
                 if (
                     w.get_attributes().map_state == X.IsViewable
-                    and w.get_wm_name() == "PadRelay Next"
+                    and w.get_wm_name() == "PadRelay"
                 ):
                     return w
             return None

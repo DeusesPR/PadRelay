@@ -51,7 +51,7 @@ def export(renderer, output, ffmpeg, compact):
             "-movflags",
             "+faststart",
             "-metadata",
-            "title=PadRelay Next – Steam setup",
+            "title=PadRelay – Steam setup",
             str(video),
         ]
         with subprocess.Popen(

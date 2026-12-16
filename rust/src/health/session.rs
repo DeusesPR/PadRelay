@@ -66,7 +66,7 @@ impl Health {
                     if count == 0 {
                         let hint = match source {
                             Source::Direct => "Connect a 2026 Steam Controller over USB-C, the puck or Bluetooth.",
-                            Source::Steam => "Launch PadRelay Next from Steam with a gamepad layout. Steam must identify the physical Steam Controller.",
+                            Source::Steam => "Launch PadRelay from Steam with a gamepad layout. Steam must identify the physical Steam Controller.",
                         };
                         lines.push(report_line(title, State::Info, format!("Waiting for a controller. {hint}")));
                     } else {
@@ -143,11 +143,7 @@ mod tests {
             h
         };
         let mut r = OutputReport::default();
-        assert!(
-            view(r)
-                .summary()
-                .contains("Launch PadRelay Next from Steam")
-        );
+        assert!(view(r).summary().contains("Launch PadRelay from Steam"));
         r.connected[2] = true;
         r.playing = true;
         r.pads[2] = Delivery {

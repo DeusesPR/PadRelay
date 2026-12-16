@@ -1,4 +1,4 @@
-# Offline verification for the PadRelay Next Windows x64 installer.
+# Offline verification for the PadRelay Windows x64 installer.
 # Checks isolation and the explicit usbip-win2 offer, compiles a no-launch probe,
 # and when -OutDir is provided compiles the installer there and checks PE metadata.
 # Never runs PadRelay-Next-Setup, downloads a driver, or changes the machine.
@@ -48,12 +48,12 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $packagingDir '..\..\..')).Pat
 # 1. Static checks on PadRelay-Next.iss
 $iss = Get-Content -LiteralPath $issPath -Raw
 
-# Distinct identity from stable PadRelay
-Assert-NotMatch $iss '9D3AF7D3-1AC5-4942-81B8-57FB06A5772C' 'AppId must be distinct from stable PadRelay.'
+# Distinct identity from PadRelay Legacy
+Assert-NotMatch $iss '9D3AF7D3-1AC5-4942-81B8-57FB06A5772C' 'AppId must be distinct from PadRelay Legacy.'
 Assert-Match $iss '(?m)^AppId=\{\{[0-9A-F-]+\}\r?$' 'AppId must be a valid escaped GUID.'
-Assert-Match $iss '(?m)^AppName=PadRelay Next\r?$' 'AppName must be PadRelay Next.'
+Assert-Match $iss '(?m)^AppName=PadRelay\r?$' 'AppName must be PadRelay.'
 Assert-Match $iss '(?m)^DefaultDirName=\{localappdata\}\\PadRelay-Next\r?$' 'Install path must be {localappdata}\PadRelay-Next.'
-Assert-Match $iss '(?m)^DefaultGroupName=PadRelay Next\r?$' 'Start menu group must be PadRelay Next.'
+Assert-Match $iss '(?m)^DefaultGroupName=PadRelay \(Preview\)\r?$' 'The preview must have its own Start menu group.'
 Assert-Match $iss '(?m)^OutputBaseFilename=PadRelay-Next-Setup-x64\r?$' 'OutputBaseFilename must be PadRelay-Next-Setup-x64.'
 
 # Per-user x64 only
@@ -69,11 +69,11 @@ Assert-Match $iss 'if Step <> usPostUninstall' 'Sign-in cleanup is limited to un
 Assert-Match $iss 'CompareText\(Command, Expected\) = 0\) then\s+RegDeleteValue\(HKCU, Key, ''PadRelay Next''\)' 'Uninstall must check this exact command.'
 Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 1) 'Only the command for this installation may be removed.'
 Assert-NotMatch $iss 'SetupSettings\.ps1|RemoveOwnedDriver|UninstallString|RegWrite|RegDeleteKey' 'Installer must not write settings or remove a driver.'
-Assert-NotMatch $iss 'PrivilegesRequiredOverridesAllowed|PrivilegesRequired=admin' 'PadRelay Next Setup must stay per-user.'
+Assert-NotMatch $iss 'PrivilegesRequiredOverridesAllowed|PrivilegesRequired=admin' 'PadRelay Setup must stay per-user.'
 Assert-NotMatch $iss 'ParamStr|urldownloadtofile|Invoke-WebRequest|bitsadmin|powershell' 'Installer must not take a hidden driver switch or download outside the wizard page.'
-Assert-NotMatch $iss '\{userappdata\}\\PadRelay[^-]' 'Installer must not write stable PadRelay config.'
-Assert-NotMatch $iss '\{localappdata\}\\PadRelay[^-]' 'Installer must not install over stable PadRelay.'
-Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the stable PadRelay setup key.'
+Assert-NotMatch $iss '\{userappdata\}\\PadRelay[^-]' 'Installer must not write PadRelay Legacy config.'
+Assert-NotMatch $iss '\{localappdata\}\\PadRelay[^-]' 'Installer must not install over PadRelay Legacy.'
+Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the PadRelay Legacy setup key.'
 Assert-NotMatch $iss '\bExec\s*\(' 'Installer must not Exec an external program.'
 Assert-True (([regex]::Matches($iss, 'ShellExec\s*\(')).Count -eq 1) 'Only the verified driver installer may be started.'
 Assert-True (([regex]::Matches($iss, "ShellExec\('runas', DriverTempPath\(\), DriverOptions,")).Count -eq 1) 'The only launch must be the verified driver installer with runas.'
@@ -94,8 +94,8 @@ foreach ($pin in @('USBIPVersion', 'USBIPFile', 'USBIPURL', 'USBIPSHA256', 'USBI
     $nextPin = Get-IssAssign $offer $pin
     Assert-True ($stablePin -eq $nextPin) "Pinned $pin must match stable Driver.iss. Stable: $stablePin Next: $nextPin"
 }
-Assert-True ((Get-IssAssign $stableSetup 'DriverOptions') -eq (Get-IssAssign $offer 'DriverOptions')) 'Driver installer options must match stable PadRelay.'
-Assert-True ((Get-IssAssign $stableSetup 'DriverKey') -eq (Get-IssAssign $offer 'UsbipUninstallKey')) 'Driver detection key must match stable PadRelay.'
+Assert-True ((Get-IssAssign $stableSetup 'DriverOptions') -eq (Get-IssAssign $offer 'DriverOptions')) 'Driver installer options must match PadRelay Legacy.'
+Assert-True ((Get-IssAssign $stableSetup 'DriverKey') -eq (Get-IssAssign $offer 'UsbipUninstallKey')) 'Driver detection key must match PadRelay Legacy.'
 Assert-NotMatch $offer 'ShellExec\s*\(|\bExec\s*\(|\brunas\b|RegWrite|RegDelete|UninstallString|SetupSettings' 'Verification code must not elevate, write, or start the driver.'
 Assert-Match $offer 'DriverDownload\.Add\(USBIPURL, USBIPFile, USBIPSHA256\)' 'Download must pin the upstream URL and SHA-256.'
 Assert-Match $offer 'ShowBaseNameInsteadOfUrl := False' 'The download page must show the upstream URL.'
@@ -121,7 +121,7 @@ Assert-NotMatch $notices 'does NOT bundle, download, install, or start' 'Notices
 
 $runFiles = @([regex]::Matches($iss, '(?m)^Filename:.*$') | ForEach-Object { $_.Value })
 Assert-True ($runFiles.Count -eq 1) 'Setup may offer only one post-install launch.'
-Assert-Match $runFiles[0] 'PadRelay-Next\.exe' 'The post-install launch must be PadRelay Next.'
+Assert-Match $runFiles[0] 'PadRelay-Next\.exe' 'The post-install launch must be PadRelay.'
 Assert-Match $runFiles[0] 'skipifsilent' 'The post-install launch must be skipped for silent setup.'
 Assert-NotMatch $runFiles[0] 'USBip|usbip|runas' 'The post-install launch must not be the driver installer.'
 $filesSection = [regex]::Match($iss, '(?s)\[Files\](.*?)(\r?\n\[)').Groups[1].Value
@@ -220,9 +220,9 @@ if ($OutDir) {
     $companyName = $vi.CompanyName.Trim()
     $fileVersion = $vi.FileVersion.Trim()
 
-    Assert-True ($productName -eq 'PadRelay Next') "Unexpected ProductName: '$productName'"
+    Assert-True ($productName -eq 'PadRelay') "Unexpected ProductName: '$productName'"
     Assert-True ($productVersion -eq $Version) "Unexpected ProductVersion: '$productVersion' (expected '$Version')"
-    Assert-True ($fileDescription -like '*PadRelay Next*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
+    Assert-True ($fileDescription -like 'PadRelay * Preview Setup*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
     Assert-True ($companyName -eq 'PadRelay contributors') "Unexpected CompanyName: '$companyName'"
     Assert-True ($fileVersion -like '*0.1.0*') "Unexpected FileVersion: '$fileVersion'"
 
