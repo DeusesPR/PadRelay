@@ -5,7 +5,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '0.1.0-dev'
+    [string]$Version = '2.0.0-rc.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ $packagingDir = $PSScriptRoot
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $packagingDir '..\..\..')).Path
 
 if ($Version -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$') {
-    throw "Invalid version '$Version'. Expected semantic version such as '0.1.0-dev'."
+    throw "Invalid version '$Version'. Expected semantic version such as '2.0.0-rc.1'."
 }
 $numericVersion = "$($Matches[1]).0"
 
@@ -159,6 +159,9 @@ foreach ($bin in $requiredBinaries) {
         throw "Missing required binary '$bin' in InputDir '$resolvedInputDir'."
     }
     Assert-PeX64 -Path $binPath
+    if ($bin -like '*.exe' -and (Get-Item -LiteralPath $binPath).VersionInfo.ProductVersion -ne $Version) {
+        throw "$bin does not match installer version $Version. Rebuild the Rust application before packaging."
+    }
 }
 
 if (Test-Path -LiteralPath (Join-Path $resolvedInputDir 'PadRelayBridge.dll')) {

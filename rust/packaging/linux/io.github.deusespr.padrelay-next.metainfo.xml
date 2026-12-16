@@ -7,7 +7,7 @@
   <summary>Preview editor for the 2026 Steam Controller</summary>
   <description>
     <p>
-      PadRelay 0.1.0-dev is a native Linux preview of the Rust and Slint
+      PadRelay 2.0.0-rc.1 is a native Linux preview of the Rust and Slint
       editor. It is a separate package from the PadRelay Legacy desktop build.
       Installing it leaves PadRelay Legacy, its menu entry and its udev rules in place.
     </p>
@@ -36,6 +36,6 @@
     <category>HardwareSettings</category>
   </categories>
   <releases>
-    <release version="0.1.0-dev" date="2026-12-14" type="development"/>
+    <release version="2.0.0-rc.1" date="2026-12-16" type="development"/>
   </releases>
 </component>

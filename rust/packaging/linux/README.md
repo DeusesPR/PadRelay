@@ -18,7 +18,7 @@ Both arguments are required. Use the Rust toolchain and offline Cargo cache used
 - `PadRelay-Next-linux-x86_64.deb` and `.sha256`
 - `PadRelay-Next-linux-x86_64.rpm` and `.sha256`
 
-Version `0.1.0-dev` is recorded in the packages as Debian/RPM version `0.1.0~dev`.
+Version `2.0.0-rc.1` is recorded in the packages as Debian/RPM version `2.0.0~rc.1`.
 
 The script does not install the packages, reload udev on the host, open a controller, or modify the input directory.
 

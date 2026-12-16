@@ -2,9 +2,9 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-**Development preview** · [Build for Windows or Linux](#build-a-local-preview) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Download PadRelay 2.0 RC1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.1) · [Build for Windows or Linux](#build-a-local-preview) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
-This is the Rust edition, previously called **PadRelay Next**. Look for **PadRelay (Preview)** in Start or your application menu. An upgrade keeps your existing preview settings. The setup file, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` so older shortcuts and updates keep working.
+This is the Rust edition, previously called **PadRelay Next**. Install RC1 manually. The Windows installer is unsigned. Look for **PadRelay (Preview)** in Start or your application menu. An upgrade keeps your existing preview settings. The setup file, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` so older shortcuts and updates keep working.
 
 The original Windows and Linux editions are now called **PadRelay Legacy** on GitHub. Their installed shortcuts still say **PadRelay**. Quit Legacy before using a controller with the preview. [Copy your controls](#switch-computers-or-bring-over-a-layout) to try the preview while keeping the originals.
 
@@ -49,7 +49,7 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
-- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install development previews manually. The build ID beside the version identifies which preview you are running.
+- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies which preview you are running.
 
 ## Find a controller and try sounds
 
@@ -109,10 +109,10 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ## Build a local preview
 
-Start with the [Rust branch](https://github.com/DeusesPR/PadRelay/tree/rust-next) and a current stable Rust toolchain. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [RC1 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0-rc.1/PadRelay-v2.0.0-rc.1-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 ```sh
-git clone --branch rust-next https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.0-rc.1 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features

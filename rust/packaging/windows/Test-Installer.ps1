@@ -7,7 +7,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '0.1.0-dev'
+    [string]$Version = '2.0.0-rc.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -224,7 +224,7 @@ if ($OutDir) {
     Assert-True ($productVersion -eq $Version) "Unexpected ProductVersion: '$productVersion' (expected '$Version')"
     Assert-True ($fileDescription -like 'PadRelay * Preview Setup*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
     Assert-True ($companyName -eq 'PadRelay contributors') "Unexpected CompanyName: '$companyName'"
-    Assert-True ($fileVersion -like '*0.1.0*') "Unexpected FileVersion: '$fileVersion'"
+    Assert-True ($fileVersion -eq $Version) "Unexpected FileVersion: '$fileVersion'"
 
     # Verify no leftover staging directories in OutDir
     $leftoverStage = @(Get-ChildItem -LiteralPath $OutDir -Directory -Force -Filter '.s-*')

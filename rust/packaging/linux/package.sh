@@ -11,7 +11,7 @@
 #   PadRelay-Next-linux-x86_64.deb and .sha256
 #   PadRelay-Next-linux-x86_64.rpm and .sha256
 #
-# Version 0.1.0-dev is stored in the packages as 0.1.0~dev.
+# A tilde sorts the release candidate before the final Debian and RPM version.
 # The script does not install packages, reload host udev, or modify the input.
 set -euo pipefail
 umask 022
@@ -19,9 +19,13 @@ umask 022
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../../.." && pwd)"
 
-VERSION="0.1.0-dev"
-DEB_VERSION="0.1.0~dev"
-RPM_VERSION="0.1.0~dev"
+VERSION="$(sed -n 's/^version = "\([0-9A-Za-z.-]*\)"$/\1/p' "$REPO_ROOT/rust/Cargo.toml")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+    echo "Could not read the PadRelay version from Cargo.toml." >&2
+    exit 1
+}
+DEB_VERSION="${VERSION/-/\~}"
+RPM_VERSION="$DEB_VERSION"
 RPM_RELEASE="1"
 ARCHIVE_NAME="PadRelay-Next-linux-x86_64"
 
@@ -318,7 +322,7 @@ Installed-Size: ${INSTALLED_SIZE}
 Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxi6, libxcursor1, libdbus-1-3, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libudev1, udev, curl, xdg-utils, xdg-desktop-portal
 Recommends: hicolor-icon-theme, libpipewire-0.3-0t64 | libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
 Description: Preview editor for the 2026 Steam Controller
- PadRelay is a 0.1.0-dev native Linux preview of the Rust and Slint
+ PadRelay is a native Linux preview of the Rust and Slint
  editor. It is a separate package from the PadRelay Legacy desktop build
  and leaves that package, its menu entry, and its udev rules in place.
  .

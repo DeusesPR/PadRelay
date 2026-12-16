@@ -5,9 +5,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cache="$1"
-pin="$(git -C deps/SDL rev-parse --verify HEAD)"
+if [[ -e deps/SDL/.git ]]; then
+    pin="$(git -C deps/SDL rev-parse --verify HEAD)"
+elif [[ -f SOURCE-REVISION.txt && -f deps/SDL/CMakeLists.txt ]]; then
+    pin="$(sed -n 's/^SDL \([a-f0-9]\{40\}\)$/\1/p' SOURCE-REVISION.txt)"
+    # Keep source releases separate from the cached Git checkout.
+    cache="$cache/archive"
+else
+    echo "Initialize the pinned SDL submodule or use the PadRelay source archive." >&2
+    exit 1
+fi
 script=linux/scripts/prepare-sdl.sh
-grep -Fxq "SDL_PIN=\"$pin\"" "$script" || { echo "Initialize the pinned SDL submodule." >&2; exit 1; }
+if [[ ! "$pin" =~ ^[a-f0-9]{40}$ ]] || ! grep -Fxq "SDL_PIN=\"$pin\"" "$script"; then
+    echo "The SDL revision does not match the one pinned for PadRelay." >&2
+    exit 1
+fi
 patches=(installer/patches/triton-{guide,reconnect}.patch)
 slot_patch="$PWD/rust/patches/steam-slot.patch"
 key="$(sha256sum "$script" "$slot_patch" "${patches[@]}" | sha256sum | cut -c1-16)"
@@ -19,8 +31,13 @@ if [[ ! -d "$out" ]]; then
     mkdir -p "$tmp/deps/SDL" "$tmp/installer/patches" "$tmp/linux/scripts"
     cp "$script" "$tmp/linux/scripts/"
     cp "${patches[@]}" "$tmp/installer/patches/"
-    git -C deps/SDL -c core.autocrlf=false archive "$pin" -- CMakeLists.txt cmake src include LICENSE.txt build-scripts |
-        tar -xf - -C "$tmp/deps/SDL"
+    inputs=(CMakeLists.txt cmake src include LICENSE.txt build-scripts)
+    if [[ -e deps/SDL/.git ]]; then
+        git -C deps/SDL -c core.autocrlf=false archive "$pin" -- "${inputs[@]}" |
+            tar -xf - -C "$tmp/deps/SDL"
+    else
+        tar -C deps/SDL -cf - "${inputs[@]}" | tar -xf - -C "$tmp/deps/SDL"
+    fi
     bash "$tmp/$script" >&2
     GIT_CEILING_DIRECTORIES="$tmp/dist/linux" \
         git -C "$tmp/dist/linux/sdl-src" -c core.autocrlf=false apply --no-index --whitespace=error "$slot_patch"

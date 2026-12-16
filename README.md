@@ -2,7 +2,9 @@
 
 **Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
-[**PadRelay**](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust) is the new Rust edition for Windows and Linux. The development preview uses the same editor and layouts on both platforms. [Explore the app](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#remap-your-first-button) · [Build the preview](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#build-a-local-preview) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust#switch-computers-or-bring-over-a-layout)
+[**PadRelay 2.0 RC1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.1) is the first release candidate of the Rust edition. Use the same editor and share layouts on Windows and Linux. It installs alongside PadRelay Legacy. Quit one edition before playing with the other.
+
+[**Download RC1 for Windows or Linux**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.1) · [Remap your first button](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.1/rust#remap-your-first-button) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.1/rust#switch-computers-or-bring-over-a-layout)
 
 ## PadRelay Legacy
 
