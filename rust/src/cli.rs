@@ -74,7 +74,7 @@ fn controls() -> String {
 
 fn execute(args: Args) -> Result<String, String> {
     match args.verb.as_str() {
-        "version" => Ok(format!("PadRelay Next {}\n", env!("CARGO_PKG_VERSION"))),
+        "version" => Ok(format!("PadRelay Next {}\n", crate::build_label())),
         "help" => Ok(HELP.to_owned()),
         "controls" => Ok(controls()),
         "profiles" => Ok(Store::open(&profiles::root()?)?

@@ -18,6 +18,10 @@ for arg in "$HOME=home" "${CARGO_HOME:-$HOME/.cargo}=cargo" "$PWD=padrelay" "$CA
     CARGO_ENCODED_RUSTFLAGS+="--remap-path-prefix=$arg"
 done
 export CARGO_ENCODED_RUSTFLAGS
+unset PADRELAY_BUILD_REVISION
+if [[ -e .git ]] && revision=$(git rev-parse --verify HEAD 2>/dev/null); then
+    export PADRELAY_BUILD_REVISION="$revision"
+fi
 out="$PWD/dist/rust-next-linux"
 if (( $# )); then
     [[ $# -eq 2 && $1 == --sdl-only && $2 = /* ]] || { echo 'Expected --sdl-only /absolute/output/path' >&2; exit 1; }

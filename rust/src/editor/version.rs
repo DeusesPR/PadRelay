@@ -21,7 +21,7 @@ pub(super) struct Version {
 impl Version {
     pub fn new(w: &App, directory: &Path, offline: bool) -> Self {
         let supported = cfg!(any(windows, target_os = "linux"));
-        w.set_version(env!("CARGO_PKG_VERSION").into());
+        w.set_version(padrelay::build_label().into());
         w.set_can_check(!offline && supported);
         let state = Self {
             checker: (!offline && supported).then(|| Updates::new(directory)),

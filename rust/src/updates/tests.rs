@@ -451,7 +451,10 @@ fn sidecar_roundtrip_and_rejected_tags() {
     assert!(loaded.enabled());
     assert!(loaded.available().is_none());
     assert!(loaded.url().is_none());
-    assert_eq!(loaded.summary(), "PadRelay Next is up to date.");
+    assert_eq!(
+        loaded.summary(),
+        no_new_release(env!("CARGO_PKG_VERSION_PRE"))
+    );
     assert!(loaded.schedule().contains("never"));
     drop(loaded);
 
@@ -488,6 +491,37 @@ fn sidecar_roundtrip_and_rejected_tags() {
     let mut blocked = Updates::new(&file);
     assert!(blocked.set_enabled(true).is_err());
     assert!(!blocked.enabled());
+}
+
+#[test]
+fn preview_builds_never_claim_to_be_the_latest_local_copy() {
+    assert_eq!(
+        no_new_release("dev"),
+        "No newer stable release found on GitHub. Install preview builds manually."
+    );
+    assert_eq!(
+        no_new_release(""),
+        "No newer stable release found on GitHub."
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut updates = fresh(dir.path());
+    let mut preview = published("padrelay-next-v9.0.1", host_files().unwrap()[0]);
+    preview["prerelease"] = true.into();
+    updates.set_feed(Ok(list(vec![
+        published("padrelay-v9.0.0", LEGACY),
+        preview,
+    ])));
+    updates.manual();
+    assert!(updates.tick());
+    finish(&mut updates);
+    for checked in [updates, fresh(dir.path())] {
+        assert!(checked.available().is_none());
+        assert!(checked.packages().is_empty());
+        assert_eq!(
+            checked.summary(),
+            no_new_release(env!("CARGO_PKG_VERSION_PRE"))
+        );
+    }
 }
 
 #[test]
@@ -530,7 +564,10 @@ fn manual_error_withdraw_and_daily_timer() {
     finish(&mut updates);
     assert!(updates.available().is_none());
     assert!(updates.url().is_none());
-    assert_eq!(updates.summary(), "PadRelay Next is up to date.");
+    assert_eq!(
+        updates.summary(),
+        no_new_release(env!("CARGO_PKG_VERSION_PRE"))
+    );
     assert!(Updates::new(dir.path()).available().is_none());
 
     updates.set_feed(Err("offline".to_string()));
@@ -611,7 +648,10 @@ fn clock_step_back_is_due() {
     assert!(updates.tick());
     assert_eq!(updates.spawns(), 1);
     finish(&mut updates);
-    assert_eq!(updates.summary(), "PadRelay Next is up to date.");
+    assert_eq!(
+        updates.summary(),
+        no_new_release(env!("CARGO_PKG_VERSION_PRE"))
+    );
 }
 
 #[test]

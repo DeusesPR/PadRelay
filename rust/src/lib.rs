@@ -34,3 +34,17 @@ mod windows_output;
 mod windows_xbox;
 #[cfg(all(windows, not(feature = "legacy-bridge")))]
 use windows_xbox as windows_output;
+
+/// Preview installers may share a package version. Display the source
+/// revision locally, keeping it separate from release comparisons and HTTP.
+pub fn build_label() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty()
+        && let Some(revision) = option_env!("PADRELAY_BUILD_REVISION")
+        && revision.len() == 40
+        && revision.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return format!("{version} ({})", &revision[..8]);
+    }
+    version.to_owned()
+}

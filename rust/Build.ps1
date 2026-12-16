@@ -24,11 +24,16 @@ function Set-PackagePaths {
 $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $oldTarget = $env:CARGO_TARGET_DIR
 $oldSDL = $env:PADRELAY_CHECK_SDL3_PATH
+$oldRevision = $env:PADRELAY_BUILD_REVISION
 Push-Location "$PSScriptRoot/.."
 try {
     $folder = if ($LegacyBridge) { 'dist/rust-next-bridge' } else { 'dist/rust-next' }
     $out = (New-Item -ItemType Directory -Force $folder).FullName
     Set-PackagePaths
+    $env:PADRELAY_BUILD_REVISION = $null
+    if ((Test-Path -LiteralPath .git) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $env:PADRELAY_BUILD_REVISION = git rev-parse --verify HEAD
+    }
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/package'
     if ($RebuildSDL -or !(Test-Path -LiteralPath deps/SDL/build/lib/SDL3.dll)) {
         . ./installer/Build-SDL.ps1
@@ -59,4 +64,5 @@ try {
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
     $env:CARGO_TARGET_DIR = $oldTarget
     $env:PADRELAY_CHECK_SDL3_PATH = $oldSDL
+    $env:PADRELAY_BUILD_REVISION = $oldRevision
 }

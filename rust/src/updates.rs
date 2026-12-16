@@ -258,7 +258,9 @@ impl Updates {
         }
         match self.ok {
             Some(false) => ERR_CHECK.to_string(),
-            Some(true) => "PadRelay Next is up to date.".to_string(),
+            // A successful search covers published releases for this platform.
+            // It cannot compare two manual builds with the same dev version.
+            Some(true) => no_new_release(env!("CARGO_PKG_VERSION_PRE")).to_string(),
             None if !self.enabled => "Automatic update checks are off.".to_string(),
             None => "No update check yet.".to_string(),
         }
@@ -590,6 +592,14 @@ fn civil_ymd(days: i64) -> (i32, u32, u32) {
         year += 1;
     }
     (year as i32, month as u32, day as u32)
+}
+
+fn no_new_release(prerelease: &str) -> &'static str {
+    if prerelease.is_empty() {
+        "No newer stable release found on GitHub."
+    } else {
+        "No newer stable release found on GitHub. Install preview builds manually."
+    }
 }
 
 fn parse_next_tag(tag: &str) -> Option<Semver> {
