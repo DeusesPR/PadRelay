@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 // Fullscreen games sometimes reclaim focus while their window manager
 // is still restoring the editor. Wait for a short, continuous visit.
 struct Activation {
-    shortcut: EditorShortcut,
+    target: AfterPause,
     deadline: Instant,
     focused_since: Option<Instant>,
 }
@@ -133,13 +133,25 @@ impl Shell {
 }
 
 impl Editor {
+    // Taskbar, tray, launcher and controller all go through the same
+    // foreground check. A restore event by itself is never a pause.
+    pub(super) fn request_editor(&mut self, target: AfterPause) {
+        self.shell.activation = Some(Activation {
+            target,
+            deadline: Instant::now() + Duration::from_millis(1500),
+            focused_since: None,
+        });
+    }
+
     pub(super) fn open_from_controller(&mut self, w: &App, shortcut: EditorShortcut) {
         if !w.get_playing() || self.opening || shortcut.player >= self.snapshot.ids.len() {
             return;
         }
         if let Some(activation) = &self.shell.activation {
-            let first = activation.shortcut;
-            if first.player == shortcut.player && first.id == shortcut.id {
+            if let AfterPause::Controller(first) = activation.target
+                && first.player == shortcut.player
+                && first.id == shortcut.id
+            {
                 // A second tap cancels a slow switch without pausing the game.
                 self.shell.activation = None;
                 self.game_window = Default::default();
@@ -148,11 +160,7 @@ impl Editor {
             return;
         }
         self.game_window.remember();
-        self.shell.activation = Some(Activation {
-            shortcut,
-            deadline: Instant::now() + Duration::from_millis(1500),
-            focused_since: None,
-        });
+        self.request_editor(AfterPause::Controller(shortcut));
         focus::show(w);
         w.window().request_redraw();
     }
@@ -163,14 +171,14 @@ impl Editor {
         };
         self.shell.minimized = minimized;
         let now = Instant::now();
-        let focused = focus::editor_focus(w) == Some(true) && focus::active(w);
+        let focused = focus::ready(w);
         if !w.get_playing() || self.opening {
             self.shell.activation = None;
             self.game_window = Default::default();
         } else if activation.confirmed(now, focused) {
-            let shortcut = activation.shortcut;
+            let target = activation.target;
             self.shell.activation = None;
-            if let Err(error) = self.pause_for_editor(AfterPause::Controller(shortcut)) {
+            if let Err(error) = self.pause_for_editor(target) {
                 self.game_window = Default::default();
                 w.set_hint(error.into());
             }
@@ -399,8 +407,12 @@ impl Editor {
         self.shell.ready(w);
         let minimized = w.window().is_minimized();
         self.activation_tick(w, minimized);
-        // Keep a minimize or restore that happened while Pause was pending.
-        if !self.opening && minimized != self.shell.minimized {
+        // A late restore can arrive even after an activation timed out.
+        // Leave it pending until the player actually switches to the editor.
+        // Players and Updates can still be opened during play without pausing.
+        let restored =
+            !minimized && self.shell.minimized && w.get_playing() && self.background.resume_here(w);
+        if !self.opening && minimized != self.shell.minimized && (!restored || focus::ready(w)) {
             self.shell.minimized = minimized;
             if self.client.is_some() {
                 let result = if minimized
@@ -409,7 +421,7 @@ impl Editor {
                     && (w.get_can_play() || self.book.dirty() || w.get_creating())
                 {
                     self.request_resume(w)
-                } else if !minimized && w.get_playing() && self.background.resume_here(w) {
+                } else if restored {
                     self.command(w, "edit")
                 } else {
                     Ok(())
@@ -464,12 +476,7 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut activation = Activation {
-            shortcut: EditorShortcut {
-                player: 0,
-                id: 1,
-                profile: 0,
-                layer: 0,
-            },
+            target: AfterPause::Edit,
             deadline: at(1500),
             focused_since: None,
         };

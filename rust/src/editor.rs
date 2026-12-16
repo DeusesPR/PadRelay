@@ -90,7 +90,7 @@ fn describe(mask: u64, labels: &[&str]) -> SharedString {
         values.join(" + ").into()
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 enum AfterPause {
     #[default]
     Edit,
@@ -699,11 +699,12 @@ impl Editor {
         }
         match cmd {
             "test" | "edit" | "input" if w.get_playing() => {
-                return self.pause_for_editor(match cmd {
+                self.request_editor(match cmd {
                     "test" => AfterPause::Test,
                     "input" => AfterPause::Input,
                     _ => AfterPause::Edit,
                 });
+                return Ok(());
             }
             "test" | "edit" => {
                 self.close_panel(w);
@@ -922,9 +923,8 @@ impl Editor {
                     _ => None,
                 };
                 // Focus can leave again while the relay is releasing held
-                // outputs. Never leave an unseen shortcut editor blocking play.
-                if shortcut.is_some() && (focus::editor_focus(w) != Some(true) || !focus::active(w))
-                {
+                // outputs. Never leave an unseen editor blocking play.
+                if returning && !focus::ready(w) {
                     self.game_window = Default::default();
                     match self.play_saved_revision(w) {
                         Ok(()) => return,

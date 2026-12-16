@@ -54,6 +54,18 @@ pub(super) fn active(app: &App) -> bool {
             .unwrap_or(false)
 }
 
+/// The application window can be restored but still underneath a game.
+/// Only the visible foreground editor with keyboard focus may stop play.
+pub(super) fn ready(app: &App) -> bool {
+    if editor_focus(app) != Some(true) {
+        return false;
+    }
+    #[cfg(windows)]
+    app.window()
+        .with_winit_window(platform::restore_keyboard_focus);
+    active(app)
+}
+
 /// Ignore transitions through a native dialog, a tray menu or the brief
 /// interval in which Windows has no foreground window. Only a different
 /// application can automatically resume game input.
@@ -96,6 +108,7 @@ mod platform {
         fn GetForegroundWindow() -> isize;
         fn GetActiveWindow() -> isize;
         fn GetFocus() -> isize;
+        fn SetFocus(window: isize) -> isize;
         fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
         fn IsIconic(window: isize) -> i32;
         fn IsWindowVisible(window: isize) -> i32;
@@ -114,6 +127,26 @@ mod platform {
     pub(super) fn request_focus(window: &Window) {
         if let Some(hwnd) = handle(window) {
             unsafe { SetForegroundWindow(hwnd) };
+        }
+    }
+
+    // A restore without activation can leave the editor active on its own
+    // thread with no keyboard recipient, even after the user switches back.
+    // Only repair that local state once the desktop has granted foreground.
+    pub(super) fn restore_keyboard_focus(window: &Window) {
+        if let Some(hwnd) = handle(window) {
+            // SAFETY: this is the live window on its own event loop thread.
+            // Leave any dialog, child control or other foreground app alone.
+            unsafe {
+                if GetFocus() == 0
+                    && GetActiveWindow() == hwnd
+                    && IsWindowVisible(hwnd) != 0
+                    && IsIconic(hwnd) == 0
+                    && editor_focus(window) == Some(true)
+                {
+                    SetFocus(hwnd);
+                }
+            }
         }
     }
 

@@ -176,6 +176,16 @@ class LinuxSwitch:
         self.desktop.sync()
         time.sleep(0.25)
 
+    def restore_behind_game(self):
+        from Xlib import Xatom
+
+        self.messages(self.change)
+        self.sent.clear()
+        self.app.win.change_property(self.state, Xatom.ATOM, 32, [])
+        self.app.win.map()
+        self.other.raise_window()
+        self.desktop.sync()
+
     def popup(self):
         from Xlib import X
 
@@ -262,6 +272,10 @@ class WindowsSwitch:
 
     def minimize(self):
         until("Windows auto-minimize", lambda: self.iconic(self.app.h))
+
+    def restore_behind_game(self):
+        self.show(self.app.h, 4)  # SW_SHOWNOACTIVATE
+        until("editor restored behind game", lambda: not self.iconic(self.app.h))
 
     def popup(self):
         w = self.w
@@ -439,13 +453,18 @@ def connect_in_game(exe, home, output):
         expect(0)
         until("focus refusal hint", switch.popup)
         switch.minimize()
+        # The desktop can deliver the original restore after the request
+        # timed out. Even an unminimized window is not proof of focus.
+        switch.restore_behind_game()
+        time.sleep(0.6)
+        switch.stays_open()
         step(6)
         expect(2)
         step(7)
         expect(2)
         step(8)
         expect(0)
-        print("Game kept focus and Xbox A worked while Steam was held and after denial.")
+        print("Xbox A worked while Steam was held and after a late restore behind the game.")
 
         # Accept a second request. Only the actual foreground editor pauses
         # input. The same controller can return to play without using a mouse.
