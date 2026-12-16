@@ -863,6 +863,30 @@ class Editor:
             "Play when I switch to a saved game is missing from Controller input",
         )
         existing = self.file.read_bytes() if self.file.exists() else None
+        self.click(661, 89)  # Fix double input
+        self.app.hover(self.px(12), self.px(55))
+        game_launch = self.frame("double-input")
+        require(
+            self.region(game_launch, 62, 205, 778, 255)
+            != self.region(overview, 62, 205, 778, 255),
+            "The game launch options did not open",
+        )
+        self.size(800, 400)
+        compact = self.frame("double-input-compact")
+        for x in (15, 420):
+            require(
+                bytes.fromhex("393d48") in self.region(compact, x, 260, 116, 77)
+                or bytes.fromhex("323540") in self.region(compact, x, 260, 116, 77),
+                "Launch buttons should fit at 800 × 400 without scrolling",
+            )
+        self.size(1020, 640)
+        self.click(963, 88)  # Back
+        self.app.hover(self.px(12), self.px(55))
+        require(
+            self.region(self.frame(), 425, 238, 540, 196)
+            == self.region(overview, 425, 238, 540, 196),
+            "Back from Fix double input did not restore Controller input",
+        )
         self.click(836, 89)  # Advanced
         self.app.hover(self.px(12), self.px(55))
         advanced = self.frame("advanced-input")

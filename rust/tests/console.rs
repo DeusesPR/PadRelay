@@ -373,3 +373,26 @@ fn reject_links_and_named_pipes_without_following_them() {
     h.error(&["map", "a", "y", "--profile", "pipe.conf"]);
     assert!(h.unsaved());
 }
+
+#[test]
+fn launch_requires_a_child_program_and_an_argument_boundary() {
+    let home = Home::new();
+    for args in [
+        &["launch"][..],
+        &["launch", "game.exe"],
+        &["launch", "--"],
+        &["launch", "--", ""],
+    ] {
+        assert!(home.error(args).contains("launch -- PROGRAM"));
+    }
+    assert_eq!(
+        home.cmd(&[
+            "launch",
+            "--",
+            env!("CARGO_BIN_EXE_padrelay-cli"),
+            "--version"
+        ]),
+        home.cmd(&["--version"])
+    );
+    assert!(!home.0.path().join("PadRelay-Next").exists());
+}

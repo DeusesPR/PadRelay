@@ -17,6 +17,17 @@ from windows_session import build as windows_build
 
 
 def delay_pause_reply(crate):
+    # The native file chooser cannot run in a headless desktop. Stage only
+    # its return value in this private build, leaving validation and launch real.
+    library = crate / "src/editor/library.rs"
+    data = library.read_text(encoding="utf8")
+    chooser = "match dialog.pick_file() {"
+    assert data.count(chooser) == 1
+    library.write_text(data.replace(chooser, """
+        drop(dialog);
+        let home = std::path::PathBuf::from(std::env::var_os("PADRELAY_QA_DIR").unwrap());
+        match std::fs::read_to_string(home.join("selection")).ok().map(std::path::PathBuf::from) {
+    """), encoding="utf8")
     # This barrier lives only in the disposable build. Let the game receive
     # neutral input before the editor learns that Pause completed.
     relay = crate / "src/relay.rs"
@@ -377,6 +388,102 @@ def output_reader(stack, home):
             until(f"buttons {buttons} in virtual Xbox output", reports)
 
     return expect
+
+
+def launch_game(exe, home, output):
+    """Exercise the actual editor path, including cancel and a game with spaces."""
+    home.mkdir()
+    settings(home, False)
+    (home / "script").write_text(
+        "poll 1000000000\nadd 11 0x28de 0x1302\nend\n", encoding="ascii"
+    )
+    folder = home / "My Game Ω"
+    folder.mkdir()
+    game = folder / ("Game Client.exe" if WINDOWS else "Game Client")
+    source = folder / "probe.rs"
+    source.write_text(
+        r"""
+        #![cfg_attr(windows, windows_subsystem = "windows")]
+        fn main() {
+            let ids = "0x28de/0x1302,0x28de/0x1303,0x28de/0x1304,0x28de/0x1305";
+            let game = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap();
+            let hid = std::env::var("SDL_HIDAPI_IGNORE_DEVICES").unwrap();
+            let args: Vec<_> = std::env::args().skip(1).collect();
+            if !args.is_empty() {
+                assert_eq!(args, ["--offline", "First level Ω", "", "--profile", "A&B $HOME"]);
+                assert_eq!(game, "@my filters.txt");
+                assert_eq!(std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").unwrap(), "allow");
+                let expected = if std::env::var("EXPECT_FILTER").unwrap() == "1" {
+                    format!("0x1234/0x4444,{ids}")
+                } else {
+                    "0x1234/0x4444".to_owned()
+                };
+                assert_eq!(hid, expected);
+                assert!(std::path::Path::new("script").is_file());
+                std::process::exit(29);
+            }
+            assert!(game.ends_with(ids) && hid.ends_with(ids));
+            std::fs::File::create_new("started").unwrap();
+        }
+        """,
+        encoding="utf8",
+    )
+    subprocess.run(["rustc", "--edition=2024", source, "-o", game], check=True)
+    receipt = folder / "started"
+
+    def wrapper(active):
+        env = dict(
+            os.environ,
+            APPDATA=str(home),
+            XDG_CONFIG_HOME=str(home),
+            HOME=str(home),
+            SDL_GAMECONTROLLER_IGNORE_DEVICES="@my filters.txt",
+            SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT="allow",
+            SDL_HIDAPI_IGNORE_DEVICES="0x1234/0x4444",
+            EXPECT_FILTER=str(int(active)),
+        )
+        result = subprocess.run(
+            [exe, "launch", "--", game, "--offline", "First level Ω", "", "--profile", "A&B $HOME"],
+            cwd=home,
+            env=env,
+            timeout=10,
+        )
+        assert result.returncode == 29, result
+
+    wrapper(False)
+    with ExitStack() as stack:
+        app = Session(exe, home, 1)
+        stack.callback(app.finish)
+        editor = Editor(app, SimpleNamespace(scale=1, output=output))
+        app.start()
+        editor.size(1020, 640)
+        time.sleep(0.8)
+        editor.click(55, 610)
+        editor.click(218, 369)
+        editor.click(661, 89)
+        app.hover(12, 55)
+        editor.frame("game-options")
+        editor.click(91, 415)  # Cancel the chooser
+        app.hover(12, 55)
+        cancelled = editor.frame("game-cancel")
+        assert not receipt.exists()
+        (home / "selection").write_text(str(game), encoding="utf8")
+        editor.click(91, 415)
+        app.hover(12, 55)
+        picked = editor.frame("game-picked")
+        area = (190, 389, 170, 62)
+        assert editor.region(picked, *area).count(bytes.fromhex("ff7767")) > 1400
+        assert bytes.fromhex("ff7767") not in editor.region(cancelled, *area)
+        assert not receipt.exists(), "Picking a file ran it before Play & launch"
+        editor.click(249, 415)
+        expect = output_reader(stack, home)
+        expect(0)
+        until("protected game launch", receipt.exists)
+        assert not (home / "PadRelay-Next/preferences.json").exists()
+        wrapper(True)
+        print("Cancel, choose, Play & launch, both game filters and working directory passed.")
+    wrapper(False)
+    print("Launcher arguments, existing SDL settings, exit code and closed-session fallback passed.")
 
 
 def connect_in_game(exe, home, output):
@@ -1104,6 +1211,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="padrelay-switch-") as directory:
         root = Path(directory)
         exe = build(root, delay_pause_reply)
+        launch_game(exe, root / "game-launch", options.output)
         connect_in_game(exe, root / "connect", options.output)
         expected = run(exe, root / "home", options.output)
         game_draft(

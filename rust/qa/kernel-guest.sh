@@ -36,14 +36,31 @@ bash build-linux.sh --sdl-only "$root/steam"
 ln "$root/relay/padrelay" "$root/steam/padrelay"
 cp "$busybox" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
+extra_libs=()
 if [[ -n ${PADRELAY_GUEST_HID:-} ]]; then
     cp "$PADRELAY_GUEST_HID"/{hid,hid-generic,uhid}.ko "$root/"
+    # Keep the client's SDL independent of the relay, so an unmodified
+    # upstream build can also be checked without changing the package.
+    mkdir "$root/game"
+    cp -L "${PADRELAY_GAME_SDL:-$root/steam/libSDL3.so.0}" "$root/game/libSDL3.so.0"
+    cc -std=c11 -O2 -Wall -Wextra -Werror -I../deps/SDL/include qa/game-reader.c \
+        "$root/game/libSDL3.so.0" -Wl,-rpath,'$ORIGIN' -o "$root/game/game-reader"
+    chmod 644 "$root/game/libSDL3.so.0"
     # SDL loads this at runtime to find devices via sysfs.
     udev=$(ldconfig -p | awk '$1 == "libudev.so.1" && /x86-64/ && !n++ {print $NF}')
     [[ -r $udev ]] || { echo 'Missing libudev.so.1' >&2; exit 1; }
     cp -L --parents "$udev" "$root"
+    extra_libs=("$udev" "$root/game/libSDL3.so.0" "$root/game/game-reader")
+    # Desktop hotplug needs the daemon as well as libudev. Run only
+    # inside the guest, using input classification and no host settings.
+    if [[ ${PADRELAY_GUEST_UDEV:-0} == 1 ]]; then
+        cp -L /lib/systemd/systemd-udevd "$root/bin/systemd-udevd"
+        mkdir -p "$root/etc/udev/rules.d"
+        cp /lib/udev/rules.d/60-input-id.rules "$root/etc/udev/rules.d/"
+        extra_libs+=("$root/bin/systemd-udevd")
+    fi
 fi
-for file in ${udev:+"$udev"} "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/bin/verify"; do
+for file in "${extra_libs[@]}" "$root"/relay/* "$root/steam/libSDL3.so.0" "$root/bin/verify"; do
     ldd "$file" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | while read -r lib; do
         cp -L --parents "$lib" "$root"
     done
@@ -66,6 +83,15 @@ if [ -c /dev/uinput ]; then
     busybox chmod 1777 /tmp
     busybox chmod 0600 /dev/uinput
     busybox chown 1000:1000 /dev/uinput /run
+    if [ -e /bin/systemd-udevd ]; then
+        systemd-udevd --daemon || busybox poweroff -f
+        echo 'Using udev for hotplug in the guest'
+    elif [ -e /uhid.ko ]; then
+        # This minimal initramfs has libudev but no udev events. Have
+        # SDL watch /dev/input with inotify for this guest only.
+        export SDL_JOYSTICK_DISABLE_UDEV=1
+        echo 'Using inotify for hotplug in the guest'
+    fi
     if [ -e /uhid.ko ]; then
         for driver in hid hid-generic uhid; do
             busybox insmod "/$driver.ko" || busybox poweroff -f

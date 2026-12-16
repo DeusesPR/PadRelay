@@ -7,6 +7,7 @@ pub mod cli;
 pub mod desktop;
 pub mod engine;
 pub mod feedback;
+pub mod game_launch;
 pub mod games;
 pub mod health;
 pub mod input;

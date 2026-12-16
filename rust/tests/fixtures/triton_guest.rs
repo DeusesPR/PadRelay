@@ -242,6 +242,57 @@ fn finder(pad: &mut Controller, relay: &mut Relay, id: u32) {
     );
 }
 
+fn game_client(mut pad: Controller, relay: &Relay, scenario: &str) -> Controller {
+    let mut command = if scenario == "baseline" {
+        Command::new("/game/game-reader")
+    } else {
+        let mut launch = Command::new("/steam/padrelay");
+        launch.args(["launch", "--", "/game/game-reader"]);
+        launch
+    };
+    if scenario == "allowlist" {
+        command.env(
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT",
+            "0x28de/0x1303,0x045e/0x028e",
+        );
+    }
+    let mut game = command
+        .arg(scenario)
+        .uid(1000)
+        .gid(1000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut messages = BufReader::new(game.stdout.take().unwrap()).lines();
+    let mut expect =
+        |name: &str| assert_eq!(messages.next().transpose().unwrap().as_deref(), Some(name));
+    expect("open");
+    pad.state(1, true);
+    expect("pressed");
+    pad.state(0, false);
+    expect("neutral");
+    expect("feedback");
+    let motors: Vec<_> = pad.motors.try_iter().collect();
+    assert!(motors.iter().any(|(x, y)| *x > 0 && *y > 0));
+    assert_eq!(motors.last(), Some(&(0, 0)));
+    if scenario == "allowlist" {
+        drop(pad);
+        relay.wait(|n| matches!(n, Notice::Input(s,_) if s.ids == [None;4]));
+        expect("vacant");
+        devices(PAD, 0);
+        pad = Controller::new();
+        chown(&devices(PAD, 1)[0], Some(1000), Some(1000)).unwrap();
+        writeln!(game.stdin.take().unwrap()).unwrap();
+        expect("open");
+        pad.state(1, true);
+        expect("pressed");
+        pad.state(0, false);
+    }
+    assert!(game.wait().unwrap().success());
+    pad
+}
+
 pub(super) fn verify(revision: [u8; 32]) {
     println!("Testing a Bluetooth controller over UHID with the packaged SDL driver");
     let mut pad = Controller::new();
@@ -330,6 +381,12 @@ pub(super) fn verify(revision: [u8; 32]) {
         });
     });
     println!("Delayed game force feedback reached the controller's two HID motors and stopped");
+    // Give an ordinary game process the same access as the relay. A raw
+    // evdev reader alone would miss SDL opening a second path via hidraw.
+    chown(&devices(PAD, 1)[0], Some(1000), Some(1000)).unwrap();
+    for scenario in ["baseline", "protected", "allowlist"] {
+        pad = game_client(pad, &relay, scenario);
+    }
     pad.state(1 << 16, false);
     relay.wait(|n| {
         matches!(

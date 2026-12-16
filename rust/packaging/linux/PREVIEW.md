@@ -16,6 +16,8 @@ Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME`
 
 **PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
 
+If one press triggers two actions, select only **Xbox 360 Controller** in the game. For SDL games, close the game and open **Tools → Controller input → Fix double input**. Choose the native executable and click **Play & launch**. For Steam and Proton games, use **Copy option** instead and follow the steps there. Choose **Play** before launching through Steam. Remove the option before moving or uninstalling PadRelay.
+
 Choose **Edit → How to remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
 
 **Play** works on any supported desktop. On X11 and Sway, switching from **Edit** to a game you added and saved can start play automatically. Other apps leave Edit open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** under **Controller input**.

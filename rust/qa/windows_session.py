@@ -4,6 +4,7 @@ Only the test build in a temporary directory gets the fixture adapters. The
 distribution build, user settings, input devices and driver are untouched.
 """
 
+import argparse
 import json
 import os
 import shutil
@@ -199,6 +200,54 @@ def rows(path):
     return [line.split() for line in data.split(b"\n")[:-1]]
 
 
+def build_reader(directory):
+    import virtual_input
+
+    stage = directory / "separate game"
+    stage.mkdir()
+    dll = stage / "SDL3.dll"
+    shutil.copyfile(virtual_input.build(4, game_hid=True), dll)
+    reader = stage / "game reader.exe"
+    subprocess.run(
+        [
+            "clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-I", ROOT.parent / "deps/SDL/include", ROOT / "qa/game-windows.c",
+            dll, "-o", reader,
+        ],
+        check=True,
+    )
+    return reader
+
+
+def game_client(exe, home, reader, report, *, direct):
+    # Forward the button bits that arrived on the actual USB/IP wire.
+    buttons = struct.unpack_from("<H", report, 2)[0]
+    assert buttons == 0x2000
+    env = dict(os.environ, APPDATA=str(home))
+    for key in list(env):
+        if key.startswith(("SDL_", "Steam")):
+            del env[key]
+    other = ["045e:028e A=0 B=1", "1234:abcd A=0 B=0"]
+    raw = [f"28de:130{i} A=1 B=0" for i in range(2, 6)]
+
+    def check(prefix, physical):
+        lines = subprocess.check_output(
+            [*prefix, reader, str(buttons)], env=env, text=True, timeout=10
+        ).splitlines()
+        expected = sorted(other + (raw if physical else []))
+        assert sorted(lines[:len(expected)]) == expected, lines
+        assert sorted(lines[len(expected):]) == expected, lines  # After reconnect
+
+    check([], True)
+    wrapped = [exe, "launch", "--"]
+    check(wrapped, not direct)
+    env["SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"] = ",".join(
+        [f"0x28de/0x130{i}" for i in range(2, 6)] + ["0x045e/0x028e", "0x1234/0xabcd"]
+    )
+    check(wrapped, not direct)
+    print("Independent SDL game verified", "mapped B only" if direct else "pass-through")
+
+
 class Xbox:
     """Game-side client of the real 360 USB/IP endpoint on loopback."""
 
@@ -253,7 +302,7 @@ class Xbox:
             assert len(report) == 20 and report[:2] == b"\x00\x14"
             fields = struct.unpack_from("<HBBhhhh", report, 2)
             if fields == (buttons, 0, 0, lx, 0, 0, 0):
-                return
+                return report
             if time.monotonic() > deadline:
                 raise AssertionError(
                     f"Expected buttons {buttons:#x}, LX {lx}. Last report {fields}"
@@ -429,7 +478,7 @@ def startup(exe, home, arguments):
     return Session(exe, home, 1)
 
 
-def run(exe, home, arguments, *, panel=None):
+def run(exe, home, arguments, *, panel=None, reader=None):
     import desktop_windows as win
 
     print("Checking", *arguments, flush=True)
@@ -481,7 +530,9 @@ def run(exe, home, arguments, *, panel=None):
                 "A quick tap reached Xbox and desktop output. Rumble returned to Pad 4."
             )
             step(2)
-            p2.expect(buttons_b)
+            report = p2.expect(buttons_b)
+            if reader:
+                game_client(exe, home, reader, report, direct="--steam-input" not in arguments)
             p4.expect(lx=16000)
             step(3)
             p1.expect(buttons_b)
@@ -512,6 +563,8 @@ def run(exe, home, arguments, *, panel=None):
             print(
                 "Pad 3 opened the editor. All pads and the shared key returned to neutral."
             )
+            if reader:
+                game_client(exe, home, reader, report, direct=False)
             step(6)
             step(7)
             step(8)
@@ -522,6 +575,8 @@ def run(exe, home, arguments, *, panel=None):
             step(11)
             p1.expect(buttons_b)
             print("Only Pad 3 could return to play.")
+            if reader and "--steam-input" not in arguments:
+                game_client(exe, home, reader, report, direct=True)
             step(12)
             step(13)
             replacement = Xbox(stack, home, 4, 1)
@@ -590,9 +645,13 @@ if __name__ == "__main__":
         raise SystemExit("Tests require Python assertions.")
     if os.name != "nt":
         raise SystemExit("This test needs Windows.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--game", action="store_true", help="Also build the isolated SDL game")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="padrelay-") as tmp:
         directory = Path(tmp)
+        reader = build_reader(directory) if args.game else None
         executable = build(directory)
-        run(executable, directory / "direct", ("--play",), panel="controller")
-        run(executable, directory / "steam", ("--play", "--steam-input"), panel="loss")
+        run(executable, directory / "direct", ("--play",), panel="controller", reader=reader)
+        run(executable, directory / "steam", ("--play", "--steam-input"), panel="loss", reader=reader)
         run(executable, directory / "shortcut", ("--steam-input", "--play"))

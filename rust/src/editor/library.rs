@@ -206,7 +206,7 @@ impl Editor {
         Ok(())
     }
 
-    fn choose_executable() -> Result<Option<std::path::PathBuf>, String> {
+    pub(super) fn choose_executable() -> Result<Option<std::path::PathBuf>, String> {
         let dialog = rfd::FileDialog::new().set_title("Choose the game executable");
         #[cfg(windows)]
         let dialog = dialog.add_filter("Game executable", &["exe"]);

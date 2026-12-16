@@ -1,14 +1,30 @@
 //! Change controller ownership without restarting the editor or touching
 //! Steam's files. A released controller must stay released on minimize.
-use super::{App, Client, Editor, Snapshot};
-use padrelay::{calibration::Calibration, input::Source};
-use std::thread::{self, JoinHandle};
+use super::{App, Client, Editor, Request, Snapshot};
+use padrelay::{calibration::Calibration, game_launch, input::Source, relay::OutputReport};
+use std::{
+    path::PathBuf,
+    process::Command,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
 
 type Started = Result<Option<Client>, String>;
 
 pub(super) struct Route {
     source: Option<Source>,
     change: Option<JoinHandle<Started>>,
+    picked: Option<PathBuf>,
+    launch: Option<GameStart>,
+    ticket: u32,
+}
+
+struct GameStart {
+    command: Command,
+    controllers: [Option<u32>; 4],
+    check: Instant,
+    deadline: Instant,
+    ready: bool,
 }
 
 impl Route {
@@ -16,6 +32,9 @@ impl Route {
         Self {
             source: Some(source),
             change: None,
+            picked: None,
+            launch: None,
+            ticket: u32::MAX,
         }
     }
 
@@ -30,6 +49,31 @@ impl Route {
 
     pub(super) fn steam(&self) -> bool {
         self.source == Some(Source::Steam)
+    }
+
+    pub(super) fn launching(&self) -> bool {
+        self.launch.is_some()
+    }
+
+    pub(super) fn cancel_launch(&mut self) {
+        self.launch = None;
+    }
+
+    pub(super) fn game_output(&mut self, ticket: u32, report: &OutputReport) {
+        if ticket == self.ticket
+            && let Some(start) = &mut self.launch
+        {
+            start.ready = start.outputs_ready(report);
+        }
+    }
+}
+
+impl GameStart {
+    fn outputs_ready(&self, report: &OutputReport) -> bool {
+        report.playing
+            && report.connected.contains(&true)
+            && report.connected == self.controllers.map(|id| id.is_some())
+            && (0..4).all(|i| !report.connected[i] || (report.ready[i] && !report.pads[i].retrying))
     }
 }
 
@@ -89,6 +133,99 @@ impl Editor {
         );
         w.set_page("input-advanced".into());
         w.set_hint("Optional sources apply only to this session.".into());
+    }
+
+    pub(super) fn show_game_launch(&self, w: &App) {
+        w.set_page("double-input".into());
+        match game_launch::steam_option() {
+            Ok(option) => {
+                w.set_game_option(option.into());
+                w.set_hint("Close the game before changing how it starts.".into());
+            }
+            Err(error) => {
+                w.set_game_option("".into());
+                w.set_hint(error.into());
+            }
+        }
+    }
+
+    pub(super) fn game_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
+        if self.shell.offline
+            || self.route.change.is_some()
+            || self.route.source != Some(Source::Direct)
+            || self.client.is_none()
+        {
+            return Err("Select PadRelay input before launching a game.".into());
+        }
+        if cmd == "choose-launch" {
+            if let Some(path) = Self::choose_executable()? {
+                game_launch::selected(&path)?;
+                let name = path.file_name().ok_or("Select a game executable.")?;
+                w.set_game_file(name.to_string_lossy().as_ref().into());
+                self.route.picked = Some(path);
+                w.set_hint("Only this launch uses the game filter.".into());
+            }
+            return Ok(());
+        }
+        let path = self.route.picked.as_deref().ok_or("Choose a game first.")?;
+        let command = game_launch::selected(path)?;
+        self.save_controls(w, true)?;
+        let now = Instant::now();
+        self.route.ticket = self.route.ticket.wrapping_sub(1);
+        self.route.launch = Some(GameStart {
+            command,
+            controllers: self.snapshot.ids,
+            check: now,
+            deadline: now + Duration::from_secs(10),
+            ready: false,
+        });
+        Ok(())
+    }
+
+    // Started confirms the control layout, not that the OS has attached the
+    // virtual gamepads. A game that only scans at startup must wait for both.
+    pub(super) fn launch_tick(&mut self, w: &App) {
+        if self.opening || self.shell.activating() {
+            self.route.cancel_launch();
+            return;
+        }
+        let Some(start) = &mut self.route.launch else {
+            return;
+        };
+        let now = Instant::now();
+        let message = if start.controllers != self.snapshot.ids {
+            "Controllers changed. Check your connection and try again."
+        } else if now >= start.deadline {
+            "Xbox controller unavailable. Open Check setup."
+        } else if !start.ready {
+            if now < start.check {
+                return;
+            }
+            start.check = now + Duration::from_millis(100);
+            if self.send(Request::CheckOutput(self.route.ticket)).is_ok() {
+                return;
+            }
+            "Controller input stopped. Reconnect and try again."
+        } else {
+            if let Ok(child) = start.command.spawn() {
+                self.route.cancel_launch();
+                // Windows drops the process handle. On Unix wait off the UI
+                // thread to reap the game without tying it to editor shutdown.
+                #[cfg(unix)]
+                thread::spawn(move || {
+                    let mut child = child;
+                    let _ = child.wait();
+                });
+                #[cfg(not(unix))]
+                drop(child);
+                return;
+            }
+            "Check the game file or use its launcher."
+        };
+        self.route.cancel_launch();
+        self.notify("PadRelay · Game didn't open", message, 0, 4500, false);
+        super::focus::show(w);
+        w.set_hint(format!("Game didn't open. {message}").into());
     }
 
     pub(super) fn input_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
@@ -192,5 +329,55 @@ impl Editor {
         };
         w.set_hint(hint.into());
         self.status(w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_waits_for_every_output_and_rejects_stale_replies() {
+        let mut route = Route::new(Source::Direct);
+        let now = Instant::now();
+        route.launch = Some(GameStart {
+            command: Command::new("never-executed"),
+            controllers: [Some(5), None, Some(11), None],
+            check: now,
+            deadline: now + Duration::from_secs(10),
+            ready: false,
+        });
+        let both = [true, false, true, false];
+        let mut report = OutputReport {
+            playing: true,
+            connected: both,
+            ready: both,
+            ..Default::default()
+        };
+        let ready = |r: &Route| r.launch.as_ref().unwrap().ready;
+        let ticket = route.ticket;
+        route.game_output(ticket - 1, &report);
+        assert!(!ready(&route));
+        report.playing = false;
+        route.game_output(ticket, &report);
+        assert!(!ready(&route));
+        report.playing = true;
+        report.connected[2] = false;
+        route.game_output(ticket, &report);
+        assert!(!ready(&route));
+        report.connected[2] = true;
+        report.ready[2] = false;
+        route.game_output(ticket, &report);
+        assert!(!ready(&route));
+        report.ready[2] = true;
+        report.pads[2].retrying = true;
+        route.game_output(ticket, &report);
+        assert!(!ready(&route));
+        report.pads[2].retrying = false;
+        route.game_output(ticket, &report);
+        assert!(ready(&route));
+        route.cancel_launch();
+        route.game_output(ticket, &report);
+        assert!(!route.launching());
     }
 }

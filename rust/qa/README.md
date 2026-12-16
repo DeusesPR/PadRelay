@@ -24,6 +24,8 @@ Five fresh launches share one temporary profile. The first three use a normal de
 
 The controller page includes a shortcut back to **PadRelay input** even after **Release controllers**. Switching away from **Advanced** or its walkthrough must leave the game paused. The walkthrough must pause at the current step and leave the controller source and saved profiles alone.
 
+The same test drives **Fix double input** through cancel, selection and launch. Only the native picker’s return value is supplied by the fixture. A small test program verifies the working directory, device filters and explicit launch. The launcher check also covers literal arguments, an existing SDL filter file, the child exit code, and startup before, during and after the session.
+
 ## Windows controller shortcut and Xbox reports
 
 Run **Test four Windows players on a private desktop** in the [development workspace](../../tools/PadRelay.code-workspace) or use this command in PowerShell with Python 3.10 or later and Rust MSVC. Run `cargo fetch --locked --manifest-path rust/Cargo.toml` first if the dependencies are missing.
@@ -39,6 +41,10 @@ The editor and relay run together in PadRelay input mode and in Steam Input mode
 The tray test opens **Player profiles** while Pad 4 holds a key and an Xbox button. It changes Pad 1 to a saved game profile, verifies the new output, restores **All automatic**, and checks that Pad 4 stayed down and the preferences file stayed unchanged. It then simulates a lost tray icon immediately before closing. Both outputs must release.
 
 Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
+
+## Windows SDL game compatibility
+
+Run `python -B rust/qa/windows_session.py --game` with LLVM-MinGW, CMake, Ninja and the pinned SDL checkout available. A second process opens every gamepad. Its separate test SDL build uses the real joystick filters and Triton driver with a simulated Windows HID provider. Four physical source IDs report A. SDL’s virtual driver supplies the Xbox button state received over USB/IP and an unrelated gamepad. The test checks raw A plus mapped B on an ordinary launch, then mapped B alone with PadRelay input, including after an Xbox reconnect and with an existing SDL allowlist. It checks passthrough while editing and in Steam Input mode. No kernel driver or real game is involved.
 
 ## Linux sign-in and tray focus
 
@@ -81,6 +87,10 @@ bash rust/qa/ubuntu-guest.sh --hid
 ```
 
 This runs the kernel checks and loads the guest kernel's HID, generic HID and UHID modules inside the guest. The fixture sends simulated Bluetooth reports for the 2026 controller through the kernel to the same patched SDL build used by the Linux package. It checks the relay's button, touch, stick, trigger, gyro and battery readings, then checks the virtual Xbox gamepad, game rumble returning to both HID motors after a 125 ms delay, the Steam shortcut and disconnect. The guest rejects motor commands that arrive before the requested delay. It needs libudev on the build host. Look for **Real SDL direct HID checks passed**. The Bluetooth radio and physical controller are outside this test.
+
+The HID guest also launches a separate SDL game process as user 1000. It first reproduces raw A and mapped B, then checks that the protected launch sees one Xbox controller with mapped B, all six axes, release and rumble. It repeats discovery after reconnect with an SDL allowlist in place. Set `PADRELAY_GAME_SDL` to an absolute path to a trusted SDL3 shared library to exercise another game version. The relay always uses the packaged library.
+
+The default diskless initramfs uses SDL’s inotify fallback because there is no udev daemon. Run `PADRELAY_GUEST_UDEV=1 bash rust/qa/ubuntu-guest.sh --hid` to test desktop-style hotplug with Ubuntu’s `systemd-udevd` and input classification rule inside the guest.
 
 ## Find controller
 

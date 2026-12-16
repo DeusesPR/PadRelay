@@ -44,7 +44,12 @@ def verify(executable: Path, directory: Path) -> None:
     name = "Travel layout.json"
     run("map", "l4", "x", "--profile", name)
     run("validate", name)
+    # A saved launch option must still run an ordinary command when no
+    # controller session is active, including paths with spaces and stdin.
     run(
+        "launch",
+        "--",
+        str(executable),
         "simulate",
         "--profile",
         name,

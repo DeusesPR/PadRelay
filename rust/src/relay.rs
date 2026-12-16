@@ -667,6 +667,7 @@ impl Puck {
 }
 #[derive(Default)]
 struct Session {
+    direct_play: Option<std::fs::File>,
     watch: Option<use_notice::Watch>,
     sounds: sounds::Playback,
     finder: finder::Finder,
@@ -681,6 +682,7 @@ struct Session {
 
 impl Session {
     fn pause(&mut self, player: Option<usize>) -> Result<(), String> {
+        self.direct_play = None;
         let profile = player.map_or(0, |slot| self.play.players[slot].profile);
         let layers = self.play.players.each_ref().map(|p| p.layer);
         let neutral = self.play.pause(&mut self.devices);
@@ -773,6 +775,14 @@ impl Session {
                 self.rescale(choices);
                 input.monitor(None);
                 self.signal = None;
+                if input.source() == Source::Direct && self.direct_play.is_none() {
+                    self.direct_play = crate::game_launch::mark_playing();
+                    if self.direct_play.is_none() {
+                        notify(Notice::Warning(
+                            "The Steam launch option couldn't detect Play. Use Tools → Controller input → Fix double input to launch an SDL game directly.".into(),
+                        ))?;
+                    }
+                }
                 notify(Notice::Started)
             }
             Control::Signal(pad, reset) => {

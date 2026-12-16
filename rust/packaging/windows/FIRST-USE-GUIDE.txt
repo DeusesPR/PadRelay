@@ -10,6 +10,12 @@ Try Edit > How to remap to practice without changing your settings.
 To remap L4, choose Controls for > All games, click L4, then choose Xbox > A.
 Check the result in Test. Choose Save & play to use it in your game.
 
+If a press triggers two actions, select only Xbox 360 Controller in the
+game. For SDL games, close the game and open Tools > Controller input >
+Fix double input. Use Choose game and Play & launch for a standalone game.
+For Steam, use Copy option and follow the steps there. Choose Play before
+starting the game. Remove that option before moving or uninstalling PadRelay.
+
 Use Add game and save for game-specific controls. Switching from Edit to
 that game starts play with saved controls. Other apps leave Edit open.
 Turn this off in Tools > Controller input > Play when I switch to a saved game.

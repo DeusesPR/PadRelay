@@ -30,7 +30,7 @@ const TRITON_PRODUCT_BLE: u16 = 0x1303;
 const TRITON_PRODUCT_PROTEUS_DONGLE: u16 = 0x1304;
 const TRITON_PRODUCT_NEREID_DONGLE: u16 = 0x1305;
 
-const TRITON_IGNORE_DEVICES_EXCEPT: &CStr =
+pub(crate) const TRITON_DEVICE_LIST: &CStr =
     c"0x28de/0x1302,0x28de/0x1303,0x28de/0x1304,0x28de/0x1305";
 
 // Pinned SDL3 constants (deps/SDL/include/SDL3).
@@ -861,7 +861,7 @@ impl SdlBackend {
         // SDL filters the bus VID/PID first. Its ForID getters then translate Steam
         // slots to the underlying controller, which we check separately at attach.
         let (allowed, hid) = match source {
-            Source::Direct => (TRITON_IGNORE_DEVICES_EXCEPT, c"1"),
+            Source::Direct => (TRITON_DEVICE_LIST, c"1"),
             Source::Steam => (c"0x28de/0x11ff", c"0"),
         };
         // SAFETY: Hint names and values are static NUL-terminated C strings.

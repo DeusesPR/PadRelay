@@ -16,7 +16,7 @@ import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
 import { TestPanel, Position } from "test.slint";
-import { ControllerInput, AdvancedInput } from "input.slint";
+import { ControllerInput, AdvancedInput, GameLaunch } from "input.slint";
 import { SteamPlayer } from "steam-player.slint";
 import { SteamLesson } from "steam-movie.slint";
 import { Connection, LinkInfo } from "connection.slint";
@@ -170,7 +170,7 @@ export component App inherits Window {
     in-out property <bool> tutorial-running;
     private property <int> tutorial-position;
     changed page => {
-        if (page=="" || page=="tools" || page=="guide" || page=="input" || page=="input-advanced") && !ask-resume {shortcuts.focus();}
+        if (page=="" || page=="tools" || page=="guide" || page=="input" || input-subpage) && !ask-resume {shortcuts.focus();}
         if root.page != "steam-tutorial" {
             root.tutorial-running = false;
             if root.tutorial-position >= SteamLesson.length-ms { root.tutorial-position = 0; }
@@ -181,6 +181,9 @@ export component App inherits Window {
     in property <bool> input-busy;
     in property <bool> input-running;
     in property <string> input-path;
+    in property <string> game-option;
+    in property <string> game-file;
+    private property <bool> input-subpage: page=="input-advanced" || page=="double-input";
     in property <bool> playing;
     // Keep the exact inspector and scroll position mounted across an
     // automatic minimize. All game output still uses the saved profiles.
@@ -503,7 +506,7 @@ export component App inherits Window {
                 padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
-                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay":"Guide";horizontal-stretch:1;}
+                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="double-input"?"Fix double input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
                         title:root.slim ? "Sounds" : "Controller sounds"; dense:root.slim; icon:@image-url("icons/sounds.svg");
@@ -544,13 +547,17 @@ export component App inherits Window {
                     }
                     if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
                     if root.page=="input" : KeyButton {
+                        title: "Fix double input"; dense: root.slim;
+                        hit => {root.command("double-input");}
+                    }
+                    if root.page=="input" : KeyButton {
                         title: "Advanced"; icon: @image-url("icons/tools.svg"); width: 134px;
                         hit => {root.command("input-advanced");}
                     }
                     KeyButton {
                         dense:root.slim;
-                        title:root.page=="input-advanced" ? "Back" : root.playing && root.page=="players" ? "Minimize" : "Close";
-                        icon:root.page=="input-advanced" ? @image-url("icons/left.svg") : root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
+                        title:root.input-subpage ? "Back" : root.playing && root.page=="players" ? "Minimize" : "Close";
+                        icon:root.input-subpage ? @image-url("icons/left.svg") : root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
                         hit=>{root.command("close");}
                     }
                 }
@@ -564,6 +571,7 @@ export component App inherits Window {
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
+                        root.page=="double-input" ? (root.low ? 214px : 338px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
                         444px;
                     if root.page=="input" : ControllerInput {
@@ -573,6 +581,13 @@ export component App inherits Window {
                         short:root.short; slim:root.slim;
                         photo:root.front-photo; measured(w)=>{root.guide-width=w;}
                         connected:root.link-info.connection!=""; connection:root.pad-status[root.player]; pad:root.player;
+                        command(k)=>{root.command(k);}
+                    }
+                    if root.page=="double-input" : GameLaunch {
+                        direct:root.input-mode==0 && !root.input-offline && !root.input-busy && root.input-running;
+                        connected:root.can-play && !root.creating;
+                        dirty:root.dirty; slim:root.slim; low:root.low; offline:root.input-offline;
+                        game-file:root.game-file; option:root.game-option;
                         command(k)=>{root.command(k);}
                     }
                     if root.page=="input-advanced" : AdvancedInput {
@@ -743,7 +758,7 @@ export component App inherits Window {
                                 detail:root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
                                     root.input-mode==2 ? "Controllers released · Select a source to resume" :
                                     !root.input-running ? "Select a source to reconnect" :
-                                    root.input-mode==1 ? "Steam Input active · Switch back to PadRelay" : "PadRelay input · Play without Steam";
+                                    root.input-mode==1 ? "Steam Input active · Switch back to PadRelay" : "Play without Steam or fix double input";
                                 icon:@image-url("icons/input.svg"); open=>{root.command("input");}
                             }
                             MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}

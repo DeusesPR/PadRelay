@@ -54,6 +54,82 @@ component Step inherits HorizontalLayout {
     Label { text: root.text; wrap:word-wrap; horizontal-stretch:1; }
 }
 
+export component GameLaunch inherits VerticalLayout {
+    in property <bool> direct;
+    in property <bool> offline;
+    in property <bool> connected;
+    in property <bool> dirty;
+    in property <bool> slim;
+    in property <bool> low;
+    in property <string> game-file;
+    in property <string> option;
+    callback command(string);
+
+    alignment: center;
+    padding-right: 14px;
+    spacing: root.low ? 8px : root.slim ? 14px : 22px;
+    Label {
+        text: root.low ? "Select only Xbox 360 Controller in the game. If presses still register twice, relaunch the SDL game below."
+                       : "If one press does two things, select only Xbox 360 Controller in the game. For games that use SDL and still read both controllers, close the game and relaunch it below.";
+        font-size: root.low ? 14px : 15px;
+        wrap: word-wrap;
+    }
+    Divider {}
+    HorizontalLayout {
+        spacing: root.slim ? 18px : 32px;
+        VerticalLayout {
+            width: (parent.width - 2 * parent.spacing - 1px) / 2;
+            spacing: root.low ? 6px : 12px;
+            Heading { text: "Launch from PadRelay"; font-size: 18px; }
+            Label {
+                text: "Choose the game file, then click " + (root.dirty ? "Save & launch" : "Play & launch") +
+                    ". The game will see your mapped Xbox controller.";
+                font-size: root.low ? 14px : 15px;
+                wrap: word-wrap;
+            }
+            Muted {
+                text: root.game-file != "" ? root.game-file : "For games that start without a launcher.";
+                overflow: elide;
+                color: root.game-file == "" ? Ink.muted : Ink.mint;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: start; spacing: 10px; height: 38px;
+                KeyButton {
+                    title: root.game-file == "" ? "Choose game…" : "Change game…";
+                    icon: @image-url("icons/folder.svg"); enabled: root.direct;
+                    dense: root.slim; hit => { root.command("choose-launch"); }
+                }
+                if root.game-file != "" : KeyButton {
+                    title: root.dirty ? "Save & launch" : "Play & launch";
+                    enabled: root.direct && root.connected; primary: true;
+                    dense: root.slim; hit => { root.command("launch-game"); }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Ink.hairline; }
+        VerticalLayout {
+            spacing: root.low ? 6px : 12px; horizontal-stretch: 1;
+            Heading { text: "Launch from Steam"; font-size: 18px; }
+            Step { number: 1; text: "In Steam, paste the option into the game’s Properties → General → Launch Options."; }
+            Step { number: 2; text: "Choose Play here, then start the game in Steam."; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: start; height: 38px;
+                CopyButton { action: "Copy option"; data: root.option; }
+            }
+        }
+    }
+    if !root.low : Divider {}
+    if !root.low : Muted {
+        wrap: word-wrap;
+        text: root.offline ? "Open PadRelay normally to launch a game." :
+              !root.direct ? "Select PadRelay input to use this feature." :
+              !root.connected ? "Connect your Steam Controller to play." :
+              "The Steam option applies only during PadRelay play. Remove it before moving or uninstalling PadRelay.";
+    }
+}
+
 export component AdvancedInput inherits HorizontalLayout {
     in property <int> mode;
     in property <bool> offline;

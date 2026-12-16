@@ -647,9 +647,33 @@ impl Editor {
 
     fn pause_for_editor(&mut self, target: AfterPause) -> Result<(), String> {
         self.send(Request::Pause)?;
+        self.route.cancel_launch();
         self.editor_returning();
         self.after_pause = target;
         self.opening = true;
+        Ok(())
+    }
+
+    fn save_controls(&mut self, w: &App, play: bool) -> Result<(), String> {
+        if w.get_creating() {
+            return Err("Finish editing the shortcut before saving.".into());
+        }
+        if play && !w.get_can_play() {
+            return Err("Connect a controller to play.".into());
+        }
+        let warning = if self.book.dirty() {
+            self.book.save()?
+        } else {
+            None
+        };
+        if let Some(e) = warning {
+            w.set_hint(format!("Saved. Could not refresh backups. {e}").into());
+        } else {
+            w.set_hint("Changes saved.".into());
+        }
+        if play {
+            self.start_play(w)?;
+        }
         Ok(())
     }
 
@@ -724,27 +748,7 @@ impl Editor {
                     .into(),
                 );
             }
-            "save" | "play" => {
-                if w.get_creating() {
-                    return Err("Finish editing the shortcut before saving.".into());
-                }
-                if cmd == "play" && !w.get_can_play() {
-                    return Err("Connect a controller to play.".into());
-                }
-                let warning = if self.book.dirty() {
-                    self.book.save()?
-                } else {
-                    None
-                };
-                if let Some(e) = warning {
-                    w.set_hint(format!("Saved. Could not refresh backups. {e}").into());
-                } else {
-                    w.set_hint("Changes saved.".into());
-                }
-                if cmd == "play" {
-                    self.start_play(w)?;
-                }
-            }
+            "save" | "play" => self.save_controls(w, cmd == "play")?,
             "map" | "cancel-set" => {
                 self.close_panel(w);
                 w.set_hint("Click any control to edit it.".into());
@@ -811,7 +815,9 @@ impl Editor {
                 }
             }
             "close" if w.get_page() == "steam-tutorial" => self.show_advanced_input(w),
-            "close" if w.get_page() == "input-advanced" => self.show_input(w),
+            "close" if matches!(w.get_page().as_str(), "input-advanced" | "double-input") => {
+                self.show_input(w)
+            }
             "close" => {
                 let quick_switch = w.get_playing() && w.get_page() == "players";
                 w.set_page("".into());
@@ -840,6 +846,10 @@ impl Editor {
                 w.set_page(if cmd == "connect" { "guide" } else { cmd }.into());
             }
             "input" => self.show_input(w),
+            "double-input" if w.get_page() == "input" => self.show_game_launch(w),
+            "choose-launch" | "launch-game" if w.get_page() == "double-input" => {
+                self.game_command(w, cmd)?;
+            }
             "input-advanced" if w.get_page() == "input" => self.show_advanced_input(w),
             "steam-tutorial" if w.get_page() == "input-advanced" => {
                 w.set_tutorial_running(true);
@@ -906,7 +916,11 @@ impl Editor {
                 if w.window().is_visible() {
                     w.window().set_minimized(true);
                 }
-                self.game_window.resume();
+                if self.route.launching() {
+                    self.game_window = Default::default();
+                } else {
+                    self.game_window.resume();
+                }
             }
             Notice::Editing {
                 player,
@@ -914,6 +928,7 @@ impl Editor {
                 layers,
                 state,
             } => {
+                self.route.cancel_launch();
                 let returning = self.opening && w.get_playing();
                 self.opening = false;
                 self.players.matcher = None;
@@ -999,6 +1014,7 @@ impl Editor {
                 w.set_hint(error.into());
             }
             Notice::Error(error) => {
+                self.route.cancel_launch();
                 self.message = Some(error.clone());
                 self.after_pause = AfterPause::Edit;
                 self.opening = false;
@@ -1014,7 +1030,10 @@ impl Editor {
                 previous,
                 layer,
             } => self.on_switch(w, player, profile, previous, layer, false),
-            Notice::Output(ticket, report) => self.tools.report(ticket, *report),
+            Notice::Output(ticket, report) => {
+                self.route.game_output(ticket, &report);
+                self.tools.report(ticket, *report);
+            }
             Notice::Signal { slot, id, reading } => self.display_signal(slot, id, reading),
             Notice::Timing { slot, id, stats } => self.display_stats(w, slot, id, *stats),
             Notice::Input(_, _) => {}
@@ -1119,6 +1138,7 @@ impl Editor {
             self.handle(w, event);
         }
         if inbox.stopped {
+            self.route.cancel_launch();
             w.set_ask_resume(false);
             self.recover_draft(w);
             self.retire_input();
@@ -1130,6 +1150,9 @@ impl Editor {
                 "Controller service closed. Choose a source in Tools → Controller input to retry.".into()
             });
             self.input_issue(w, message);
+        }
+        if self.route.launching() && w.get_playing() {
+            self.launch_tick(w);
         }
         let changed_ids = previous.ids != self.snapshot.ids;
         if changed_ids && self.client.is_some() {

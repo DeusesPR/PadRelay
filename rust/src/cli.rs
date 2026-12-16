@@ -24,6 +24,7 @@ const HELP: &str = r#"PadRelay · controller tools
   padrelay-next help | version | controls | profiles
   padrelay-next doctor | devices
   padrelay-next run [--max-players 1..4] [--no-watch] [--verbose] [--steam-input] [--stdio]
+  padrelay-next launch -- PROGRAM [ARG ...]
   padrelay-next preview [--offline | --steam-input]
   padrelay-next configure
   padrelay-next simulate [--script FILE|-]
@@ -47,6 +48,10 @@ Edit Default or select a saved game with --game NAME. Use --set NAME on map
 or axis to edit a set. Use --profile FILE.json or FILE.conf to work on a
 separate file instead. Import reviews a layout until you add --apply.
 Use import FILE --changes to compare against Default or the selected game.
+
+Choose Play with PadRelay input first. The launch command then keeps SDL
+games from also reading the physical Steam Controller. Outside direct play
+it runs the game unchanged. Close and relaunch the game to change this.
 
 Modes   held, toggle, rapid, rapid-toggle, tap, long, double, press, release,
         press-release. Use 1..25 Hz for rapid modes or 50..3000 ms for timing.
@@ -126,8 +131,17 @@ fn execute(args: Args) -> Result<String, String> {
 }
 
 pub fn entry() -> i32 {
-    let args = std::env::args_os()
-        .skip(1)
+    // Game arguments belong to the game, including flags, paths that aren't
+    // Unicode, and literal shell metacharacters.
+    let mut raw = std::env::args_os().skip(1).peekable();
+    if raw.peek().is_some_and(|arg| arg == "launch") {
+        raw.next();
+        return crate::game_launch::run(raw).unwrap_or_else(|error| {
+            eprintln!("PadRelay: {error}");
+            1
+        });
+    }
+    let args = raw
         .map(|s| {
             s.into_string()
                 .map_err(|_| "Use Unicode arguments.".to_owned())

@@ -246,12 +246,15 @@ fn devices(name: &str, count: usize) -> Vec<PathBuf> {
             }
         }
         paths.sort_unstable();
-        (paths.len() == count).then(|| {
-            paths
-                .into_iter()
-                .map(|n| PathBuf::from(format!("/dev/input/event{n}")))
-                .collect()
-        })
+        if paths.len() != count {
+            return None;
+        }
+        // sysfs can publish the device before devtmpfs has made the node.
+        let nodes: Vec<_> = paths
+            .into_iter()
+            .map(|n| PathBuf::from(format!("/dev/input/event{n}")))
+            .collect();
+        nodes.iter().all(|node| node.exists()).then_some(nodes)
     })
 }
 

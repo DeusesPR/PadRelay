@@ -18,13 +18,18 @@ PATCHES = [
 ] + [RUST / "patches/steam-slot.patch"]
 
 
-def build(jobs):
+def build(jobs, *, game_hid=False):
     pin = (
         subprocess.check_output(["git", "rev-parse", "HEAD:deps/SDL"], cwd=ROOT)
         .decode()
         .strip()
     )
     key = hashlib.sha256(pin.encode() + Path(__file__).read_bytes())
+    if game_hid:
+        if not WINDOWS:
+            raise RuntimeError("The simulated Windows HID provider needs Windows")
+        provider = RUST / "qa/game-hid-windows.c"
+        key.update(provider.read_bytes())
     for patch in PATCHES:
         key.update(patch.read_bytes())
     target = RUST / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -63,8 +68,12 @@ def build(jobs):
             env=dict(os.environ, GIT_CEILING_DIRECTORIES=tmp),
             check=True,
         )
-        # Replace the whole driver table in the scratch copy. A machine with real
-        # controllers attached must behave exactly like a fresh test machine.
+        # Never enumerate host controllers. For the Windows game client keep
+        # the stock HIDAPI joystick driver but substitute its OS boundary.
+        drivers = "&SDL_VIRTUAL_JoystickDriver"
+        if game_hid:
+            shutil.copyfile(provider, source / "src/hidapi/windows/hid.c")
+            drivers = "&SDL_HIDAPI_JoystickDriver, " + drivers
         joystick = source / "src/joystick/SDL_joystick.c"
         code = joystick.read_text(encoding="utf-8")
         marker = "static SDL_JoystickDriver *SDL_joystick_drivers[] = {"
@@ -73,10 +82,11 @@ def build(jobs):
         if "&SDL_VIRTUAL_JoystickDriver" not in code[start:end]:
             raise RuntimeError("Unexpected SDL joystick driver table")
         joystick.write_text(
-            code[:start] + "\n    &SDL_VIRTUAL_JoystickDriver" + code[end:],
+            code[:start] + "\n    " + drivers + code[end:],
             encoding="utf-8",
             newline="\n",
         )
+        revision = "PadRelay-Simulated-HID" if game_hid else "PadRelay-Virtual-Only"
         cmake = [
             "cmake",
             "-S",
@@ -86,7 +96,7 @@ def build(jobs):
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
-            "-DSDL_REVISION=PadRelay-Virtual-Only",
+            "-DSDL_REVISION=" + revision,
             "-DSDL_SHARED=ON",
             "-DSDL_STATIC=OFF",
             "-DSDL_INSTALL=OFF",
@@ -96,7 +106,7 @@ def build(jobs):
             "-DSDL_AUDIO=OFF",
             "-DSDL_GPU=OFF",
             "-DSDL_HIDAPI=ON",
-            "-DSDL_HIDAPI_JOYSTICK=OFF",
+            "-DSDL_HIDAPI_JOYSTICK=" + ("ON" if game_hid else "OFF"),
         ]
         if WINDOWS:
             cmake += ["-DCMAKE_SHARED_LINKER_FLAGS=-static -s"]
@@ -122,7 +132,7 @@ def build(jobs):
             stdout=sys.stderr,
         )
         built = Path(tmp) / "build" / output.name
-        if b"PadRelay-Virtual-Only" not in built.read_bytes():
+        if revision.encode() not in built.read_bytes():
             raise RuntimeError("Isolated driver marker missing")
         shutil.copyfile(built, output)
     return output
