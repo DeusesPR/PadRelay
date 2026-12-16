@@ -402,8 +402,9 @@ class Editor:
         path = self.file.with_name("padrelay-next-display.json")
         self.click(57, 773)
         self.frame(wait_for_tools=True)
+        previous = json.loads(path.read_bytes()) if path.exists() else None
         self.click(445, 510)
-        value = read_change(path, None, "Open maximized")
+        value = read_change(path, previous, "Open maximized")
         self.frame()
         require(value["open_maximized"] is True, "Open maximized did not turn on")
         fixed = sys.platform == "win32" and self.app.desktop_reduces_motion()
@@ -866,6 +867,24 @@ class Editor:
         self.click(661, 89)  # Fix double input
         self.app.hover(self.px(12), self.px(55))
         game_launch = self.frame("double-input")
+        # This is an app preference. A game must never be able to switch it
+        # off by supplying a layout. Existing display settings must survive.
+        path = self.file.with_name("padrelay-next-display.json")
+        before = json.loads(path.read_bytes()) if path.exists() else {
+            "contrast": None, "open_maximized": False, "reduce_motion": False, "play_on_switch": True
+        }
+        require(
+            self.region(game_launch, 15, 164, 23, 58).count(bytes.fromhex("ff7767")) > 70,
+            "Automatic double input protection is not on by default",
+        )
+        self.click(25, 197)
+        off = read_change(path, before, "Disable automatic protection")
+        require(off == {**before, "protect_input": False}, "Disabling protection changed other options")
+        self.frame("double-input-off")
+        self.click(25, 200)
+        on = read_change(path, off, "Enable automatic protection")
+        require(on == {k: v for k, v in off.items() if k != "protect_input"}, "Restoring automatic protection changed other options")
+        self.frame()
         require(
             self.region(game_launch, 62, 205, 778, 255)
             != self.region(overview, 62, 205, 778, 255),

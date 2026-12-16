@@ -2,7 +2,9 @@
 
 Build Ubuntu 24.04 `.deb`, `.rpm`, and portable `.tar.gz` packages for the native PadRelay editor. These packages use the id `padrelay-next`. Installing them leaves all PadRelay Legacy files and settings in place.
 
-The input directory is the `dist/rust-next-linux` tree from `rust/build-linux.sh`. It contains `padrelay-next` and `libSDL3.so.0` in the same directory. The editor loads that library from beside the executable.
+The input directory is the `dist/rust-next-linux` tree from `rust/build-linux.sh`. It contains `padrelay-next`, `padrelay-access` and `libSDL3.so.0`. The editor loads that library from beside the executable.
+
+The desktop packages place the access helper under `/usr/lib/padrelay-next` and the socket and service template under `/usr/lib/systemd/system`. Only the socket listens at idle. The service accepts an already open, verified Steam Controller descriptor and restricts new opens of that device in the caller's user slice. The kernel drops each temporary rule when the service closes its link. No profile, command or path from a game is accepted by the service.
 
 ```sh
 bash rust/packaging/linux/package.sh dist/rust-next-linux dist/rust-next-linux-packages

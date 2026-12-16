@@ -25,12 +25,14 @@ def build(jobs, *, game_hid=False):
         .strip()
     )
     key = hashlib.sha256(pin.encode() + Path(__file__).read_bytes())
+    patches = list(PATCHES)
     if game_hid:
         if not WINDOWS:
             raise RuntimeError("The simulated Windows HID provider needs Windows")
         provider = RUST / "qa/game-hid-windows.c"
         key.update(provider.read_bytes())
-    for patch in PATCHES:
+        patches.append(RUST / "patches/triton-access.patch")
+    for patch in patches:
         key.update(patch.read_bytes())
     target = RUST / os.environ.get("CARGO_TARGET_DIR", "target")
     cache = target.resolve() / "qa-virtual" / key.hexdigest()[:16]
@@ -63,7 +65,7 @@ def build(jobs, *, game_hid=False):
         )
         subprocess.run(["cmake", "-E", "tar", "xf", archive], cwd=source, check=True)
         subprocess.run(
-            ["git", "-c", "core.autocrlf=false", "apply", "--no-index", *PATCHES],
+            ["git", "-c", "core.autocrlf=false", "apply", "--no-index", *patches],
             cwd=source,
             env=dict(os.environ, GIT_CEILING_DIRECTORIES=tmp),
             check=True,

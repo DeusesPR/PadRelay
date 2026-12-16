@@ -1,0 +1,26 @@
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -27,4 +27,7 @@
+ #include "SDL_hidapi_rumble.h"
+ #include "../../SDL_hints_c.h"
++#if defined(SDL_PLATFORM_LINUX)
++#include <unistd.h>
++#endif
+ 
+ #if defined(SDL_PLATFORM_WIN32) || defined(SDL_PLATFORM_WINGDK)
+@@ -1169,4 +1172,15 @@
+                     }
+                 } else {
++#if defined(SDL_PLATFORM_LINUX)
++                    // PadRelay observes hidraw creation before udev grants
++                    // session access. Caching an unopened controller here
++                    // would suppress the subsequent permission change. Never
++                    // recheck a reader already owned by the mapping process.
++                    if (info->vendor_id == 0x28de && info->product_id >= 0x1302 &&
++                        info->product_id <= 0x1305 && SDL_strncmp(info->path, "/dev/hidraw", 11) == 0 &&
++                        access(info->path, R_OK | W_OK) != 0) {
++                        continue;
++                    }
++#endif
+                     HIDAPI_AddDevice(info, 0, NULL);
+                 }

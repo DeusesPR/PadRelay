@@ -51,6 +51,10 @@ mkdir -p %{buildroot}
 cp -a "@PAYLOAD_DIR@/." "%{buildroot}/"
 
 %post
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable --now padrelay-next-input.socket >/dev/null 2>&1 || true
+fi
 if command -v modprobe >/dev/null 2>&1; then
     modprobe uinput >/dev/null 2>&1 || true
 fi
@@ -66,8 +70,16 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 
+%preun
+if [ "${1:-0}" -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now padrelay-next-input.socket >/dev/null 2>&1 || true
+fi
+
 %postun
 if [ "${1:-0}" -eq 0 ]; then
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true
         udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
@@ -84,10 +96,13 @@ fi
 %files
 %defattr(-,root,root,-)
 /usr/lib/padrelay-next
+/usr/lib/systemd/system/padrelay-next-input.socket
+/usr/lib/systemd/system/padrelay-next-input@.service
 /usr/bin/padrelay-next
 /usr/share/applications/padrelay-next.desktop
 /usr/share/metainfo/io.github.deusespr.padrelay-next.metainfo.xml
 /usr/lib/udev/rules.d/60-padrelay-next.rules
+/usr/lib/udev/rules.d/99-padrelay-next-access.rules
 /usr/lib/modules-load.d/padrelay-next-uinput.conf
 /usr/share/doc/padrelay-next
 @ICON_FILES@

@@ -5,7 +5,7 @@
 #   bash rust/packaging/linux/package.sh [input directory] [output directory]
 #
 # The input directory is the dist/rust-next-linux tree produced by
-# rust/build-linux.sh. It must contain the executable padrelay-next and
+# rust/build-linux.sh. It must contain padrelay-next, padrelay-access and
 # libSDL3.so.0 side by side. The output directory receives:
 #   PadRelay-Next-linux-x86_64.tar.gz and .sha256
 #   PadRelay-Next-linux-x86_64.deb and .sha256
@@ -39,7 +39,7 @@ usage() {
 Usage: bash rust/packaging/linux/package.sh [input directory] [output directory]
 
   input directory   dist/rust-next-linux from rust/build-linux.sh
-                    (padrelay-next and libSDL3.so.0 together)
+                    (padrelay-next, padrelay-access and libSDL3.so.0)
   output directory  receives the .tar.gz, .deb, .rpm, and sha256 files
 
 Packages are version ${VERSION} (package version ${DEB_VERSION}).
@@ -90,6 +90,7 @@ if [[ "${OUTPUT}" == "${INPUT}" || "${OUTPUT}" == "${INPUT}"/* || "${INPUT}" == 
 fi
 
 [[ -x "${INPUT}/padrelay-next" ]] || die "Input is missing an executable padrelay-next: ${INPUT}/padrelay-next"
+[[ -x "${INPUT}/padrelay-access" ]] || die "Rebuild the Linux controller access helper with rust/build-linux.sh."
 [[ -f "${INPUT}/libSDL3.so.0" ]] || die "Input is missing libSDL3.so.0 beside padrelay-next: ${INPUT}/libSDL3.so.0"
 if cmp -s "${SCRIPT_DIR}/padrelay-next.sh" "${INPUT}/padrelay-next"; then
     die "Input padrelay-next is the launcher script. Pass the directory that contains the application binary and libSDL3.so.0."
@@ -115,6 +116,7 @@ LOGO_DIR="${REPO_ROOT}/assets/logo"
 
 desktop-file-validate "${SCRIPT_DIR}/padrelay-next.desktop"
 sh -n "${SCRIPT_DIR}/deb-postinst.sh"
+sh -n "${SCRIPT_DIR}/deb-prerm.sh"
 sh -n "${SCRIPT_DIR}/deb-postrm.sh"
 bash -n "${SCRIPT_DIR}/padrelay-next.sh"
 bash -n "${SCRIPT_DIR}/install.sh"
@@ -139,8 +141,10 @@ fi
 HOLD="${WORK_DIR}/hold"
 mkdir -p "${HOLD}"
 install_regular "${INPUT}/padrelay-next" "${HOLD}/padrelay-next" 0755
+install_regular "${INPUT}/padrelay-access" "${HOLD}/padrelay-access" 0755
 install_regular "${INPUT}/libSDL3.so.0" "${HOLD}/libSDL3.so.0" 0644
 BIN_SHA="$(sha256sum "${HOLD}/padrelay-next" | awk '{print $1}')"
+ACCESS_SHA="$(sha256sum "${HOLD}/padrelay-access" | awk '{print $1}')"
 SO_SHA="$(sha256sum "${HOLD}/libSDL3.so.0" | awk '{print $1}')"
 
 LICENSES="${HOLD}/licenses"
@@ -159,7 +163,7 @@ done
 sed -n '2,11p' "${SDL_SRC}/src/libm/s_atan.c" > "${LICENSES}/SDL3/fdlibm.txt"
 [[ -s "${LICENSES}/SDL3/fdlibm.txt" ]] || die "SDL fdlibm notice was empty."
 chmod 0644 "${LICENSES}/SDL3/fdlibm.txt"
-python3 -B "${REPO_ROOT}/rust/packaging/check_paths.py" "${HOLD}/padrelay-next" "${HOLD}/libSDL3.so.0"
+python3 -B "${REPO_ROOT}/rust/packaging/check_paths.py" "${HOLD}/padrelay-next" "${HOLD}/padrelay-access" "${HOLD}/libSDL3.so.0"
 NOTICES="${REPO_ROOT}/rust/packaging/notices"
 python3 -B "${NOTICES}/stage_rust_notices.py" --output "${LICENSES}/Rust" \
     --target x86_64-unknown-linux-gnu --desktop --strict-missing
@@ -172,6 +176,7 @@ Package-Version ${DEB_VERSION}
 PadRelay-Commit ${GIT_COMMIT}
 SDL ${SDL_PIN}
 Binary-SHA256 ${BIN_SHA}
+Access-SHA256 ${ACCESS_SHA}
 SDL-Library-SHA256 ${SO_SHA}
 EOF
 chmod 0644 "${HOLD}/SOURCE-REVISION.txt"
@@ -238,6 +243,19 @@ install_regular "${SCRIPT_DIR}/install.sh" "${PORTABLE}/install.sh" 0755
 install_regular "${HOLD}/padrelay-next" "${PORTABLE}/lib/padrelay-next" 0755
 install_regular "${HOLD}/libSDL3.so.0" "${PORTABLE}/lib/libSDL3.so.0" 0644
 install_regular "${SCRIPT_DIR}/setup-udev.sh" "${PORTABLE}/packaging/setup-udev.sh" 0755
+install_regular "${HOLD}/padrelay-access" "${PORTABLE}/packaging/padrelay-access" 0755
+for unit in padrelay-next-input.socket padrelay-next-input@.service; do
+    install_regular "${SCRIPT_DIR}/$unit" "${PORTABLE}/packaging/$unit" 0644
+done
+(
+    cd "${PORTABLE}/packaging"
+    sed -i 's|^ExecStart=/usr/lib/|ExecStart=/usr/local/lib/|' padrelay-next-input@.service
+    sed 's|/usr/lib/padrelay-next/padrelay-access|/usr/local/lib/padrelay-next/padrelay-access|g' \
+        "${SCRIPT_DIR}/99-padrelay-next-access.rules" > 99-padrelay-next-access.rules
+    chmod 0644 99-padrelay-next-access.rules
+    access_sha=$(sha256sum padrelay-access padrelay-next-input.socket padrelay-next-input@.service 99-padrelay-next-access.rules | sha256sum | cut -d' ' -f1)
+    sed -i "s/^ACCESS_SHA=.*/ACCESS_SHA=$access_sha/" setup-udev.sh
+)
 install_regular "${SCRIPT_DIR}/60-padrelay-next.rules" "${PORTABLE}/packaging/60-padrelay-next.rules" 0644
 install_regular "${SCRIPT_DIR}/padrelay-next-uinput.conf" "${PORTABLE}/packaging/padrelay-next-uinput.conf" 0644
 install_regular "${SCRIPT_DIR}/padrelay-next.desktop" "${PORTABLE}/packaging/padrelay-next.desktop" 0644
@@ -255,6 +273,10 @@ mkdir -p \
     "${PAYLOAD}/usr/lib/udev/rules.d" \
     "${PAYLOAD}/usr/lib/modules-load.d"
 install_regular "${HOLD}/padrelay-next" "${PAYLOAD}/usr/lib/padrelay-next/padrelay-next" 0755
+install_regular "${HOLD}/padrelay-access" "${PAYLOAD}/usr/lib/padrelay-next/padrelay-access" 0755
+for unit in padrelay-next-input.socket padrelay-next-input@.service; do
+    install_regular "${SCRIPT_DIR}/$unit" "${PAYLOAD}/usr/lib/systemd/system/$unit" 0644
+done
 install_regular "${HOLD}/libSDL3.so.0" "${PAYLOAD}/usr/lib/padrelay-next/libSDL3.so.0" 0644
 install_regular "${SCRIPT_DIR}/padrelay-next.sh" "${PAYLOAD}/usr/bin/padrelay-next" 0755
 install_regular "${LOGO_DIR}/padrelay-256.png" "${PAYLOAD}/usr/lib/padrelay-next/icon.png" 0644
@@ -265,6 +287,8 @@ install_regular "${SCRIPT_DIR}/io.github.deusespr.padrelay-next.metainfo.xml" \
     "${PAYLOAD}/usr/share/metainfo/io.github.deusespr.padrelay-next.metainfo.xml" 0644
 install_regular "${SCRIPT_DIR}/60-padrelay-next.rules" \
     "${PAYLOAD}/usr/lib/udev/rules.d/60-padrelay-next.rules" 0644
+install_regular "${SCRIPT_DIR}/99-padrelay-next-access.rules" \
+    "${PAYLOAD}/usr/lib/udev/rules.d/99-padrelay-next-access.rules" 0644
 install_regular "${SCRIPT_DIR}/padrelay-next-uinput.conf" \
     "${PAYLOAD}/usr/lib/modules-load.d/padrelay-next-uinput.conf" 0644
 copy_shared_docs "${PAYLOAD}/usr/share/doc/padrelay-next"
@@ -338,6 +362,7 @@ Description: Preview editor for the 2026 Steam Controller
 EOF
 chmod 0644 "${DEB_ROOT}/DEBIAN/control"
 install -m 0755 "${SCRIPT_DIR}/deb-postinst.sh" "${DEB_ROOT}/DEBIAN/postinst"
+install -m 0755 "${SCRIPT_DIR}/deb-prerm.sh" "${DEB_ROOT}/DEBIAN/prerm"
 install -m 0755 "${SCRIPT_DIR}/deb-postrm.sh" "${DEB_ROOT}/DEBIAN/postrm"
 (
     cd -- "${DEB_ROOT}"

@@ -370,6 +370,15 @@ def has_return_button(editor, frame):
     return area.count(bytes.fromhex("ff7767")) > 1800
 
 
+def input_description(editor, frame):
+    # A prior Play session adds a per-pad status below the instructions.
+    # Compare the heading and instructions relative to their first text row.
+    for y in range(295, 385):
+        if max(editor.region(frame, 608, y, 205, 1)) > 180:
+            return editor.region(frame, 604, y, 585, 62)
+    raise AssertionError("Missing controller input heading")
+
+
 def output_reader(stack, home):
     """Read PadRelay button masks through USB/IP reports or mock uinput."""
     if WINDOWS:
@@ -966,7 +975,13 @@ def run(exe, home, output):
             "Following Advanced setup paused the lesson and left input and profiles alone."
         )
 
-        editor.click(617, 462)  # Play when I switch to a saved game
+        # The checked box also moves with the session status.
+        checked = [
+            y for y in range(446, 502)
+            if editor.region(page, 608, y, 18, 1).count(bytes.fromhex("ff7767")) >= 7
+        ]
+        assert len(checked) >= 10, "Missing checked game switch preference"
+        editor.click(617, checked[len(checked) // 2])
         display = profiles / "padrelay-next-display.json"
         until("app switching preference", display.exists)
         assert json.loads(display.read_bytes())["play_on_switch"] is False
@@ -1007,11 +1022,10 @@ def run(exe, home, output):
             restored = editor.frame("direct-after-" + name)
             # Returning from an Advanced screen clears keyboard focus on the
             # checkbox. Compare the mode, connection and saved toggle instead.
-            description = (604, 318, 585, 124)
-            for region in (description, link_status):
-                assert editor.region(restored, *region) == editor.region(
-                    baseline, *region
-                )
+            assert input_description(editor, restored) == input_description(editor, baseline)
+            assert editor.region(restored, *link_status) == editor.region(
+                baseline, *link_status
+            )
         assert json.loads(display.read_bytes())["play_on_switch"] is False
         assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
         print(
@@ -1020,7 +1034,7 @@ def run(exe, home, output):
         print(
             "Test and manual mode stayed paused. Switched from Steam Input back to PadRelay input."
         )
-        return editor.region(page, 604, 320, 550, 104)
+        return input_description(editor, page)
 
 
 def game_draft(exe, home, output, preferences):
@@ -1195,7 +1209,7 @@ def stalled_startup(exe, home, output, expected):
         direct = editor.frame("service-recovered")
         area = (604, 320, 550, 104)
         assert editor.region(waiting, *area) != editor.region(direct, *area)
-        assert editor.region(direct, *area) == expected
+        assert input_description(editor, direct) == expected
         assert not editor.file.exists()
         print(
             "A stalled sign-in helper timed out, exposed the editor and allowed PadRelay input."

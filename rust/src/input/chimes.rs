@@ -66,11 +66,61 @@ impl Stream {
 }
 
 /// Owned by Input and destroyed before the SDL session or library is closed.
+enum Transport {
+    Sdl {
+        handle: NonNull<c_void>,
+        write: Write,
+        read: Read,
+        close: Close,
+    },
+    #[cfg(target_os = "linux")]
+    Reserved(std::fs::File),
+}
+
+impl Transport {
+    fn send(&mut self, packet: &[u8]) -> bool {
+        match self {
+            // SAFETY: writes are synchronous. Windows can pad to the
+            // interface's maximum report length.
+            Self::Sdl { handle, write, .. } => unsafe {
+                write(handle.as_ptr(), packet.as_ptr(), packet.len()) >= packet.len() as c_int
+            },
+            #[cfg(target_os = "linux")]
+            Self::Reserved(file) => std::io::Write::write(file, packet).ok() == Some(packet.len()),
+        }
+    }
+
+    fn read(&mut self, bytes: &mut [u8]) -> c_int {
+        match self {
+            // SAFETY: the port owns the handle. Reads never wait for input.
+            Self::Sdl { handle, read, .. } => unsafe {
+                read(handle.as_ptr(), bytes.as_mut_ptr(), bytes.len(), 0)
+            },
+            #[cfg(target_os = "linux")]
+            Self::Reserved(file) => match std::io::Read::read(file, bytes) {
+                Ok(n) => n as c_int,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => 0,
+                Err(_) => -1,
+            },
+        }
+    }
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        match self {
+            // SAFETY: this handle closes once before its library unloads.
+            Self::Sdl { handle, close, .. } => unsafe {
+                close(handle.as_ptr());
+            },
+            #[cfg(target_os = "linux")]
+            Self::Reserved(_) => {}
+        }
+    }
+}
+
 pub(super) struct Port {
-    handle: NonNull<c_void>,
-    write: Write,
-    read: Read,
-    close: Close,
+    transport: Transport,
     mode: Mode,
     slot: usize,
     id: u32,
@@ -80,6 +130,8 @@ pub(super) struct Port {
 /// A worker may open its own HID handle. No SDL gamepad pointer, borrowed
 /// path or open HID handle can cross the thread boundary.
 pub(super) struct Target {
+    #[cfg(target_os = "linux")]
+    reserved: Option<std::fs::File>,
     path: CString,
     id: u32,
     slot: usize,
@@ -107,6 +159,8 @@ impl Target {
         // SDL session and remain valid until the next mutable input poll.
         unsafe {
             let open: Open = load_symbol(lib, b"SDL_hid_open_path\0").ok()?;
+            #[cfg(windows)]
+            let open: Open = load_symbol(lib, b"PadRelay_OpenHaptics\0").unwrap_or(open);
             let info: Info = load_symbol(lib, b"SDL_hid_get_device_info\0").ok()?;
             let write: Write = load_symbol(lib, b"SDL_hid_write\0").ok()?;
             let read: Read = load_symbol(lib, b"SDL_hid_read_timeout\0").ok()?;
@@ -119,6 +173,8 @@ impl Target {
                 return None;
             }
             Some(Self {
+                #[cfg(target_os = "linux")]
+                reserved: input.guards[index].audio_port(id),
                 path: CStr::from_ptr(path).to_owned(),
                 slot: index,
                 product: slot.info.product,
@@ -133,15 +189,38 @@ impl Target {
     }
 
     pub(super) fn connect(&self) -> Option<Port> {
+        #[cfg(target_os = "linux")]
+        if let Some(file) = &self.reserved {
+            // Pre-opened alongside the controller, checked against the
+            // physical VID/PID and independent of SDL's input queue. Discard
+            // old replies before starting this particular sound.
+            let mut transport = Transport::Reserved(file.try_clone().ok()?);
+            for _ in 0..128 {
+                match transport.read(&mut [0; 128]) {
+                    0 => break,
+                    n if n < 0 => return None,
+                    _ => {}
+                }
+            }
+            return Some(Port {
+                transport,
+                mode: Mode::Idle,
+                slot: self.slot,
+                id: self.id,
+                stream: Stream::default(),
+            });
+        }
         // SAFETY: Input drops all jobs before the loaded SDL library. The
         // handle is used and closed only by the thread which opened it.
         unsafe {
             let handle = NonNull::new((self.open)(self.path.as_ptr()))?;
             let port = Port {
-                handle,
-                write: self.write,
-                read: self.read,
-                close: self.close,
+                transport: Transport::Sdl {
+                    handle,
+                    write: self.write,
+                    read: self.read,
+                    close: self.close,
+                },
                 mode: Mode::Idle,
                 slot: self.slot,
                 id: self.id,
@@ -196,12 +275,7 @@ impl Port {
     }
 
     fn send(&mut self, packet: &[u8]) -> bool {
-        // SAFETY: writes are synchronous. Windows may pad the HID report
-        // to the interface's maximum report length.
-        unsafe {
-            (self.write)(self.handle.as_ptr(), packet.as_ptr(), packet.len())
-                >= packet.len() as c_int
-        }
+        self.transport.send(packet)
     }
 
     pub(super) fn feedback(&mut self) -> Buffer {
@@ -210,9 +284,7 @@ impl Port {
         // buffer reports. They still use the sample clock for pacing.
         let mut bytes = [0u8; 128];
         for _ in 0..32 {
-            // SAFETY: live handle, writable buffer, nonblocking timeout.
-            let n =
-                unsafe { (self.read)(self.handle.as_ptr(), bytes.as_mut_ptr(), bytes.len(), 0) };
+            let n = self.transport.read(&mut bytes);
             if n < 0 {
                 return Buffer::Failed;
             }
@@ -251,11 +323,6 @@ impl Drop for Port {
                 self.send(&[0x86, 1, 2, 0]);
             }
             Mode::Idle => {}
-        }
-        // SAFETY: this private handle was opened once and is closed once,
-        // before the library that owns all function pointers is unloaded.
-        unsafe {
-            (self.close)(self.handle.as_ptr());
         }
     }
 }

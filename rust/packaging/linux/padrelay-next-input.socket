@@ -1,0 +1,14 @@
+[Unit]
+Description=PadRelay temporary controller access
+ConditionPathExists=/sys/fs/cgroup/cgroup.controllers
+
+[Socket]
+ListenStream=/run/padrelay-next-input.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=32
+MaxConnectionsPerSource=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

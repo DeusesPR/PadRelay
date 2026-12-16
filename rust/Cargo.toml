@@ -47,6 +47,11 @@ required-features = ["editor"]
 name = "padrelay-cli"
 path = "src/terminal.rs"
 
+# Socket-activated on Linux only. No Slint, SDL, user files or game commands.
+[[bin]]
+name = "padrelay-access"
+path = "src/access/main.rs"
+
 [profile.dev]
 debug = 0
 

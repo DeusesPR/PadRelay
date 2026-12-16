@@ -227,7 +227,29 @@ pub(crate) fn scan_linux(direct: bool) -> Vec<Line> {
     vec![
         evaluate_uinput(uinput, rules_present),
         evaluate_hidraw(hidraw, rules_present),
+        automatic_access(),
     ]
+}
+
+#[cfg(target_os = "linux")]
+fn automatic_access() -> Line {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    // Do not activate the service, open a controller or create a test rule.
+    // Only a Play session can confirm protection for an individual pad.
+    let socket = fs::symlink_metadata("/run/padrelay-next-input.sock")
+        .is_ok_and(|meta| meta.file_type().is_socket() && meta.uid() == 0);
+    let detail = if !Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
+        "Automatic protection needs cgroup v2. Choose only Xbox in the game or use Fix double input."
+    } else if !socket {
+        "The controller access service is unavailable. Reinstall the desktop package or run the portable setup script. Play can still send mapped input."
+    } else {
+        "The controller access service is installed. Choose Play before opening the game. Controller input shows the last result."
+    };
+    Line {
+        title: "Double input protection".into(),
+        detail: detail.into(),
+        state: State::Info,
+    }
 }
 
 #[cfg(target_os = "linux")]

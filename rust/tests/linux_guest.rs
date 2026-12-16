@@ -341,6 +341,27 @@ impl Reader {
 }
 
 #[test]
+#[ignore = "only run under systemd in the diskless QA guest"]
+fn automatic_systemd_input() {
+    if !fs::read_to_string("/proc/cmdline")
+        .is_ok_and(|cmd| cmd.split_whitespace().any(|s| s == "padrelay_qa_guest=1"))
+    {
+        return;
+    }
+    assert_eq!(root().unwrap(), Path::new("/run/player/PadRelay-Next"));
+    assert_eq!(
+        fs::read_link("/proc/1/exe").unwrap(),
+        Path::new("/lib/systemd/systemd")
+    );
+    assert_eq!(
+        fs::canonicalize("/proc/self/exe").unwrap(),
+        Path::new("/bin/verify")
+    );
+    assert!(devices(PAD, 0).is_empty());
+    triton_guest::systemd(fixture());
+}
+
+#[test]
 #[ignore = "only run in the disposable, isolated QA kernel"]
 fn non_root_relay_in_kernel() {
     if !fs::read_to_string("/proc/cmdline")

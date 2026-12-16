@@ -1,0 +1,34 @@
+[Unit]
+Description=PadRelay temporary access for one controller
+PartOf=padrelay-next-input.socket
+
+[Service]
+ExecStart=/usr/lib/padrelay-next/padrelay-access
+StandardInput=socket
+StandardOutput=null
+# No game arguments, environment, device paths or executable names from the client.
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateTmp=yes
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service bpf pidfd_open
+TasksMax=1
+LimitNOFILE=32
+LimitMEMLOCK=1M
+MemoryMax=24M
+UMask=0077

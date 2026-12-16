@@ -1,6 +1,8 @@
 //! A Bluetooth Steam Controller at the Linux UHID boundary. Only reachable
 //! inside the guarded diskless QA guest, never linked into the app.
 use super::*;
+use padrelay::input::Protection;
+use std::os::{fd::OwnedFd, unix::net::UnixListener};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -72,6 +74,7 @@ fn requests(
 
 struct Controller {
     fd: File,
+    path: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
     motors: Receiver<(u16, u16)>,
@@ -80,6 +83,10 @@ struct Controller {
 }
 impl Controller {
     fn new() -> Self {
+        Self::numbered(0x55)
+    }
+    fn numbered(serial: u8) -> Self {
+        let unique = format!("00:11:22:33:44:{serial:02X}");
         let fd = File::options()
             .read(true)
             .write(true)
@@ -89,7 +96,7 @@ impl Controller {
         let mut create = vec![0; 280 + DESCRIPTOR.len()];
         create[..4].copy_from_slice(&CREATE.to_le_bytes());
         create[4..20].copy_from_slice(b"Steam Controller");
-        create[196..213].copy_from_slice(b"00:11:22:33:44:55");
+        create[196..213].copy_from_slice(unique.as_bytes());
         create[260..262].copy_from_slice(&(DESCRIPTOR.len() as u16).to_le_bytes());
         create[262..264].copy_from_slice(&5u16.to_le_bytes()); // BUS_BLUETOOTH
         create[264..268].copy_from_slice(&0x28deu32.to_le_bytes());
@@ -108,22 +115,53 @@ impl Controller {
                 .ok()?
                 .flatten()
                 .find(|entry| {
-                    fs::read_to_string(entry.path().join("device/uevent"))
-                        .is_ok_and(|s| s.contains("HID_ID=0005:000028DE:00001303"))
+                    fs::read_to_string(entry.path().join("device/uevent")).is_ok_and(|s| {
+                        s.contains("HID_ID=0005:000028DE:00001303")
+                            && s.lines()
+                                .any(|line| line.strip_prefix("HID_UNIQ=") == Some(unique.as_str()))
+                    })
                 })?
                 .file_name();
             let path = Path::new("/dev").join(name);
             path.exists().then_some(path)
         });
-        chown(&path, Some(1000), Some(1000)).unwrap();
+        if Path::new("/etc/udev/rules.d/73-seat-late.rules").exists() {
+            use std::os::unix::fs::MetadataExt;
+            until("active-seat read/write ACL", || {
+                (fs::metadata(&path).ok()?.mode() & 0o060 == 0o060).then_some(())
+            });
+            assert_eq!(fs::metadata(&path).unwrap().uid(), 0);
+        } else if Path::new("/etc/udev/rules.d/70-guest-permission.rules").exists() {
+            use std::os::unix::fs::MetadataExt;
+            until("desktop session permission", || {
+                (fs::metadata(&path).ok()?.uid() == 1000).then_some(())
+            });
+        } else {
+            chown(&path, Some(1000), Some(1000)).unwrap();
+        }
         Self {
             fd,
+            path,
             stop,
             thread: Some(thread),
             motors,
             sounds,
             seq: 0,
         }
+    }
+
+    fn check_access(&self, expected: bool) {
+        until("ordinary device open", || {
+            let status = Command::new("/bin/sh")
+                .args(["-c", "exec 8<>\"$1\"", "probe"])
+                .arg(&self.path)
+                .uid(1000)
+                .gid(1000)
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            (status.success() == expected).then_some(())
+        });
     }
 
     fn send(&self, packet: [u8; 64]) {
@@ -243,7 +281,7 @@ fn finder(pad: &mut Controller, relay: &mut Relay, id: u32) {
 }
 
 fn game_client(mut pad: Controller, relay: &Relay, scenario: &str) -> Controller {
-    let mut command = if scenario == "baseline" {
+    let mut command = if matches!(scenario, "baseline" | "automatic" | "allowlist") {
         Command::new("/game/game-reader")
     } else {
         let mut launch = Command::new("/steam/padrelay");
@@ -276,14 +314,16 @@ fn game_client(mut pad: Controller, relay: &Relay, scenario: &str) -> Controller
     let motors: Vec<_> = pad.motors.try_iter().collect();
     assert!(motors.iter().any(|(x, y)| *x > 0 && *y > 0));
     assert_eq!(motors.last(), Some(&(0, 0)));
-    if scenario == "allowlist" {
+    if matches!(scenario, "allowlist" | "automatic") {
         drop(pad);
         relay.wait(|n| matches!(n, Notice::Input(s,_) if s.ids == [None;4]));
         expect("vacant");
         devices(PAD, 0);
+        // Keep polling all the way through the reconnect.
+        writeln!(game.stdin.take().unwrap()).unwrap();
         pad = Controller::new();
         chown(&devices(PAD, 1)[0], Some(1000), Some(1000)).unwrap();
-        writeln!(game.stdin.take().unwrap()).unwrap();
+        protected(relay);
         expect("open");
         pad.state(1, true);
         expect("pressed");
@@ -293,8 +333,117 @@ fn game_client(mut pad: Controller, relay: &Relay, scenario: &str) -> Controller
     pad
 }
 
+fn protected(relay: &Relay) {
+    relay.wait(|n| matches!(n, Notice::Protection([Protection::Active, ..])));
+}
+
+fn access_service() -> Receiver<Child> {
+    use std::os::unix::fs::PermissionsExt;
+    // Exercise the actual per-connection executable and kernel rule. Only
+    // systemd's Accept=yes socket provider is replaced by the test harness.
+    let path = "/run/padrelay-next-input.sock";
+    let (tx, rx) = channel();
+    let listener = UnixListener::bind(path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o666)).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let child = Command::new("/bin/padrelay-access")
+                .stdin(OwnedFd::from(stream.unwrap()))
+                .spawn()
+                .unwrap();
+            tx.send(child).unwrap();
+        }
+    });
+    rx
+}
+
+// Exercise the very same socket, sandbox and controller lease used by the
+// desktop package. Only the controller and user's login session are synthetic.
+pub(super) fn systemd(revision: [u8; 32]) {
+    assert!(
+        fs::read_to_string("/proc/self/cgroup")
+            .unwrap()
+            .contains("/user.slice/user-1000.slice/")
+    );
+    let mut pad = Controller::new();
+    pad.check_access(true);
+    let mut relay = Relay::spawn(Command::new("/steam/padrelay").arg("--relay"));
+    relay.wait(|n| matches!(n, Notice::Input(s,_) if s.ids[0].is_some()));
+    // Never take a controller away from a game when there is no working
+    // replacement. Recovery must not require a restart or unplug.
+    chown("/dev/uinput", Some(0), Some(0)).unwrap();
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    relay.wait(|n| matches!(n, Notice::Error(e) if e.contains("Check setup")));
+    pad.check_access(true);
+    devices(PAD, 0);
+    chown("/dev/uinput", Some(1000), Some(1000)).unwrap();
+    println!("Failed virtual output left the physical controller available");
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    protected(&relay);
+    pad.check_access(false);
+    println!("Socket-activated service protected a non-root player's controller");
+    chown(&devices(PAD, 1)[0], Some(1000), Some(1000)).unwrap();
+    pad = game_client(pad, &relay, "automatic");
+    // Adding other controllers triggers physical HID enumeration again.
+    // Existing players must stay connected and keep their own mappings.
+    let first = std::cell::Cell::new(None);
+    relay.wait(|n| {
+        if let Notice::Input(s, _) = n {
+            first.set(s.ids[0]);
+            return first.get().is_some();
+        }
+        false
+    });
+    let extra = [
+        Controller::numbered(2),
+        Controller::numbered(3),
+        Controller::numbered(4),
+    ];
+    relay.wait(|n| matches!(n, Notice::Protection(states) if *states==[Protection::Active;4]));
+    let outputs = devices(PAD, 4);
+    let mut xbox = Reader::new(&outputs[0]);
+    for p in [&pad, &extra[0], &extra[1], &extra[2]] {
+        p.check_access(false);
+    }
+    pad.state(1, false);
+    xbox.event(1, 0x131, 1);
+    pad.state(0, false);
+    xbox.event(1, 0x131, 0);
+    drop(extra);
+    relay.wait(|n| matches!(n,Notice::Input(s,_) if s.ids==[first.get(),None,None,None]));
+    pad.check_access(false);
+    devices(PAD, 1);
+    println!("Four independent protections, mapped input and sibling disconnect passed");
+    relay.send(Request::Pause);
+    relay.wait(|n| matches!(n, Notice::Editing { .. }));
+    pad.check_access(true);
+    let display = root().unwrap().join("padrelay-next-display.json");
+    fs::write(&display, br#"{"protect_input":false}"#).unwrap();
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    relay.wait(|n| matches!(n, Notice::Started));
+    relay.send(Request::CheckOutput(70));
+    relay.wait(|n| matches!(n,Notice::Output(70,s) if s.ready[0] && s.playing));
+    pad.check_access(true);
+    pad = game_client(pad, &relay, "baseline");
+    relay.send(Request::Pause);
+    relay.wait(|n| matches!(n, Notice::Editing { .. }));
+    fs::remove_file(display).unwrap();
+    println!("User opt-out restored ordinary shared access while playing");
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    protected(&relay);
+    pad.check_access(false);
+    relay.child.kill().unwrap();
+    assert!(!relay.child.wait().unwrap().success());
+    pad.check_access(true);
+    devices(PAD, 0);
+    println!("Packaged systemd input checks passed");
+}
+
 pub(super) fn verify(revision: [u8; 32]) {
     println!("Testing a Bluetooth controller over UHID with the packaged SDL driver");
+    let group = Path::new("/sys/fs/cgroup/user.slice/user-1000.slice");
+    fs::create_dir_all(group).unwrap();
+    fs::write(group.join("cgroup.procs"), "0").unwrap();
     let mut pad = Controller::new();
     let mut relay = Relay::spawn(Command::new("/steam/padrelay").arg("--relay"));
     let device = std::cell::Cell::new(None);
@@ -384,8 +533,30 @@ pub(super) fn verify(revision: [u8; 32]) {
     // Give an ordinary game process the same access as the relay. A raw
     // evdev reader alone would miss SDL opening a second path via hidraw.
     chown(&devices(PAD, 1)[0], Some(1000), Some(1000)).unwrap();
-    for scenario in ["baseline", "protected", "allowlist"] {
+    // Without a helper, play still works. The baseline exposes raw A too.
+    pad = game_client(pad, &relay, "baseline");
+    relay.send(Request::Pause);
+    relay.wait(|n| matches!(n, Notice::Editing { .. }));
+    let workers = access_service();
+    let worker = || workers.recv_timeout(LIMIT).expect("helper not activated");
+    pad.check_access(true);
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    relay.wait(|n| matches!(n, Notice::Started));
+    protected(&relay);
+    pad.check_access(false);
+    let mut first = worker();
+    first.kill().unwrap();
+    assert!(!first.wait().unwrap().success());
+    pad.check_access(true);
+    relay.wait(|n| matches!(n, Notice::Protection([Protection::Unavailable, ..])));
+    protected(&relay);
+    pad.check_access(false);
+    println!("Helper crash released the device, Play recovered");
+    for scenario in ["automatic", "protected", "allowlist"] {
         pad = game_client(pad, &relay, scenario);
+        if scenario != "protected" {
+            assert!(worker().wait().unwrap().success());
+        }
     }
     pad.state(1 << 16, false);
     relay.wait(|n| {
@@ -399,8 +570,18 @@ pub(super) fn verify(revision: [u8; 32]) {
         )
     });
     pad.state(0, false);
+    pad.check_access(true);
+    assert!(worker().wait().unwrap().success());
+    println!("Returning to the editor released the physical pad");
+    relay.send(Request::Play([1, 0, 0, 0], revision));
+    protected(&relay);
+    pad.check_access(false);
+    relay.child.kill().unwrap();
+    assert!(!relay.child.wait().unwrap().success());
+    pad.check_access(true);
+    assert!(worker().wait().unwrap().success());
+    println!("Relay crash restored the raw controller");
     drop(pad);
-    relay.wait(|n| matches!(n,Notice::Input(s,_) if s.ids==[None;4]));
     devices(PAD, 0);
     println!("Real SDL direct HID checks passed");
 }

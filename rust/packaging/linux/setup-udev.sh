@@ -9,6 +9,9 @@ RULE_NAME="60-padrelay-next.rules"
 MOD_NAME="padrelay-next-uinput.conf"
 RULE_SRC="${SCRIPT_DIR}/${RULE_NAME}"
 MOD_SRC="${SCRIPT_DIR}/${MOD_NAME}"
+# Filled by package.sh for a portable archive. The source-tree script
+# still works for people who only need udev rules.
+ACCESS_SHA=
 
 PREFIX=""
 ACTION="install"
@@ -20,9 +23,14 @@ Usage: setup-udev.sh [--prefix DIR] [--uninstall]
 Installs or removes PadRelay udev rules and the uinput module-load file.
 A real install needs root and writes:
   /etc/udev/rules.d/60-padrelay-next.rules
+  /etc/udev/rules.d/99-padrelay-next-access.rules
   /etc/modules-load.d/padrelay-next-uinput.conf
 
---prefix DIR  Write under DIR/etc instead, and skip module and udev reloads.
+The portable archive also supplies the temporary controller access helper
+under /usr/local/lib and its systemd units under /usr/local/lib/systemd/system.
+Installed .deb and .rpm packages already include this helper.
+
+--prefix DIR  Stage under DIR instead, without changing running services.
               DIR must be an absolute path other than / or /etc.
 --uninstall   Remove those PadRelay files.
 EOF
@@ -102,6 +110,37 @@ verify_destination() {
 verify_destination "$RULE_SRC" "$RULE_DST"
 verify_destination "$MOD_SRC" "$MOD_DST"
 
+access_dir="${PREFIX}/usr/local/lib/padrelay-next"
+units="${PREFIX}/usr/local/lib/systemd/system"
+socket=padrelay-next-input.socket
+service=padrelay-next-input@.service
+access_rule=99-padrelay-next-access.rules
+access_rule_dst="${PREFIX}/etc/udev/rules.d/$access_rule"
+packaged="${PREFIX}/usr/lib/padrelay-next/padrelay-access"
+stage=""
+if [[ -n "$ACCESS_SHA" && ( ! -e "$packaged" || -e "$access_dir/padrelay-access" ||
+    -e "$units/$socket" || -e "$units/$service" || -e "$access_rule_dst" ) ]]; then
+    # Use the verified, private copies for installation. Never start a
+    # privileged service from a user's downloads or unpacked game folder.
+    stage=$(mktemp -d /tmp/padrelay-next-access.XXXXXXXX)
+    trap 'rm -f -- "$stage/padrelay-access" "$stage/$socket" "$stage/$service" "$stage/$access_rule"; rmdir -- "$stage"' EXIT
+    for name in padrelay-access "$socket" "$service" "$access_rule"; do
+        source_file="$SCRIPT_DIR/$name"
+        [[ -f "$source_file" && ! -L "$source_file" ]] || { echo "Missing $name." >&2; exit 1; }
+        install -m 0600 "$source_file" "$stage/$name"
+    done
+    digest=$(cd "$stage" && sha256sum padrelay-access "$socket" "$service" "$access_rule" | sha256sum | cut -d' ' -f1)
+    [[ "$digest" == "$ACCESS_SHA" ]] || { echo "Controller access files failed verification." >&2; exit 1; }
+    verify_destination "$stage/padrelay-access" "$access_dir/padrelay-access"
+    verify_destination "$stage/$socket" "$units/$socket"
+    verify_destination "$stage/$service" "$units/$service"
+    verify_destination "$stage/$access_rule" "$access_rule_dst"
+fi
+
+has_systemd() {
+    [[ -z "$PREFIX" && -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1
+}
+
 reload_udev() {
     if [[ -n "${PREFIX}" ]]; then
         return 0
@@ -117,6 +156,17 @@ reload_udev() {
 }
 
 if [[ "${ACTION}" == "uninstall" ]]; then
+    if [[ -n "$stage" ]]; then
+        # An interrupted installation can leave just the helper or its rule.
+        # Only stop a socket that belongs to this portable installation.
+        if [[ -f "$units/$socket" ]] && has_systemd; then systemctl disable --now "$socket" || true; fi
+        rm -f -- "$units/$socket" "$units/$service" "$access_dir/padrelay-access" "$access_rule_dst"
+        rmdir -- "$access_dir" 2>/dev/null || true
+        if has_systemd; then
+            systemctl daemon-reload || true
+            if [[ -e "$packaged" ]]; then systemctl enable --now "$socket" || true; fi
+        fi
+    fi
     rm -f -- "${RULE_DST}" "${MOD_DST}"
     reload_udev
     echo "Removed ${RULE_DST} and ${MOD_DST}."
@@ -125,6 +175,16 @@ fi
 
 install -D -m 0644 "${RULE_SRC}" "${RULE_DST}"
 install -D -m 0644 "${MOD_SRC}" "${MOD_DST}"
+if [[ -n "$stage" ]]; then
+    install -D -m 0755 "$stage/padrelay-access" "$access_dir/padrelay-access"
+    install -D -m 0644 "$stage/$service" "$units/$service"
+    install -D -m 0644 "$stage/$socket" "$units/$socket"
+    install -D -m 0644 "$stage/$access_rule" "$access_rule_dst"
+    if has_systemd; then
+        systemctl daemon-reload && systemctl enable --now "$socket" ||
+            echo "Automatic controller access unavailable. The game launch option is still available." >&2
+    fi
+fi
 if [[ -z "${PREFIX}" ]]; then
     chown root:root "${RULE_DST}" "${MOD_DST}" 2>/dev/null || true
 fi

@@ -31,10 +31,23 @@ for ext in deb rpm tar.gz; do
         docs="$stage/$name"
         app="$docs/lib"
         launcher="$docs/padrelay-next"
+        cmp "$build/padrelay-access" "$docs/packaging/padrelay-access"
+        cmp rust/packaging/linux/padrelay-next-input.socket "$docs/packaging/padrelay-next-input.socket"
+        cmp rust/packaging/linux/60-padrelay-next.rules "$docs/packaging/60-padrelay-next.rules"
+        sed 's|/usr/lib/padrelay-next/padrelay-access|/usr/local/lib/padrelay-next/padrelay-access|g' \
+            rust/packaging/linux/99-padrelay-next-access.rules | cmp - "$docs/packaging/99-padrelay-next-access.rules"
+        grep -Fqx 'ExecStart=/usr/local/lib/padrelay-next/padrelay-access' "$docs/packaging/padrelay-next-input@.service"
     else
         docs="$stage/usr/share/doc/padrelay-next"
         app="$stage/usr/lib/padrelay-next"
         launcher="$stage/usr/bin/padrelay-next"
+        cmp "$build/padrelay-access" "$app/padrelay-access"
+        for rule in 60-padrelay-next.rules 99-padrelay-next-access.rules; do
+            cmp "rust/packaging/linux/$rule" "$stage/usr/lib/udev/rules.d/$rule"
+        done
+        for unit in padrelay-next-input.socket padrelay-next-input@.service; do
+            cmp "rust/packaging/linux/$unit" "$stage/usr/lib/systemd/system/$unit"
+        done
         desktop-file-validate "$stage/usr/share/applications/padrelay-next.desktop"
         cmp "$docs/SOURCE-REVISION.txt" "$app/SOURCE-REVISION.txt"
     fi

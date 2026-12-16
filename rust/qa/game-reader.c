@@ -111,7 +111,7 @@ int main(int argc, char **argv)
     Uint64 deadline = SDL_GetTicks() + 400;
     do { pump(); } while (SDL_GetTicks() < deadline);
     puts("feedback");
-    if (!strcmp(argv[1], "allowlist")) {
+    if (!strcmp(argv[1], "allowlist") || !strcmp(argv[1], "automatic")) {
         xbox = reconnect(xbox);
         wait_for(xbox, NULL, false);
         puts("open");

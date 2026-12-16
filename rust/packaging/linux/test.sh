@@ -106,7 +106,7 @@ do
         fail "CRLF line ending detected in ${sh_file}"
     fi
 done
-for sh_file in "${SCRIPT_DIR}/deb-postinst.sh" "${SCRIPT_DIR}/deb-postrm.sh"; do
+for sh_file in "${SCRIPT_DIR}/deb-postinst.sh" "${SCRIPT_DIR}/deb-prerm.sh" "${SCRIPT_DIR}/deb-postrm.sh"; do
     sh -n "${sh_file}"
     if grep -q $'\r' "${sh_file}"; then
         fail "CRLF line ending detected in ${sh_file}"
@@ -135,6 +135,8 @@ fi
 printf 'BIN_OK dir=%s args=%s\n' "$dir" "$*"
 EOF
 chmod 0755 "${INPUT}/padrelay-next"
+printf '#!/bin/sh\nexit 1\n' > "${INPUT}/padrelay-access"
+chmod 0755 "${INPUT}/padrelay-access"
 printf 'sdl-fixture\n' > "${INPUT}/libSDL3.so.0"
 install -m 0644 "${REPO_ROOT}/LICENSE.txt" "${INPUT}/LICENSE.txt"
 install -m 0644 "${REPO_ROOT}/NOTICE.md" "${INPUT}/NOTICE.md"
@@ -181,7 +183,11 @@ assert_exec "${PORTABLE}/lib/padrelay-next"
 assert_file "${PORTABLE}/lib/libSDL3.so.0"
 assert_exec "${PORTABLE}/install.sh"
 assert_exec "${PORTABLE}/packaging/setup-udev.sh"
+assert_exec "${PORTABLE}/packaging/padrelay-access"
+assert_file "${PORTABLE}/packaging/padrelay-next-input.socket"
+assert_file "${PORTABLE}/packaging/padrelay-next-input@.service"
 assert_file "${PORTABLE}/packaging/60-padrelay-next.rules"
+assert_contains "$(cat "${PORTABLE}/packaging/99-padrelay-next-access.rules")" '/usr/local/lib/padrelay-next/padrelay-access --settle' "portable udev hook"
 assert_file "${PORTABLE}/packaging/padrelay-next-uinput.conf"
 assert_file "${PORTABLE}/packaging/padrelay-next.desktop"
 assert_file "${PORTABLE}/packaging/icons/padrelay-next-256.png"
@@ -271,6 +277,9 @@ DEB_CONTENTS="$(dpkg-deb --contents "${DEB_PATH}")"
 DEB_PATHS="$(printf '%s\n' "${DEB_CONTENTS}" | awk '{print $NF}')"
 for expected in \
     ./usr/lib/padrelay-next/padrelay-next \
+    ./usr/lib/padrelay-next/padrelay-access \
+    ./usr/lib/systemd/system/padrelay-next-input.socket \
+    ./usr/lib/systemd/system/padrelay-next-input@.service \
     ./usr/lib/padrelay-next/libSDL3.so.0 \
     ./usr/bin/padrelay-next \
     ./usr/share/applications/padrelay-next.desktop \
@@ -278,6 +287,7 @@ for expected in \
     ./usr/share/icons/hicolor/256x256/apps/padrelay-next.png \
     ./usr/share/icons/hicolor/scalable/apps/padrelay-next.svg \
     ./usr/lib/udev/rules.d/60-padrelay-next.rules \
+    ./usr/lib/udev/rules.d/99-padrelay-next-access.rules \
     ./usr/lib/modules-load.d/padrelay-next-uinput.conf \
     ./usr/share/doc/padrelay-next/licenses/Rust/INDEX.json \
     ./usr/share/doc/padrelay-next/copyright \
@@ -318,6 +328,9 @@ dpkg-deb -x "${DEB_PATH}" "${DEB_EXTRACT}"
 dpkg-deb -e "${DEB_PATH}" "${DEB_CTRL}"
 desktop-file-validate "${DEB_EXTRACT}/usr/share/applications/padrelay-next.desktop"
 assert_exec "${DEB_CTRL}/postinst"
+assert_exec "${DEB_CTRL}/prerm"
+assert_exec "${DEB_EXTRACT}/usr/lib/padrelay-next/padrelay-access"
+assert_contains "$(cat "${DEB_EXTRACT}/usr/lib/systemd/system/padrelay-next-input@.service")" 'ExecStart=/usr/lib/padrelay-next/padrelay-access'
 assert_exec "${DEB_CTRL}/postrm"
 assert_file "${DEB_CTRL}/md5sums"
 (cd -- "${DEB_EXTRACT}" && md5sum -c "${DEB_CTRL}/md5sums" >/dev/null)
@@ -331,7 +344,7 @@ assert_contains "${DEB_LAUNCH}" "BIN_OK dir=${DEB_EXTRACT}/usr/lib/padrelay-next
 MOCK_BIN="${SCRATCH}/mock-bin"
 MOCK_LOG="${SCRATCH}/mock-calls.log"
 mkdir -p "${MOCK_BIN}"
-for tool in modprobe udevadm update-desktop-database gtk-update-icon-cache; do
+for tool in systemctl modprobe udevadm update-desktop-database gtk-update-icon-cache; do
     cat > "${MOCK_BIN}/${tool}" <<EOF
 #!/bin/sh
 printf '%s %s\n' "${tool}" "\$*" >> "${MOCK_LOG}"
@@ -352,6 +365,7 @@ assert_contains "${POSTINST_LOG}" "udevadm trigger --subsystem-match=hidraw" "po
 assert_contains "$(cat "${KEEP_HOME}/.config/padrelay/profile.conf")" "stable-profile" "postinst config"
 assert_contains "$(cat "${KEEP_HOME}/.config/PadRelay-Next/preferences.json")" "next-preferences" "postinst config"
 : > "${MOCK_LOG}"
+env PATH="${MOCK_BIN}:/usr/bin:/bin" HOME="${KEEP_HOME}" sh "${DEB_CTRL}/prerm" remove
 env PATH="${MOCK_BIN}:/usr/bin:/bin" HOME="${KEEP_HOME}" sh "${DEB_CTRL}/postrm" remove
 assert_contains "$(cat "${MOCK_LOG}")" "udevadm control --reload-rules" "postrm"
 env PATH="${MOCK_BIN}:/usr/bin:/bin" HOME="${KEEP_HOME}" sh "${DEB_CTRL}/postrm" purge
@@ -375,11 +389,15 @@ assert_contains "${RPM_SCRIPTS}" "udevadm control --reload-rules" ".rpm scripts"
 RPM_FILES="$(rpm -qpl "${RPM_PATH}")"
 for expected in \
     /usr/lib/padrelay-next/padrelay-next \
+    /usr/lib/padrelay-next/padrelay-access \
+    /usr/lib/systemd/system/padrelay-next-input.socket \
+    /usr/lib/systemd/system/padrelay-next-input@.service \
     /usr/lib/padrelay-next/libSDL3.so.0 \
     /usr/bin/padrelay-next \
     /usr/share/applications/padrelay-next.desktop \
     /usr/share/icons/hicolor/256x256/apps/padrelay-next.png \
     /usr/lib/udev/rules.d/60-padrelay-next.rules \
+    /usr/lib/udev/rules.d/99-padrelay-next-access.rules \
     /usr/lib/modules-load.d/padrelay-next-uinput.conf
 do
     assert_contains "${RPM_FILES}" "${expected}" ".rpm files"
@@ -520,12 +538,33 @@ PREFIX="${SCRATCH}/sysroot"
 bash "${PORTABLE}/packaging/setup-udev.sh" --help >/dev/null
 bash "${PORTABLE}/packaging/setup-udev.sh" --prefix "${PREFIX}"
 assert_file "${PREFIX}/etc/udev/rules.d/60-padrelay-next.rules"
+assert_file "${PREFIX}/etc/udev/rules.d/99-padrelay-next-access.rules"
 assert_file "${PREFIX}/etc/modules-load.d/padrelay-next-uinput.conf"
+assert_exec "$PREFIX/usr/local/lib/padrelay-next/padrelay-access"
+assert_file "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input.socket"
+assert_contains "$(cat "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input@.service")" 'ExecStart=/usr/local/lib/padrelay-next/padrelay-access'
 assert_not_exists "${PREFIX}/etc/udev/rules.d/60-padrelay.rules"
 assert_not_exists "${PREFIX}/etc/modules-load.d/padrelay-uinput.conf"
 bash "${PORTABLE}/packaging/setup-udev.sh" --prefix "${PREFIX}" --uninstall
 assert_not_exists "${PREFIX}/etc/udev/rules.d/60-padrelay-next.rules"
+assert_not_exists "${PREFIX}/etc/udev/rules.d/99-padrelay-next-access.rules"
 assert_not_exists "${PREFIX}/etc/modules-load.d/padrelay-next-uinput.conf"
+assert_not_exists "$PREFIX/usr/local/lib/padrelay-next/padrelay-access"
+assert_not_exists "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input.socket"
+assert_not_exists "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input@.service"
+# Removal after an interrupted installation must leave no privileged parts.
+bash "$PORTABLE/packaging/setup-udev.sh" --prefix "$PREFIX"
+rm -- "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input.socket"
+bash "$PORTABLE/packaging/setup-udev.sh" --prefix "$PREFIX" --uninstall
+assert_not_exists "$PREFIX/usr/local/lib/padrelay-next/padrelay-access"
+assert_not_exists "$PREFIX/usr/local/lib/systemd/system/padrelay-next-input@.service"
+assert_not_exists "$PREFIX/etc/udev/rules.d/99-padrelay-next-access.rules"
+printf 'corrupt' >> "$PORTABLE/packaging/padrelay-access"
+if bash "$PORTABLE/packaging/setup-udev.sh" --prefix "$PREFIX" >/dev/null 2>&1; then
+    fail "Installed an unverified access helper"
+fi
+assert_not_exists "$PREFIX/usr/local/lib/padrelay-next/padrelay-access"
+install -m 0755 "$INPUT/padrelay-access" "$PORTABLE/packaging/padrelay-access"
 if bash "${PORTABLE}/packaging/setup-udev.sh" --prefix / >/dev/null 2>"${SCRATCH}/prefix.err"; then
     fail "setup-udev.sh must refuse --prefix /"
 fi

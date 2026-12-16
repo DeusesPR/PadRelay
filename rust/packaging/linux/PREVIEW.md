@@ -16,7 +16,9 @@ Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME`
 
 **PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
 
-If one press triggers two actions, select only **Xbox 360 Controller** in the game. For SDL games, close the game and open **Tools → Controller input → Fix double input**. Choose the native executable and click **Play & launch**. For Steam and Proton games, use **Copy option** instead and follow the steps there. Choose **Play** before launching through Steam. Remove the option before moving or uninstalling PadRelay.
+Choose **Play** before opening the game normally. **Prevent double input automatically** is on by default. While a mapped Xbox controller is ready, PadRelay asks its local service to keep other apps in your desktop session from opening that physical pad. Returning to the editor, disconnecting the controller or quitting the relay releases access. A game that already opened the controller may need a restart. Open **Tools → Controller input → Fix double input** to check the last session or turn this off.
+
+If one press still triggers two actions, select only **Xbox 360 Controller** in the game. For SDL games, the same panel offers **Play & launch** for a native executable. For Steam and Proton games, use **Copy option** and follow the steps there. Remove the option before moving or uninstalling PadRelay.
 
 Choose **Edit → How to remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
 
@@ -30,7 +32,9 @@ If asked to save, **Cancel** returns to editing. **Keep draft & play** uses save
 
 ## Device permissions
 
-The `.deb` and `.rpm` packages install a session udev rule and an `uinput` module-load snippet under PadRelay's own filenames, then reload udev. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root. It writes only the PadRelay files under `/etc`.
+The `.deb` and `.rpm` packages install the udev rule, `uinput` module-load snippet and socket-activated `padrelay-access` helper. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root to install those files under `/etc` and `/usr/local/lib`. Run the editor as your normal desktop user.
+
+Automatic protection needs systemd, a regular user session and a cgroup v2 kernel that supports temporary device rules. If the helper is unavailable, Play still sends mapped controls. Use the in-game controller selector or the SDL options above if needed.
 
 The rule grants the active desktop session access to `/dev/uinput` and the 2026 Steam Controller hidraw interfaces: USB-C `28de:1302`, wireless puck `28de:1304` and `28de:1305`, and Bluetooth LE `28de:1303`. Install it only on a computer where you trust the local applications. If the controller was already plugged in, unplug it and connect it again. You can still edit with `--offline` before the rule is installed.
 

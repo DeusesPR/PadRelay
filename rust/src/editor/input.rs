@@ -28,6 +28,46 @@ struct GameStart {
 }
 
 impl Route {
+    pub(super) fn protection(&self, w: &App, status: [padrelay::input::Protection; 4]) {
+        use padrelay::input::Protection::*;
+        let mut protected = 0;
+        let mut missed = Vec::new();
+        for (i, state) in status.into_iter().enumerate() {
+            match state {
+                Active => protected += 1,
+                Busy | Unavailable => missed.push((i + 1).to_string()),
+                _ => {}
+            }
+        }
+        let mut help = "";
+        let text = if !missed.is_empty() {
+            let pads = if missed.len() == 1 { "Pad" } else { "Pads" };
+            let busy = status.contains(&Busy) && !status.contains(&Unavailable);
+            let reason = if busy {
+                "already in use"
+            } else {
+                "protection unavailable"
+            };
+            help = if busy {
+                "Close other apps using this pad, choose Play again and reopen the game."
+            } else if cfg!(target_os = "linux") {
+                "Open Tools → Check setup for controller access. If needed, select only Xbox in the game."
+            } else {
+                "Select only Xbox in the game or try one of the launch options below."
+            };
+            format!("Last session · {pads} {} · {reason}", missed.join(", "))
+        } else if protected > 0 && !status.contains(&Starting) {
+            format!(
+                "Last session · {protected} {} protected",
+                if protected == 1 { "pad" } else { "pads" }
+            )
+        } else {
+            String::new()
+        };
+        w.set_protection_status(text.into());
+        w.set_protection_help(help.into());
+    }
+
     pub(super) fn new(source: Source) -> Self {
         Self {
             source: Some(source),
@@ -140,7 +180,7 @@ impl Editor {
         match game_launch::steam_option() {
             Ok(option) => {
                 w.set_game_option(option.into());
-                w.set_hint("Close the game before changing how it starts.".into());
+                w.set_hint("If the game is open, restart it after choosing Play.".into());
             }
             Err(error) => {
                 w.set_game_option("".into());

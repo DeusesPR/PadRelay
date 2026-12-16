@@ -55,6 +55,9 @@ export component App inherits Window {
     changed light-contrast => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
     in property <bool> open-maximized;
     in property <bool> play-on-switch: true;
+    in property <bool> protect-input: true;
+    in property <string> protection-status;
+    in property <string> protection-help;
     title: "PadRelay";
     default-font-family: "Inter";
     default-font-size: 15px;
@@ -571,10 +574,12 @@ export component App inherits Window {
                         root.page=="backups" ? 205px :
                         root.page=="tools" ? 0px :
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
-                        root.page=="double-input" ? (root.low ? 214px : 338px) :
+                        root.page=="double-input" ? (root.low ? 214px : 350px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
                         444px;
                     if root.page=="input" : ControllerInput {
+                        protection-status: root.protect-input ? root.protection-status : "";
+                        protection-incomplete: root.protection-help != "";
                         mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
                         play-on-switch:root.play-on-switch; dirty:root.dirty; testing:root.testing;
                         auto-play(b)=>{root.change("play-on-switch", b ? 1 : 0);}
@@ -584,6 +589,10 @@ export component App inherits Window {
                         command(k)=>{root.command(k);}
                     }
                     if root.page=="double-input" : GameLaunch {
+                        protect-input: root.protect-input;
+                        protection-status: root.protection-status;
+                        protection-help: root.protection-help;
+                        protect(b)=>{root.change("protect-input", b ? 1 : 0);}
                         direct:root.input-mode==0 && !root.input-offline && !root.input-busy && root.input-running;
                         connected:root.can-play && !root.creating;
                         dirty:root.dirty; slim:root.slim; low:root.low; offline:root.input-offline;

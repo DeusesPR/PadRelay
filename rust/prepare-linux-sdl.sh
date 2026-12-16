@@ -21,8 +21,8 @@ if [[ ! "$pin" =~ ^[a-f0-9]{40}$ ]] || ! grep -Fxq "SDL_PIN=\"$pin\"" "$script";
     exit 1
 fi
 patches=(installer/patches/triton-{guide,reconnect}.patch)
-slot_patch="$PWD/rust/patches/steam-slot.patch"
-key="$(sha256sum "$script" "$slot_patch" "${patches[@]}" | sha256sum | cut -c1-16)"
+relay_patches=("$PWD"/rust/patches/{steam-slot,triton-linux-access}.patch)
+key="$(sha256sum "$script" "${relay_patches[@]}" "${patches[@]}" | sha256sum | cut -c1-16)"
 out="$cache/sdl-$key"
 mkdir -p "$cache"
 if [[ ! -d "$out" ]]; then
@@ -40,7 +40,7 @@ if [[ ! -d "$out" ]]; then
     fi
     bash "$tmp/$script" >&2
     GIT_CEILING_DIRECTORIES="$tmp/dist/linux" \
-        git -C "$tmp/dist/linux/sdl-src" -c core.autocrlf=false apply --no-index --whitespace=error "$slot_patch"
+        git -C "$tmp/dist/linux/sdl-src" -c core.autocrlf=false apply --no-index --whitespace=error "${relay_patches[@]}"
     (
         cd "$tmp/dist/linux/sdl-src"
         find . -type f -print0 | sort -z | xargs -0 sha256sum

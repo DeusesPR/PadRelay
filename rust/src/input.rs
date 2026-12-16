@@ -13,8 +13,10 @@ use libloading::Library;
 
 mod chimes;
 mod playback;
+pub(crate) mod protection;
 pub(crate) use chimes::Buffer;
 pub(crate) use playback::Outcome as AudioOutcome;
+pub use protection::Protection;
 mod source;
 #[cfg(test)]
 pub(crate) mod virtual_pad;
@@ -342,6 +344,8 @@ pub struct Input {
     jobs: [Option<playback::Job>; 4],
     // Drop the on-demand haptic port before SDL_Quit and library unload.
     chime_port: Option<chimes::Port>,
+    // Controller access ends before the backend and its SDL library go away.
+    guards: [protection::Guard; MAX_SLOTS],
     core: InputCore<SdlBackend>,
 }
 
@@ -353,6 +357,7 @@ impl Input {
         Ok(Input {
             jobs: Default::default(),
             chime_port: None,
+            guards: Default::default(),
             core: InputCore::new(backend),
         })
     }
@@ -363,6 +368,7 @@ impl Input {
         Ok(Input {
             jobs: Default::default(),
             chime_port: None,
+            guards: Default::default(),
             core: InputCore::with_limit(SdlBackend::open(path, source)?, 0, source, limit),
         })
     }
@@ -876,6 +882,17 @@ impl SdlBackend {
             #[cfg(unix)]
             (backend.fns.set_hint)(c"SDL_NO_SIGNAL_HANDLERS".as_ptr(), c"1".as_ptr());
             (backend.fns.set_hint)(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"1".as_ptr());
+            // Watch hidraw creation and permission changes directly. This
+            // lets the mapper finish setup while udev is still processing
+            // an add event, before other desktop clients race to open it.
+            #[cfg(target_os = "linux")]
+            if source == Source::Direct {
+                (backend.fns.set_hint_with_priority)(
+                    c"SDL_HIDAPI_UDEV".as_ptr(),
+                    c"0".as_ptr(),
+                    SDL_HINT_OVERRIDE,
+                );
+            }
             (backend.fns.set_hint_with_priority)(
                 c"SDL_JOYSTICK_HIDAPI_STEAM".as_ptr(),
                 hid.as_ptr(),
@@ -2998,6 +3015,12 @@ mod tests {
         let lib = unsafe { Library::new(path) }.expect("load bundled SDL3");
         let api = unsafe { SdlFns::load(&lib) }.expect("bundled SDL3 symbols");
         assert!(api.get_gamepad_capsense.is_some());
+        #[cfg(windows)]
+        for name in [c"PadRelay_SetReadLock", c"PadRelay_OpenHaptics"] {
+            // SAFETY: check only that the private Windows entry points exist.
+            unsafe { lib.get::<*mut std::ffi::c_void>(name.to_bytes_with_nul()) }
+                .expect("bundled SDL controller access extension");
+        }
     }
 
     #[test]

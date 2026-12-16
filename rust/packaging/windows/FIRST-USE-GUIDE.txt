@@ -10,9 +10,15 @@ Try Edit > How to remap to practice without changing your settings.
 To remap L4, choose Controls for > All games, click L4, then choose Xbox > A.
 Check the result in Test. Choose Save & play to use it in your game.
 
-If a press triggers two actions, select only Xbox 360 Controller in the
-game. For SDL games, close the game and open Tools > Controller input >
-Fix double input. Use Choose game and Play & launch for a standalone game.
+Choose Play first, then open your game as usual. PadRelay automatically
+tries to keep the game from reading the original button as well as the
+mapped one. If another app already has the controller, close that app
+and choose Play again. Returning to Edit releases the controller.
+
+If a press still triggers two actions, select only Xbox 360 Controller
+in the game. Tools > Controller input > Fix double input shows the last
+session and lets you turn automatic protection off. For SDL games you
+can also use Choose game and Play & launch for a standalone game.
 For Steam, use Copy option and follow the steps there. Choose Play before
 starting the game. Remove that option before moving or uninstalling PadRelay.
 

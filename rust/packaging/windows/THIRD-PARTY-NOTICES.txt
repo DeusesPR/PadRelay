@@ -39,7 +39,9 @@ Copyright (c) 1997-2026 Sam Lantinga
 License: zlib license (see licenses\SDL3\LICENSE.txt)
 
 PadRelay ships a modified SDL3.dll built from the pinned SDL3 source tree
-with receiver reconnect and guide-button timing patches. SDL3 includes work
+with receiver reconnect and guide-button timing patches.
+PadRelay's Windows reader also adds temporary read sharing controls and
+forwards haptic flow replies to its sound output port. SDL3 includes work
 from HIDAPI, yuv2rgb, Microsoft GameInput, OpenVR (Valve), the Khronos Group,
 Mesa, Sun's fdlibm, stb_image, and miniz. Their notices are included under
 licenses\SDL3\.

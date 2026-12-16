@@ -347,6 +347,7 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
         open_maximized: true,
         reduce_motion: true,
         play_on_switch: false,
+        protect_input: false,
     };
     store.save_display_options(&next).unwrap();
     assert!(store.needs_welcome());
@@ -363,10 +364,15 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     // Files from the first preview predate the app-switching toggle.
     fs::write(&settings, br#"{"open_maximized":true}"#).unwrap();
     let old = restored.display_options().unwrap();
-    assert!(old.open_maximized && old.play_on_switch);
+    assert!(old.open_maximized && old.play_on_switch && old.protect_input);
     restored
         .save_display_options(&DisplayOptions::default())
         .unwrap();
+    assert!(
+        !fs::read_to_string(&settings)
+            .unwrap()
+            .contains("protect_input")
+    );
     assert_eq!(restored.load_reviewed(revision).unwrap(), library);
     assert_eq!(restored.list().len(), count);
     assert!(Layout::default().save(&settings).is_err());

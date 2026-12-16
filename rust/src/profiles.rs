@@ -357,6 +357,13 @@ pub struct DisplayOptions {
     pub open_maximized: bool,
     pub reduce_motion: bool,
     pub play_on_switch: bool,
+    // Keep older installations' settings readable unless the user opts out.
+    #[serde(skip_serializing_if = "protection_default")]
+    pub protect_input: bool,
+}
+
+fn protection_default(enabled: &bool) -> bool {
+    *enabled
 }
 
 impl Default for DisplayOptions {
@@ -366,6 +373,7 @@ impl Default for DisplayOptions {
             open_maximized: false,
             reduce_motion: false,
             play_on_switch: true,
+            protect_input: true,
         }
     }
 }

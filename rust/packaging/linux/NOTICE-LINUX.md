@@ -31,7 +31,7 @@ HIDAPI, which SDL3 compiles in, offers GPL-3.0, a BSD-style license, or its orig
 2. **Simple DirectMedia Layer (SDL3)** shared library `libSDL3.so.0`
    - Pinned revision recorded in `SOURCE-REVISION.txt` (the tree prepared by `rust/prepare-linux-sdl.sh`).
    - Copyright © 1997–2026 Sam Lantinga, **zlib license** (`licenses/SDL3/LICENSE.txt`).
-   - The Linux build script compiles a shared library with PadRelay's receiver patches applied to a temporary copy using `installer/patches/triton-reconnect.patch` and `installer/patches/triton-guide.patch`. The additional `rust/patches/steam-slot.patch` detects Steam slot changes within the same second and clears stale assignments when Steam removes the slot file. X11 and Wayland are turned off in that SDL build. HIDAPI joystick support is on. libusb is off.
+   - The Linux build script compiles a shared library with PadRelay's receiver patches applied to a temporary copy using `installer/patches/triton-reconnect.patch` and `installer/patches/triton-guide.patch`. The additional `rust/patches/steam-slot.patch` detects Steam slot changes within the same second and clears stale assignments when Steam removes the slot file. The `rust/patches/triton-linux-access.patch` change lets the reader discover a newly attached controller when desktop permissions arrive. X11 and Wayland are turned off in that SDL build. HIDAPI joystick support is on. libusb is off.
    - SDL3 includes HIDAPI (`licenses/SDL3/hidapi/`) and Sun's fdlibm (`licenses/SDL3/fdlibm.txt`).
    - The library is loaded by path from beside the executable. It is not the distribution's SDL package.
 

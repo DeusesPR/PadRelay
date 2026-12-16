@@ -88,9 +88,13 @@ player() {
 check_install() {
     [ -f /usr/lib/padrelay-next/libSDL3.so.0 ]
     [ -x /usr/lib/padrelay-next/padrelay-next ]
+    [ -x /usr/lib/padrelay-next/padrelay-access ]
+    [ -f /usr/lib/systemd/system/padrelay-next-input.socket ]
+    [ -f /usr/lib/systemd/system/padrelay-next-input@.service ]
     [ -f /usr/lib/modules-load.d/padrelay-next-uinput.conf ]
     [ -f /usr/share/applications/padrelay-next.desktop ]
     [ -f /usr/lib/udev/rules.d/60-padrelay-next.rules ]
+    [ -f /usr/lib/udev/rules.d/99-padrelay-next-access.rules ]
     # Run the rules against the guest kernel, which has uinput built in.
     if ! udevadm test /sys/class/misc/uinput >/udev.log 2>&1 ||
         ! grep -qF '60-padrelay-next.rules' /udev.log ||
@@ -103,9 +107,12 @@ check_install() {
 }
 check_remove() {
     for path in /usr/bin/padrelay-next /usr/lib/padrelay-next \
+                /usr/lib/systemd/system/padrelay-next-input.socket \
+                /usr/lib/systemd/system/padrelay-next-input@.service \
                 /usr/share/applications/padrelay-next.desktop \
                 /usr/lib/modules-load.d/padrelay-next-uinput.conf \
-                /usr/lib/udev/rules.d/60-padrelay-next.rules; do
+                /usr/lib/udev/rules.d/60-padrelay-next.rules \
+                /usr/lib/udev/rules.d/99-padrelay-next-access.rules; do
         if [ -e "$path" ]; then echo "Left behind: $path"; exit 1; fi
     done
     sha256sum -c /earlier.sha256

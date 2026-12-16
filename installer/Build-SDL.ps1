@@ -1,13 +1,16 @@
 # Build the pinned SDL source with PadRelay's receiver fixes. Keep the
 # submodule pristine and use the same inputs in an extracted source release.
-function Build-SDL([string]$Stage, [switch]$Clean) {
+function Build-SDL([string]$Stage, [switch]$Clean, [switch]$ControllerAccess) {
     $pin = 'ea3042350d3aac4b83ae83047185ba703d8f0a5c'
     $patch = (Resolve-Path -LiteralPath 'installer/patches/triton-reconnect.patch').Path
     $guidePatch = (Resolve-Path -LiteralPath 'installer/patches/triton-guide.patch').Path
     $revision = "SDL-3.5.0-$($pin.Substring(0,9))-PadRelay"
-    $work = (New-Item -ItemType Directory -Force -Path 'dist/sdl').FullName
+    # The Rust reader uses two private exports. Keep the legacy DLL and
+    # incremental build separate, including during parallel packaging.
+    $folderName = if ($ControllerAccess) { 'dist\sdl-next' } else { 'dist\sdl' }
+    $work = (New-Item -ItemType Directory -Force -Path $folderName).FullName
     $root = (Get-Location).Path
-    if ($work -ne (Join-Path $root 'dist\sdl') -or
+    if ($work -ne (Join-Path $root $folderName) -or
         ((Get-Item -LiteralPath 'dist' -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         ((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
@@ -38,7 +41,7 @@ function Build-SDL([string]$Stage, [switch]$Clean) {
     foreach ($path in @($source,$out)) {
         if (Test-Path -LiteralPath $path) {
             $dir = Get-Item -LiteralPath $path -Force
-            if (!$dir.PSIsContainer -or $dir.FullName -notin @((Join-Path $root 'dist\sdl\source'),(Join-Path $root 'dist\sdl\build'))) {
+            if (!$dir.PSIsContainer -or $dir.FullName -notin @($source,$out)) {
                 throw "Unexpected SDL path: $path"
             }
             if ($Clean -or $path -eq $source) { Remove-Item -LiteralPath $dir.FullName -Recurse -Force }
@@ -57,6 +60,10 @@ function Build-SDL([string]$Stage, [switch]$Clean) {
     try {
         $env:GIT_CEILING_DIRECTORIES = $work
         Invoke-Checked git @('-C',$source,'-c','core.autocrlf=false','apply','--no-index','--whitespace=error',$patch,$guidePatch)
+        if ($ControllerAccess) {
+            $accessPatch = (Resolve-Path -LiteralPath 'rust/patches/triton-access.patch').Path
+            Invoke-Checked git @('-C',$source,'-c','core.autocrlf=false','apply','--no-index','--whitespace=error',$accessPatch)
+        }
         $gamepad = Join-Path $source 'src/joystick/SDL_gamepad.c'
         if ((Get-FileHash -LiteralPath $gamepad).Hash -cne 'C7157EE57E185542641E48B3199295628FE302963D73C2743A1B30ACE9A5D4BC') {
             throw 'The patched Steam button timing does not match this release.'
@@ -89,11 +96,19 @@ function Build-SDL([string]$Stage, [switch]$Clean) {
     if ($imports -match 'Name: (lib(c\+\+|winpthread|gcc)|VCRUNTIME|MSVCP)') {
         throw 'Unexpected non-system runtime dependency in SDL3.dll.'
     }
-    $lib = (New-Item -ItemType Directory -Path 'deps/SDL/build/lib' -Force).FullName
+    $destinations = @($Stage)
+    if ($ControllerAccess) {
+        $exports = Invoke-Checked llvm-readobj.exe @('--coff-exports',$dll)
+        foreach ($name in 'PadRelay_SetReadLock','PadRelay_OpenHaptics') {
+            if (!($exports -match "Name: $name$")) { throw "Missing SDL controller export $name" }
+        }
+    } else {
+        $destinations += (New-Item -ItemType Directory -Path 'deps/SDL/build/lib' -Force).FullName
+    }
     # Windows locks a loaded DLL. A running test can keep using an
     # identical copy without preventing a separate release build.
     $digest = (Get-FileHash -LiteralPath $dll).Hash
-    foreach ($folder in @($lib, $Stage)) {
+    foreach ($folder in $destinations) {
         $target = Join-Path $folder 'SDL3.dll'
         if (Test-Path -LiteralPath $target) {
             $item = Get-Item -LiteralPath $target -Force

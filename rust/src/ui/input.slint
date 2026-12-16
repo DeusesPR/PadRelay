@@ -55,6 +55,10 @@ component Step inherits HorizontalLayout {
 }
 
 export component GameLaunch inherits VerticalLayout {
+    in property <bool> protect-input;
+    in property <string> protection-status;
+    in property <string> protection-help;
+    callback protect(bool);
     in property <bool> direct;
     in property <bool> offline;
     in property <bool> connected;
@@ -67,23 +71,47 @@ export component GameLaunch inherits VerticalLayout {
 
     alignment: center;
     padding-right: 14px;
-    spacing: root.low ? 8px : root.slim ? 14px : 22px;
-    Label {
-        text: root.low ? "Select only Xbox 360 Controller in the game. If presses still register twice, relaunch the SDL game below."
-                       : "If one press does two things, select only Xbox 360 Controller in the game. For games that use SDL and still read both controllers, close the game and relaunch it below.";
-        font-size: root.low ? 14px : 15px;
-        wrap: word-wrap;
+    spacing: root.low ? 6px : root.slim ? 12px : 17px;
+    VerticalLayout {
+        spacing: root.low ? 5px : 9px;
+        HorizontalLayout {
+            height: 22px; spacing: 14px;
+            Check {
+                text: "Prevent double input automatically";
+                value: root.protect-input;
+                changed-to(b) => { root.protect(b); }
+            }
+            if root.protect-input && root.direct : Muted {
+                text: root.protection-status;
+                horizontal-alignment: right; horizontal-stretch: 1; overflow: elide;
+            }
+        }
+        Label {
+            text: !root.protect-input ? "Other apps can read the physical controller while PadRelay is playing." :
+                !root.direct && !root.offline ? "This setting applies when you use PadRelay input." :
+                root.direct && root.protection-help != "" ? root.protection-help :
+                root.low ? "Choose Play before opening your game. If it’s already running, restart it." :
+                "Choose Play, then open your game as usual. PadRelay asks for exclusive access to the physical controller so games receive only the mapped Xbox controls.";
+            font-size: root.low ? 14px : 15px; wrap: word-wrap;
+        }
     }
-    Divider {}
+    HorizontalLayout {
+        spacing: 12px;
+        Muted { text: root.low ? "Still getting two inputs? Try one of these options for SDL games." :
+            "Still getting two inputs? Select only Xbox 360 Controller in the game, or try one of these options for SDL games."; }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle { background: Ink.hairline; height: 1px; y: (parent.height - self.height) / 2; }
+        }
+    }
     HorizontalLayout {
         spacing: root.slim ? 18px : 32px;
         VerticalLayout {
             width: (parent.width - 2 * parent.spacing - 1px) / 2;
             spacing: root.low ? 6px : 12px;
-            Heading { text: "Launch from PadRelay"; font-size: 18px; }
+            Heading { text: "Game outside Steam"; font-size: root.low ? 16px : 18px; }
             Label {
-                text: "Choose the game file, then click " + (root.dirty ? "Save & launch" : "Play & launch") +
-                    ". The game will see your mapped Xbox controller.";
+                text: "Close the game. Choose its file here, then click " + (root.dirty ? "Save & launch." : "Play & launch.");
                 font-size: root.low ? 14px : 15px;
                 wrap: word-wrap;
             }
@@ -110,9 +138,11 @@ export component GameLaunch inherits VerticalLayout {
         Rectangle { width: 1px; background: Ink.hairline; }
         VerticalLayout {
             spacing: root.low ? 6px : 12px; horizontal-stretch: 1;
-            Heading { text: "Launch from Steam"; font-size: 18px; }
-            Step { number: 1; text: "In Steam, paste the option into the game’s Properties → General → Launch Options."; }
-            Step { number: 2; text: "Choose Play here, then start the game in Steam."; }
+            Heading { text: "Steam game"; font-size: root.low ? 16px : 18px; }
+            Label {
+                text: "Paste the option into Properties → General → Launch Options. Choose Play here, then start the game in Steam.";
+                font-size: root.low ? 14px : 15px; wrap: word-wrap;
+            }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 alignment: start; height: 38px;
@@ -126,7 +156,7 @@ export component GameLaunch inherits VerticalLayout {
         text: root.offline ? "Open PadRelay normally to launch a game." :
               !root.direct ? "Select PadRelay input to use this feature." :
               !root.connected ? "Connect your Steam Controller to play." :
-              "The Steam option applies only during PadRelay play. Remove it before moving or uninstalling PadRelay.";
+              "The Steam option applies only during Play. Remove it before moving or uninstalling PadRelay.";
     }
 }
 
@@ -204,6 +234,8 @@ export component AdvancedInput inherits HorizontalLayout {
 // Everyday play has no Steam setup step. Keep recovery on the first page
 // even if the Steam session ended or a previous connection failed.
 export component ControllerInput inherits HorizontalLayout {
+    in property <string> protection-status;
+    in property <bool> protection-incomplete;
     in property <int> mode;
     in property <bool> offline;
     in property <bool> busy;
@@ -253,6 +285,10 @@ export component ControllerInput inherits HorizontalLayout {
                     root.mode == 1 ? "Steam handles your layout for this session. You can switch back here at any time." :
                     (root.connected ? "Choose " : "Connect your controller, choose ") +
                     (root.dirty ? "Save & play" : "Play") + ", then open your game. Steam can stay closed.";
+            }
+            if root.mode == 0 && root.running && !root.busy && root.protection-status != "" : Muted {
+                text: root.protection-status + (root.protection-incomplete ? " · See Fix double input" : "");
+                overflow: elide;
             }
             if root.recover : HorizontalLayout {
                 height: 38px; alignment: start;

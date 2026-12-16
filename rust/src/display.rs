@@ -18,6 +18,7 @@ fn apply(app: &App, settings: DisplayOptions) {
     app.global::<Ink>().set_preference(pref);
     app.set_open_maximized(settings.open_maximized);
     app.set_play_on_switch(settings.play_on_switch);
+    app.set_protect_input(settings.protect_input);
     app.global::<Highlight>()
         .set_reduce_motion(settings.reduce_motion);
 }
@@ -89,6 +90,14 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
                 "Paddles will show their press and return in the editor."
             }
         }
+        ("protect-input", 0..=1) => {
+            next.protect_input = value != 0;
+            if next.protect_input {
+                "Automatic protection starts when you choose Play."
+            } else {
+                "Other apps can read the physical controller during Play."
+            }
+        }
         ("play-on-switch", 0..=1) => {
             next.play_on_switch = value != 0;
             if next.play_on_switch {
@@ -108,6 +117,10 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
         _ => return Err("Choose an available display option.".into()),
     };
     store.save_display_options(&next)?;
+    if key == "protect-input" {
+        app.set_protection_status("".into());
+        app.set_protection_help("".into());
+    }
     apply(app, next);
     app.set_hint(message.into());
     Ok(())

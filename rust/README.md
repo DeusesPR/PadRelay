@@ -16,16 +16,21 @@ Hover over a label or a control in the photo to see its white outline. Click to 
 
 Launch **PadRelay (Preview)**. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
 
-### If one press triggers two actions
+### Prevent double input
 
-A game can read both the physical Steam Controller and PadRelay’s virtual Xbox controller. For example, after you map A to B, the game might receive both A and B. If the game has a controller selector, enable only **Xbox 360 Controller**.
+Choose **Play** first, then open the game normally. **Prevent double input automatically** is on by default for PadRelay input. Once the virtual Xbox controller is ready, PadRelay tries to keep other apps from reading the same physical pad. If you map A to B, the game should receive just B. You can still open games from their usual shortcuts or launchers.
 
-For games that use SDL, you can also close the game and open **Tools → Controller input → Fix double input**.
+Open **Tools → Controller input → Fix double input** to check the last session or turn this off. Returning to the editor, disconnecting the pad or quitting the relay releases access. Steam Input uses its own controller route.
+
+- **Windows** uses the bundled controller reader. If another app already has the pad open, close it and choose **Play** again. PadRelay leaves the other app running.
+- **Linux** uses a small on-demand service installed by the desktop packages or the portable setup script. It requires systemd and the cgroup v2 device controller. The rule covers new device opens for your account, including other games and controller tools. Existing readers keep their handles.
+
+If your game was already open, restart it after choosing **Play**. If one press still triggers two actions, select only **Xbox 360 Controller** in the game. The same panel has two optional fallbacks for SDL games.
 
 - **Standalone games** — Click **Choose game**, select the local game executable, then click **Play & launch**. **Save & launch** also saves your edits. Use this button each time you want the filter. Adding a game profile by itself only associates controls with a game.
 - **Steam games** — Click **Copy option** and paste it into that game’s **Properties → General → Launch Options** in Steam. Keep a copy of any existing options. Choose **Play** with **PadRelay input**, then start the game in Steam. Keep Steam Input off for this game if it is applying a second layout. Remove the option before moving or uninstalling PadRelay.
 
-The option checks for an active PadRelay input session when the game starts. If PadRelay is paused, closed or using Steam Input, the game starts with its usual settings. To change the filter, close and relaunch the game. Other programs and unrelated controller models keep their usual access. Games that read devices directly or start through a launcher that discards these settings may still need the in-game selector.
+The Steam option checks for an active PadRelay input session when the game starts. If PadRelay is paused, closed or using Steam Input, the game starts with its usual settings. To change this extra filter, close and relaunch the game. This extra filter applies only to that launch. Games that read devices directly or start through a launcher that discards these settings may still need the in-game selector.
 
 From a terminal, start Play first and use `padrelay-next launch -- /path/to/game [arguments]` on Linux or `PadRelay-Next-CLI.exe launch -- "C:\Games\My Game\game.exe" [arguments]` on Windows.
 

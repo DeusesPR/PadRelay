@@ -116,6 +116,7 @@ const UI_ABS_SETUP: libc::Ioctl = iow_cmd::<UinputAbsSetup>(b'U', 4);
 const UI_SET_EVBIT: libc::Ioctl = iow_cmd::<libc::c_int>(b'U', 100);
 const UI_SET_KEYBIT: libc::Ioctl = iow_cmd::<libc::c_int>(b'U', 101);
 const UI_SET_ABSBIT: libc::Ioctl = iow_cmd::<libc::c_int>(b'U', 103);
+const UI_SET_PHYS: libc::Ioctl = iow_cmd::<*const libc::c_char>(b'U', 108);
 const UI_SET_FFBIT: libc::Ioctl = iow_cmd::<libc::c_int>(b'U', 107);
 const UI_BEGIN_FF_UPLOAD: libc::Ioctl = iowr_cmd::<UinputFfUpload>(b'U', 200);
 const UI_END_FF_UPLOAD: libc::Ioctl = iow_cmd::<UinputFfUpload>(b'U', 201);
@@ -990,6 +991,17 @@ impl Output {
                 "Linux has no uinput device. Open Tools → Check setup for installation help.".to_owned(),
             _ => format!("Could not open the virtual controller device. {error}"),
         })?;
+        // A stable port lets the udev rule recognize only our own virtual
+        // Xbox. Never delay a real Xbox pad or another mapper's output.
+        let ports = [
+            c"padrelay-next/port0",
+            c"padrelay-next/port1",
+            c"padrelay-next/port2",
+            c"padrelay-next/port3",
+        ];
+        if let Some(port) = ports.get(slot) {
+            let _ = backend.ioctl_ptr(UI_SET_PHYS, port.as_ptr());
+        }
         let core = OutputCore::init(slot, backend)?;
         Ok(Self { core })
     }

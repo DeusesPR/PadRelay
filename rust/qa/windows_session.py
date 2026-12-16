@@ -652,6 +652,9 @@ if __name__ == "__main__":
         directory = Path(tmp)
         reader = build_reader(directory) if args.game else None
         executable = build(directory)
+        if reader:
+            import windows_access
+            windows_access.check(executable, directory, reader, Xbox)
         run(executable, directory / "direct", ("--play",), panel="controller", reader=reader)
         run(executable, directory / "steam", ("--play", "--steam-input"), panel="loss", reader=reader)
         run(executable, directory / "shortcut", ("--steam-input", "--play"))

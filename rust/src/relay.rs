@@ -93,6 +93,7 @@ pub struct EditorShortcut {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
+    Protection([crate::input::Protection; SLOTS]),
     OpenEditor(EditorShortcut),
     FirstUse(u32, InputStatus),
     SoundPreview(u32, FindStatus),
@@ -383,6 +384,8 @@ struct Native {
     now: u64,
     desktop: Desktop,
     pending: PendingDesktop,
+    #[cfg(target_os = "linux")]
+    announcing: [Option<std::os::unix::net::UnixDatagram>; SLOTS],
     faults: [Fault; SLOTS],
     #[cfg(any(windows, target_os = "linux"))]
     pads: [Option<Output>; SLOTS],
@@ -398,6 +401,10 @@ impl Devices for Native {
             if self.pads[slot].is_none() {
                 #[cfg(test)]
                 assert!(!self.private_endpoints, "a private test pad disconnected");
+                #[cfg(target_os = "linux")]
+                {
+                    self.announcing[slot] = rendezvous::mark(&format!("port{slot}"));
+                }
                 match Output::new(slot) {
                     Ok(output) => self.pads[slot] = Some(output),
                     Err(e) => {
@@ -466,7 +473,7 @@ impl Devices for Native {
 }
 
 impl Native {
-    fn report(&self, now: u64, ids: Ids, playing: bool) -> OutputReport {
+    fn ready(&self) -> [bool; SLOTS] {
         #[cfg(windows)]
         let ready = self
             .pads
@@ -476,9 +483,12 @@ impl Native {
         let ready = self.pads.each_ref().map(Option::is_some);
         #[cfg(not(any(windows, target_os = "linux")))]
         let ready = [false; SLOTS];
+        ready
+    }
+    fn report(&self, now: u64, ids: Ids, playing: bool) -> OutputReport {
         OutputReport {
             pads: self.faults.each_ref().map(|f| f.report(now)),
-            ready,
+            ready: self.ready(),
             connected: ids.map(|id| id.is_some()),
             desktop: self.pending.fault.report(now),
             desktop_used: self.pending.used,
@@ -517,7 +527,7 @@ enum Control {
     Locate(finder::Search),
     StopLocator,
     CheckOutput(u32),
-    Play(Box<Library>, Choices, bool),
+    Play(Box<Library>, Choices, bool, bool),
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
@@ -557,8 +567,17 @@ fn listen() -> Receiver<Control> {
                     | Request::PlayWithEditor(choices, revision)),
                 ) => {
                     let editor_attached = matches!(request, Request::PlayWithEditor(..));
-                    match root().and_then(|dir| Store::open(&dir)?.load_reviewed(revision)) {
-                        Ok(lib) => Control::Play(Box::new(lib), choices, editor_attached),
+                    match root().and_then(|dir| {
+                        let store = Store::open(&dir)?;
+                        let lib = store.load_reviewed(revision)?;
+                        let protect = store
+                            .display_options()
+                            .is_ok_and(|options| options.protect_input);
+                        Ok((lib, protect))
+                    }) {
+                        Ok((lib, protect)) => {
+                            Control::Play(Box::new(lib), choices, editor_attached, protect)
+                        }
                         Err(e) => Control::Invalid(e),
                     }
                 }
@@ -665,9 +684,17 @@ impl Puck {
         Ok(())
     }
 }
+#[cfg(target_os = "linux")]
+#[path = "access/rendezvous.rs"]
+mod rendezvous;
+
 #[derive(Default)]
 struct Session {
     direct_play: Option<std::fs::File>,
+    #[cfg(target_os = "linux")]
+    hotplug: Option<std::os::unix::net::UnixDatagram>,
+    protect: bool,
+    protection: [crate::input::Protection; SLOTS],
     watch: Option<use_notice::Watch>,
     sounds: sounds::Playback,
     finder: finder::Finder,
@@ -681,11 +708,18 @@ struct Session {
 }
 
 impl Session {
-    fn pause(&mut self, player: Option<usize>) -> Result<(), String> {
+    fn pause(&mut self, player: Option<usize>, input: &mut Input) -> Result<(), String> {
         self.direct_play = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.hotplug = None;
+            self.devices.announcing = Default::default();
+        }
         let profile = player.map_or(0, |slot| self.play.players[slot].profile);
         let layers = self.play.players.each_ref().map(|p| p.layer);
         let neutral = self.play.pause(&mut self.devices);
+        input.release_guards();
+        self.protection = Default::default();
         for h in &mut self.haptics {
             h.game = (0, 0);
             h.until = 0;
@@ -748,7 +782,16 @@ impl Session {
                 self.finder.begin(search, &self.current, now)
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
-            Control::Play(mut lib, choices, editor_attached) => {
+            Control::Play(mut lib, choices, editor_attached, protect) => {
+                self.protect = protect && input.source() == Source::Direct;
+                #[cfg(target_os = "linux")]
+                if self.protect != self.hotplug.is_some() {
+                    self.hotplug = if self.protect {
+                        rendezvous::mark(rendezvous::PLAY)
+                    } else {
+                        None
+                    };
+                }
                 self.sounds.stop(input, true);
                 self.finder.stop(input, FindStatus::Stopped)?;
                 // Steam delivers already calibrated axes. Do not apply the
@@ -830,7 +873,7 @@ impl Session {
             Control::Pause => {
                 self.sounds.stop(input, true);
                 self.finder.stop(input, FindStatus::Stopped)?;
-                self.pause(None)
+                self.pause(None, input)
             }
             Control::Invalid(error) => Err(error),
             Control::Rumble(i, ..) if self.finder.owns(i) => Ok(()),
@@ -841,7 +884,13 @@ impl Session {
             }
         }
     }
-    fn step(&mut self, slot: usize, frame: Frame, ms: u64) -> Result<(), String> {
+    fn step(
+        &mut self,
+        slot: usize,
+        frame: Frame,
+        ms: u64,
+        input: &mut Input,
+    ) -> Result<(), String> {
         let previous = self.play.players[slot].layer;
         match self
             .play
@@ -859,7 +908,7 @@ impl Session {
                     layer: pad.layer,
                 }))
             }
-            Some(Event::Open) => self.pause(Some(slot)),
+            Some(Event::Open) => self.pause(Some(slot), input),
             Some(Event::Set(layer)) => {
                 let profile = self.play.players[slot].profile;
                 // Apply the pulse here so it begins on the same sample as the
@@ -990,11 +1039,11 @@ impl Session {
             .and_then(|watch| watch.observe(&self.current, edges));
         if self.play.running {
             for e in edges.iter() {
-                self.step(e.slot, e.frame, e.time_ms)?;
+                self.step(e.slot, e.frame, e.time_ms, input)?;
             }
             for (slot, frame) in frames.iter().enumerate() {
                 if let Some(f) = frame {
-                    self.step(slot, *f, ms)?;
+                    self.step(slot, *f, ms, input)?;
                 }
             }
             edges.clear();
@@ -1008,6 +1057,24 @@ impl Session {
             ))?;
         }
         self.devices.check(&self.current.ids, self.play.running)?;
+        if self.play.running {
+            let ready = self.devices.ready();
+            let status = input.protect_outputs(
+                self.protect,
+                std::array::from_fn(|i| ready[i] && !self.devices.faults[i].blocked()),
+                ms,
+            );
+            if self.protection != status {
+                self.protection = status;
+                notify(Notice::Protection(status))?;
+            }
+            #[cfg(target_os = "linux")]
+            for (marker, state) in self.devices.announcing.iter_mut().zip(status) {
+                if state != crate::input::Protection::Starting {
+                    *marker = None;
+                }
+            }
+        }
         for (slot, h) in self.haptics.iter_mut().enumerate() {
             #[cfg(any(windows, target_os = "linux"))]
             if let Some(pad) = &mut self.devices.pads[slot] {
@@ -1084,7 +1151,7 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
             match pending.take().map_or_else(|| commands.try_recv(), Ok) {
                 Ok(cmd) => {
                     if let Err(e) = session.command(cmd, ms, &mut input) {
-                        session.pause(None)?;
+                        session.pause(None, &mut input)?;
                         notify(Notice::Error(e))?;
                     }
                     last = None;
@@ -1110,7 +1177,7 @@ fn run(source: Source, limit: usize) -> Result<(), String> {
             if !session.play.running {
                 return Err(e);
             }
-            session.pause(None)?;
+            session.pause(None, &mut input)?;
             notify(Notice::Error(e))?;
             last = None;
         }

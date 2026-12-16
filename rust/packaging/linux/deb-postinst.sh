@@ -6,6 +6,10 @@ set -e
 
 case "${1:-}" in
     configure)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+            systemctl enable --now padrelay-next-input.socket >/dev/null 2>&1 || true
+        fi
         if command -v modprobe >/dev/null 2>&1; then
             modprobe uinput >/dev/null 2>&1 || true
         fi

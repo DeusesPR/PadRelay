@@ -1,0 +1,239 @@
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -1054,6 +1054,8 @@
+     const struct hidapi_backend *backend;
+     SDL_hid_device_info info;
+     SDL_PropertiesID props;
++    bool reserved, writer;
++    struct PadRelayReplies *replies;
+ };
+ 
+ #if defined(HAVE_PLATFORM_BACKEND) || defined(HAVE_DRIVER_BACKEND) || defined(HAVE_LIBUSB)
+@@ -1069,6 +1071,150 @@
+ }
+ 
+ #endif // HAVE_PLATFORM_BACKEND || HAVE_DRIVER_BACKEND || HAVE_LIBUSB
++
++// PadRelay extension for the bundled Windows reader. Reserve input on
++// this exact open collection only. Callers hold SDL's joystick lock.
++// Changing the Windows sharing flags requires closing the old file object.
++int PadRelay_ChangeReader(SDL_hid_device *reader, const char *path, bool reserve)
++{
++    if (reader->backend != &PLATFORM_Backend) {
++        return -1;
++    }
++    if (reader->reserved == reserve) {
++        return 1;
++    }
++    PLATFORM_hid_device *dev = (PLATFORM_hid_device *)reader->device;
++    wchar_t *wide = hid_internal_UTF8toUTF16(path);
++    if (!wide) {
++        return -1;
++    }
++    if (dev->read_pending) {
++        DWORD done;
++        CancelIoEx(dev->device_handle, &dev->ol);
++        GetOverlappedResult(dev->device_handle, &dev->ol, &done, TRUE);
++        dev->read_pending = FALSE;
++    }
++    CloseHandle(dev->device_handle);
++    dev->device_handle = INVALID_HANDLE_VALUE;
++    reader->reserved = false;
++    DWORD error = ERROR_SUCCESS;
++    if (reserve) {
++        // A separate output-only sound port can still write. Other readers
++        // cannot take raw presses alongside the virtual Xbox reports.
++        dev->device_handle = CreateFileW(wide, GENERIC_READ | GENERIC_WRITE,
++                                        FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
++                                        FILE_FLAG_OVERLAPPED, NULL);
++        if (dev->device_handle != INVALID_HANDLE_VALUE) {
++            // Some stacks do not implement normal file sharing. Confirm a
++            // *read* open really is refused before reporting protection.
++            HANDLE probe = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
++                                       NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
++            if (probe == INVALID_HANDLE_VALUE) {
++                error = GetLastError();
++                reader->reserved = error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED;
++            } else {
++                CloseHandle(probe);
++            }
++            if (!reader->reserved) {
++                CloseHandle(dev->device_handle);
++                dev->device_handle = INVALID_HANDLE_VALUE;
++            }
++        } else {
++            error = GetLastError();
++        }
++    }
++    if (dev->device_handle == INVALID_HANDLE_VALUE) {
++        // A game or Steam already owns a reader. Preserve normal shared
++        // mapping, never close another process's handle or reset the device.
++        dev->device_handle = open_device(wide, TRUE);
++    }
++    SDL_free(wide);
++    if (dev->device_handle == INVALID_HANDLE_VALUE) {
++        return -1; // the regular read error path handles physical removal
++    }
++    HidD_SetNumInputBuffers(dev->device_handle, 64);
++    if (reader->reserved != reserve) {
++        return error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED ? 0 : -1;
++    }
++    return 1;
++}
++
++// The audio worker must never consume button reports or wait on the input
++// reader. A single producer and consumer share only three-byte flow replies.
++struct PadRelayReplies {
++    SDL_AtomicInt refs;
++    SDL_SpinLock lock;
++    unsigned int in, out;
++    unsigned char packets[64][3];
++};
++
++static void PadRelay_ReleaseReplies(struct PadRelayReplies *q)
++{
++    if (q && SDL_AtomicDecRef(&q->refs)) {
++        SDL_free(q);
++    }
++}
++
++static void PadRelay_Forward(struct PadRelayReplies *q, const unsigned char *data)
++{
++    SDL_LockSpinlock(&q->lock);
++    if (q->in - q->out < SDL_arraysize(q->packets)) {
++        SDL_memcpy(q->packets[q->in++ % SDL_arraysize(q->packets)], data, 3);
++    }
++    SDL_UnlockSpinlock(&q->lock);
++}
++
++static int PadRelay_Feedback(struct PadRelayReplies *q, unsigned char *data, size_t length)
++{
++    int n = 0;
++    SDL_LockSpinlock(&q->lock);
++    if (length >= 3 && q->in != q->out) {
++        SDL_memcpy(data, q->packets[q->out++ % SDL_arraysize(q->packets)], 3);
++        n = 3;
++    }
++    SDL_UnlockSpinlock(&q->lock);
++    return n;
++}
++
++SDL_hid_device *PadRelay_MakeWriter(SDL_hid_device *reader, const char *path)
++{
++    if (!reader->reserved) {
++        return SDL_hid_open_path(path);
++    }
++    PLATFORM_hid_device *source = (PLATFORM_hid_device *)reader->device;
++    wchar_t *wide = hid_internal_UTF8toUTF16(path);
++    if (!wide) {
++        return NULL;
++    }
++    PLATFORM_hid_device *dev = PLATFORM_new_hid_device();
++    if (!dev) {
++        SDL_free(wide);
++        return NULL;
++    }
++    dev->device_handle = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
++                                    NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
++    if (dev->device_handle != INVALID_HANDLE_VALUE) {
++        dev->device_info = hid_internal_get_device_info(wide, dev->device_handle);
++    }
++    SDL_free(wide);
++    if (!dev->device_info) {
++        PLATFORM_free_hid_device(dev);
++        return NULL;
++    }
++    struct PadRelayReplies *q = SDL_calloc(1, sizeof(*q));
++    if (!q) {
++        PLATFORM_free_hid_device(dev);
++        return NULL;
++    }
++    dev->output_report_length = source->output_report_length;
++    dev->use_hid_write_output_report = source->use_hid_write_output_report;
++    SDL_hid_device *writer = CreateHIDDeviceWrapper(dev, &PLATFORM_Backend);
++    SDL_SetAtomicInt(&q->refs, 2);
++    PadRelay_ReleaseReplies(reader->replies);
++    reader->replies = writer->replies = q;
++    writer->writer = true;
++    return writer;
++}
+ 
+ static void DeleteHIDDeviceWrapper(SDL_hid_device *wrapper)
+ {
+@@ -1588,6 +1734,9 @@
+ {
+     CHECK_DEVICE_MAGIC(device, -1);
+ 
++    if (device->writer) {
++        return PadRelay_Feedback(device->replies, data, length);
++    }
+     return device->backend->hid_read_timeout(device->device, data, length, milliseconds);
+ }
+ 
+@@ -1595,7 +1744,11 @@
+ {
+     CHECK_DEVICE_MAGIC(device, -1);
+ 
+-    return device->backend->hid_read(device->device, data, length);
++    int n = device->backend->hid_read(device->device, data, length);
++    if (n >= 3 && data[0] == 0x44 && device->replies) {
++        PadRelay_Forward(device->replies, data);
++    }
++    return n;
+ }
+ 
+ int SDL_hid_set_nonblocking(SDL_hid_device *device, int nonblock)
+@@ -1630,6 +1783,7 @@
+ {
+     CHECK_DEVICE_MAGIC(device, -1);
+ 
++    PadRelay_ReleaseReplies(device->replies);
+     device->backend->hid_close(device->device);
+     SDL_DestroyProperties(device->props);
+     DeleteHIDDeviceWrapper(device);
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -443,6 +443,43 @@
+     return device;
+ }
+ 
++// PadRelay-only exports, outside SDL's public ABI. The physical collection
++// must already be managed by SDL's Triton driver, never an Xbox or virtual pad.
++extern int PadRelay_ChangeReader(SDL_hid_device *reader, const char *path, bool reserve);
++extern SDL_hid_device *PadRelay_MakeWriter(SDL_hid_device *reader, const char *path);
++
++static bool PadRelay_Physical(SDL_HIDAPI_Device *device)
++{
++    return device && device->dev && device->driver == &SDL_HIDAPI_DriverSteamTriton &&
++           device->vendor_id == 0x28de && device->product_id >= 0x1302 && device->product_id <= 0x1305;
++}
++
++__declspec(dllexport) int PadRelay_SetReadLock(const char *path, Uint16 product, int enabled)
++{
++    int rc = -1;
++    SDL_LockJoysticks();
++    SDL_HIDAPI_Device *device = HIDAPI_GetJoystickByInfo(path, 0x28de, product);
++    if (PadRelay_Physical(device) && (!enabled || device->num_joysticks > 0)) {
++        rc = PadRelay_ChangeReader(device->dev, device->path, enabled != 0);
++    }
++    SDL_UnlockJoysticks();
++    return rc;
++}
++
++__declspec(dllexport) SDL_hid_device *PadRelay_OpenHaptics(const char *path)
++{
++    SDL_hid_device *writer = NULL;
++    SDL_LockJoysticks();
++    for (SDL_HIDAPI_Device *device = SDL_HIDAPI_devices; device; device = device->next) {
++        if (PadRelay_Physical(device) && device->num_joysticks > 0 && SDL_strcmp(path, device->path) == 0) {
++            writer = PadRelay_MakeWriter(device->dev, device->path);
++            break;
++        }
++    }
++    SDL_UnlockJoysticks();
++    return writer;
++}
++
+ static void HIDAPI_CleanupDeviceDriver(SDL_HIDAPI_Device *device)
+ {
+     if (!device->driver) {

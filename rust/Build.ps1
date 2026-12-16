@@ -35,17 +35,13 @@ try {
         $env:PADRELAY_BUILD_REVISION = git rev-parse --verify HEAD
     }
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/package'
-    if ($RebuildSDL -or !(Test-Path -LiteralPath deps/SDL/build/lib/SDL3.dll)) {
-        . ./installer/Build-SDL.ps1
-        $oldCC = $env:CC
-        try {
-            $env:CC = 'x86_64-w64-mingw32-clang'
-            Build-SDL -Stage $out
-        } finally {
-            $env:CC = $oldCC
-        }
-    } else {
-        Copy-Item -LiteralPath deps/SDL/build/lib/SDL3.dll -Destination $out
+    . ./installer/Build-SDL.ps1
+    $oldCC = $env:CC
+    try {
+        $env:CC = 'x86_64-w64-mingw32-clang'
+        Build-SDL -Stage $out -ControllerAccess -Clean:$RebuildSDL
+    } finally {
+        $env:CC = $oldCC
     }
     $env:PADRELAY_CHECK_SDL3_PATH = Join-Path $out 'SDL3.dll'
     $options = @('--locked', '--release', '--manifest-path', 'rust/Cargo.toml')

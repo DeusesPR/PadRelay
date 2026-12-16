@@ -1,0 +1,8 @@
+# Queue our RUN hooks after the desktop's seat rule has granted access.
+# PROGRAM executes during rule evaluation, before the uaccess builtin runs.
+# Give an active mapper first access on hotplug. No added wait outside
+# direct Play. Never wait on keyboards, mice or arbitrary USB products.
+ACTION=="add", SUBSYSTEM=="hidraw", KERNELS=="*:28DE:130[2345].*", TEST=="/run/padrelay-next-input.sock", TEST=="/usr/lib/padrelay-next/padrelay-access", PROGRAM=="/usr/lib/padrelay-next/padrelay-access --before-access"
+ACTION=="add", SUBSYSTEM=="hid|hidraw", KERNELS=="*:28DE:130[2345].*", TEST=="/run/padrelay-next-input.sock", TEST=="/usr/lib/padrelay-next/padrelay-access", RUN+="/usr/lib/padrelay-next/padrelay-access --settle"
+# An Xbox add event also causes some games to enumerate every physical HID.
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{phys}=="padrelay-next/port[0-3]", TEST=="/run/padrelay-next-input.sock", TEST=="/usr/lib/padrelay-next/padrelay-access", RUN+="/usr/lib/padrelay-next/padrelay-access --settle"

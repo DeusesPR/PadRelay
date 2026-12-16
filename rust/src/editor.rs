@@ -436,7 +436,7 @@ impl Editor {
             return Ok(());
         }
         match key {
-            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" => {
+            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" | "protect-input" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }
             "update-format" => {
@@ -878,6 +878,7 @@ impl Editor {
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
             Notice::OpenEditor(shortcut) => self.open_from_controller(w, shortcut),
+            Notice::Protection(status) => self.route.protection(w, status),
             Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
             Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),
             Notice::Speaker(event) => self.connection_sound(w, event),
