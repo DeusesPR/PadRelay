@@ -10,13 +10,19 @@ Windows exports an older-compatible layout. Linux imports it, changes the left s
 
 ## Switch between a game and an unsaved draft
 
-Run `python -B rust/qa/app_switch.py` on Windows or `python3 -B rust/qa/app_switch.py` on Linux with Xvfb and Python Xlib. Use the same build dependencies as the desktop tests below. Add `--output <directory>` to keep the screenshots. The test builds a temporary copy with simulated controllers and output on a private desktop.
+Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or use `python3` on Linux. These checks use a private Windows desktop or an Xvfb server with a second window acting as the game. The temporary build substitutes a local USB/IP peer on Windows and a report recorder on Linux. It does not inject desktop events into a user session. The private Windows desktop supplies the foreground window for the test when Windows returns no interactive foreground window there.
 
-Start with no controllers in Play. Connecting Pad 1 must show a corner notice without raising the editor. The game keeps receiving Xbox A while it refuses the Steam shortcut. Accept a second request and press Steam again to resume. Take focus back before the service acknowledges Pause and check that the next button still reaches the game. Cancel a pending request with a second tap.
+Start in Play without a controller. Connecting Pad 1 must show one corner notice before the first press. If a game keeps focus after a Steam press, Xbox A must work while Steam is held and after a delayed restore behind the game. Accept the next request, then press Steam again to resume. Take focus back before the service acknowledges Pause and verify that the next button still reaches the game. Cancel a pending request with a second tap.
 
-At 800 × 400, **Discard & play…** must ask for confirmation, leave the saved file intact and return to a clean editor. Recreate the edit and use **Save & play** from the keyboard. Both the file and the virtual Xbox output must show the new mapping.
+At 800 × 400, **Discard & play…** must ask for confirmation, preserve the saved file and return to a clean editor. Recreate the edit and use **Save & play** from the keyboard. Both the file and virtual Xbox output must show the new mapping.
 
-With Xbox Y saved and Xbox X in the draft, the test switches to an unrelated window and then to a saved game. Only the game should receive Y. The controller shortcut reopens the same inspector. **Keep draft & play** must preserve X, even when the desktop reports a late minimize. Another press should open the prompt once. **Cancel**, Esc and Enter with initial focus must leave the file unchanged. Test mode must stay paused and repeat its reminder only after a fresh press.
+With Xbox Y saved and Xbox X in the draft, switch to an unrelated app, then a saved game. Only the game should receive Y. The first press shows a brief message and leaves the game focused. Reopen the same draft from the taskbar, a second launch, the controller and the Windows tray. **Keep draft & play** must preserve X even after a delayed minimize. **Cancel**, Escape and Enter with initial focus leave the draft intact.
+
+The test also checks an unsaved Rapid binding in another game’s button set, a changed file on disk and reminders on fresh presses in **Test**. A sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
+
+Five fresh launches share one temporary profile. The first three use a normal desktop environment, a leftover Steam metadata path alone and a game ID alone. Only the fourth, a simulated Steam shortcut with both signals, should claim the Steam device. The last desktop launch must return to the original USB controller.
+
+The controller page includes a shortcut back to **PadRelay input** even after **Release controllers**. Switching away from **Advanced** or its walkthrough must leave the game paused. The walkthrough must pause at the current step and leave the controller source and saved profiles alone.
 
 ## Windows controller shortcut and Xbox reports
 
@@ -34,17 +40,9 @@ The tray test opens **Player profiles** while Pad 4 holds a key and an Xbox butt
 
 Look for **Windows relay and controller shortcut checks passed**. Real driver attachment, XInput enumeration and returning focus to a real game on the interactive desktop still need a live check.
 
-## Switch away from Edit
+## Linux sign-in and tray focus
 
-Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or use `python3` on Linux. These checks use a private Windows desktop or an Xvfb server with a second window acting as the game. The temporary build substitutes a local USB/IP peer on Windows and a report recorder on Linux. It does not inject desktop events into a user session. The private Windows desktop supplies the foreground window for the test when Windows returns no interactive foreground window there.
-
-The sign-in test connects a pad during play. Expect one **Pad 1 connected** notice before the first press. The game keeps focus when the first Steam request is denied. Xbox A must work while Steam is held and after a delayed restore behind the game. A later successful request must open a usable editor, and a second press must resume play. The test also confirms that discarding a draft preserves the saved mapping.
-
-An unrelated foreground app must leave the editor open even while a game is running. The saved game must receive Y while the editor keeps an unsaved X. The controller return shortcut opens the save prompt. **Cancel** and Escape retain the draft. **Keep draft & play** must deliver Y, then restore X and its panel. The first press must show one brief message and leave the game focused. The test reopens the same draft from the taskbar, another launch, the controller and the Windows tray. It holds back one Pause reply until the game has focus again. The editor must stay in the background and resume play. The test also verifies an unsaved Rapid binding in another game’s action set, a changed file on disk, **Test** reminders on fresh presses only, manual switching, and the route from **Steam Input** back to **PadRelay input**. A sign-in run stalls the first controller helper. The editor must return and reconnect without launching Steam.
-
-Five fresh launches share one temporary profile. The first three use a normal desktop environment, a leftover Steam metadata path alone and a game ID alone. Only the fourth, a simulated Steam shortcut with both signals, should claim the Steam device. The last desktop launch must return to the original USB controller.
-
-The controller page includes a shortcut back to **PadRelay input** even after **Release controllers**. Switching away from **Advanced** or its walkthrough must leave the game paused. The walkthrough must pause at the current step and leave the controller source and saved profiles alone.
+Run `python3 -B rust/qa/login_session.py dist/rust-next-linux/padrelay-next` after the Linux build. It starts a private X server, D-Bus and tray panel with a simulated controller library. Sign-in should begin in Play with no visible window. For both tray activation and a second launch, Play must stay active while the window is in the background. The test grants keyboard focus and verifies that Play then pauses. It also checks panel loss, input failure and the opt-in startup shortcut.
 
 ## Linux kernel test
 

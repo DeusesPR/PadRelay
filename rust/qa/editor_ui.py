@@ -24,6 +24,19 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def read_change(path, previous, action):
+    # A stable frame can be the old paint while Save is still syncing the
+    # file. Check the first committed change after one click. Never retry it.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if path.is_file():
+            saved = json.loads(path.read_bytes())
+            if saved != previous:
+                return saved
+        time.sleep(0.05)
+    raise AssertionError(f"{action} did not save a change to {path.name}")
+
+
 def chunk(kind, data):
     return (
         struct.pack(">I", len(data))
@@ -73,7 +86,7 @@ class Editor:
     def click(self, x, y):
         self.app.click(self.px(x), self.px(y))
 
-    def frame(self, name=None):
+    def frame(self, name=None, *, wait_for_tools=False):
         w, h = self.app.size()
         require((w, h) == self.dimensions, f"Window changed size at {name}")
         # Wait for a stable paint. In debug builds the full resolution controller
@@ -111,8 +124,8 @@ class Editor:
                 # A slow repaint can leave the previous view on screen for
                 # several samples. Require the selected tab or disabled Save
                 # button before comparing the full, unmodified frame.
-                if name == "tools":
-                    tab = self.region(raw, 25, 598, 33, 20, channels=4)
+                if name == "tools" or wait_for_tools:
+                    tab = self.region(raw, 25, h / self.scale - 42, 33, 20, channels=4)
                     if bytes.fromhex("2e2c49") not in tab:  # selected Tools, BGRA
                         continue
                 if name in ("saved", "reassigned"):
@@ -388,22 +401,29 @@ class Editor:
         before = self.file.read_bytes()
         path = self.file.with_name("padrelay-next-display.json")
         self.click(57, 773)
+        self.frame(wait_for_tools=True)
         self.click(445, 510)
+        value = read_change(path, None, "Open maximized")
         self.frame()
-        require(path.is_file(), "Open maximized did not save a display preference")
-        value = json.loads(path.read_bytes())
         require(value["open_maximized"] is True, "Open maximized did not turn on")
         fixed = sys.platform == "win32" and self.app.desktop_reduces_motion()
         self.click(607, 510)
         self.frame()
-        motion = json.loads(path.read_bytes())
+        motion = (
+            json.loads(path.read_bytes())
+            if fixed else read_change(path, value, "Reduce motion")
+        )
         require(
             motion == {**value, "reduce_motion": not fixed},
             "Reduce motion did not respect desktop settings or changed another preference",
         )
         self.click(607, 510)
         self.frame()
-        require(json.loads(path.read_bytes()) == value, "Reduce motion did not reset")
+        restored = (
+            json.loads(path.read_bytes())
+            if fixed else read_change(path, motion, "Reset motion")
+        )
+        require(restored == value, "Reduce motion did not reset")
         if sys.platform == "win32":
             self.app.stop()
             self.app.start()
@@ -416,11 +436,13 @@ class Editor:
         else:
             # The private Xvfb server has no window manager to maximize with.
             self.click(445, 510)
+            normal = read_change(path, value, "Restore window size")
+            self.frame()
             self.click(404, 514)
             for key in ("Down", "Down", "Return"):
                 self.app.key(key)
             self.frame()
-            value = json.loads(path.read_bytes())
+            value = read_change(path, normal, "High contrast")
             require(
                 value["contrast"] is True and value["open_maximized"] is False,
                 "Contrast and Open maximized are not independent",
@@ -699,7 +721,7 @@ class Editor:
         )
         self.click(644, 374)
         self.frame()
-        updated = json.loads(self.file.read_bytes())
+        updated = read_change(self.file, json.loads(before), "Compact save")
         require(
             updated["default"]["base"]["a"]["output"] == "y",
             "Save was unreachable at the minimum size",
@@ -741,6 +763,7 @@ class Editor:
         self.app.start()
         self.size(1360, 810)
         self.click(59, 770)
+        self.frame(wait_for_tools=True)
         self.click(1110, 512)
         self.app.hover(self.px(712), self.px(23))
         initial = self.frame()
@@ -762,17 +785,22 @@ class Editor:
             "Undo did not return to the managed profile",
         )
         self.click(1150, 322)
+        require(
+            self.region(removed, *field) == self.region(self.frame(), *field),
+            "Unlink after Undo did not restore the draft file count",
+        )
         if sys.platform == "linux":
             self.click(1155, 165)
+            self.frame()
             for key in "renamed":
                 self.app.key(key)
             self.app.key("Return")
+            self.frame()
         require(
             prefs == json.loads(self.file.read_bytes()), "Game change escaped the draft"
         )
         self.click(1132, 772)
-        self.frame()
-        saved = json.loads(self.file.read_bytes())
+        saved = read_change(self.file, prefs, "Game profile")
         expected = prefs["games"]
         expected[0]["executables"] = [str(files[1])]
         if sys.platform == "linux":

@@ -186,13 +186,23 @@ def run(app, bus, action):
                 panel.StatusNotifierHostUnregistered()
 
         def mapped():
-            return any(
-                w.get_attributes().map_state == X.IsViewable
-                and w.get_wm_name() == "PadRelay Next"
-                for w in app.root.query_tree().children
-            )
+            for w in app.root.query_tree().children:
+                if (
+                    w.get_attributes().map_state == X.IsViewable
+                    and w.get_wm_name() == "PadRelay Next"
+                ):
+                    return w
+            return None
 
-        until(proc, f"an editor window after {action}", mapped)
+        window = until(proc, f"an editor window after {action}", mapped)
+        if action in ("tray", "shortcut"):
+            # Xvfb has no window manager to focus the mapped window.
+            # Keep the editor in the background first, then grant focus.
+            time.sleep(0.25)
+            if not playing():
+                raise AssertionError(f"{action} paused input before gaining focus")
+            window.set_input_focus(X.RevertToParent, X.CurrentTime)
+            app.d.sync()
         if action == "panel loss":
             # Xvfb has no window manager. Observe the native minimize request.
             atom = app.d.intern_atom("WM_CHANGE_STATE")
