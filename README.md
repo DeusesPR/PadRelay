@@ -2,9 +2,9 @@
 
 **Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
 
-[**PadRelay 2.0 RC1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.1) is the first release candidate of the Rust edition. Use the same editor and share layouts on Windows and Linux. It installs alongside PadRelay Legacy. Quit one edition before playing with the other.
+[**PadRelay 2.0 RC2**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.2) adds automatic double input protection on Windows and Linux. Quit PadRelay Legacy, choose **Play** in the preview, then open your game as usual. [See how it works](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#prevent-double-input).
 
-[**Download RC1 for Windows or Linux**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.1) · [Remap your first button](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.1/rust#remap-your-first-button) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.1/rust#switch-computers-or-bring-over-a-layout)
+[**Download RC2 for Windows or Linux**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.2) · [Remap your first button](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#remap-your-first-button) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#switch-computers-or-bring-over-a-layout)
 
 ## PadRelay Legacy
 
