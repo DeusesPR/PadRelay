@@ -75,10 +75,11 @@ def build(directory, prepare=None):
         "let front = unsafe { GetForegroundWindow() };",
         """let mut front = unsafe { GetForegroundWindow() };
         if front == 0 {
-            unsafe extern "system" { fn IsWindowVisible(window: isize) -> i32; }
             if let Some(game) = std::env::var("PADRELAY_QA_GAME").ok()
                 .and_then(|id| id.parse::<isize>().ok()) {
                 front = if unsafe { IsWindowVisible(game) } != 0 { game } else { hwnd };
+            } else if focused(window) {
+                front = hwnd;
             }
         }""",
     )
@@ -93,7 +94,7 @@ def build(directory, prepare=None):
         let mut inbox = self.inbox.lock().unwrap();
         if std::env::var_os("PADRELAY_QA_BATCH").is_some()
             && !OPENED.load(Ordering::Relaxed) && !inbox.stopped {
-            if !inbox.events.iter().any(|ev| matches!(ev, Notice::Editing { .. })) {
+            if !inbox.events.iter().any(|ev| matches!(ev, Notice::OpenEditor(_))) {
                 return Inbox::default();
             }
             OPENED.store(true, Ordering::Relaxed);

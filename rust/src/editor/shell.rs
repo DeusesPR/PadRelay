@@ -1,10 +1,31 @@
 //! Sign-in and tray actions share the same pause/save path as the editor.
-use super::{App, Editor, Matching, Request, confirm};
+use super::workspace::DraftChoice;
+use super::{AfterPause, App, Editor, Matching, Request, confirm, focus};
+use padrelay::relay::EditorShortcut;
 use padrelay::tray::{self, Command, Tray};
 use slint::ComponentHandle;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+
+// Fullscreen games sometimes reclaim focus while their window manager
+// is still restoring the editor. Wait for a short, continuous visit.
+struct Activation {
+    shortcut: EditorShortcut,
+    deadline: Instant,
+    focused_since: Option<Instant>,
+}
+
+impl Activation {
+    fn confirmed(&mut self, now: Instant, focused: bool) -> bool {
+        if !focused {
+            self.focused_since = None;
+            return false;
+        }
+        now.saturating_duration_since(*self.focused_since.get_or_insert(now))
+            >= Duration::from_millis(50)
+    }
+}
 
 pub(super) struct Shell {
     pub offline: bool,
@@ -15,7 +36,9 @@ pub(super) struct Shell {
     deferred: Option<Command>,
     startup: bool,
     minimized: bool,
-    restoring: bool,
+    // Requesting activation and receiving focus are separate desktop events.
+    // Until the latter arrives the relay must stay in Play, even at sign-in.
+    activation: Option<Activation>,
     status: Option<(bool, bool, bool)>,
 }
 
@@ -43,13 +66,12 @@ impl Shell {
             deferred: None,
             startup: false,
             minimized: false,
-            restoring: false,
+            activation: None,
             status: None,
         }
     }
-    pub(super) fn restore_from_controller(&mut self, w: &App) {
-        self.restoring = true;
-        super::focus::show(w);
+    pub(super) fn activating(&self) -> bool {
+        self.activation.is_some()
     }
     fn ready(&mut self, w: &App) {
         let Some(rx) = &self.initializing else { return };
@@ -111,6 +133,63 @@ impl Shell {
 }
 
 impl Editor {
+    pub(super) fn open_from_controller(&mut self, w: &App, shortcut: EditorShortcut) {
+        if !w.get_playing() || self.opening || shortcut.player >= self.snapshot.ids.len() {
+            return;
+        }
+        if let Some(activation) = &self.shell.activation {
+            let first = activation.shortcut;
+            if first.player == shortcut.player && first.id == shortcut.id {
+                // A second tap cancels a slow switch without pausing the game.
+                self.shell.activation = None;
+                self.game_window = Default::default();
+                w.window().set_minimized(true);
+            }
+            return;
+        }
+        self.game_window.remember();
+        self.shell.activation = Some(Activation {
+            shortcut,
+            deadline: Instant::now() + Duration::from_millis(1500),
+            focused_since: None,
+        });
+        focus::show(w);
+        w.window().request_redraw();
+    }
+
+    fn activation_tick(&mut self, w: &App, minimized: bool) {
+        let Some(activation) = &mut self.shell.activation else {
+            return;
+        };
+        self.shell.minimized = minimized;
+        let now = Instant::now();
+        let focused = focus::editor_focus(w) == Some(true) && focus::active(w);
+        if !w.get_playing() || self.opening {
+            self.shell.activation = None;
+            self.game_window = Default::default();
+        } else if activation.confirmed(now, focused) {
+            let shortcut = activation.shortcut;
+            self.shell.activation = None;
+            if let Err(error) = self.pause_for_editor(AfterPause::Controller(shortcut)) {
+                self.game_window = Default::default();
+                w.set_hint(error.into());
+            }
+        } else if !focused && now >= activation.deadline {
+            // A game or compositor may refuse the request entirely. Do not
+            // steal focus on a retry, flash a taskbar loop or send Pause.
+            self.shell.activation = None;
+            self.game_window = Default::default();
+            w.window().set_minimized(true);
+            self.notify(
+                "PadRelay · Still playing",
+                "Alt+Tab to PadRelay to edit",
+                0,
+                3000,
+                false,
+            );
+        }
+    }
+
     pub(super) fn notify(&mut self, title: &str, body: &str, corner: u8, ms: u32, battery: bool) {
         if self.shell.offline {
             return;
@@ -136,7 +215,7 @@ impl Editor {
     pub(super) fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
         // Keep the game's current profile until focus returns from the
         // editor. A transient switch to Default would reset held inputs.
-        self.send(Request::Play(
+        self.send(Request::PlayWithEditor(
             self.players.resolve(),
             self.book.store.revision(),
         ))?;
@@ -180,7 +259,10 @@ impl Editor {
     }
 
     pub(super) fn resume_choice(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if !matches!(cmd, "resume-cancel" | "resume-save" | "resume-saved") {
+        if !matches!(
+            cmd,
+            "resume-cancel" | "resume-save" | "resume-saved" | "resume-discard"
+        ) {
             return Ok(());
         }
         w.set_ask_resume(false);
@@ -196,8 +278,13 @@ impl Editor {
             "resume-saved" if w.get_page().is_empty() && !w.get_testing() => {
                 self.play_preserving_view(w, None)
             }
-            "resume-saved" => {
-                self.book.park(&mut self.players, self.layer)?;
+            "resume-saved" | "resume-discard" => {
+                let choice = if cmd == "resume-discard" {
+                    DraftChoice::Discard
+                } else {
+                    DraftChoice::Keep
+                };
+                self.book.park(&mut self.players, self.layer, choice)?;
                 self.layer = 0;
                 if let Err(err) = self.play_saved_revision(w) {
                     self.recover_draft(w);
@@ -311,13 +398,7 @@ impl Editor {
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
         let minimized = w.window().is_minimized();
-        // A controller can reopen Edit before the window manager has
-        // acknowledged the previous Play's minimize. Consume that late
-        // transition until Edit gets focus, or a new Play takes over.
-        if self.shell.restoring {
-            self.shell.minimized = minimized;
-            self.shell.restoring = !w.get_playing() && !super::focus::active(w);
-        }
+        self.activation_tick(w, minimized);
         // Keep a minimize or restore that happened while Pause was pending.
         if !self.opening && minimized != self.shell.minimized {
             self.shell.minimized = minimized;
@@ -371,5 +452,33 @@ impl Editor {
         {
             w.window().set_minimized(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fleeting_focus_change_is_not_a_visit_to_the_editor() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut activation = Activation {
+            shortcut: EditorShortcut {
+                player: 0,
+                id: 1,
+                profile: 0,
+                layer: 0,
+            },
+            deadline: at(1500),
+            focused_since: None,
+        };
+        assert!(!activation.confirmed(start, false));
+        assert!(!activation.confirmed(at(16), true));
+        assert!(!activation.confirmed(at(48), true));
+        assert!(!activation.confirmed(at(64), false));
+        assert!(!activation.confirmed(at(100), true));
+        assert!(!activation.confirmed(at(149), true));
+        assert!(activation.confirmed(at(150), true));
     }
 }

@@ -1,64 +1,103 @@
-import { Ink, Heading, Muted, KeyButton } from "common.slint";
+import { Ink, Heading, Muted, KeyButton, Divider } from "common.slint";
 
 export component ResumePrompt inherits Rectangle {
     in property <bool> allow-saved;
+    private property <bool> confirming: false;
+    private property <bool> choices: root.allow-saved && !root.confirming;
     callback command(string);
 
     background: #07090dbd;
     TouchArea { }
     init => { cancel.focus(); }
+    function go-back() {
+        if root.confirming {
+            root.confirming = false;
+            cancel.focus();
+        } else {
+            root.command("resume-cancel");
+        }
+    }
     FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape {root.command("resume-cancel");return accept;}
-            if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                if e.text == Key.Backtab || e.text == Key.LeftArrow || e.modifiers.shift {
-                    if cancel.focused {save.focus();}
-                    else if save.focused && root.allow-saved {previous.focus();}
-                    else {cancel.focus();}
+            if e.text == Key.Escape { root.go-back(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow
+                || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                if e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.UpArrow || e.modifiers.shift {
+                    if cancel.focused && root.choices { discard.focus(); }
+                    else if cancel.focused { save.focus(); }
+                    else if discard.focused { keep.focus(); }
+                    else if keep.focused { save.focus(); }
+                    else { cancel.focus(); }
                 } else {
-                    if save.focused {cancel.focus();}
-                    else if cancel.focused && root.allow-saved {previous.focus();}
-                    else {save.focus();}
+                    if cancel.focused { save.focus(); }
+                    else if save.focused && root.choices { keep.focus(); }
+                    else if keep.focused { discard.focus(); }
+                    else { cancel.focus(); }
                 }
-                return accept;
             }
             return accept;
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 562px; height: 222px;
-            background: Ink.panel; border-radius: 17px; border-width:1px; border-color:Ink.stroke(#414451);
+            width: 624px; height: root.choices ? 284px : 224px;
+            background: Ink.panel; border-radius: 17px; border-width: 1px; border-color: Ink.stroke(#414451);
             drop-shadow-blur: 34px; drop-shadow-color: #0000007a; drop-shadow-offset-y: 11px;
-            VerticalLayout {
-                padding: 26px; spacing: 14px;
-                HorizontalLayout {
-                    spacing:13px; height:38px;
-                    Rectangle {
-                        height:38px; width:38px; border-radius:10px; background:Ink.surface(#432b2d);
-                        Image {x:8px;y:8px;width:22px;height:22px;source:@image-url("icons/save.svg");colorize:Ink.coral;}
-                    }
-                    Heading {text:"Save changes before playing?"; font-size:22px;}
-                }
-                Muted {
-                    text: root.allow-saved ?
-                        "“Play without saving” uses your last saved controls. Your edits will still be here when you return." :
-                        "Save your recovered controls before playing, or cancel to review them first.";
-                    wrap:word-wrap; font-size:16px;
-                }
-                HorizontalLayout {
-                    height:42px; spacing:10px;
-                    cancel := KeyButton {title:"Cancel";quiet:true;height:42px;hit=>{root.command("resume-cancel");}}
-                    Rectangle {horizontal-stretch:1;}
-                    previous := KeyButton {
-                        title:"Play without saving"; visible:root.allow-saved; enabled:root.allow-saved;
-                        height:42px;hit=>{root.command("resume-saved");}
-                    }
-                    save := KeyButton {
-                        title:"Save & play";icon:@image-url("icons/play.svg");primary:true;
-                        height:42px;hit=>{root.command("resume-save");}
+            HorizontalLayout {
+                x: 26px; y: 22px; width: parent.width - 52px; height: 40px; spacing: 13px;
+                Rectangle {
+                    height: 40px; width: 40px; border-radius: 10px; background: Ink.surface(#432b2d);
+                    Image {
+                        x: 9px; y: 9px; width: 22px; height: 22px;
+                        source: root.confirming ? @image-url("icons/undo.svg") : @image-url("icons/save.svg");
+                        colorize: Ink.coral;
                     }
                 }
+                Heading {
+                    text: root.confirming ? "Discard all unsaved changes?" : "Save changes before playing?";
+                    font-size: 22px; horizontal-stretch: 1;
+                }
+                cancel := KeyButton {
+                    title: root.confirming ? "Back" : "Cancel";
+                    quiet: true; height: 40px; hit => { root.go-back(); }
+                }
+            }
+            Divider { x: 26px; y: 80px; width: parent.width - 52px; }
+            if !root.choices : Muted {
+                x: 26px; y: 90px; height: 56px; width: parent.width - 52px;
+                text: root.confirming ?
+                    "This clears all unsaved edits and undo history across every profile. You’ll play with your last saved controls." :
+                    "Save your recovered controls before playing, or cancel to review them first.";
+                wrap: word-wrap; font-size: 16px;
+            }
+            save := KeyButton {
+                x: root.choices ? 26px : parent.width - self.width - 26px;
+                y: root.choices ? 100px : 156px; width: 174px; height: 44px;
+                title: root.confirming ? "Discard & play" : "Save & play";
+                icon: @image-url("icons/play.svg"); primary: true;
+                hit => { root.command(root.confirming ? "resume-discard" : "resume-save"); }
+            }
+            if root.choices : Muted {
+                x: 218px; y: save.y; height: save.height; width: 380px;
+                text: "Save all your edits and use them now."; font-size: 15px; wrap: word-wrap;
+            }
+            keep := KeyButton {
+                x: 26px; y: 158px; width: 174px; height: 44px;
+                title: "Keep draft & play"; enabled: root.choices; visible: root.choices;
+                hit => { root.command("resume-saved"); }
+            }
+            if root.choices : Muted {
+                x: 218px; y: keep.y; height: keep.height; width: 380px;
+                text: "Use saved controls. Keep your edits until you quit."; font-size: 15px; wrap: word-wrap;
+            }
+            discard := KeyButton {
+                x: 26px; y: 216px; width: 174px; height: 44px;
+                title: "Discard & play…"; tint: Ink.emphasis(#ff9a8c); enabled: root.choices; visible: root.choices;
+                hit => { root.confirming = true; cancel.focus(); }
+            }
+            if root.choices : Muted {
+                x: 218px; y: discard.y; height: discard.height; width: 380px;
+                text: "Use saved controls. Remove all unsaved edits."; font-size: 15px; wrap: word-wrap;
             }
         }
     }

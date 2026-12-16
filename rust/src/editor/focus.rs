@@ -98,6 +98,7 @@ mod platform {
         fn GetFocus() -> isize;
         fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
         fn IsIconic(window: isize) -> i32;
+        fn IsWindowVisible(window: isize) -> i32;
         fn ShowWindowAsync(window: isize, command: i32) -> i32;
         fn SetForegroundWindow(window: isize) -> i32;
     }
@@ -125,7 +126,11 @@ mod platform {
         };
         unsafe {
             let front = GetForegroundWindow();
-            (front == hwnd || front == 0) && GetActiveWindow() == hwnd && GetFocus() == hwnd
+            (front == hwnd || front == 0)
+                && GetActiveWindow() == hwnd
+                && GetFocus() == hwnd
+                && IsWindowVisible(hwnd) != 0
+                && IsIconic(hwnd) == 0
         }
     }
 
@@ -134,7 +139,9 @@ mod platform {
         // SAFETY: this query takes no pointers and the returned HWND is
         // only used for identity and a read-only owner lookup.
         let front = unsafe { GetForegroundWindow() };
-        if front == hwnd || (front == 0 && focused(window)) {
+        // A null foreground during a desktop transition does not prove
+        // the editor is visible to the player, even with local key focus.
+        if front == hwnd {
             Some(true)
         } else {
             owner(front).map(|_| false)

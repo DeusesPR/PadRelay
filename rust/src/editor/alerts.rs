@@ -8,6 +8,27 @@ use padrelay::{
 use slint::{ModelRc, SharedString};
 use std::path::Path;
 
+// A pause, a status heartbeat and the first battery reading leave the
+// physical device ID alone. Only an arrival or replacement gets a card.
+fn arrivals(previous: &Snapshot, current: &Snapshot) -> Option<String> {
+    let mut pads = String::new();
+    let mut count = 0;
+    for (slot, id) in current.ids.iter().enumerate() {
+        if id.is_some() && *id != previous.ids[slot] {
+            if count != 0 {
+                pads.push_str(", ");
+            }
+            pads.push(char::from(b'1' + slot as u8));
+            count += 1;
+        }
+    }
+    match count {
+        0 => None,
+        1 => Some(format!("Pad {pads} connected")),
+        _ => Some(format!("Pads {pads} connected")),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Alerts {
     watches: [Option<(u32, BatteryWatch)>; 4],
@@ -144,6 +165,20 @@ fn edit(cue: &mut Cue, key: &str, n: usize) {
 }
 
 impl Editor {
+    pub(super) fn connection_notice(&mut self, w: &App, previous: &Snapshot) {
+        use slint::ComponentHandle;
+        let title = if w.get_playing() || (self.opening && !w.window().is_visible()) {
+            "PadRelay"
+        } else if self.background.away(w) {
+            "PadRelay · Input paused"
+        } else {
+            return;
+        };
+        if let Some(text) = arrivals(previous, &self.snapshot) {
+            self.notify(title, &text, 0, 2400, false);
+        }
+    }
+
     pub(super) fn check_batteries(&mut self, w: &App) {
         if let Some(text) = self.alerts.observe(
             &self.snapshot,
@@ -359,6 +394,32 @@ impl Editor {
 mod tests {
     use super::*;
     use padrelay::input::Frame;
+
+    #[test]
+    fn connection_card_names_only_arriving_slots_even_after_replacement() {
+        let empty = Snapshot::default();
+        let mut last = empty;
+        last.ids[0] = Some(20);
+        assert_eq!(arrivals(&empty, &last).as_deref(), Some("Pad 1 connected"));
+        let mut next = last;
+        next.frames[0] = Some(Frame {
+            battery: 76,
+            ..Frame::default()
+        });
+        next.time_ms = 1000;
+        assert_eq!(arrivals(&last, &next), None);
+        next.ids[1] = Some(21);
+        next.ids[3] = Some(22);
+        assert_eq!(
+            arrivals(&last, &next).as_deref(),
+            Some("Pads 2, 4 connected")
+        );
+        last = next;
+        next.ids[0] = None;
+        next.ids[3] = Some(23);
+        assert_eq!(arrivals(&last, &next).as_deref(), Some("Pad 4 connected"));
+        assert_eq!(arrivals(&next, &empty), None);
+    }
 
     #[test]
     fn notices_are_per_pad_even_when_two_batteries_fall_together() {

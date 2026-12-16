@@ -134,6 +134,41 @@ fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
 }
 
 #[test]
+fn editor_request_keeps_live_input_until_the_window_receives_focus() {
+    let (mut play, mut d, lib) = (Play::default(), Mock::default(), mock_lib());
+    let frames = [Some(frame(0)); 4];
+    play.select(&mut d, &lib, [0; 4], &frames, [true; 4])
+        .unwrap();
+    play.editor_attached = true;
+    let steam = 1 << 10;
+    play.sample(&mut d, &lib, 3, frame(2), 1).unwrap();
+    for i in 2..10 {
+        let buttons = if i % 2 == 0 { 3 } else { 0 };
+        let event = play
+            .sample(&mut d, &lib, 0, frame(steam | buttons), i)
+            .unwrap();
+        assert_eq!(matches!(event, Some(Event::Open)), i == 2);
+        assert_eq!(d.buttons, [if buttons != 0 { 4 } else { 0 }, 0, 0, 4]);
+        assert_eq!(d.keys.last().unwrap().mouse != 0, buttons != 0);
+        assert_eq!(d.pauses, 0);
+    }
+    play.sample(&mut d, &lib, 0, frame(0), 10).unwrap();
+    assert!(matches!(
+        play.sample(&mut d, &lib, 0, frame(steam), 11).unwrap(),
+        Some(Event::Open)
+    ));
+    play.disconnect(&mut d, 0).unwrap();
+    play.sample(&mut d, &lib, 0, frame(0), 12).unwrap();
+    assert!(matches!(
+        play.sample(&mut d, &lib, 0, frame(steam), 13).unwrap(),
+        Some(Event::Open)
+    ));
+    play.pause(&mut d).unwrap();
+    assert_eq!(d.buttons, [0; 4]);
+    assert_eq!(d.pauses, 1);
+}
+
+#[test]
 fn shared_keys_survive_one_players_release_and_another_players_disconnect() {
     let (mut play, mut d, library) = (Play::default(), Mock::default(), mock_lib());
     let frames = [Some(frame(0)); 4];

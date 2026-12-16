@@ -29,14 +29,19 @@ A **button set** is optional. Use one when the same paddle needs a second action
 
 To start play yourself every time, turn off **Tools → Controller input → Play when I switch to a saved game**. Automatic play needs the focused game's executable. Windows, supported X11 desktops and Sway can provide that information. On desktops that cannot, choose **Play**.
 
-When you minimize with unsaved changes, **Cancel** returns to editing. **Play without saving** uses your last save and keeps your edits in memory until you return. **Save & play** saves all edits and uses them immediately. To discard all pending edits, cancel and choose **Tools → Undo all**.
+When you minimize or use the controller shortcut with unsaved edits, choose what happens next.
 
-A brief corner message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. In Test, another press after the message clears can bring it back. Holding a button won't repeat it.
+- **Save & play** saves all your edits and uses them now.
+- **Keep draft & play** uses your last saved controls. Reopen the editor to continue your draft before you quit.
+- **Discard & play…** asks for confirmation. Once Play starts, the editor clears unsaved edits and undo history across all profiles. Your saved controls stay the same.
+- **Cancel** returns to editing. For a reversible reset, choose **Tools → Undo all**.
+
+If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. In Test, another press after the message clears can bring it back. Holding a button won't repeat it.
 
 ## Make it yours
 
 - **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
-- The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. If there are edits, Next asks what to do with them.
+- The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. Game input pauses only when the editor comes to the front. If the game stays in front, keep playing or press **Alt+Tab** to switch to PadRelay.
 - **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. Next also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.

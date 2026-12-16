@@ -51,6 +51,9 @@ pub enum Request {
     StopLocator,
     CheckOutput(u32),
     Play(Choices, [u8; 32]),
+    /// The desktop editor confirms focus with Pause. A terminal session
+    /// instead stops immediately to hand off to a separate editor process.
+    PlayWithEditor(Choices, [u8; 32]),
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
@@ -80,8 +83,17 @@ pub struct Edge {
     pub time_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct EditorShortcut {
+    pub player: usize,
+    pub id: u32,
+    pub profile: usize,
+    pub layer: usize,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
+    OpenEditor(EditorShortcut),
     FirstUse(u32, InputStatus),
     SoundPreview(u32, FindStatus),
     Speaker(crate::sounds::Event),
@@ -234,6 +246,7 @@ trait Devices {
 #[derive(Default)]
 struct Player {
     block_goodbye: bool,
+    editor_down: bool,
     mapper: Option<Mapper>,
     profile: usize,
     gate: Gate,
@@ -243,6 +256,7 @@ struct Player {
 #[derive(Default)]
 struct Play {
     running: bool,
+    editor_attached: bool,
     players: [Player; SLOTS],
     merge: DesktopMerge,
 }
@@ -289,6 +303,7 @@ impl Play {
             let data = lib.profile(profile).unwrap();
             *p = Player {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
+                editor_down: false,
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
                 profile,
                 gate: frames[slot].as_ref().map_or_else(Gate::default, |f| {
@@ -304,6 +319,7 @@ impl Play {
         devices.unplug(slot);
         self.players[slot].mapper = None;
         self.players[slot].layer = 0;
+        self.players[slot].editor_down = false;
         self.merge.send(devices, slot, Outputs::default(), [0; 2])
     }
     fn sample(
@@ -333,12 +349,21 @@ impl Play {
             layer,
             ..
         } = mapper.update(&filtered, modifiers, now);
-        if actions.contains(EDITOR) {
+        let editor = actions.contains(EDITOR);
+        let request = editor && !p.editor_down;
+        p.editor_down = editor;
+        if request && !self.editor_attached {
             p.layer = layer;
             return Ok(Some(Event::Open));
         }
         self.merge.send(devices, slot, actions, motion)?;
         devices.send(slot, buttons, axes)?;
+        if request {
+            // Showing a window can be delayed or denied by the desktop.
+            // Keep every output live until the editor confirms activation.
+            p.layer = layer;
+            return Ok(Some(Event::Open));
+        }
         if layer != p.layer {
             p.layer = layer;
             return Ok(Some(Event::Set(layer)));
@@ -492,7 +517,7 @@ enum Control {
     Locate(finder::Search),
     StopLocator,
     CheckOutput(u32),
-    Play(Box<Library>, Choices),
+    Play(Box<Library>, Choices, bool),
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
@@ -527,9 +552,13 @@ fn listen() -> Receiver<Control> {
                     Control::Locate(finder::Search::prepare(find))
                 }
                 Ok(Request::StopLocator) => Control::StopLocator,
-                Ok(Request::Play(choices, revision)) => {
+                Ok(
+                    request @ (Request::Play(choices, revision)
+                    | Request::PlayWithEditor(choices, revision)),
+                ) => {
+                    let editor_attached = matches!(request, Request::PlayWithEditor(..));
                     match root().and_then(|dir| Store::open(&dir)?.load_reviewed(revision)) {
-                        Ok(lib) => Control::Play(Box::new(lib), choices),
+                        Ok(lib) => Control::Play(Box::new(lib), choices, editor_attached),
                         Err(e) => Control::Invalid(e),
                     }
                 }
@@ -717,7 +746,7 @@ impl Session {
                 self.finder.begin(search, &self.current, now)
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
-            Control::Play(mut lib, choices) => {
+            Control::Play(mut lib, choices, editor_attached) => {
                 self.sounds.stop(input, true);
                 self.finder.stop(input, FindStatus::Stopped)?;
                 // Steam delivers already calibrated axes. Do not apply the
@@ -733,6 +762,7 @@ impl Session {
                     &self.current.frames,
                     reset,
                 )?;
+                self.play.editor_attached = editor_attached;
                 self.library = *lib;
                 for (h, changed) in self.haptics.iter_mut().zip(reset) {
                     if changed {
@@ -807,6 +837,18 @@ impl Session {
             .play
             .sample(&mut self.devices, &self.library, slot, frame, ms)?
         {
+            Some(Event::Open) if self.play.editor_attached => {
+                let Some(id) = self.current.ids[slot] else {
+                    return Ok(());
+                };
+                let pad = &self.play.players[slot];
+                notify(Notice::OpenEditor(EditorShortcut {
+                    player: slot,
+                    id,
+                    profile: pad.profile,
+                    layer: pad.layer,
+                }))
+            }
             Some(Event::Open) => self.pause(Some(slot)),
             Some(Event::Set(layer)) => {
                 let profile = self.play.players[slot].profile;

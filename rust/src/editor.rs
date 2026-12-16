@@ -94,6 +94,7 @@ fn describe(mask: u64, labels: &[&str]) -> SharedString {
 enum AfterPause {
     #[default]
     Edit,
+    Controller(padrelay::relay::EditorShortcut),
     Test,
     Input,
 }
@@ -644,6 +645,14 @@ impl Editor {
         Ok(())
     }
 
+    fn pause_for_editor(&mut self, target: AfterPause) -> Result<(), String> {
+        self.send(Request::Pause)?;
+        self.editor_returning();
+        self.after_pause = target;
+        self.opening = true;
+        Ok(())
+    }
+
     pub fn command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if self.opening {
             return Ok(());
@@ -690,15 +699,11 @@ impl Editor {
         }
         match cmd {
             "test" | "edit" | "input" if w.get_playing() => {
-                self.send(Request::Pause)?;
-                self.editor_returning();
-                self.after_pause = match cmd {
+                return self.pause_for_editor(match cmd {
                     "test" => AfterPause::Test,
                     "input" => AfterPause::Input,
                     _ => AfterPause::Edit,
-                };
-                self.opening = true;
-                return Ok(());
+                });
             }
             "test" | "edit" => {
                 self.close_panel(w);
@@ -861,12 +866,14 @@ impl Editor {
     }
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
+            Notice::OpenEditor(shortcut) => self.open_from_controller(w, shortcut),
             Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
             Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),
             Notice::Speaker(event) => self.connection_sound(w, event),
             Notice::Finder(ticket, status) => self.finder_status(w, ticket, status),
             Notice::Started => {
                 self.opening = false;
+                self.book.play_started();
                 self.return_buttons = 0;
                 self.layer = 0;
                 self.book.current = self.players.resolve()[self.slot];
@@ -881,7 +888,7 @@ impl Editor {
                             w.window().set_minimized(true);
                         }
                     } else {
-                        // Explicitly choosing Play without saving is a request
+                        // Explicitly choosing Keep draft & play is a request
                         // to minimize, even while the prompt still has focus.
                         w.window().set_minimized(true);
                         self.game_window.resume();
@@ -909,9 +916,25 @@ impl Editor {
                 let returning = self.opening && w.get_playing();
                 self.opening = false;
                 self.players.matcher = None;
+                let target = std::mem::take(&mut self.after_pause);
+                let shortcut = match target {
+                    AfterPause::Controller(request) => Some(request),
+                    _ => None,
+                };
+                // Focus can leave again while the relay is releasing held
+                // outputs. Never leave an unseen shortcut editor blocking play.
+                if shortcut.is_some() && (focus::editor_focus(w) != Some(true) || !focus::active(w))
+                {
+                    self.game_window = Default::default();
+                    match self.play_saved_revision(w) {
+                        Ok(()) => return,
+                        Err(error) => self.input_issue(w, error),
+                    }
+                }
+                let player = shortcut.map(|s| s.player).or(player);
                 let slot = player.unwrap_or(self.slot).min(3);
                 let id = if player.is_some() {
-                    profile
+                    shortcut.map_or(profile, |s| s.profile)
                 } else {
                     self.players.resolve()[slot]
                 };
@@ -921,19 +944,25 @@ impl Editor {
                 self.slot = slot;
                 // Use the binding that actually opened the editor even if
                 // its draft maps that button to something else.
-                self.return_buttons = if state.ids[slot] == self.snapshot.ids[slot] {
-                    self.book.profile().layout.return_buttons(layers[slot])
+                self.return_buttons = if state.ids[slot] == self.snapshot.ids[slot]
+                    && shortcut.is_none_or(|s| Some(s.id) == state.ids[slot])
+                {
+                    self.book
+                        .profile()
+                        .layout
+                        .return_buttons(shortcut.map_or(layers[slot], |s| s.layer))
                 } else {
                     0
                 };
-                self.game_window = Default::default();
-                if player.is_some() {
-                    self.game_window.remember();
+                if shortcut.is_none() {
+                    self.game_window = Default::default();
                 }
                 w.set_playing(false);
-                let target = std::mem::take(&mut self.after_pause);
                 w.set_testing(matches!(target, AfterPause::Test));
-                if !self.restore_view(w, matches!(target, AfterPause::Edit)) {
+                if !self.restore_view(
+                    w,
+                    matches!(target, AfterPause::Edit | AfterPause::Controller(_)),
+                ) {
                     self.layer = self
                         .book
                         .unpark(&mut self.players, player.map(|_| id))
@@ -942,12 +971,9 @@ impl Editor {
                     self.restart(w);
                 }
                 self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
-                // A controller shortcut still needs to bring us forward.
                 // Reactivating on a late Pause reply can steal focus back
                 // from a game the user just switched to.
-                if player.is_some() {
-                    self.shell.restore_from_controller(w);
-                } else if !returning && !self.background.away(w) {
+                if !returning && !self.background.away(w) {
                     focus::show(w);
                 }
                 if matches!(target, AfterPause::Input) {
@@ -974,6 +1000,7 @@ impl Editor {
             }
             Notice::Error(error) => {
                 self.message = Some(error.clone());
+                self.after_pause = AfterPause::Edit;
                 self.opening = false;
                 self.players.matcher = None;
                 self.return_buttons = 0;
@@ -1023,6 +1050,7 @@ impl Editor {
 
     pub fn cadence(&self, w: &App) -> u64 {
         if self.opening
+            || self.shell.activating()
             || w.get_cal_running()
             || (w.get_testing() && (self.snapshot.ids[self.slot].is_some() || self.preview.busy()))
         {
@@ -1104,6 +1132,9 @@ impl Editor {
             self.input_issue(w, message);
         }
         let changed_ids = previous.ids != self.snapshot.ids;
+        if changed_ids && self.client.is_some() {
+            self.connection_notice(w, &previous);
+        }
         if changed_ids
             && self.client.is_some()
             && !w.get_playing()

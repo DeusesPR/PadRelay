@@ -189,7 +189,9 @@ impl Client {
         let mut data = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
         data.push(b'\n');
         match command {
-            Request::Play(..) => self.inbox.lock().unwrap().expect(Reply::Playing),
+            Request::Play(..) | Request::PlayWithEditor(..) => {
+                self.inbox.lock().unwrap().expect(Reply::Playing)
+            }
             Request::Pause => self.inbox.lock().unwrap().expect(Reply::Editing),
             _ => {}
         }

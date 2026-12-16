@@ -32,11 +32,17 @@ struct History {
     change: Change,
 }
 
-// When someone minimizes without saving, all lookups during play (including
-// player pins, automatic switching, alerts and controller return buttons)
-// must refer to the exact revision the relay is reading. The draft and its
-// history remain in memory until the player returns to the editor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DraftChoice {
+    Keep,
+    Discard,
+}
+
+// During play the active library must match the relay's saved revision.
+// Keep the draft and its history until the player returns to the editor
+// or the relay accepts an explicit discard and starts playing.
 struct Parked {
+    choice: DraftChoice,
     draft: Library,
     game: usize,
     layer: usize,
@@ -110,13 +116,19 @@ impl Workspace {
     pub fn dirty(&self) -> bool {
         self.parked.is_some() || self.recovery || self.library != self.saved
     }
-    pub fn park(&mut self, players: &mut Players, layer: usize) -> Result<(), String> {
+    pub fn park(
+        &mut self,
+        players: &mut Players,
+        layer: usize,
+        choice: DraftChoice,
+    ) -> Result<(), String> {
         if self.recovery || self.parked.is_some() {
             return Err("Save the recovered profiles before playing.".into());
         }
         let draft_pins = players.pinned;
         players.rebind(&self.library, &self.saved);
         self.parked = Some(Parked {
+            choice,
             draft: std::mem::replace(&mut self.library, self.saved.clone()),
             game: std::mem::take(&mut self.current),
             layer,
@@ -125,6 +137,20 @@ impl Workspace {
         });
         self.last_edit = None;
         Ok(())
+    }
+
+    /// A failed Play (including a changed file on disk) must restore the
+    /// whole draft. Only commit a discard when the relay starts playing.
+    pub fn play_started(&mut self) {
+        if self
+            .parked
+            .as_ref()
+            .is_some_and(|p| p.choice == DraftChoice::Discard)
+        {
+            self.parked = None;
+            self.past.clear();
+            self.future.clear();
+        }
     }
 
     /// A draft can add, remove, relink or reorder game profiles. Resolve a
@@ -377,7 +403,10 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&prefs).unwrap(), bytes);
         assert!(book.recovery && book.dirty());
-        assert!(book.park(&mut Players::default(), 0).is_err());
+        assert!(
+            book.park(&mut Players::default(), 0, DraftChoice::Keep)
+                .is_err()
+        );
         assert_eq!(book.library, Library::default());
         book.save().unwrap();
         assert!(!book.dirty());
@@ -396,6 +425,61 @@ mod tests {
         assert!(recovered.recovery);
         assert_eq!(std::fs::read(&prefs).unwrap(), b"{bad again");
     }
+    #[test]
+    fn discard_requires_a_successful_play_and_clears_only_the_unsaved_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        lib.add("Saved", dir.path().join("Saved.exe"), None)
+            .unwrap();
+        let mut book = Workspace::new(Store::open(dir.path()).unwrap(), lib);
+        book.save().unwrap();
+        let bytes = std::fs::read(dir.path().join("preferences.json")).unwrap();
+        let revision = book.store.revision();
+        let mut players = Players::default();
+        book.remember(0, 0, true, "");
+        book.library.battery_alert = 15;
+        book.current = book
+            .library
+            .add("New", dir.path().join("New.exe"), None)
+            .unwrap();
+        players.pinned = [Some(2), Some(1), None, Some(0)];
+        let layer = book
+            .profile_mut()
+            .layout
+            .add_layer("Flight", 15, false, 0)
+            .unwrap();
+        book.remember(layer, 17, false, "");
+        book.profile_mut().layout.set_reduction(50).unwrap();
+        book.travel(&mut players, false, layer, 17).unwrap();
+        let draft = book.library.clone();
+        assert!(book.can_undo() && book.can_redo());
+        book.park(&mut players, layer, DraftChoice::Discard)
+            .unwrap();
+        assert_eq!(players.pinned, [None, Some(1), None, Some(0)]);
+        // A rejected revision must preserve the draft, pins and both histories.
+        assert_eq!(book.unpark(&mut players, None), Some(layer));
+        assert_eq!(book.library, draft);
+        assert_eq!(players.pinned[0], Some(2));
+        assert!(book.can_undo() && book.can_redo());
+        book.park(&mut players, layer, DraftChoice::Keep).unwrap();
+        book.play_started();
+        assert_eq!(book.unpark(&mut players, None), Some(layer));
+        assert_eq!(book.library, draft);
+        book.park(&mut players, layer, DraftChoice::Discard)
+            .unwrap();
+        book.play_started();
+        assert!(!book.dirty() && !book.can_undo() && !book.can_redo());
+        assert_eq!(book.unpark(&mut players, None), None);
+        assert_eq!(book.library, book.saved);
+        assert_eq!(book.store.revision(), revision);
+        assert_eq!(
+            std::fs::read(dir.path().join("preferences.json")).unwrap(),
+            bytes
+        );
+        book.recovery = true;
+        assert!(book.park(&mut players, 0, DraftChoice::Discard).is_err());
+    }
+
     #[test]
     fn undo_all_is_one_reversible_edit_across_profiles() {
         let temp = tempfile::tempdir().unwrap();
@@ -501,7 +585,7 @@ mod tests {
         book.current = 2;
         players.rebind(&book.saved, &book.library);
         assert_eq!(players.resolve(), [2, 1, 0, 1]);
-        book.park(&mut players, 0).unwrap();
+        book.park(&mut players, 0, DraftChoice::Keep).unwrap();
         assert_eq!(players.resolve(), [1, 2, 0, 2]);
         assert_eq!(book.unpark(&mut players, Some(1)), Some(0));
         assert_eq!(book.current, 2);
@@ -543,7 +627,7 @@ mod tests {
             pinned: [Some(1), Some(2), None, Some(0)],
             ..Default::default()
         };
-        book.park(&mut players, layer).unwrap();
+        book.park(&mut players, layer, DraftChoice::Keep).unwrap();
         assert!(book.dirty());
         assert!(book.save().is_err());
         assert_eq!(book.library, book.saved);
@@ -553,7 +637,7 @@ mod tests {
         assert_eq!(book.library, draft);
         assert_eq!(book.current, 2);
         assert_eq!(players.pinned, [Some(1), Some(2), Some(1), Some(0)]);
-        book.park(&mut players, layer).unwrap();
+        book.park(&mut players, layer, DraftChoice::Keep).unwrap();
         assert_eq!(book.unpark(&mut players, Some(2)), Some(0));
         assert_eq!(book.current, 1);
         assert_eq!(book.library.title(1), "Beta");
@@ -564,7 +648,7 @@ mod tests {
         book.travel(&mut Players::default(), true, 0, 0).unwrap();
         assert_eq!(book.library, draft);
         book.recovery = true;
-        assert!(book.park(&mut players, layer).is_err());
+        assert!(book.park(&mut players, layer, DraftChoice::Keep).is_err());
         assert_eq!(book.library, draft);
     }
 

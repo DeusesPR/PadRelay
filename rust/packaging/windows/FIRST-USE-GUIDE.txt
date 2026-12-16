@@ -14,10 +14,15 @@ that game starts play with saved controls. Other apps leave Edit open.
 Turn this off in Tools > Controller input > Play when I switch to a saved game.
 Test stays paused. A fresh press after the reminder clears shows it again.
 
-If asked to save, Cancel returns to editing. Play without saving uses the
-last saved controls. Reopen PadRelay to continue your draft.
+When you connect a controller during play, look for "Pad 1 connected".
+If asked to save, choose Save & play to use your edits. Keep draft & play
+uses saved controls and keeps your edits until you quit. Discard & play
+asks before clearing unsaved edits and undo history across all profiles.
+Cancel returns to editing.
 The Steam button sends Xbox Guide by default, which can open Game Bar.
 To change it, choose Edit > Steam > PadRelay > Open PadRelay editor.
+Tap Steam to edit and tap it again to return. If the game stays in front,
+you can keep playing or use Alt+Tab to switch to PadRelay.
 
 To switch back, choose Tools > Controller input > Use PadRelay input.
 For live Steam layouts, open Tools > Controller input > Advanced > Watch setup.

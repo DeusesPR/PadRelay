@@ -139,7 +139,11 @@ impl Editor {
             automatic: saved_game.is_some(),
         };
         if self.book.dirty() {
-            self.book.park(&mut self.players, self.layer)?;
+            self.book.park(
+                &mut self.players,
+                self.layer,
+                super::workspace::DraftChoice::Keep,
+            )?;
         }
         // Resolve against the saved library after parking the draft. A
         // reordered draft may have a completely different game at this index.
@@ -182,7 +186,7 @@ impl Editor {
         }
         // A real minimize, a login session and an explicit Play already
         // have their own pause/resume path. No focus polling in those cases.
-        if self.opening {
+        if self.opening || self.shell.activating() {
             return;
         }
         if w.get_playing() && !self.background.parked() {

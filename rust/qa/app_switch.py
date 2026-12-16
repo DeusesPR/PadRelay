@@ -345,6 +345,214 @@ def has_return_button(editor, frame):
     return area.count(bytes.fromhex("ff7767")) > 1800
 
 
+def output_reader(stack, home):
+    """Read PadRelay button masks through USB/IP reports or mock uinput."""
+    if WINDOWS:
+        pad = Xbox(stack, home, 1)
+
+        def expect(buttons):
+            pad.expect(buttons << 11)
+    else:
+        path = home / "pad-0"
+
+        def expect(buttons):
+            def reports():
+                data = path.read_bytes().splitlines() if path.exists() else []
+                return data and data[-1] == str(buttons).encode()
+
+            until(f"buttons {buttons} in virtual Xbox output", reports)
+
+    return expect
+
+
+def connect_in_game(exe, home, output):
+    """Sign in with no pads, connect during play and deny the first activation."""
+    home.mkdir()
+    root = settings(home, False)
+    (home / "panel").touch()
+    env = dict(os.environ, APPDATA=str(home), XDG_CONFIG_HOME=str(home), HOME=str(home))
+    subprocess.run(
+        [exe, "map", "guide", "open-editor"], env=env, cwd=home, check=True, timeout=10
+    )
+    saved = root / "preferences.json"
+    before = saved.read_bytes()
+    commands = [
+        "", "add 11 0x28de 0x1304", "state 11 power 1 73",
+        "button 11 5 1", "button 11 0 1", "button 11 0 0",
+        "button 11 0 1", "button 11 5 0", "button 11 0 0",
+        "button 11 5 1", "button 11 5 0",
+        "button 11 0 1", "button 11 0 0",
+        "button 11 5 1", "button 11 5 0",
+        "button 11 0 1", "button 11 0 0",
+    ]
+    # Discard an edit, check that it is gone on return, then save a fresh edit.
+    for button in (5, 5, 1, 5, 5, 1, 5, 5, 1, 5, 1, 5, 5, 1):
+        commands.extend(f"button 11 {button} {value}" for value in (1, 0))
+    script = ""
+    for i, command in enumerate(commands):
+        clock = 1_000_000_000 + i * 1_000_000_000
+        stamp = f" {clock}" if command.startswith("button") else ""
+        script += f"poll {clock}\n{command}{stamp}\nend\n"
+    (home / "script").write_text(script, encoding="ascii")
+
+    def step(index):
+        advance_cursor(home, index)
+
+    with ExitStack() as stack:
+        app = SwitchSession(exe, home, 1)
+        stack.callback(app.finish)
+        if WINDOWS:
+            switch = WindowsSwitch(app, stack)
+            child = app._spawn(("--play",))
+            app.proc, app.pid, app.h = child.proc, child.pid, None
+            until("sign-in tray icon", (home / "tray").exists)
+        else:
+            # Xvfb has no tray. The window manager receives a minimized
+            # taskbar entry on that desktop.
+            app.start(handoff=("--play",))
+            switch = LinuxSwitch(app, stack)
+        switch.leave()
+        time.sleep(0.5)
+        assert not switch.popup(), "Sign-in with no pads raised a connection notice"
+        step(1)
+        until("Pad 1 connected before pressing a button", switch.popup)
+        if WINDOWS:
+            assert not app.find(), "Connection showed the editor"
+        expect = output_reader(stack, home)
+        expect(0)
+        until("connection notice expired", lambda: not switch.popup())
+        step(2)
+        time.sleep(0.3)
+        assert not switch.popup(), "Battery or heartbeat repeated a connection notice"
+        print("Pad 1 connected in Play without a button press or focus change.")
+
+        # Keep the game in front after Steam. Neither holding Steam nor
+        # missing an activation may suppress A, even for the requesting pad.
+        step(3)
+        if WINDOWS:
+            until("attempt to show editor", app.find)
+        else:
+            until("attempt to activate editor", lambda: switch.messages(switch.active))
+        step(4)
+        expect(2)
+        step(5)
+        expect(0)
+        until("focus refusal hint", switch.popup)
+        switch.minimize()
+        step(6)
+        expect(2)
+        step(7)
+        expect(2)
+        step(8)
+        expect(0)
+        print("Game kept focus and Xbox A worked while Steam was held and after denial.")
+
+        # Accept a second request. Only the actual foreground editor pauses
+        # input. The same controller can return to play without using a mouse.
+        switch.leave()
+        step(9)
+        switch.restore("controller")
+        step(10)
+        time.sleep(0.45)
+        step(11)
+        expect(0)
+        step(12)
+        step(13)
+        switch.minimize()
+        step(14)
+        step(15)
+        expect(2)
+        step(16)
+        expect(0)
+        assert saved.read_bytes() == before
+        print("A second Steam press opened settings and the return press resumed play.")
+
+        editor = Editor(app, SimpleNamespace(scale=1, output=output))
+
+        def open_settings(index):
+            switch.leave()
+            step(index)
+            switch.restore("controller")
+            step(index + 1)
+            editor.size(1360, 810)
+            app.hover(149, 16)
+            editor.frame(f"editor-{index}")
+
+        def edit_b(index):
+            open_settings(index)
+            editor.click(611, 275)  # B
+            app.hover(149, 16)
+            editor.frame(f"change-{index}")
+            editor.click(1225, 385)  # Xbox X
+            app.hover(149, 16)
+            editor.frame(f"draft-{index}")
+            step(index + 2)
+            step(index + 3)
+            prompt = editor.frame(f"prompt-{index}")
+            assert editor.region(prompt, 398, 364, 160, 42).count(bytes.fromhex("ff7767")) > 850, "No save prompt"
+            assert saved.read_bytes() == before
+
+        def play_b(index, expected):
+            switch.minimize()
+            step(index)
+            expect(expected)
+            step(index + 1)
+            expect(0)
+
+        edit_b(17)
+        editor.size(800, 400)
+        small = editor.frame("save-small")
+        assert editor.region(small, 120, 160, 150, 40).count(bytes.fromhex("ff7767")) > 800
+        editor.click(200, 296)  # Discard & play…
+        time.sleep(0.25)
+        editor.frame("discard-small")
+        editor.click(600, 266)  # Confirm
+        play_b(21, 4)  # Stock B
+        open_settings(23)
+        # A clean editor returns directly to play without another prompt.
+        step(25)
+        step(26)
+        play_b(27, 4)
+        assert saved.read_bytes() == before
+
+        edit_b(29)
+        app.key("Right")  # Move from Cancel to Save & play
+        editor.frame("prompt-save-key")
+        app.key("Return")
+        until("Save & play to commit draft", lambda: saved.read_bytes() != before)
+        play_b(33, 8)  # New X
+        assert json.loads(saved.read_bytes())["default"]["base"]["b"]["output"] == "x"
+        print("Confirmed discard left no draft or disk change. Save & play committed Xbox X.")
+
+        # Let activation succeed, then switch back before the helper can
+        # acknowledge Pause. This game has no profile and cannot auto-play.
+        barrier = home / "delay-pause"
+        barrier.touch()
+        switch.leave()
+        step(35)
+        switch.restore("controller")
+        until("Pause after confirmed activation", (home / "paused").exists)
+        switch.leave()
+        barrier.unlink()
+        step(36)
+        play_b(37, 8)
+        if not WINDOWS:
+            assert not switch.messages(switch.active), "Late Pause reclaimed the game"
+
+        # Another press during a denied activation cancels the request.
+        switch.leave()
+        step(39)
+        if WINDOWS:
+            until("pending editor", lambda: not switch.iconic(app.h))
+        else:
+            until("pending activation", lambda: switch.messages(switch.active))
+        step(40)
+        step(41)
+        step(42)
+        play_b(43, 8)
+        print("A late Pause reply and a cancelled activation both left the game playable.")
+
+
 def run(exe, home, output):
     home.mkdir()
     profiles = settings(home, False)
@@ -433,23 +641,7 @@ def run(exe, home, output):
         switch.stays_open()
         switch.leave()
         switch.minimize()
-        if WINDOWS:
-            pad = Xbox(stack, home, 1)
-
-            def expect(buttons):
-                pad.expect(buttons << 11)
-        else:
-            path = home / "pad-0"
-
-            def expect(buttons):
-                def reports():
-                    if path.exists():
-                        data = path.read_bytes().splitlines()
-                        return data and data[-1] == str(buttons).encode()
-                    return False
-
-                until(f"buttons {buttons} in virtual Xbox output", reports)
-
+        expect = output_reader(stack, home)
         expect(0)
         step(1)
         expect(1 << 4)  # Xbox Y, never the draft X.
@@ -504,25 +696,32 @@ def run(exe, home, output):
             app.hover(149, 16)
             time.sleep(0.4)
             dialog = editor.frame(name)
-            button = editor.region(dialog, 807, 449, 109, 43)
+            button = editor.region(dialog, 398, 364, 160, 42)
             assert button.count(bytes.fromhex("ff7767")) > 850, "No save prompt"
             assert file.read_bytes() == saved
             expect(0)
 
         prompt(9, "save-prompt")
-        editor.click(463, 469)  # Cancel
+        editor.click(480, 500)  # Discard & play asks before clearing the draft.
+        app.hover(149, 16)
+        time.sleep(0.25)
+        confirmation = editor.frame("discard-confirm")
+        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800
+        app.key("Return")  # Back has initial focus, including after a pointer click.
+        time.sleep(0.25)
+        editor.click(929, 305)  # Cancel
         verify_draft("cancelled")
         prompt(11)
         app.key("Escape")
         verify_draft("escaped")
         prompt(13)
-        editor.click(666, 469)  # Play without saving
+        editor.click(470, 442)  # Keep draft & play
         switch.minimize()
         step(15)
         expect(1 << 4)  # Previous Y, not draft X.
         step(16)
         expect(0)
-        # A delayed minimize from Play without saving must not reopen
+        # A delayed minimize from Keep draft & play must not reopen
         # the prompt when the controller brings back the same draft.
         switch.leave()
         step(17)
@@ -534,7 +733,7 @@ def run(exe, home, output):
         verify_draft("enter-cancelled")
         print("Controller return kept the draft open. Enter cancelled the next prompt.")
         print(
-            "Cancel and Escape kept the draft. Play without saving used Y "
+            "Cancel and Escape kept the draft. Keep draft & play used Y "
             "and restored the same inspector with X."
         )
         switch.leave()
@@ -886,6 +1085,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="padrelay-switch-") as directory:
         root = Path(directory)
         exe = build(root, delay_pause_reply)
+        connect_in_game(exe, root / "connect", options.output)
         expected = run(exe, root / "home", options.output)
         game_draft(
             exe,

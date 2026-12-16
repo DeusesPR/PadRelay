@@ -20,7 +20,11 @@ Choose **Edit → How to remap** to practice without changing your controls. Und
 
 **Play** works on any supported desktop. On X11 and Sway, switching from **Edit** to a game you added and saved can start play automatically. Other apps leave Edit open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** under **Controller input**.
 
-If asked to save, **Cancel** returns to editing. **Play without saving** uses your last saved controls and keeps your draft in memory. **Save & play** applies your edits. **Test** stays paused when you switch apps. On supported desktops a fresh press can repeat the reminder after it clears.
+A corner message such as **Pad 1 connected** identifies a controller that joins during play. If you map **Steam → PadRelay → Open PadRelay editor**, tap Steam to edit and tap it again to return. If your game stays in front, keep playing or switch to PadRelay with **Alt+Tab**.
+
+If asked to save, **Cancel** returns to editing. **Keep draft & play** uses saved controls and keeps your edits until you quit. **Discard & play…** asks before clearing unsaved edits and undo history across all profiles. **Save & play** applies your edits.
+
+**Test** stays paused when you switch apps. On supported desktops a fresh press can repeat the reminder after it clears.
 
 ## Device permissions
 

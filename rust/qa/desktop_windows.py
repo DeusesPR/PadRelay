@@ -78,6 +78,7 @@ winproc = c.WINFUNCTYPE(BOOL, HWND, LPARAM)
 enum = func(u, "EnumDesktopWindows", BOOL, HANDLE, winproc, LPARAM)
 visible = func(u, "IsWindowVisible", BOOL, HWND)
 title = func(u, "GetWindowTextW", c.c_int, HWND, LPWSTR, c.c_int)
+window_class = func(u, "GetClassNameW", c.c_int, HWND, LPWSTR, c.c_int)
 bounds = func(u, "GetClientRect", BOOL, HWND, c.POINTER(RECT))
 outer_rect = func(u, "GetWindowRect", BOOL, HWND, c.POINTER(RECT))
 set_window_pos = func(
@@ -145,7 +146,10 @@ class Window:
                 name = c.create_unicode_buffer(226)
                 title(win, name, len(name))
                 if name.value == "PadRelay Next":
-                    self.h = win
+                    # Notification cards use the same title as the editor.
+                    window_class(win, name, len(name))
+                    if not name.value.startswith("PadRelayNextPopup_"):
+                        self.h = win
             return True
 
         enum(self.desktop, examine, 0)
