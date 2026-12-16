@@ -1,4 +1,4 @@
-# PadRelay for Linux · 2.0.0-rc.1 preview
+# PadRelay for Linux · 2.0.0-rc.2 preview
 
 This is a native x86-64 desktop preview of the Rust and Slint editor. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
@@ -64,7 +64,7 @@ The Linux kernel tests exercise four virtual controllers, keyboard, mouse and th
 
 ## Source and licenses
 
-`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.0~rc.1`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
+`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.0~rc.2`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
 
 This binary preview is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
 

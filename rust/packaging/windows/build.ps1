@@ -5,7 +5,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.0.0-rc.1'
+    [string]$Version = '2.0.0-rc.2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ $packagingDir = $PSScriptRoot
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $packagingDir '..\..\..')).Path
 
 if ($Version -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$') {
-    throw "Invalid version '$Version'. Expected semantic version such as '2.0.0-rc.1'."
+    throw "Invalid version '$Version'. Expected semantic version such as '2.0.0-rc.2'."
 }
 $numericVersion = "$($Matches[1]).0"
 
