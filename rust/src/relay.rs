@@ -378,8 +378,9 @@ impl Play {
             Mapper::new(&data.layout, data.tuning.clone())
         });
         let (filtered, modifiers) = p.gate.filter(mapper, f, now);
-        if !mapper.gyro_buttons().is_empty() {
-            let down = p.gyro_keys.read(mapper.gyro_buttons());
+        if !mapper.gyro_buttons().is_empty()
+            && let Some(down) = p.gyro_keys.read_for_play(mapper.gyro_buttons())
+        {
             let fresh = p.gyro_keys.sampled_after(self.merge.released);
             mapper.set_gyro_buttons(self.merge.physical(slot, down, fresh));
         }

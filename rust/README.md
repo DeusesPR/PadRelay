@@ -83,7 +83,7 @@ Existing layouts keep their saved numbers. For mouse movement, the gyro now uses
 
 1. In **Edit → Gyro**, set **Gyro output** to **Mouse movement**, **Xbox left stick** or **Xbox right stick**.
 2. In **Activate gyro**, choose one control or select **More…** to combine inputs. To aim while touching the right trackpad and pulling the left trigger, add **R pad touch** and **L2**. Choose **All inputs together**. Choose **Any one input** if either should work on its own.
-3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, reconnect or switch to a set with a different gyro shortcut or output. Choose **Clear inputs** to go back to always on.
+3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, reconnect or switch to a set with a different gyro shortcut or output. If the shortcut is already held, release it and press it again to toggle. Choose **Clear inputs** to go back to always on.
 
 Click a button on the diagram to add it to the shortcut. Choose a touch or a trigger stage from the list. A soft pull keeps the gyro shortcut active through a full squeeze until you ease below the soft stage. This leaves the trigger’s own soft and full actions independent. In **Test → Movement**, check that the gyro indicator switches on and off before trying it in a game.
 

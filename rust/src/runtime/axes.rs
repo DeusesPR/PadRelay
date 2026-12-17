@@ -128,6 +128,7 @@ fn directions([x, y]: [f32; 2]) -> u64 {
 #[derive(Default)]
 struct Aim {
     directions: u64,
+    controls: u64,
     shortcut_down: bool,
     latched: bool,
 }
@@ -193,10 +194,8 @@ impl Aim {
         if !activation.desktop().is_empty() {
             desktop = desktop.with_actions(activation.desktop(), outputs);
         }
-        let down = activation.matched(
-            sample.digital.pressed | sample.soft_pulls | self.directions,
-            desktop,
-        );
+        self.controls = sample.digital.pressed | sample.soft_pulls | self.directions;
+        let down = activation.matched(self.controls, desktop);
         let rising = down && !self.shortcut_down;
         self.shortcut_down = down;
         match activation.behavior() {
@@ -297,14 +296,35 @@ impl Router {
         buttons
     }
 
-    pub(super) fn seed(&mut self, modifiers: u64, layer: usize) -> [Axis; 2] {
+    pub(super) fn seed(&mut self, modifiers: u64, layer: usize, initial: &Frame) -> [Axis; 2] {
         self.state.down = modifiers;
         let axes = &self.routes[layer].axes;
-        // A modifier restored on resume was already held before Play started.
-        self.state.aim.shortcut_down = axes[6]
-            .activation
-            .matched(modifiers, DesktopButtons::default());
+        let activation = axes[6].activation;
+        let aim = &mut self.state.aim;
+        // Only set modifiers and ungated stick motion survive the Play boundary.
+        // Use the pre-Play snapshot so a flick in the first live report counts.
+        let mut held = Frame::default();
+        for (side, axis) in axes[..2].iter().enumerate() {
+            if !matches!(axis.target, Target::Mouse | Target::DPad) {
+                let pair = side * 2..side * 2 + 2;
+                held.axes[pair.clone()].copy_from_slice(&initial.axes[pair]);
+            }
+        }
+        aim.directions = aim.analog_directions(axes, &held, activation.controller());
+        aim.controls = modifiers | aim.directions;
+        aim.shortcut_down = activation.matched(aim.controls, self.desktop_down);
         [axes[0], axes[1]]
+    }
+
+    /// The first physical sample may arrive several frames after Play starts.
+    /// Combine it with the previous report, leaving this report's edges intact.
+    pub(super) fn seed_desktop(&mut self, outputs: Outputs) {
+        let activation = self.routes[self.state.layer].axes[6].activation;
+        let desktop = self
+            .desktop_down
+            .with_actions(activation.desktop(), outputs);
+        let aim = &mut self.state.aim;
+        aim.shortcut_down = activation.matched(aim.controls, desktop);
     }
 
     pub fn project(&mut self, f: &Frame, mut pressed: u64, ms: u64, layer: usize) -> Projected {

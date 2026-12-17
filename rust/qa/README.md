@@ -12,7 +12,7 @@ Windows exports an older-compatible layout. Linux imports it, changes the left s
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test mouse --test gyro --test axes` to check swipes, sample timing, slow and fast turns, both trackpads driving either stick, and held, paused and toggled shortcuts.
 
-Run `python -B rust/qa/gyro.py rust/target/debug/padrelay.exe` after building Windows. On Linux use `python3 -B rust/qa/gyro.py rust/target/debug/padrelay --x11`, adjusting the executable path if you use a separate Cargo target directory. The test captures a key in the real editor, combines it with a touch, and checks the saved shortcut. Add `--scale 1.5` for high DPI or `--output DIRECTORY` for screenshots. The optional X11 check holds keys and mouse buttons on a private Xvfb server and runs the normally ignored reader test.
+Run `python -B rust/qa/gyro.py rust/target/debug/padrelay.exe` after building Windows. On Linux use `python3 -B rust/qa/gyro.py rust/target/debug/padrelay --x11`, adjusting the executable path if you use a separate Cargo target directory. The test captures a key in the real editor, combines it with a touch, and checks the saved shortcut. Add `--scale 1.5` for high DPI or `--output DIRECTORY` for screenshots. The optional X11 check holds keys and mouse buttons on a private Xvfb server and checks the reader and Play with a shortcut already held. A held shortcut must leave Toggle off and a new controller press must still complete a mixed shortcut.
 
 ## Switch between a game and an unsaved draft
 

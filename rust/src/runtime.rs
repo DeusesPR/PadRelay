@@ -49,6 +49,7 @@ pub struct Mapper {
     router: axes::Router,
     pub(crate) sampling: Sampling,
     gyro_buttons: DesktopButtons,
+    awaiting_desktop: bool,
 }
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
@@ -84,6 +85,7 @@ impl Mapper {
         Self {
             mapping,
             gyro_buttons: router.desktop_shortcuts(),
+            awaiting_desktop: false,
             router,
             sampling,
         }
@@ -95,6 +97,9 @@ impl Mapper {
 
     pub fn set_gyro_buttons(&mut self, down: DesktopButtons) {
         self.router.desktop_down = down;
+        if std::mem::take(&mut self.awaiting_desktop) && !down.is_empty() {
+            self.router.seed_desktop(self.mapping.outputs());
+        }
     }
 
     pub(crate) fn held_modifiers(&self, frame: &Frame) -> u64 {
@@ -104,7 +109,8 @@ impl Mapper {
     pub(crate) fn resume(&mut self, frame: &Frame, ms: u64) -> (u64, [crate::axis::Axis; 2]) {
         let held = self.held_modifiers(frame);
         let layer = self.mapping.restore_modifiers(held, ms);
-        (held, self.router.seed(held, layer))
+        self.awaiting_desktop = !self.gyro_buttons.is_empty();
+        (held, self.router.seed(held, layer, frame))
     }
 
     pub fn update(&mut self, frame: &Frame, simulated: u64, ms: u64) -> Sample {

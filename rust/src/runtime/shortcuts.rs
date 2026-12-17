@@ -61,6 +61,17 @@ impl GyroKeys {
         }
     }
 
+    /// A pending X11 query is not a report with every key up. Play needs
+    /// the first real snapshot to distinguish an existing hold from a press.
+    pub(crate) fn read_for_play(&mut self, selected: DesktopButtons) -> Option<DesktopButtons> {
+        let down = self.read(selected);
+        #[cfg(all(target_os = "linux", feature = "editor"))]
+        if self.worker.as_ref().is_some_and(x11::Worker::pending) {
+            return None;
+        }
+        Some(down)
+    }
+
     /// A cached desktop sample from before a mapped key-up cannot confirm
     /// that the OS has released that key yet. Windows polls synchronously.
     pub(crate) fn sampled_after(&self, time: Option<std::time::Instant>) -> bool {

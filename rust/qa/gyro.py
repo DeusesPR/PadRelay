@@ -24,11 +24,12 @@ def x11_keys(window):
     for button in (3, 8):
         xtest.fake_input(window.d, X.ButtonPress, button)
     window.d.sync()
-    subprocess.run(
-        ["cargo", "test", "--locked", "--offline", "--test", "gyro", "x11_desktop_shortcut",
-         "--", "--ignored", "--exact"],
-        cwd=Path(__file__).resolve().parents[1], env=env, check=True,
-    )
+    for test in (["--test", "gyro", "x11_desktop_shortcut"],
+                 ["--lib", "relay::tests::x11_resume_with_physical_keys_held"]):
+        subprocess.run(
+            ["cargo", "test", "--locked", "--offline", *test, "--", "--ignored", "--exact"],
+            cwd=Path(__file__).resolve().parents[1], env=env, check=True,
+        )
 
 
 def check(options):

@@ -520,6 +520,159 @@ fn resuming_a_held_set_switch_does_not_toggle_gyro_until_a_new_press() {
 }
 
 #[test]
+fn resuming_with_a_deflected_stick_keeps_motion_without_toggling_gyro() {
+    for (key, axis, value) in [
+        ("ls-up", 1, -25000),
+        ("ls-right", 0, 22000),
+        ("rs-down", 3, 30000),
+        ("rs-left", 2, -30000),
+    ] {
+        let mut layout = crate::layout::Layout::default();
+        let mut gyro = layout.axis(0, 6);
+        gyro.target = Target::Mouse;
+        gyro.activation = format!("toggle:{key}").parse().unwrap();
+        layout.set_axis(0, 6, gyro).unwrap();
+        let mut held = frame(0);
+        held.axes[axis] = value;
+        for initial in [held, frame(0)] {
+            let mut mapper = Mapper::from_layout(&layout);
+            let mut gate = Gate::at(&initial);
+            // A new flick in the first live report is still a real press.
+            let fresh = initial.axes[axis] == 0;
+            for (ms, f, enabled) in [
+                (0, held, fresh),
+                (4, held, fresh),
+                (8, frame(0), fresh),
+                (12, held, !fresh),
+            ] {
+                let (filtered, modifiers) = gate.filter(&mut mapper, f, ms);
+                let sample = mapper.update(&filtered, modifiers, ms);
+                assert_eq!(sample.axes[axis], f.axes[axis]);
+                assert_eq!(sample.gyro_enabled, enabled, "{key} at {ms} ms");
+            }
+        }
+    }
+}
+
+#[test]
+fn initial_desktop_sample_is_a_hold_and_not_a_new_toggle_press() {
+    for key in [
+        "key-65",
+        "mouse-right",
+        "key-65+mouse-right",
+        "key-65|mouse-right",
+    ] {
+        for behavior in ["toggle", "hold", "pause"] {
+            for delay in [0, 3] {
+                let mut layout = crate::layout::Layout::default();
+                let mut gyro = layout.axis(0, 6);
+                gyro.target = Target::RightStick;
+                gyro.activation = format!("{behavior}:{key}").parse().unwrap();
+                layout.set_axis(0, 6, gyro).unwrap();
+                let mut mapper = Mapper::from_layout(&layout);
+                let mut gate = Gate::at(&frame(0));
+                // X11 may not have a real sample until several frames into Play.
+                for i in 0..delay + 5 {
+                    let ms = 4 * i;
+                    let (f, modifiers) = gate.filter(&mut mapper, frame(0), ms);
+                    let down = i >= delay && i != delay + 2;
+                    if i >= delay {
+                        mapper.set_gyro_buttons(if down {
+                            gyro.activation.desktop()
+                        } else {
+                            DesktopButtons::default()
+                        });
+                    }
+                    let expected = match behavior {
+                        "hold" => down,
+                        "pause" => !down,
+                        _ => i >= delay + 3,
+                    };
+                    assert_eq!(
+                        mapper.update(&f, modifiers, ms).gyro_enabled,
+                        expected,
+                        "{behavior}:{key} delay {delay} report {i}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_controller_edge_can_complete_a_held_desktop_shortcut_on_resume() {
+    for delay in [0, 3] {
+        for already_held in [true, false] {
+            let mut layout = crate::layout::Layout::default();
+            let mut gyro = layout.axis(0, 6);
+            gyro.target = Target::RightStick;
+            gyro.activation = "toggle:ls-up+mouse-right".parse().unwrap();
+            layout.set_axis(0, 6, gyro).unwrap();
+            let mut mapper = Mapper::from_layout(&layout);
+            let mut held = frame(0);
+            held.axes[1] = -24000;
+            let initial = if already_held { held } else { frame(0) };
+            let mut gate = Gate::at(&initial);
+            for i in 0..delay + 3 {
+                let ms = 4 * i;
+                let f = if i < delay { initial } else { held };
+                let (f, modifiers) = gate.filter(&mut mapper, f, ms);
+                if i >= delay {
+                    mapper.set_gyro_buttons(gyro.activation.desktop());
+                }
+                assert_eq!(
+                    mapper.update(&f, modifiers, ms).gyro_enabled,
+                    i >= delay && !already_held
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "editor"))]
+#[test]
+#[ignore = "rust/qa/gyro.py holds A and the right mouse button on a private Xvfb display"]
+fn x11_resume_with_physical_keys_held() {
+    use std::time::{Duration, Instant};
+    let display = std::env::var("PADRELAY_QA_GYRO_DISPLAY").expect("run rust/qa/gyro.py");
+    assert_eq!(std::env::var("DISPLAY").unwrap(), display);
+    for (shortcut, active, after_a) in [
+        ("toggle:key-65+mouse-right", false, false),
+        ("toggle:key-65+mouse-right+a", false, true),
+        ("hold:key-65+mouse-right", true, true),
+        ("pause:key-65+mouse-right", false, false),
+    ] {
+        let (mut play, mut d, mut lib) = (Play::default(), Mock::default(), Library::default());
+        let mut gyro = Axis::stock(6);
+        gyro.target = Target::RightStick;
+        gyro.activation = shortcut.parse().unwrap();
+        lib.default.layout.set_axis(0, 6, gyro).unwrap();
+        let mut f = frame(0);
+        f.gyro[1] = -3.0;
+        play.select(&mut d, &lib, [0; 4], &[Some(f); 4], [true; 4])
+            .unwrap();
+        let start = Instant::now();
+        let mut ms = 0;
+        loop {
+            play.sample(&mut d, &lib, 0, f, ms).unwrap();
+            if play.players[0].gyro_keys.sampled_after(Some(start)) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "Missing X11 sample"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            ms += 1;
+        }
+        assert_eq!(d.axes[0][2] != 0, active, "{shortcut} on resume");
+        f.buttons = 1;
+        play.sample(&mut d, &lib, 0, f, ms + 4).unwrap();
+        assert_eq!(d.axes[0][2] != 0, after_a, "{shortcut} after A");
+    }
+}
+
+#[test]
 fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_actions() {
     use crate::axis::{Axis, Target};
     use crate::layout::Shortcut;

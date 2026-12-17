@@ -27,14 +27,15 @@ const RETRY: Duration = Duration::from_secs(2);
 
 struct Cache {
     used: Instant,
-    sample: (Instant, DesktopButtons),
+    sample: Option<(Instant, DesktopButtons)>,
     missing_thumbs: bool,
 }
 
 pub(super) struct Worker {
     cache: Arc<Mutex<Cache>>,
     thread: thread::Thread,
-    last: (Instant, DesktopButtons),
+    started: Instant,
+    last: Option<(Instant, DesktopButtons)>,
     expired: bool,
     rearm: DesktopButtons,
     missing_thumbs: bool,
@@ -44,10 +45,9 @@ impl Worker {
     pub(super) fn start(selected: DesktopButtons) -> Option<Self> {
         let name = crate::games::local_x11()?;
         let now = Instant::now();
-        let last = (now, DesktopButtons::default());
         let cache = Arc::new(Mutex::new(Cache {
             used: now,
-            sample: last,
+            sample: None,
             missing_thumbs: false,
         }));
         let weak = Arc::downgrade(&cache);
@@ -81,7 +81,7 @@ impl Worker {
                     };
                     {
                         let mut cache = shared.lock().unwrap();
-                        cache.sample = (start, buttons);
+                        cache.sample = Some((start, buttons));
                         cache.missing_thumbs = missing_thumbs;
                     }
                     drop(shared);
@@ -92,7 +92,8 @@ impl Worker {
         Some(Self {
             cache,
             thread: worker.thread().clone(),
-            last,
+            started: now,
+            last: None,
             expired: false,
             rearm: DesktopButtons::default(),
             missing_thumbs: false,
@@ -112,19 +113,26 @@ impl Worker {
             self.last = cache.sample;
             self.missing_thumbs = cache.missing_thumbs;
         }
-        self.expired = now.saturating_duration_since(self.last.0) > EXPIRY;
+        let (time, down) = self
+            .last
+            .unwrap_or((self.started, DesktopButtons::default()));
+        self.expired = now.saturating_duration_since(time) > EXPIRY;
         if self.expired {
             // Never turn a server stall into an extra press. After a long
             // interruption, a key held through it must return up first.
-            self.rearm = self.rearm.union(self.last.1);
+            self.rearm = self.rearm.union(down);
             return DesktopButtons::default();
         }
-        self.rearm = self.rearm.intersection(self.last.1);
-        self.last.1.without(self.rearm)
+        self.rearm = self.rearm.intersection(down);
+        down.without(self.rearm)
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.last.is_none()
     }
 
     pub(super) fn sampled_after(&self, time: Instant) -> bool {
-        !self.expired && self.last.0 > time
+        !self.expired && self.last.is_some_and(|(stamp, _)| stamp > time)
     }
 
     pub(super) fn warning(&self) -> Option<&'static str> {
@@ -264,30 +272,35 @@ mod tests {
         let empty = DesktopButtons::default();
         let cache = Arc::new(Mutex::new(Cache {
             used: now,
-            sample: (now, keys),
+            sample: None,
             missing_thumbs: false,
         }));
         let mut worker = Worker {
             cache: cache.clone(),
             thread: thread::current(),
-            last: (now, empty),
+            started: now,
+            last: None,
             expired: false,
             rearm: empty,
             missing_thumbs: false,
         };
+        assert_eq!(worker.read_at(now), empty);
+        assert!(worker.pending());
+        cache.lock().unwrap().sample = Some((now, keys));
         assert_eq!(worker.read_at(now), keys);
+        assert!(!worker.pending());
         assert_eq!(worker.read_at(now + Duration::from_millis(95)), keys);
         let later = now + EXPIRY + PERIOD;
         assert_eq!(worker.read_at(later), empty);
         assert!(!worker.sampled_after(now));
         assert!(worker.warning().is_some());
-        cache.lock().unwrap().sample = (later, keys);
+        cache.lock().unwrap().sample = Some((later, keys));
         assert_eq!(worker.read_at(later), empty);
         assert!(worker.sampled_after(now));
         assert!(worker.warning().is_none());
-        cache.lock().unwrap().sample = (later + PERIOD, empty);
+        cache.lock().unwrap().sample = Some((later + PERIOD, empty));
         assert_eq!(worker.read_at(later + PERIOD), empty);
-        cache.lock().unwrap().sample = (later + PERIOD * 2, keys);
+        cache.lock().unwrap().sample = Some((later + PERIOD * 2, keys));
         assert_eq!(worker.read_at(later + PERIOD * 2), keys);
     }
 
