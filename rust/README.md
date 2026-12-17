@@ -159,6 +159,8 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 Use a current stable Rust toolchain. The [2.0.0 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-v2.0.0-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
+The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
+
 ```sh
 git clone --branch padrelay-next-v2.0.0 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay

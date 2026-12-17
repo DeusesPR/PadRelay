@@ -16,7 +16,7 @@ import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
-from notices.stage_rust_notices import enabled_packages
+from notices.stage_rust_notices import run_cargo_metadata
 from revision import RECEIPT, ROOT, TARGETS, clean_commit, digest, git, receipt
 
 SDL = ROOT / "deps/SDL"
@@ -37,10 +37,16 @@ LOCAL = re.compile(
 
 
 def dependencies(version: str) -> dict[str, str]:
+    # Cargo also reads manifests it does not compile, including optional
+    # desktop backends. Use the full resolution for each supported target.
+    # The smaller set of linked packages is appropriate only for notices.
     selected = set()
     for triple in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
-        selected.update(enabled_packages(MANIFEST, triple, None, False, False, True))
-    selected.remove(("padrelay", version))
+        metadata = run_cargo_metadata(MANIFEST, triple, None, False, False)
+        packages = {(p["name"], p["version"]) for p in metadata["packages"]}
+        if ("padrelay", version) not in packages:
+            raise ValueError(f"Missing PadRelay {version} in the {triple} dependency graph.")
+        selected.update(packages - {("padrelay", version)})
     locked = tomllib.loads(MANIFEST.with_name("Cargo.lock").read_text("utf-8"))["package"]
     result = {}
     for item in locked:

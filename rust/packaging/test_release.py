@@ -53,6 +53,31 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(staged, {p.name: digest(p) for p in self.out.iterdir()})
         self.assertEqual(len(staged), 4)
 
+    def test_source_includes_all_locked_manifests_cargo_reads_on_both_targets(self):
+        def metadata(manifest, triple, *_):
+            self.assertEqual(manifest, self.root / "Cargo.toml")
+            platform = "windows" if "windows" in triple else "linux"
+            return {"packages": [{"name": name, "version": "1.0.0"}
+                                 for name in ("padrelay", "optional", platform)]}
+
+        lock = self.root / "Cargo.lock"
+        checksum = "a" * 64
+        lock.write_text("".join(
+            f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
+            f'source = "{release.CRATES_IO}"\nchecksum = "{checksum}"\n'
+            for name in ("windows", "linux", "optional", "other-platform")
+        ), encoding="utf-8")
+        with patch.object(release, "MANIFEST", self.root / "Cargo.toml"), \
+                patch.object(release, "run_cargo_metadata", metadata):
+            self.assertEqual(release.dependencies("1.0.0"), {
+                f"{name}-1.0.0.crate": checksum for name in ("windows", "linux", "optional")
+            })
+            with self.assertRaisesRegex(ValueError, "Missing PadRelay"):
+                release.dependencies("2.0.0")
+            lock.write_text("package = []", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Cargo.lock"):
+                release.dependencies("1.0.0")
+
     def test_previous_build_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Rebuild"):
             self.stage(commit="3" * 40)
