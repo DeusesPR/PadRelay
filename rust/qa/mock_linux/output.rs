@@ -3,6 +3,7 @@ use std::{fs::File, io::Write, path::PathBuf};
 
 pub struct Output {
     log: File,
+    pending: Option<u64>,
     last: Option<u64>,
 }
 
@@ -14,9 +15,26 @@ impl Output {
             .append(true)
             .open(root.join(format!("pad-{slot}")))
             .map_err(|e| e.to_string())?;
-        Ok(Self { log, last: None })
+        Ok(Self {
+            log,
+            pending: Some(0),
+            last: None,
+        })
+    }
+    pub fn ready(&self) -> bool {
+        self.pending.is_none()
+    }
+    pub fn publish(&mut self) -> Result<(), String> {
+        if let Some(buttons) = self.pending.take() {
+            self.submit(buttons, [0; 6])?;
+        }
+        Ok(())
     }
     pub fn submit(&mut self, buttons: u64, _: [i16; 6]) -> Result<(), String> {
+        if let Some(current) = &mut self.pending {
+            *current = buttons;
+            return Ok(());
+        }
         if self.last != Some(buttons) {
             writeln!(&mut self.log, "{buttons}").map_err(|e| e.to_string())?;
             self.last = Some(buttons);

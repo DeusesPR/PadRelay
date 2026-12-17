@@ -16,7 +16,7 @@ use crate::{
     calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
     feedback,
-    input::{DeviceInfo, Frame, Input, Source},
+    input::{DeviceInfo, Frame, Input, Protection, Source},
     profiles::{Library, Store, root},
     runtime::{GyroKeys, Mapper, Sample, sdl_path},
 };
@@ -93,7 +93,7 @@ pub struct EditorShortcut {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
-    Protection([crate::input::Protection; SLOTS]),
+    Protection([Protection; SLOTS]),
     OpenEditor(EditorShortcut),
     FirstUse(u32, InputStatus),
     SoundPreview(u32, FindStatus),
@@ -425,8 +425,6 @@ struct Native {
     now: u64,
     desktop: Desktop,
     pending: PendingDesktop,
-    #[cfg(target_os = "linux")]
-    announcing: [Option<std::os::unix::net::UnixDatagram>; SLOTS],
     faults: [Fault; SLOTS],
     #[cfg(any(windows, target_os = "linux"))]
     pads: [Option<Output>; SLOTS],
@@ -442,10 +440,6 @@ impl Devices for Native {
             if self.pads[slot].is_none() {
                 #[cfg(test)]
                 assert!(!self.private_endpoints, "a private test pad disconnected");
-                #[cfg(target_os = "linux")]
-                {
-                    self.announcing[slot] = rendezvous::mark(&format!("port{slot}"));
-                }
                 match Output::new(slot) {
                     Ok(output) => self.pads[slot] = Some(output),
                     Err(e) => {
@@ -466,11 +460,8 @@ impl Devices for Native {
                     fault.fail(self.now, reason.to_owned(), 2000);
                     return Ok(());
                 }
-                if fault.needs_recovery() && !pad.ready() {
-                    return Ok(());
-                }
             }
-            if fault.needs_recovery() {
+            if fault.needs_recovery() && pad.ready() {
                 fault.success();
             }
             Ok(())
@@ -500,6 +491,11 @@ impl Devices for Native {
         self.pending.pause(self.now, self.desktop.release());
         #[cfg(any(windows, target_os = "linux"))]
         for slot in 0..SLOTS {
+            #[cfg(target_os = "linux")]
+            if self.pads[slot].as_ref().is_some_and(|pad| !pad.ready()) {
+                self.unplug(slot);
+                continue;
+            }
             if self.faults[slot].blocked() {
                 self.unplug(slot);
             } else if let Some(pad) = self.pads[slot].as_mut()
@@ -515,16 +511,49 @@ impl Devices for Native {
 
 impl Native {
     fn ready(&self) -> [bool; SLOTS] {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let ready = self
             .pads
             .each_ref()
             .map(|p| p.as_ref().is_some_and(Output::ready));
-        #[cfg(target_os = "linux")]
-        let ready = self.pads.each_ref().map(Option::is_some);
         #[cfg(not(any(windows, target_os = "linux")))]
         let ready = [false; SLOTS];
         ready
+    }
+    fn protect(&mut self, input: &mut Input, enabled: bool) -> [Protection; SLOTS] {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let ready = self.ready();
+            let eligible = std::array::from_fn(|i| ready[i] && !self.faults[i].blocked());
+            input.protect_outputs(enabled, eligible, self.now)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // A game watching /dev/input directly can rescan every HID the
+            // instant we publish the Xbox. Prepare uinput first, then wait
+            // for the per-pad decision without blocking any other player.
+            let eligible = self.pads.each_ref().map(Option::is_some);
+            let mut status = input.protect_outputs(enabled, eligible, self.now);
+            for (i, state) in status.iter_mut().enumerate() {
+                let Some(pad) = self.pads[i].as_mut() else {
+                    continue;
+                };
+                if pad.ready() || *state == Protection::Starting {
+                    continue;
+                }
+                // Opt-out and unavailable protection still allow normal play.
+                // A failed create or first write releases the lease immediately.
+                if let Err(error) = pad.publish() {
+                    input.release_guard(i);
+                    *state = Protection::Inactive;
+                    self.pads[i] = None;
+                    self.faults[i].fail(self.now, error, 2000);
+                } else {
+                    self.faults[i].success();
+                }
+            }
+            status
+        }
     }
     fn report(&self, now: u64, ids: Ids, playing: bool) -> OutputReport {
         OutputReport {
@@ -734,7 +763,7 @@ struct Session {
     #[cfg(target_os = "linux")]
     hotplug: Option<std::os::unix::net::UnixDatagram>,
     protect: bool,
-    protection: [crate::input::Protection; SLOTS],
+    protection: [Protection; SLOTS],
     watch: Option<use_notice::Watch>,
     sounds: sounds::Playback,
     finder: finder::Finder,
@@ -753,7 +782,6 @@ impl Session {
         #[cfg(target_os = "linux")]
         {
             self.hotplug = None;
-            self.devices.announcing = Default::default();
         }
         let profile = player.map_or(0, |slot| self.play.players[slot].profile);
         let layers = self.play.players.each_ref().map(|p| p.layer);
@@ -1091,6 +1119,13 @@ impl Session {
             }
             edges.clear();
         }
+        if self.play.running {
+            let status = self.devices.protect(input, self.protect);
+            if self.protection != status {
+                self.protection = status;
+                notify(Notice::Protection(status))?;
+            }
+        }
         if let Some((ticket, slot)) = used {
             self.watch = None;
             let output = self.devices.report(ms, self.current.ids, self.play.running);
@@ -1100,24 +1135,6 @@ impl Session {
             ))?;
         }
         self.devices.check(&self.current.ids, self.play.running)?;
-        if self.play.running {
-            let ready = self.devices.ready();
-            let status = input.protect_outputs(
-                self.protect,
-                std::array::from_fn(|i| ready[i] && !self.devices.faults[i].blocked()),
-                ms,
-            );
-            if self.protection != status {
-                self.protection = status;
-                notify(Notice::Protection(status))?;
-            }
-            #[cfg(target_os = "linux")]
-            for (marker, state) in self.devices.announcing.iter_mut().zip(status) {
-                if state != crate::input::Protection::Starting {
-                    *marker = None;
-                }
-            }
-        }
         for (slot, h) in self.haptics.iter_mut().enumerate() {
             #[cfg(any(windows, target_os = "linux"))]
             if let Some(pad) = &mut self.devices.pads[slot] {

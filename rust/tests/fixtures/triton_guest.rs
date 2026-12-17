@@ -352,6 +352,10 @@ fn access_service() -> Receiver<Child> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o666)).unwrap();
     thread::spawn(move || {
         for stream in listener.incoming() {
+            // Expose the reconnect race even on a fast guest. A game using
+            // inotify can enumerate the raw pad as soon as Xbox appears.
+            // Keep the game polling during a realistic service startup.
+            thread::sleep(Duration::from_millis(80));
             let child = Command::new("/bin/padrelay-access")
                 .stdin(OwnedFd::from(stream.unwrap()))
                 .spawn()

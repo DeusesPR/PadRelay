@@ -59,7 +59,14 @@ static SDL_Gamepad *reconnect(SDL_Gamepad *old)
         pump();
         int count = 0;
         SDL_JoystickID *ids = SDL_GetGamepads(&count);
-        if (!ids || count > 1) fail("duplicate after reconnect");
+        if (!ids) fail("reconnect enumeration");
+        if (count > 1) {
+            for (int i = 0; i < count; ++i) {
+                fprintf(stderr, "Game client: SDL id %u, VID/PID %04x:%04x\n",
+                        ids[i], SDL_GetGamepadVendorForID(ids[i]), SDL_GetGamepadProductForID(ids[i]));
+            }
+            fail("duplicate after reconnect");
+        }
         if (count == 1) {
             if (SDL_GetGamepadVendorForID(ids[0]) != 0x045e ||
                 SDL_GetGamepadProductForID(ids[0]) != 0x028e)

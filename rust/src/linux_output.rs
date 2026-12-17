@@ -567,10 +567,22 @@ impl RumbleEffect {
     }
 }
 
+// UI_DEV_CREATE immediately wakes games that watch /dev/input directly.
+// Finish configuring the fd first, then let the relay publish the controller
+// once its physical-input request has resolved. Only the current state is
+// relevant to a newly opened gamepad. Never replay old presses on connect.
+#[derive(Clone, Copy)]
+enum Publication {
+    Prepared(Option<(u64, [i16; 6])>),
+    Published,
+    #[cfg(test)]
+    TestSocket,
+}
+
 struct OutputCore<B: Backend> {
     slot: usize,
     backend: B,
-    created: bool,
+    publication: Publication,
     has_submitted: bool,
     last_buttons: [bool; 11],
     last_axes: [i32; 8],
@@ -580,7 +592,14 @@ struct OutputCore<B: Backend> {
 }
 
 impl<B: Backend> OutputCore<B> {
-    fn init(slot: usize, mut backend: B) -> Result<Self, String> {
+    #[cfg(test)]
+    fn init(slot: usize, backend: B) -> Result<Self, String> {
+        let mut core = Self::prepare(slot, backend)?;
+        core.publish()?;
+        Ok(core)
+    }
+
+    fn prepare(slot: usize, mut backend: B) -> Result<Self, String> {
         let setup_res = Self::configure_device(&mut backend);
         if let Err(err) = setup_res {
             backend.close();
@@ -594,7 +613,7 @@ impl<B: Backend> OutputCore<B> {
         Self {
             slot,
             backend,
-            created: true,
+            publication: Publication::Prepared(None),
             has_submitted: false,
             last_buttons: [false; 11],
             last_axes: [0; 8],
@@ -727,12 +746,28 @@ impl<B: Backend> OutputCore<B> {
             name,
             ff_effects_max: FF_EFFECTS_MAX,
         };
-        backend.dev_setup(&dev_setup)?;
-        backend.dev_create()?;
+        backend.dev_setup(&dev_setup)
+    }
+
+    fn publish(&mut self) -> Result<(), String> {
+        let Publication::Prepared(report) = self.publication else {
+            return Ok(());
+        };
+        self.backend
+            .dev_create()
+            .map_err(|err| format!("uinput slot {}: {err}", self.slot))?;
+        self.publication = Publication::Published;
+        if let Some((buttons, axes)) = report {
+            self.submit(buttons, axes)?;
+        }
         Ok(())
     }
 
     fn submit(&mut self, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
+        if let Publication::Prepared(report) = &mut self.publication {
+            *report = Some((buttons, axes));
+            return Ok(());
+        }
         let mut next_buttons = [false; 11];
         for (i, &(mask, _)) in BUTTON_MAP.iter().enumerate() {
             next_buttons[i] = (buttons & mask) != 0;
@@ -798,6 +833,9 @@ impl<B: Backend> OutputCore<B> {
     }
 
     fn feedback_at(&mut self, now: Instant) -> Option<(u16, u16)> {
+        if matches!(self.publication, Publication::Prepared(_)) {
+            return None;
+        }
         for _ in 0..MAX_FEEDBACK_EVENTS_PER_POLL {
             match self.backend.read_event() {
                 Ok(Some(ev)) => self.handle_feedback_event(ev, now),
@@ -913,10 +951,9 @@ impl<B: Backend> OutputCore<B> {
 
 impl<B: Backend> Drop for OutputCore<B> {
     fn drop(&mut self) {
-        if self.created {
+        if matches!(self.publication, Publication::Published) {
             self.emit_neutral();
             let _ = self.backend.dev_destroy();
-            self.created = false;
         }
         self.backend.close();
     }
@@ -959,7 +996,7 @@ pub(crate) fn measurement_pair(slot: usize) -> (Output, impl FnMut() -> Option<b
         },
     );
     // Drop closes the socket without issuing UI_DEV_DESTROY.
-    core.created = false;
+    core.publication = Publication::TestSocket;
     (Output { core }, move || {
         const SIZE: usize = size_of::<InputEvent>();
         let mut buf = [0u8; 24 * SIZE];
@@ -991,8 +1028,7 @@ impl Output {
                 "Linux has no uinput device. Open Tools → Check setup for installation help.".to_owned(),
             _ => format!("Could not open the virtual controller device. {error}"),
         })?;
-        // A stable port lets the udev rule recognize only our own virtual
-        // Xbox. Never delay a real Xbox pad or another mapper's output.
+        // Preserve the same port identity across upgrades and reconnects.
         let ports = [
             c"padrelay-next/port0",
             c"padrelay-next/port1",
@@ -1002,8 +1038,16 @@ impl Output {
         if let Some(port) = ports.get(slot) {
             let _ = backend.ioctl_ptr(UI_SET_PHYS, port.as_ptr());
         }
-        let core = OutputCore::init(slot, backend)?;
+        let core = OutputCore::prepare(slot, backend)?;
         Ok(Self { core })
+    }
+
+    pub fn ready(&self) -> bool {
+        !matches!(self.core.publication, Publication::Prepared(_))
+    }
+
+    pub fn publish(&mut self) -> Result<(), String> {
+        self.core.publish()
     }
 
     pub fn submit(&mut self, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
@@ -1227,6 +1271,42 @@ mod tests {
         for ev in &last_write[..19] {
             assert_eq!(ev.value, 0, "all neutral events must be 0");
         }
+    }
+
+    #[test]
+    fn prepared_pad_waits_for_access_and_publishes_only_current_state() {
+        let (backend, state) = MockBackend::new();
+        let mut core = OutputCore::prepare(2, backend).unwrap();
+        core.submit(BIT_A, [32767; 6]).unwrap();
+        core.submit(BIT_B, [12000, 0, 0, 0, 0, 0]).unwrap();
+        assert_eq!(core.feedback_at(Instant::now()), None);
+        {
+            let st = state.borrow();
+            assert!(st.dev_setup.is_some());
+            assert!(!st.created);
+            assert!(st.writes.is_empty());
+        }
+        core.publish().unwrap();
+        core.publish().unwrap();
+        let st = state.borrow();
+        assert!(st.created);
+        assert_eq!(st.writes.len(), 1);
+        let events = &st.writes[0];
+        assert!(!events.contains(&InputEvent::new(EV_KEY, BTN_A, 1)));
+        assert!(events.contains(&InputEvent::new(EV_KEY, BTN_B, 1)));
+        assert!(events.contains(&InputEvent::new(EV_ABS, ABS_X, 12000)));
+    }
+
+    #[test]
+    fn cancelling_a_prepared_pad_closes_without_announcing_or_sending() {
+        let (backend, state) = MockBackend::new();
+        let mut core = OutputCore::prepare(0, backend).unwrap();
+        core.submit(BIT_B, [0; 6]).unwrap();
+        drop(core);
+        let st = state.borrow();
+        assert!(st.closed);
+        assert!(!st.created && !st.destroyed);
+        assert!(st.writes.is_empty());
     }
 
     #[test]

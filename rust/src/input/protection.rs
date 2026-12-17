@@ -1,4 +1,4 @@
-//! Only take the physical reader after the matching Xbox endpoint works.
+//! Only request protection after setting up the matching Xbox endpoint.
 //! Each lease belongs to a single SDL attachment, including on a shared puck.
 use super::{Input, MAX_SLOTS, Source, VALVE_VENDOR_ID, is_steam_controller};
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,11 @@ impl<L: Access> Guard<L> {
 impl Input {
     pub(crate) fn release_guards(&mut self) {
         self.guards = Default::default();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn release_guard(&mut self, slot: usize) {
+        self.guards[slot] = Guard::default();
     }
 
     pub(crate) fn protect_outputs(

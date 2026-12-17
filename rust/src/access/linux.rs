@@ -224,9 +224,8 @@ fn nodes(controller: &File) -> io::Result<(Vec<Node>, String)> {
     Ok((devices, name.to_string()))
 }
 
-// udev RUN hook. Defer only this add notification while a direct Play
-// session gets its Xbox endpoint. Never keep udev waiting for an offline
-// pad or an unsuccessful attach. No files, commands, or input reports.
+// Defer this controller's add notification while a direct Play session
+// claims it. No files, commands, or input reports.
 pub(super) fn settle(before: bool) {
     use std::{os::unix::net::UnixDatagram, time::Instant};
     let Ok(play) = rendezvous::address(rendezvous::PLAY) else {
@@ -249,32 +248,10 @@ pub(super) fn settle(before: bool) {
         return;
     };
     // A controller with no active request gets only the discovery window.
-    // Once the relay has an Xbox endpoint and is waiting on the service,
-    // keep both add events behind the same bounded lease handshake.
+    // Once the relay has configured uinput and is waiting on the service,
+    // keep the physical add event behind the same bounded lease handshake.
     let discovery = Instant::now() + Duration::from_millis(400);
     let deadline = discovery + Duration::from_millis(rendezvous::LEASE_TIMEOUT_MS);
-    if numbered(name, "input") {
-        let Ok(phys) = fs::read_to_string(dir.join("phys")) else {
-            return;
-        };
-        let Some(port) = phys
-            .trim()
-            .strip_prefix("padrelay-next/")
-            .filter(|s| numbered(s, "port"))
-        else {
-            return;
-        };
-        let Ok(pending) = rendezvous::address(port) else {
-            return;
-        };
-        while probe.connect_addr(&play).is_ok()
-            && probe.connect_addr(&pending).is_ok()
-            && Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        return;
-    }
     let child;
     let name = if numbered(name, "hidraw") {
         if !controller_interface(&dir.join("device")) {

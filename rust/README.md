@@ -18,12 +18,12 @@ Launch **PadRelay**. Connect your 2026 Steam Controller, choose **Play**, then s
 
 ### Prevent double input
 
-Choose **Play** first, then open the game normally. **Prevent double input automatically** is on by default for PadRelay input. Once the virtual Xbox controller is ready, PadRelay tries to keep other apps from reading the same physical pad. If you map A to B, the game should receive just B. You can still open games from their usual shortcuts or launchers.
+Choose **Play** first, then open the game normally. **Prevent double input automatically** is on by default for PadRelay input. PadRelay tries to keep other apps from reading the same physical pad. If you map A to B, the game should receive just B. You can still open games from their usual shortcuts or launchers.
 
 Open **Tools → Controller input → Fix double input** to check the last session or turn this off. Returning to the editor, disconnecting the pad or quitting the relay releases access. Steam Input uses its own controller route.
 
 - **Windows** uses the bundled controller reader. If another app already has the pad open, close it and choose **Play** again. PadRelay leaves the other app running.
-- **Linux** uses a small on-demand service installed by the desktop packages or the portable setup script. It requires systemd and the cgroup v2 device controller. The rule covers new device opens for your account, including other games and controller tools. Existing readers keep their handles.
+- **Linux** uses a small on-demand service installed by the desktop packages or the portable setup script. It requires systemd and the cgroup v2 device controller. On connection and reconnection, PadRelay checks access before announcing the new Xbox controller to games. If the service is unavailable, you can still play with shared access. The rule covers new device opens for your account, including other games and controller tools. Existing readers keep their handles.
 
 If your game was already open, restart it after choosing **Play**. If one press still triggers two actions, select only **Xbox 360 Controller** in the game. The same panel has two optional fallbacks for SDL games.
 
