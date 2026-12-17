@@ -1,5 +1,24 @@
 import { Ink, Heading, Muted, KeyButton, Divider } from "common.slint";
 
+// A button can receive keys before its focus highlight returns on window
+// activation. Navigate from the actual recipient of the key.
+component ResumeButton inherits KeyButton {
+    callback previous();
+    callback next();
+    handle-key(e) => {
+        if e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.UpArrow
+            || (e.text == Key.Tab && e.modifiers.shift) {
+            root.previous();
+            return true;
+        }
+        if e.text == Key.Tab || e.text == Key.RightArrow || e.text == Key.DownArrow {
+            root.next();
+            return true;
+        }
+        return false;
+    }
+}
+
 export component ResumePrompt inherits Rectangle {
     in property <bool> allow-saved;
     private property <bool> confirming: false;
@@ -20,21 +39,6 @@ export component ResumePrompt inherits Rectangle {
     FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape { root.go-back(); return accept; }
-            if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow
-                || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
-                if e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.UpArrow || e.modifiers.shift {
-                    if cancel.focused && root.choices { discard.focus(); }
-                    else if cancel.focused { save.focus(); }
-                    else if discard.focused { keep.focus(); }
-                    else if keep.focused { save.focus(); }
-                    else { cancel.focus(); }
-                } else {
-                    if cancel.focused { save.focus(); }
-                    else if save.focused && root.choices { keep.focus(); }
-                    else if keep.focused { discard.focus(); }
-                    else { cancel.focus(); }
-                }
-            }
             return accept;
         }
         Rectangle {
@@ -57,9 +61,11 @@ export component ResumePrompt inherits Rectangle {
                     text: root.confirming ? "Discard all unsaved changes?" : "Save changes before playing?";
                     font-size: 22px; horizontal-stretch: 1;
                 }
-                cancel := KeyButton {
+                cancel := ResumeButton {
                     title: root.confirming ? "Back" : "Cancel";
                     quiet: true; height: 40px; hit => { root.go-back(); }
+                    previous => { if root.choices { discard.focus(); } else { save.focus(); } }
+                    next => { save.focus(); }
                 }
             }
             Divider { x: 26px; y: 80px; width: parent.width - 52px; }
@@ -70,30 +76,36 @@ export component ResumePrompt inherits Rectangle {
                     "Save your recovered controls before playing, or cancel to review them first.";
                 wrap: word-wrap; font-size: 16px;
             }
-            save := KeyButton {
+            save := ResumeButton {
                 x: root.choices ? 26px : parent.width - self.width - 26px;
                 y: root.choices ? 100px : 156px; width: 174px; height: 44px;
                 title: root.confirming ? "Discard & play" : "Save & play";
                 icon: @image-url("icons/play.svg"); primary: true;
                 hit => { root.command(root.confirming ? "resume-discard" : "resume-save"); }
+                previous => { cancel.focus(); }
+                next => { if root.choices { keep.focus(); } else { cancel.focus(); } }
             }
             if root.choices : Muted {
                 x: 218px; y: save.y; height: save.height; width: 380px;
                 text: "Save all your edits and use them now."; font-size: 15px; wrap: word-wrap;
             }
-            keep := KeyButton {
+            keep := ResumeButton {
                 x: 26px; y: 158px; width: 174px; height: 44px;
                 title: "Keep draft & play"; enabled: root.choices; visible: root.choices;
                 hit => { root.command("resume-saved"); }
+                previous => { save.focus(); }
+                next => { discard.focus(); }
             }
             if root.choices : Muted {
                 x: 218px; y: keep.y; height: keep.height; width: 380px;
                 text: "Use saved controls. Keep your edits until you quit."; font-size: 15px; wrap: word-wrap;
             }
-            discard := KeyButton {
+            discard := ResumeButton {
                 x: 26px; y: 216px; width: 174px; height: 44px;
                 title: "Discard & play…"; tint: Ink.emphasis(#ff9a8c); enabled: root.choices; visible: root.choices;
                 hit => { root.confirming = true; cancel.focus(); }
+                previous => { keep.focus(); }
+                next => { cancel.focus(); }
             }
             if root.choices : Muted {
                 x: 218px; y: discard.y; height: discard.height; width: 380px;

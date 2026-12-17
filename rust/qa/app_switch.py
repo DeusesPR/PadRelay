@@ -284,6 +284,12 @@ class WindowsSwitch:
     def minimize(self):
         until("Windows auto-minimize", lambda: self.iconic(self.app.h))
 
+    def focus_message(self, active):
+        # Reproduce activation ordering on the private test window without
+        # changing global input focus. WM_SETFOCUS / WM_KILLFOCUS.
+        self.app.check_target()
+        self.w.require(self.w.post(self.app.h, 0x0007 if active else 0x0008, 0, 0))
+
     def restore_behind_game(self):
         self.show(self.app.h, 4)  # SW_SHOWNOACTIVATE
         until("editor restored behind game", lambda: not self.iconic(self.app.h))
@@ -651,7 +657,12 @@ def connect_in_game(exe, home, output):
         assert saved.read_bytes() == before
 
         edit_b(29)
+        if WINDOWS:
+            switch.focus_message(False)
+            editor.frame()
         app.key("Right")  # Move from Cancel to Save & play
+        if WINDOWS:
+            switch.focus_message(True)
         editor.frame("prompt-save-key")
         app.key("Return")
         until("Save & play to commit draft", lambda: saved.read_bytes() != before)
@@ -847,6 +858,16 @@ def run(exe, home, output):
         editor.click(929, 305)  # Cancel
         verify_draft("cancelled")
         prompt(11)
+        app.key("Left")  # Wrap from Cancel to Discard & play.
+        app.key("Return")
+        confirmation = editor.frame("discard-keyboard")
+        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800
+        # Only Back and Discard are available in the confirmation.
+        app.key("Right")
+        app.key("Right")
+        app.key("Return")
+        dialog = editor.frame()
+        assert editor.region(dialog, 398, 364, 160, 42).count(bytes.fromhex("ff7767")) > 850
         app.key("Escape")
         verify_draft("escaped")
         prompt(13)

@@ -166,9 +166,9 @@ export component KeyButton inherits Rectangle {
     in property <bool> dense;
     in property <length> type-size: dense ? 13px : 14px;
     in property <bool> compact;
-    out property <bool> focused: keys.has-focus;
     out property <bool> hovered: touch.has-hover || keys.has-focus;
     callback hit();
+    callback handle-key(KeyEvent) -> bool;
     min-height: compact ? 30px : 36px;
     private property <length> icon-space: icon.width > 0 && (!dense || title=="") ? icon-size + (title == "" ? 0px : 8px) : 0px;
     private property <length> group-width: min(self.width - 4px, root.icon-space + (root.title=="" ? 0px : caption.preferred-width));
@@ -214,6 +214,7 @@ export component KeyButton inherits Rectangle {
         width: 0px; enabled: root.enabled;
         key-pressed(e) => {
             if (e.text == Key.Space || e.text == Key.Return) {root.hit();return accept;}
+            if root.handle-key(e) { return accept; }
             return reject;
         }
     }
