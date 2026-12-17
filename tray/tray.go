@@ -46,8 +46,8 @@ type Options struct {
 	TrayClosed func()
 	// PrepareSteamInput runs before writing settings or releasing a controller.
 	PrepareSteamInput func(ctx context.Context) (bool, error)
-	// SetupPending shows the setup status line until setup completes.
-	SetupPending bool
+	// OpenStandalone switches back to the saved editor after a successful save.
+	OpenStandalone func()
 	// SetOverlay shows or hides the transparent overlay window.
 	SetOverlay func(enabled bool)
 	// RestartSteam restarts Steam to finish setup.
@@ -58,7 +58,33 @@ type Options struct {
 
 // Tray is the running tray icon.
 type Tray struct {
-	setupCh chan setup.Result
+	setupCh  chan setup.Result
+	activate chan struct{}
+	steamCh  chan SteamState
+}
+
+// SteamState enables Steam-specific controls only after their handlers exist.
+// The tray and the switch back to Standalone do not depend on a video driver,
+// Steam login, a working virtual controller or successful shortcut creation.
+type SteamState struct {
+	Ready  bool
+	Setup  setup.Result
+	Status string
+	Failed bool
+}
+
+func (t *Tray) SetSteamState(ctx context.Context, state SteamState) {
+	select {
+	case t.steamCh <- state:
+	case <-ctx.Done():
+	}
+}
+
+func (t *Tray) Activate() {
+	select {
+	case t.activate <- struct{}{}:
+	default:
+	}
 }
 
 // SetSetupResult updates the setup status line and the restart item.
@@ -73,7 +99,7 @@ func (t *Tray) SetSetupResult(r setup.Result) {
 func Run(ctx context.Context, o Options) *Tray {
 	t := &tray{
 		Options: o,
-		Tray:    &Tray{setupCh: make(chan setup.Result, 4)},
+		Tray:    &Tray{setupCh: make(chan setup.Result, 4), activate: make(chan struct{}, 1), steamCh: make(chan SteamState, 4)},
 		updater: updater{client: update.New(meta.Version)},
 	}
 	if o.Settings.Standalone {
@@ -88,21 +114,40 @@ func Run(ctx context.Context, o Options) *Tray {
 				}
 			})
 		}
-		// SDL has no video window or Windows message pump in Standalone mode.
-		go func() {
-			runtime.LockOSThread()
-			defer runtime.UnlockOSThread()
-			systray.Run(func() { t.onReady(ctx) }, func() { t.onExit(ctx) })
-		}()
-		return t.Tray
 	}
-	start, end := systray.RunWithExternalLoop(func() { t.onReady(ctx) }, func() { t.onExit(ctx) })
-	start()
+	// SDL may still be waiting for Steam or unable to create a renderer.
+	// Always give the tray its own message pump.
+	ready := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		end()
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		systray.Run(func() { close(ready) }, func() { t.onExit(ctx) })
 	}()
+	go t.awaitTray(ctx, ready)
 	return t.Tray
+}
+
+// Explorer can be unavailable at sign-in or on another Windows desktop.
+// Start menu recovery and the installer's Quit request must still work.
+// Exactly one goroutine handles mode changes before and after registration.
+func (t *tray) awaitTray(ctx context.Context, ready <-chan struct{}) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.activate:
+			t.handleActivation(ctx)
+		case <-t.SetupQuit:
+			t.handleQuit()
+		case <-ready:
+			if ctx.Err() == nil {
+				t.onReady(ctx)
+			} else {
+				systray.Quit()
+			}
+			return
+		}
+	}
 }
 
 const (
@@ -135,6 +180,8 @@ type tray struct {
 	playerProfilesItem *systray.MenuItem
 	firmwareItem       *systray.MenuItem
 	typeItems          map[string]*systray.MenuItem
+	typeMenu           *systray.MenuItem
+	steamReady         bool
 	gyroItem           *systray.MenuItem
 	overlayItem        *systray.MenuItem
 	autostartItem      *systray.MenuItem
@@ -158,7 +205,7 @@ func (t *tray) onReady(ctx context.Context) {
 	if t.Settings.Standalone {
 		systray.SetTooltip("PadRelay • Standalone\nClick to edit controls. Right-click for settings.")
 	} else {
-		systray.SetTooltip("PadRelay • Steam Input")
+		systray.SetTooltip("PadRelay • Steam Input\nClick to switch back to Standalone mode.")
 	}
 
 	t.aboutItem = systray.AddMenuItem("About PadRelay "+meta.Version, "Version, credits and open-source licenses")
@@ -170,6 +217,7 @@ func (t *tray) onReady(ctx context.Context) {
 			t.playerProfilesItem = systray.AddMenuItem("Player profiles…", "Choose saved controls for each player")
 		}
 	} else {
+		t.standaloneItem.SetTitle("Switch to Standalone mode")
 		t.addSteamItems()
 	}
 	t.firmwareItem = systray.AddMenuItem("Controller && puck firmware in Steam…", "Open Steam Settings to check your devices")
@@ -181,26 +229,20 @@ func (t *tray) onReady(ctx context.Context) {
 	t.logItem = systray.AddMenuItem("Open log folder", "")
 	t.quitItem = systray.AddMenuItem("Quit", "Exit PadRelay")
 
-	go func() {
-		t.run(ctx)
-		systray.Quit()
-	}()
+	t.run(ctx)
+	systray.Quit()
 }
 
 func (t *tray) addSteamItems() {
-	t.statusItem = systray.AddMenuItem("", "")
+	t.statusItem = systray.AddMenuItem("Steam Input is starting…", "")
 	t.statusItem.Disable()
 	t.restartSteamItem = systray.AddMenuItem(restartSteamMenuTitle, restartSteamMenuTooltip)
-	if !t.SetupPending {
-		t.statusItem.Hide()
-	} else {
-		t.statusItem.SetTitle("Setup: starting")
-	}
 	t.restartSteamItem.Hide()
 
 	systray.AddSeparator()
 
 	typeMenu := systray.AddMenuItem("Controller type", "Type of the emulated controller")
+	t.typeMenu = typeMenu
 	t.typeItems = map[string]*systray.MenuItem{}
 	for _, ct := range config.ControllerTypes {
 		t.typeItems[ct] = typeMenu.AddSubMenuItemCheckbox(ct, "", ct == t.Settings.ControllerType)
@@ -209,6 +251,42 @@ func (t *tray) addSteamItems() {
 	t.overlayItem = systray.AddMenuItemCheckbox("Enable Steam Overlay",
 		"Shows a transparent fullscreen window so the Steam overlay can draw", t.Settings.Overlay)
 	t.configuratorItem = systray.AddMenuItem("Edit layout in Steam", "Opens the Steam Input layout editor for the PadRelay marker")
+	t.enableSteam(false)
+}
+
+func (t *tray) enableSteam(ready bool) {
+	t.steamReady = ready
+	for _, item := range []*systray.MenuItem{t.typeMenu, t.gyroItem, t.overlayItem, t.configuratorItem} {
+		if ready {
+			item.Enable()
+		} else {
+			item.Disable()
+		}
+	}
+}
+
+func (t *tray) applySteamState(s SteamState) {
+	if s.Ready {
+		t.enableSteam(true)
+		t.applySetup(s.Setup)
+		return
+	}
+	t.enableSteam(false)
+	t.restartSteamItem.Hide()
+	t.statusItem.SetTitle(s.Status)
+	t.statusItem.Show()
+	if s.Failed {
+		t.notify("Steam Input is unavailable", "Choose Switch to Standalone mode in the PadRelay tray menu to keep playing.")
+	}
+}
+
+func (t *tray) handleActivation(ctx context.Context) {
+	if ctx.Err() != nil || t.Settings.Standalone {
+		return
+	}
+	if t.confirm("PadRelay is running in the tray in Steam Input mode.\n\nSwitch to Standalone mode and open your controller profiles?\n\nChoose No to keep Steam Input. Start Steam when you’re ready to play.", mbYesNo|mbDefButton2|mbIconInformation|mbSetForeground) {
+		t.handleStandalone(ctx)
+	}
 }
 
 func (t *tray) run(ctx context.Context) {
@@ -232,20 +310,36 @@ func (t *tray) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-t.activate:
+			t.handleActivation(ctx)
+		case s := <-t.steamCh:
+			t.applySteamState(s)
 		case r := <-t.setupCh:
-			t.applySetup(r)
+			if t.steamReady {
+				t.applySetup(r)
+			}
 		case <-clicks(t.aboutItem):
 			about.Show(0)
 		case ct := <-typeClicks:
-			t.handleControllerType(ct)
+			if t.steamReady {
+				t.handleControllerType(ct)
+			}
 		case <-clicks(t.gyroItem):
-			t.handleGyro()
+			if t.steamReady {
+				t.handleGyro()
+			}
 		case <-clicks(t.overlayItem):
-			t.handleOverlay()
+			if t.steamReady {
+				t.handleOverlay()
+			}
 		case <-clicks(t.configuratorItem):
-			t.handleConfigurator(ctx)
+			if t.steamReady {
+				t.handleConfigurator(ctx)
+			}
 		case <-clicks(t.restartSteamItem):
-			go t.handleRestartSteam(ctx)
+			if t.steamReady {
+				go t.handleRestartSteam(ctx)
+			}
 		case <-clicks(t.standaloneItem):
 			t.handleStandalone(ctx)
 		case <-t.tap:
@@ -353,7 +447,11 @@ func (t *tray) handleStandalone(ctx context.Context) {
 		Balloon("PadRelay", "Could not save the input mode")
 		return
 	}
-	t.Context.RestartFn()
+	if t.Settings.Standalone && t.OpenStandalone != nil {
+		t.OpenStandalone()
+	} else {
+		t.Context.RestartFn()
+	}
 }
 
 func (t *tray) handleQuit() {

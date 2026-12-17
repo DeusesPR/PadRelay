@@ -58,6 +58,7 @@ type appSession struct {
 	stop              context.CancelFunc
 	restart           atomic.Bool
 	restartForSetup   atomic.Bool
+	openStandalone    atomic.Bool
 	launchedViaSteam  bool
 	restartedForSetup bool
 }
@@ -69,6 +70,9 @@ type runMode func(context.Context, settings.Settings, *appSession) error
 func (s *PadRelay) launch(st settings.Settings, marker bool, args []string, name string, direct, steamInput runMode) error {
 	restartedForSetup := os.Getenv(SetupRestartedEnv) == "1"
 	_ = os.Unsetenv(SetupRestartedEnv)
+	// Keep the original process environment. Steam mode sets SDL filters
+	// and marker identifiers which must not leak into the Standalone editor.
+	launchEnv := os.Environ()
 	launchedViaSteam, _ := steam.LaunchedViaSteam()
 	activate, restartArgs := s.launchArgs(args, marker || launchedViaSteam, restartedForSetup)
 	instance, err := acquireInstance(name, activate, allowTrayForeground)
@@ -88,7 +92,11 @@ func (s *PadRelay) launch(st settings.Settings, marker bool, args []string, name
 	defer func() {
 		instance.close()
 		if app.restart.Load() || app.restartForSetup.Load() {
-			if err := relaunch(app.restartForSetup.Load(), restartArgs); err != nil {
+			if app.openStandalone.Load() {
+				restartArgs = standaloneArgs(restartArgs)
+				launchEnv = append(launchEnv, "SteamAppId=0")
+			}
+			if err := relaunch(app.restartForSetup.Load() && !app.openStandalone.Load(), restartArgs, launchEnv); err != nil {
 				slog.Error("Failed to restart PadRelay", "error", err)
 			}
 		}
@@ -152,6 +160,70 @@ func (s *PadRelay) runStandalone(ctx context.Context, st settings.Settings, app 
 }
 
 func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app *appSession) error {
+	cmdCtx := &cmd.Context{
+		QuitFn: func() {
+			slog.Warn("Shutting down: quit requested")
+			app.stop()
+		},
+		RestartFn: func() {
+			slog.Warn("Shutting down: restart requested")
+			app.restart.Store(true)
+			app.stop()
+		},
+		Config: &cmd.SessionConfig{
+			RunMisc:             &s.RunMisc,
+			ControllerEmulation: &s.ControllerEmulation,
+			KbMEmuation:         &s.KbMEmuation,
+			Viiper:              &s.Viiper,
+			Window:              &s.Window,
+			Steam:               &s.Steam,
+		},
+	}
+
+	st.ControllerType = s.DefaultControllerType
+	st.GyroPassthrough = s.GyroPassthrough
+	st.Overlay = s.Fullscreen
+	logDir, _ := helper.GetDataDir()
+	t := tray.Run(ctx, tray.Options{
+		Context:      cmdCtx,
+		Settings:     st,
+		SettingsPath: mustSettingsPath(),
+		SetupQuit:    app.instance.setupQuit,
+		OpenStandalone: func() {
+			app.openStandalone.Store(true)
+			cmdCtx.RestartFn()
+		},
+		SetOverlay: func(enabled bool) { s.setOverlay(cmdCtx, enabled) },
+		RestartSteam: func(ctx context.Context) error {
+			return setup.RestartSteam(ctx, setup.RealSteamControl{Config: &s.Steam}, setup.DefaultRestartTimings())
+		},
+		LogDir: logDir,
+	})
+
+	app.instance.listen(ctx, t.Activate)
+	if !s.NoSteam && !app.launchedViaSteam && !steam.ClientRunning() {
+		// The saved mode is never consent to start a closed Steam client.
+		// Keep the recovery path and update checks alive while it is absent.
+		t.SetSteamState(ctx, tray.SteamState{Status: "Waiting for Steam"})
+		if !waitForClient(ctx, steam.ClientRunning, time.Second) {
+			return nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	err := s.steamSession(runCtx, app, t, cmdCtx)
+	cancel()
+	if err != nil && ctx.Err() == nil {
+		slog.Error("Steam Input stopped. The tray is still available", "error", err)
+		t.SetSteamState(ctx, tray.SteamState{Failed: true, Status: "Steam Input unavailable - open the log folder for details"})
+		<-ctx.Done()
+	}
+	return nil
+}
+
+func (s *PadRelay) steamSession(ctx context.Context, app *appSession, t *tray.Tray, cmdCtx *cmd.Context) error {
 	defer s.cleanup()
 
 	if s.MaxFPS == 0 {
@@ -164,6 +236,7 @@ func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app 
 	SetSDLHints()
 
 	if s.WaitForLogin && !s.NoSteam && !app.launchedViaSteam {
+		t.SetSteamState(ctx, tray.SteamState{Status: "Waiting for Steam sign-in"})
 		s.waitForSteam(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -176,15 +249,19 @@ func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app 
 	markerReady := app.launchedViaSteam
 	var setupSvc *setup.Setup
 	setupPending := false
+	status := setup.Result{Outcome: setup.MarkerReady}
 	if !s.NoSteam && !app.launchedViaSteam {
 		setupSvc = &setup.Setup{Steam: setup.RealSteam{Config: &s.Steam}, AlreadyRestarted: app.restartedForSetup}
-		res := setupSvc.Step(ctx)
-		switch res.Outcome {
+		status = setupSvc.Step(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		switch status.Outcome {
 		case setup.MarkerReady, setup.MarkerCreated:
 			// Step already waited for a new shortcut to be visible. At this
 			// point neither the overlay nor SDL video has been initialized.
 			markerReady = s.applySteamEnv()
-			if !markerReady && res.Outcome == setup.MarkerCreated {
+			if !markerReady && status.Outcome == setup.MarkerCreated {
 				app.restartForSetup.Store(true)
 				return nil
 			}
@@ -247,62 +324,34 @@ func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app 
 		s.KeyboardMouseEmulation = false
 	}
 
-	cmdCtx := &cmd.Context{
-		WindowDispatcher: winDispatcher,
-		DeviceStore:      deviceStore,
-		ViiperBridge:     viiperBridge,
-		BindingEnforcer:  bindingEnforcer,
-		QuitFn: func() {
-			slog.Warn("Shutting down: quit requested")
-			app.stop()
-		},
-		RestartFn: func() {
-			slog.Warn("Shutting down: restart requested")
-			app.restart.Store(true)
-			app.stop()
-		},
-		Config: &cmd.SessionConfig{
-			RunMisc:             &s.RunMisc,
-			ControllerEmulation: &s.ControllerEmulation,
-			KbMEmuation:         &s.KbMEmuation,
-			Viiper:              &s.Viiper,
-			Window:              &s.Window,
-			Steam:               &s.Steam,
-		},
-	}
-
+	cmdCtx.WindowDispatcher = winDispatcher
+	cmdCtx.DeviceStore = deviceStore
+	cmdCtx.ViiperBridge = viiperBridge
+	cmdCtx.BindingEnforcer = bindingEnforcer
 	closeHandlers := registerEventHandlers(eventRouter, cmdCtx, window)
 	defer closeHandlers()
 
 	if markerReady && !s.NoSteam && !s.AllowSteamDesktopLayout {
 		go func() {
 			// HACK: attempt to workaround possible bug in Steam where inputs might get stuck
-			time.Sleep(2 * time.Second)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			if !steam.ClientRunning() || ctx.Err() != nil {
+				return
+			}
 			if err := bindingEnforcer.ForceOwnAppID(); err != nil {
 				slog.Error("Failed to force SteamInput layout", "error", err)
 			}
 		}()
 	}
 
-	st.ControllerType = s.DefaultControllerType
-	st.GyroPassthrough = s.GyroPassthrough
-	st.Overlay = s.Fullscreen
-	logDir, _ := helper.GetDataDir()
-	t := tray.Run(ctx, tray.Options{
-		Context:      cmdCtx,
-		Settings:     st,
-		SettingsPath: mustSettingsPath(),
-		SetupQuit:    app.instance.setupQuit,
-		SetupPending: setupPending,
-		SetOverlay:   func(enabled bool) { s.setOverlay(cmdCtx, enabled) },
-		RestartSteam: func(ctx context.Context) error {
-			return setup.RestartSteam(ctx, setup.RealSteamControl{Config: &s.Steam}, setup.DefaultRestartTimings())
-		},
-		LogDir: logDir,
-	})
-	app.instance.listen(ctx, func() {
-		tray.Balloon("PadRelay is using Steam Input", "Right-click PadRelay near the clock and choose Edit layout in Steam or Standalone mode.")
-	})
+	if s.Fullscreen || s.KeyboardMouseEmulation {
+		s.setOverlay(cmdCtx, true)
+	}
+	t.SetSteamState(ctx, tray.SteamState{Ready: true, Setup: status})
 
 	if !s.NoSteam {
 		go s.watchSteam(ctx, bindingEnforcer, markerReady && !s.AllowSteamDesktopLayout)
@@ -322,10 +371,6 @@ func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app 
 				app.stop()
 			}
 		}()
-	}
-
-	if s.Fullscreen || s.KeyboardMouseEmulation {
-		s.setOverlay(cmdCtx, true)
 	}
 
 	return s.run(ctx, renderer, window, eventRouter, winDispatcher)
@@ -373,13 +418,13 @@ func (s *PadRelay) launchArgs(args []string, steamLaunch, setupRestart bool) (ac
 	return activate, restart
 }
 
-func relaunch(afterSetup bool, args []string) error {
+func relaunch(afterSetup bool, args, env []string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	child := exec.Command(executable, args...)
-	child.Env = os.Environ()
+	child.Env = env
 	if afterSetup {
 		child.Env = append(child.Env, SetupRestartedEnv+"=1")
 	}
@@ -389,14 +434,37 @@ func relaunch(afterSetup bool, args []string) error {
 	return child.Process.Release()
 }
 
-func (s *PadRelay) waitForSteam(ctx context.Context) {
-	if !steam.ClientRunning() {
-		slog.Info("Starting Steam")
-		if err := steam.StartClient(&s.Steam); err != nil {
-			slog.Warn("Could not start Steam", "error", err)
-			return
+// Only the explicit switch back opens profiles. Other restarts stay quiet.
+func standaloneArgs(args []string) []string {
+	var kept []string
+	for i, arg := range args {
+		if arg == "--" {
+			return append(append(kept, "--open-editor"), args[i:]...)
+		}
+		if key, _, _ := strings.Cut(arg, "="); key != "--open-editor" && key != "--marker" {
+			kept = append(kept, arg)
 		}
 	}
+	return append(kept, "--open-editor")
+}
+
+func waitForClient(ctx context.Context, running func() bool, interval time.Duration) bool {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if running() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+	return false
+}
+
+func (s *PadRelay) waitForSteam(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(time.Second)
