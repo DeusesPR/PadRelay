@@ -377,7 +377,7 @@ fn curl_plan_stays_on_the_official_list() {
         "https://api.github.com/repos/DeusesPR/PadRelay/releases"
     );
     assert!(!RELEASES.contains("latest"));
-    let plan = transport::request(RELEASES, MAX_BODY as u64, "0.1.0-dev").unwrap();
+    let plan = transport::request(RELEASES, MAX_BODY as u64, "0.1.0-dev", true).unwrap();
     let args: Vec<_> = plan
         .get_args()
         .map(|v| v.to_str().unwrap().to_owned())
@@ -391,7 +391,9 @@ fn curl_plan_stays_on_the_official_list() {
                 .any(|pair| pair[0] == left && pair[1] == right)
         };
         assert!(has("--max-redirs", "0"));
-        assert!(has("--max-time", "15"));
+        assert!(has("--connect-timeout", "20"));
+        assert!(has("--max-time", "45"));
+        assert!(args.iter().any(|arg| arg == "--compressed"));
         assert!(has("--max-filesize", "4194304"));
         assert!(has("--proto", "=https"));
         assert!(has("--proto-redir", "=https"));
@@ -421,6 +423,32 @@ fn curl_plan_stays_on_the_official_list() {
         assert_eq!(CURL_LINUX, "/usr/bin/curl");
         assert!(CURL_LINUX.starts_with('/'));
         assert!(!CURL_LINUX.contains(".."));
+    }
+}
+
+#[test]
+fn compression_is_optional_and_never_changes_a_download() {
+    for (url, size, compress, timeout) in [
+        (RELEASES, MAX_BODY as u64, false, "45"),
+        (
+            "https://github.com/owner/project/SHA256SUMS.txt",
+            512,
+            true,
+            "45",
+        ),
+        (
+            "https://release-assets.githubusercontent.com/file",
+            30_000_000,
+            true,
+            "900",
+        ),
+    ] {
+        let plan = transport::request(url, size, "2.0.0", compress).unwrap();
+        let args: Vec<_> = plan.get_args().map(|v| v.to_str().unwrap()).collect();
+        assert!(!args.contains(&"--compressed"));
+        assert!(args.windows(2).any(|w| w == ["--max-time", timeout]));
+        assert_eq!(args.contains(&"--speed-limit"), timeout == "900");
+        assert_eq!(args.contains(&"--speed-time"), timeout == "900");
     }
 }
 

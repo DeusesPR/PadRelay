@@ -61,8 +61,16 @@ pub(super) trait Fetch {
     ) -> Result<(), String>;
 }
 
-pub(super) fn request(url: &str, limit: u64, version: &str) -> Result<Command, String> {
+pub(super) fn request(
+    url: &str,
+    limit: u64,
+    version: &str,
+    compress_feed: bool,
+) -> Result<Command, String> {
     let mut cmd = Command::new(curl_program().ok_or(ERR)?);
+    // Allow large installers to make steady progress on slower links. The
+    // release list and small checksum files use the shorter deadline.
+    let package = url != RELEASES && limit > 65536;
     cmd.args([
         "-q",
         "--proto",
@@ -77,9 +85,9 @@ pub(super) fn request(url: &str, limit: u64, version: &str) -> Result<Command, S
         "--noproxy",
         "*",
         "--connect-timeout",
-        "10",
+        "20",
         "--max-time",
-        if url == RELEASES { "15" } else { "120" },
+        if package { "900" } else { "45" },
         "--max-filesize",
         &limit.max(65536).to_string(),
         "--silent",
@@ -88,7 +96,15 @@ pub(super) fn request(url: &str, limit: u64, version: &str) -> Result<Command, S
         "--user-agent",
         &user_agent(version),
     ]);
+    if package {
+        cmd.args(["--speed-limit", "1024", "--speed-time", "45"]);
+    }
     if url == RELEASES {
+        // Negotiate compression only for JSON. Its decoded length is bounded in
+        // feed(). Asset sizes and digests always cover the original bytes.
+        if compress_feed {
+            cmd.arg("--compressed");
+        }
         cmd.args(["--header", "Accept: application/vnd.github+json"]);
     }
     cmd.args(["--", url])
@@ -125,13 +141,19 @@ impl Fetch for Progress {
         consume: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut url = initial.to_string();
+        let mut compress_feed = initial == RELEASES;
         for attempt in 0..=2 {
             self.mark(0)?;
-            let mut cmd = request(&url, limit, env!("CARGO_PKG_VERSION"))?;
+            let mut cmd = request(&url, limit, env!("CARGO_PKG_VERSION"), compress_feed)?;
             let mut child = cmd.spawn().map_err(|_| ERR)?;
             let mut input = BufReader::new(child.stdout.take().ok_or(ERR)?);
             *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+            let mut empty = false;
             let outcome = self.mark(0).and_then(|_| {
+                if compress_feed && input.fill_buf().is_ok_and(|bytes| bytes.is_empty()) {
+                    empty = true;
+                    return Err(ERR.into());
+                }
                 let target = headers(&mut input, initial != RELEASES && attempt < 2)?;
                 if target.is_none() {
                     consume(&mut input)?;
@@ -145,12 +167,19 @@ impl Fetch for Progress {
                 .unwrap_or_else(|e| e.into_inner())
                 .take()
                 .unwrap();
-            if !matches!(&outcome, Ok(None)) {
+            if !empty && !matches!(&outcome, Ok(None)) {
                 // A redirect body is never part of the package. Don't wait
                 // for it or let it fill a pipe while we verify the next URL.
                 let _ = child.kill();
             }
             let status = child.wait();
+            // Some system curl builds reject --compressed during option
+            // parsing (2) or lack the feature (4). Retry once with no encoding
+            // only if the program exited before sending any HTTP response.
+            if empty && matches!(status.as_ref().ok().and_then(|s| s.code()), Some(2 | 4)) {
+                compress_feed = false;
+                continue;
+            }
             match outcome? {
                 Some(next) => url = next,
                 None if status.is_ok_and(|s| s.success()) => return Ok(()),

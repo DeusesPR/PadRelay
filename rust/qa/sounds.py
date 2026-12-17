@@ -133,6 +133,14 @@ def run(exe, home, options, from_finder):
         editor.click(678, 481)
         capture("selection")
         editor.size(800, 400)
+        # The editor can be ready before the controller helper finishes
+        # loading SDL. A disabled preview button intentionally ignores clicks.
+        def pad_ready():
+            button = editor.region(editor.frame(), 14, 305, 85, 28)
+            return button.count(bytes.fromhex("ff7767")) > 400
+
+        app.hover(editor.px(149), editor.px(16))
+        until("Pad 1 preview to become enabled", pad_ready, timeout=30)
         capture("trim-compact")
         editor.click(45, 320)
         last("881f")
