@@ -7,7 +7,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.0.0-rc.2'
+    [string]$Version = '2.0.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,7 +53,10 @@ Assert-NotMatch $iss '9D3AF7D3-1AC5-4942-81B8-57FB06A5772C' 'AppId must be disti
 Assert-Match $iss '(?m)^AppId=\{\{[0-9A-F-]+\}\r?$' 'AppId must be a valid escaped GUID.'
 Assert-Match $iss '(?m)^AppName=PadRelay\r?$' 'AppName must be PadRelay.'
 Assert-Match $iss '(?m)^DefaultDirName=\{localappdata\}\\PadRelay-Next\r?$' 'Install path must be {localappdata}\PadRelay-Next.'
-Assert-Match $iss '(?m)^DefaultGroupName=PadRelay \(Preview\)\r?$' 'The preview must have its own Start menu group.'
+Assert-Match $iss '(?m)^DefaultGroupName=PadRelay\r?$' 'Start menu name must be PadRelay.'
+Assert-Match $iss '(?m)^Name: "\{userprograms\}\\PadRelay\\PadRelay";' 'Keep the Start shortcut separate from Legacy.'
+Assert-Match $iss "(?m)^Name: .*userdesktop.*PadRelay.*Check: ShortcutAvailable" 'Check the desktop link before replacing it.'
+Assert-Match $iss 'Check: NeedSeparateDesktopIcon;' 'Keep an existing Legacy desktop shortcut.'
 Assert-Match $iss '(?m)^OutputBaseFilename=PadRelay-Next-Setup-x64\r?$' 'OutputBaseFilename must be PadRelay-Next-Setup-x64.'
 
 # Per-user x64 only
@@ -222,7 +225,7 @@ if ($OutDir) {
 
     Assert-True ($productName -eq 'PadRelay') "Unexpected ProductName: '$productName'"
     Assert-True ($productVersion -eq $Version) "Unexpected ProductVersion: '$productVersion' (expected '$Version')"
-    Assert-True ($fileDescription -like 'PadRelay * Preview Setup*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
+    Assert-True ($fileDescription -like 'PadRelay * Setup*' -and $fileDescription -like '*x64*') "Unexpected FileDescription: '$fileDescription'"
     Assert-True ($companyName -eq 'PadRelay contributors') "Unexpected CompanyName: '$companyName'"
     Assert-True ($fileVersion -eq $Version) "Unexpected FileVersion: '$fileVersion'"
 

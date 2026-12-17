@@ -32,10 +32,12 @@ app=$base/AppData/Local/PadRelay-Next
 old=$base/AppData/Roaming/PadRelay
 prefs=$base/AppData/Roaming/PadRelay-Next/preferences.json
 menu="$base/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
-panel="$menu/PadRelay (Preview).lnk"
-icon="$base/Desktop/PadRelay (Preview).lnk"
+panel="$menu/PadRelay/PadRelay.lnk"
+icon="$base/Desktop/PadRelay (2.0).lnk"
 prior_panel="$menu/PadRelay Next.lnk"
 prior_icon="$base/Desktop/PadRelay Next.lnk"
+preview_panel="$menu/PadRelay (Preview).lnk"
+preview_icon="$base/Desktop/PadRelay (Preview).lnk"
 key='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 driver='HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1'
 owned='"C:\users\tester\AppData\Local\PadRelay-Next\PadRelay-Next.exe" --play'
@@ -90,6 +92,13 @@ test -f "$icon"
 test ! -e "$prior_panel"
 test ! -e "$prior_icon"
 check_user
+mv -- "$panel" "$preview_panel"
+mv -- "$icon" "$preview_icon"
+install_app
+test -f "$icon"
+test ! -e "$preview_panel"
+test ! -e "$preview_icon"
+check_user
 remove_app
 if wine reg query "$key" /v 'PadRelay Next' >/dev/null 2>&1; then echo 'Left stale sign-in command'; exit 1; fi
 wine reg add "$key" /v 'PadRelay Next' /d "$other" /f
@@ -98,5 +107,14 @@ install_app
 remove_app
 grep -Fx 'unrelated shortcut' "$prior_panel"
 wine reg query "$key" /v 'PadRelay Next' |grep -F -- "$other"
+# With the simulated Legacy desktop shortcut out of the way, the app has
+# its normal name on the desktop as well as in the Start menu.
+mv -- "$base/Desktop/PadRelay.lnk" "$base/Desktop/Legacy.lnk"
+sha256sum "$menu/PadRelay.lnk" "$base/Desktop/Legacy.lnk" >legacy.sha
+icon="$base/Desktop/PadRelay.lnk"
+install_app /TASKS=desktopicon
+test -f "$icon"
+test ! -f "$base/Desktop/PadRelay (2.0).lnk"
+remove_app
 echo 'Windows package lifecycle passed in Wine'
 CHECK

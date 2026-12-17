@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-user installer for the PadRelay Linux preview.
+# Per-user installer for the PadRelay 2 for Linux.
 # Copies the editor into the user account. Does not request root, install a
 # systemd unit, or copy the udev setup script into the home directory.
 set -euo pipefail
@@ -151,7 +151,7 @@ matches_exec() {
 
 owned_desktop() {
     [[ -f "$DESKTOP" && ! -L "$DESKTOP" ]] &&
-        grep -Fxq 'X-PadRelay-Next-Preview=true' "$DESKTOP" &&
+        grep -Fxq -e 'X-PadRelay-Next=true' -e 'X-PadRelay-Next-Preview=true' "$DESKTOP" &&
         matches_exec "$EXEC_LINE" "$DESKTOP"
 }
 
@@ -215,7 +215,7 @@ mkdir -p "$next/lib" "$next/icons"
 install -m 0755 "$LAUNCHER_SRC" "$next/padrelay-next"
 install -m 0755 "$BIN_SRC" "$next/lib/padrelay-next"
 install -m 0644 "$SO_SRC" "$next/lib/libSDL3.so.0"
-for doc in README.md NOTICE-LINUX.md SOURCE-REVISION.txt PREVIEW.md RUNTIME-NOTES.txt; do
+for doc in README.md NOTICE-LINUX.md SOURCE-REVISION.txt RUNTIME-NOTES.txt; do
     install -m 0644 "$SCRIPT_DIR/$doc" "$next/$doc"
 done
 cp -R -- "$SCRIPT_DIR/licenses" "$next/licenses"
@@ -236,4 +236,4 @@ done
 install -m 0644 "$stage/desktop" "$DESKTOP"
 refresh_user_caches
 echo "Installed PadRelay under $APP_DIR"
-echo "Open PadRelay (Preview) from the application menu, or run $LINK."
+echo "Open PadRelay from the application menu, or run $LINK."

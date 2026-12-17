@@ -1,11 +1,11 @@
-# Build the separate per-user Windows x64 Inno Setup preview installer for PadRelay.
+# Build the separate per-user Windows x64 Inno Setup installer for PadRelay.
 # Offline only: never executes the installer, touches user profile data, or downloads drivers.
 param(
     [string]$Iscc,
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.0.0-rc.2'
+    [string]$Version = '2.0.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ $packagingDir = $PSScriptRoot
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $packagingDir '..\..\..')).Path
 
 if ($Version -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$') {
-    throw "Invalid version '$Version'. Expected semantic version such as '2.0.0-rc.2'."
+    throw "Invalid version '$Version'. Expected semantic version such as '2.0.0'."
 }
 $numericVersion = "$($Matches[1]).0"
 

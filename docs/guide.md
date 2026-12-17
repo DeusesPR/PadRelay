@@ -1,6 +1,6 @@
 # PadRelay Legacy player guide
 
-This guide covers the original Windows app. For the Rust preview, see the [PadRelay guide](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust).
+This guide covers the original Windows app. For PadRelay 2.0, see the [PadRelay guide](../rust/README.md).
 
 [Download for Windows x64](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) · [Play together](#play-together) · [Test a button](#test-a-button) · [Game profiles](#game-profiles) · [Share controls](#share-a-layout) · [Steam Input](#steam-input) · [Troubleshooting](#troubleshooting)
 

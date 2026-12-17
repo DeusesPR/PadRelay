@@ -1,4 +1,6 @@
-# Building PadRelay on Windows
+# Building PadRelay Legacy on Windows
+
+For PadRelay 2.0, follow the [Windows and Linux build guide](../rust/README.md#build-from-source).
 
 ## Developer build
 

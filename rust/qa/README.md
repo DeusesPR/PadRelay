@@ -68,7 +68,7 @@ From the repository root on Windows with Ubuntu as your default WSL distribution
 wsl.exe --exec bash rust/qa/ubuntu-guest.sh
 ```
 
-On Ubuntu, use `bash rust/qa/ubuntu-guest.sh`. You need the [editor build dependencies](../README.md#linux-x86-64), BusyBox static, cpio, gzip, file and Python 3. The script uses your configured Ubuntu package indexes. It downloads QEMU and a guest kernel into `$XDG_CACHE_HOME/PadRelay-Next` (by default `~/.cache/PadRelay-Next`). Both are extracted there. No new kernel, udev rule or driver is installed on the host. New builds use the same cache or an existing `CARGO_TARGET_DIR`. On Ubuntu 22.04, you can also test the newer kernel with `PADRELAY_GUEST_META=linux-image-virtual-hwe-22.04`.
+On Ubuntu, use `bash rust/qa/ubuntu-guest.sh`. You need the [editor build dependencies](../README.md#linux), BusyBox static, cpio, gzip, file and Python 3. The script uses your configured Ubuntu package indexes. It downloads QEMU and a guest kernel into `$XDG_CACHE_HOME/PadRelay-Next` (by default `~/.cache/PadRelay-Next`). Both are extracted there. No new kernel, udev rule or driver is installed on the host. New builds use the same cache or an existing `CARGO_TARGET_DIR`. On Ubuntu 22.04, you can also test the newer kernel with `PADRELAY_GUEST_META=linux-image-virtual-hwe-22.04`.
 
 On other Linux distributions, supply a readable kernel with `CONFIG_INPUT_UINPUT=y`, `CONFIG_INPUT_EVDEV=y`, devtmpfs and initramfs support. Install `qemu-system-x86_64`, then run the following command.
 

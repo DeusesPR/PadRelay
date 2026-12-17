@@ -1,5 +1,5 @@
 #!/bin/sh
-# Post-remove hook for the PadRelay preview (.deb).
+# Post-remove hook for PadRelay 2 (.deb).
 # Reloads udev after this package's rules are gone and refreshes desktop caches.
 # Leaves ~/.config/PadRelay-Next and the stable ~/.config/padrelay tree in place.
 set -e

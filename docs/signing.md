@@ -1,8 +1,8 @@
 # Code signing policy
 
-**PadRelay Legacy 1.2.1 is unsigned.** Windows may show “Unknown publisher.” Download the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.1) and [check its SHA-256 hash](guide.md#verify-your-download). A matching hash tells you that the file matches the published download. It does not establish who signed a file.
+**PadRelay 2.0.0 and PadRelay Legacy 1.2.1 are unsigned.** Windows may show “Unknown publisher.” Download the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases) and [check its SHA-256 hash](../README.md#verify-your-download). A matching hash tells you that the file matches the published download. It does not establish who signed a file.
 
-[DeusesPR](https://github.com/DeusesPR) is the sole maintainer, committer, reviewer and release approver. The maintainer reviews contributions and build changes, checks the release commit and approves each signing request individually. The [Windows build](https://github.com/DeusesPR/PadRelay/actions/workflows/windows.yml) runs on a GitHub-hosted machine and produces unsigned builds. It cannot publish a release.
+[DeusesPR](https://github.com/DeusesPR) is the sole maintainer, committer, reviewer and release approver. The maintainer reviews contributions and build changes, checks the release commit and approves each signing request individually. The [Legacy Windows build](https://github.com/DeusesPR/PadRelay/actions/workflows/windows.yml) runs on a GitHub-hosted machine and produces unsigned builds. It cannot publish a release.
 
 If the project is accepted by the [SignPath Foundation](https://signpath.org/terms), the following credit will apply to releases signed through the program.
 

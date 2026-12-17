@@ -2,11 +2,11 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Download PadRelay 2.0 RC2**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.2) · [Build for Windows or Linux](#build-a-local-preview) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Download PadRelay 2.0.0**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
-This is the Rust edition, previously called **PadRelay Next**. Quit any running copy, then install RC2 manually. You can upgrade directly from RC1. The in-app update checker looks for stable releases. The Windows installer is unsigned. Look for **PadRelay (Preview)** in Start or your application menu. An upgrade keeps your existing preview settings. The setup file, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` so older shortcuts and updates keep working.
+Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
-The original Windows and Linux editions are now called **PadRelay Legacy** on GitHub. Their installed shortcuts still say **PadRelay**. Quit Legacy before using a controller with the preview. [Copy your controls](#switch-computers-or-bring-over-a-layout) to try the preview while keeping the originals.
+The original Windows and Linux editions are called **PadRelay Legacy** on GitHub. Their installed shortcuts still say **PadRelay**. Quit Legacy before using a controller with PadRelay 2. [Copy your controls](#switch-computers-or-bring-over-a-layout) to keep your original profiles.
 
 ![PadRelay with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
 
@@ -14,7 +14,7 @@ Hover over a label or a control in the photo to see its white outline. Click to 
 
 ## Play without Steam
 
-Launch **PadRelay (Preview)**. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
+Launch **PadRelay**. Connect your 2026 Steam Controller, choose **Play**, then start your game. **PadRelay input** is the default on Windows and Linux. Steam can stay closed.
 
 ### Prevent double input
 
@@ -67,7 +67,7 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
-- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies which preview you are running.
+- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies the exact revision you are running.
 
 ### Aim with the mouse
 
@@ -151,14 +151,14 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 | Platform | Live Xbox output | Terminal tools |
 | --- | --- | --- |
 | Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
-| Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Package guide](packaging/linux/README.md) | `padrelay-next help` |
+| Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Player guide](packaging/linux/PLAYER-GUIDE.md) | `padrelay-next help` |
 
-## Build a local preview
+## Build from source
 
-Use a current stable Rust toolchain. The [RC2 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0-rc.2/PadRelay-v2.0.0-rc.2-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.0.0 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-v2.0.0-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 ```sh
-git clone --branch padrelay-next-v2.0.0-rc.2 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.0 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features

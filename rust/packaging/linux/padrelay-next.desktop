@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=PadRelay (Preview)
-GenericName=Steam Controller preview
-Comment=PadRelay 2.0.0-rc.2 preview editor for the 2026 Steam Controller
+Name=PadRelay
+GenericName=Steam Controller configuration
+Comment=Remap the 2026 Steam Controller for games and desktop use
 Exec=/usr/bin/padrelay-next
 Icon=padrelay-next
 Terminal=false
 Categories=Settings;HardwareSettings;
-Keywords=controller;gamepad;steam;xbox;uinput;remap;joystick;preview;
+Keywords=controller;gamepad;steam;xbox;uinput;remap;joystick;gyro;
 StartupNotify=true
 StartupWMClass=padrelay-next
-X-PadRelay-Next-Preview=true
+X-PadRelay-Next=true

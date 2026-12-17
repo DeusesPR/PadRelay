@@ -1,16 +1,16 @@
-# PadRelay for Linux · 2.0.0-rc.2 preview
+# PadRelay for Linux · 2.0.0
 
-This is a native x86-64 desktop preview of the Rust and Slint editor. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
+PadRelay maps a 2026 Steam Controller to Xbox controls, a keyboard or a mouse on x86-64 Linux. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
 The program runs as your desktop user. It is not an elevated app. It loads `libSDL3.so.0` from the same directory as the `padrelay-next` executable. Keep those two files together.
 
 ## Launch
 
-- Installed package: open **PadRelay (Preview)** in the application menu, or run `padrelay-next`.
+- Installed package: open **PadRelay** in the application menu, or run `padrelay-next`.
 - Portable archive: run `./padrelay-next` from the extracted folder.
 - Offline editor, without opening a controller: `padrelay-next --offline`.
 
-Quit any other controller relay before testing this preview. Test keeps game, keyboard, and mouse output paused. With a controller and `/dev/uinput` available, **Save & play** starts the relay.
+Quit any other controller relay before choosing **Play**. Test keeps game, keyboard, and mouse output paused. With a controller and `/dev/uinput` available, **Save & play** starts the relay.
 
 Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The PadRelay Legacy profile directory is left alone.
 
@@ -58,14 +58,20 @@ Use **Preview once** to compare sounds. Choose **Import audio…** to trim a loc
 
 **Tools → Controller sounds** offers optional connection and disconnection sounds. A three-second Steam hold can play a 1.5-second goodbye if the button is free. Your Steam mappings take priority. Factory startup and shutdown sounds stay unchanged. Controller sounds stay on this PC.
 
+## Mouse and gyro
+
+In **Edit**, choose **L pad** or **R pad**, then **Move**. Choose either Xbox stick, mouse movement or a D-pad. For mouse movement, try **Linear** at **100%**. Lift your finger before repositioning it.
+
+Choose **Gyro** and an output. Under **Activate gyro**, use **More…** for shortcuts. Hold, toggle or pause with a single input, all inputs together or any one input. Physical keys and mouse buttons require a local X11 session. Controller controls and the keys and mouse buttons they send work on Wayland too.
+
 ## Test coverage
 
 The Linux kernel tests exercise four virtual controllers, keyboard, mouse and the rumble path using simulated controller input. Physical controller input, in-game output, wireless reconnection and motor feedback still need end-to-end checks on hardware.
 
 ## Source and licenses
 
-`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.0~rc.2`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
+`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.0`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
 
-This binary preview is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
+This binary is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
 
 PadRelay is based on SISR by Peter Repukat (Alia5). PadRelay is an independent project and is not affiliated with Valve Corporation or Microsoft Corporation. Steam, Steam Controller, and Xbox are trademarks of their owners.

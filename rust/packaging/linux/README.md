@@ -1,4 +1,4 @@
-# PadRelay Linux preview packages
+# PadRelay Linux packages
 
 Build Ubuntu 24.04 `.deb`, `.rpm`, and portable `.tar.gz` packages for the native PadRelay editor. These packages use the id `padrelay-next`. Installing them leaves all PadRelay Legacy files and settings in place.
 
@@ -20,7 +20,7 @@ Both arguments are required. Use the Rust toolchain and offline Cargo cache used
 - `PadRelay-Next-linux-x86_64.deb` and `.sha256`
 - `PadRelay-Next-linux-x86_64.rpm` and `.sha256`
 
-Version `2.0.0-rc.2` is recorded in the packages as Debian/RPM version `2.0.0~rc.2`.
+Debian and RPM both use version `2.0.0`, which upgrades the earlier release candidates.
 
 The script does not install the packages, reload udev on the host, open a controller, or modify the input directory.
 

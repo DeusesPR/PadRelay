@@ -1,6 +1,6 @@
 # PadRelay Legacy for Linux · Desktop preview 0.3.0
 
-For the Rust editor shared with Windows, see [PadRelay](https://github.com/DeusesPR/PadRelay/tree/rust-next/rust).
+For the Rust editor shared with Windows, see [PadRelay](../rust/README.md).
 
 Use a 2026 Steam Controller as an Xbox controller without running Steam. This x86-64 preview includes a graphical editor and offline testing. Physical controllers and games still need field testing.
 

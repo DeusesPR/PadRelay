@@ -15,10 +15,12 @@ What did you expect instead?
 
 ## Your setup
 
-- PadRelay version and mode (Standalone or Steam Input)
-- Windows version and display scaling
+- PadRelay version and input mode (PadRelay input, Steam Input or Legacy)
+- Windows version or Linux distribution and display session (X11 or Wayland)
+- Display scaling for visual problems
 - Controller model and connection (puck, cable or Bluetooth)
 - Game or launcher, if relevant
 - What **Test** shows for the input and output
+- For aiming issues, include the source (stick, trackpad or gyro), output, sensitivity, activation shortcut and what felt wrong
 
 Please remove account IDs, private paths and personal information from any screenshots or logs. Do not attach raw Steam layout exports.

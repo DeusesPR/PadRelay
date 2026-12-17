@@ -1,9 +1,9 @@
-PadRelay 2.0.0-rc.2 (Preview) - First-Use Guide
+PadRelay 2.0.0 - First-Use Guide
 ===================================================
 
 Start playing
 -------------
-Open PadRelay (Preview) from Start. Quit PadRelay Legacy if it is running.
+Open PadRelay from Start. Quit PadRelay Legacy if it is running.
 Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 Choose Play and open your game. PadRelay input works with Steam closed.
 Try Edit > How to remap to practice without changing your settings.
@@ -41,6 +41,16 @@ To switch back, choose Tools > Controller input > Use PadRelay input.
 For live Steam layouts, open Tools > Controller input > Advanced > Watch setup.
 If a controller is missing, choose Tools, then Check setup.
 
+Aim with a trackpad or gyro
+---------------------------
+In Edit, select L pad or R pad, then Move. Choose Mouse movement,
+either Xbox stick or a D-pad. Try Linear at 100% for mouse movement.
+
+In Gyro, choose the output and then Activate gyro. Use More to combine
+controls, keys and mouse buttons. You can hold, toggle or pause with a
+shortcut. The selected controls keep their usual actions. Use Test
+to check when gyro turns on, then Play to move the system pointer.
+
 Find a controller
 -----------------
 Select the connected pad, choose Tools > Find controller and click Find.
@@ -68,16 +78,15 @@ run the following line.
 Use simulate to check a layout without a controller. Use configure to try
 edits in a draft. Type save to keep the changes or quit to discard them.
 
-Separate Preview Installation
------------------------------
-PadRelay installs into its own per-user folder:
-  %LOCALAPPDATA%\PadRelay-Next
+Upgrading to PadRelay
+---------------------
+Setup installs PadRelay in %LOCALAPPDATA%\PadRelay-Next. On Windows,
+look for the PadRelay shortcut inside the PadRelay Start menu folder.
 
-Your profiles, game library, and backups are stored separately in:
-  %APPDATA%\PadRelay-Next
+Your profiles, game library and backups stay in %APPDATA%\PadRelay-Next.
 
-This preview does not overwrite or disturb an installation of PadRelay Legacy.
-If you used PadRelay Next, the preview keeps those settings. Choose
+PadRelay installs alongside PadRelay Legacy and leaves its profiles in place.
+PadRelay keeps your PadRelay Next and RC settings. Choose
 Guide > Bring over Legacy profiles to copy older controls.
 
 Virtual Controller Driver (usbip-win2)

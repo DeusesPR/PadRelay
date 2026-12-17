@@ -1,65 +1,50 @@
 # PadRelay
 
-**Use your 2026 Steam Controller on Windows or Linux without installing or running Steam.**
+**Play with your 2026 Steam Controller on Windows or Linux without running Steam.** PadRelay presents an Xbox 360 controller to your game. You can remap buttons, use the trackpads and gyro for aiming, and share the same layouts between systems.
 
-[**PadRelay 2.0 RC2**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.2) adds automatic double input protection on Windows and Linux. Quit PadRelay Legacy, choose **Play** in the preview, then open your game as usual. [See how it works](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#prevent-double-input).
+## Download PadRelay 2.0.0
 
-[**Download RC2 for Windows or Linux**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0-rc.2) · [Remap your first button](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#remap-your-first-button) · [Bring over your controls](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0-rc.2/rust#switch-computers-or-bring-over-a-layout)
+| System | Download |
+| --- | --- |
+| Windows x64 | [Windows Setup](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-Setup-x64.exe) |
+| Ubuntu or Debian x86-64 | [DEB package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.deb) |
+| Fedora or compatible x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.rpm) |
+| Other Linux x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.tar.gz) · [Setup guide](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-## PadRelay Legacy
+[Release notes](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0) · [SHA-256 checksums](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/SHA256SUMS.txt) · [Player guide](rust/README.md)
 
-The original Windows and Linux editions are now **PadRelay Legacy**. The downloads below still show **PadRelay** on your computer. Existing installations and saved profiles keep working.
-
-[**Download for Windows x64 · 1.2.1**](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) · [**Linux .deb · 0.3.0**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.deb) · [**Linux .rpm · 0.3.0**](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-x86_64.rpm) · [Watch the 30-second demo](https://deusespr.github.io/PadRelay/#trailer) · [Explore the editor](https://deusespr.github.io/PadRelay/editor.html) · [Player guide](docs/guide.md)
-
-PadRelay Legacy makes your controller appear as an Xbox 360 controller. Play games with Xbox controller support without adding them to Steam. Your games can still require their own launchers.
-
-**Linux desktop preview** · [Install and get started](linux/README.md) with clickable front and back views, per-player profiles, keyboard and mouse actions, offline testing and JSON layouts shared with Windows. Hardware feedback is welcome.
-
-## Windows features
-
-- **Edit with confidence.** Undo or redo a change, restore recent saves, calibrate each player slot and [check your setup](docs/guide.md#tools-for-each-player).
-- **Plug in and play.** Connect over USB-C, a paired puck or Bluetooth. Standalone is the default. [Steam Input](docs/guide.md#steam-input) is optional.
-- **Remap buttons and set actions.** Click a control on the front or back, or press it on the controller. Add **Rapid** repeats or choose **Switch sets** on any button to hold or toggle another set. [Test your changes](docs/guide.md#test-a-button) and simulated shortcuts before saving, even with the controller disconnected.
-- **Play together.** Use [one to four controllers](docs/guide.md#play-together) in Standalone. Each player gets a separate Xbox controller in games that support local multiplayer. Use **Player profiles** in the tray to pick different controls for each person.
-- **Keep controls for each game.** Find installed Steam, Epic, GOG and Xbox games. PadRelay [switches profiles](docs/guide.md#game-profiles) when you bring a game to the front.
-- **Use the whole controller.** Aim with gyro, turn a trackpad into a mouse or put jump on a rear paddle. Switch between [action sets](docs/guide.md#switch-controls-during-play) with a held button, a two-button shortcut, vibration, a pop-up or a custom sound.
-- **Save and share layouts.** Open **Layouts & sharing** to save reusable copies in **My layouts** or export one JSON file with optional sounds. A friend can [import and test it](docs/guide.md#share-a-layout) on their own PC. [Browse community layouts](https://github.com/DeusesPR/PadRelay/issues?q=is%3Aissue%20label%3Alayout) or [share your own](https://github.com/DeusesPR/PadRelay/issues/new?template=layout.md).
-
-[![PadRelay’s native Windows editor showing B mapped to Xbox X](docs/media/PadRelay-4K.png)](https://deusespr.github.io/PadRelay/editor.html)
+**Upgrading from RC1 or RC2?** Quit PadRelay from the tray, then install the new package. Look for **PadRelay** in your application menu. Your saved controls stay in place. The filenames still include `Next` so existing installations can update.
 
 ## Start playing
 
-1. [Download PadRelay Legacy](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) on Windows 10 version 1903 or later or Windows 11 x64. Keep **Standalone** selected. Setup checks the USB/IP driver and installs it if needed. Windows may ask for administrator permission or a restart.
-2. [Connect your controller](docs/guide.md#connect-your-controller) and open PadRelay. Use the default controls or edit them, then try **Test**. Choose **Save & play** to save and minimize, or **Save** (**Save changes** while offline) to keep editing.
-3. With default controls, choose **Minimize to play** and start your game. Click the PadRelay icon near the clock to return. Game input pauses while the editor is open.
+1. Install PadRelay. Windows may warn about the unsigned installer. If Setup offers the **usbip-win2** driver, install it for Xbox output. You can use the editor and **Test** without it.
+2. Open **PadRelay**. Connect the controller by USB-C, a paired puck or Bluetooth. Quit any other controller relay.
+3. Choose **Play**, then open your game as usual. [Automatic double input protection](rust/README.md#prevent-double-input) helps games see just the remapped controller.
 
-**Stuck in Steam Input on Windows?** Install 1.2.1 over your copy, open PadRelay from Start and choose **Yes** to return to Standalone with your saved profiles.
+![PadRelay with the left rear paddle mapped to repeat Xbox X](rust/docs/binding.png)
 
-**The 1.2.1 installer is unsigned.** Windows may show a warning. Get the installer from [GitHub Releases](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.1) and [check your download](docs/guide.md#verify-your-download). [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
+## Make the controls yours
 
-## Performance
+- **[Remap a button](rust/README.md#remap-your-first-button)** by clicking it on the controller diagram. Start with **All games**. Add a game when it needs different controls.
+- **[Aim with a touchpad](rust/README.md#aim-with-the-mouse)** by selecting **L pad** or **R pad**, then **Move → Send movement to**. Choose the mouse, either Xbox stick or a D-pad.
+- **[Set up gyro](rust/README.md#choose-when-gyro-is-active)** with a button, touch, trigger or combination. Hold to aim, toggle on a press or pause while held. You can also use physical keys and mouse buttons on Windows and local X11.
+- **[Share a layout](rust/README.md#switch-computers-or-bring-over-a-layout)** with another player or between Windows and Linux. Check a new mapping in **Test** before saving it.
+- **[Find a controller](rust/README.md#find-a-controller-and-try-sounds)** or choose a sound for connecting and disconnecting. PadRelay leaves the controller firmware alone.
 
-In five synthetic Windows runs of version 1.1.0 across **499,996 events**, the PadRelay test process used a median **2.19% of one logical CPU** with one active simulated controller and **2.42% with four** on a Ryzen 9 9900X. All **124,999 button changes** reached the simulated reader.
+[Get help with a control](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose) · [Build from source](rust/README.md#build-from-source) · [Test and package](rust/qa/README.md) · [Contribute](CONTRIBUTING.md)
 
-With one simulated controller, the relay mapped 99% of decoded events within **20.4 µs** in the median run. The slowest simulated reader delivery across all runs took **50.43 ms**. These synthetic results exclude physical hardware, wireless, driver, game and display delays. [See the performance report](https://deusespr.github.io/PadRelay/performance.html) and [raw relay data](docs/benchmarks/relay.csv).
+## Verify your download
 
-## Help and development
+Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/SHA256SUMS.txt) from the same release. In your downloads folder, run `Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe` in PowerShell or `sha256sum --check --ignore-missing SHA256SUMS.txt` on Linux. The Windows hash should match the line for the installer. On Linux, look for your package name followed by `OK`.
 
-[Get help](docs/guide.md#troubleshooting) · [Help with a control or layout](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md) · [Check for updates](docs/guide.md#updates-and-firmware) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose) · [Fork PadRelay](https://github.com/DeusesPR/PadRelay/fork) · [Contribute](CONTRIBUTING.md)
+## PadRelay Legacy
 
-Stuck setting up a control? [Tell us what you want it to do](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md).
+The earlier Windows and Linux editions remain available. They install separately and may still be called **PadRelay** on your computer. Quit Legacy before using PadRelay 2. Choose **Guide → Bring over Legacy profiles** in PadRelay to copy your controls while keeping the originals.
 
-To build PadRelay Legacy on Windows x64, install Git, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake and Ninja. With the tools on your PATH, run
-
-```powershell
-git clone --recurse-submodules https://github.com/DeusesPR/PadRelay.git
-Set-Location PadRelay
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Build.ps1 -Dev
-```
-
-The [developer build](docs/development.md) runs tests and produces native previews without opening Steam or installing a driver. The [complete source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-v1.2.1-source.zip) includes SDL and the Go dependencies.
+[Windows 1.2.1](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.1) · [Linux 0.3.0](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.0) · [Legacy Windows guide](docs/guide.md) · [Legacy Linux guide](linux/README.md) · [Legacy editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Legacy builds](docs/development.md)
 
 ## License
 
-Free software under the [GNU GPL version 3 or later](LICENSE.txt). Based on [SISR](https://github.com/Alia5/SISR) and [VIIPER](https://github.com/Alia5/VIIPER) by Peter Repukat. See [credits and third-party notices](NOTICE.md). PadRelay is independent of Valve and Microsoft.
+PadRelay source is available under the [GNU GPL version 3 or later](LICENSE.txt). The Rust edition ships under GPL version 3 with Slint. See the [Windows notices](rust/packaging/windows/THIRD-PARTY-NOTICES.txt) and [Linux notices](rust/packaging/linux/NOTICE-LINUX.md).
+
+Based on [SISR](https://github.com/Alia5/SISR) and [VIIPER](https://github.com/Alia5/VIIPER) by Peter Repukat. See [credits and third-party notices](NOTICE.md). PadRelay is independent of Valve and Microsoft.

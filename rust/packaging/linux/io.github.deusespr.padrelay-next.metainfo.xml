@@ -4,10 +4,10 @@
   <metadata_license>FSFAP</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <name>PadRelay</name>
-  <summary>Preview editor for the 2026 Steam Controller</summary>
+  <summary>Remap the 2026 Steam Controller for games and desktop use</summary>
   <description>
     <p>
-      PadRelay 2.0.0-rc.2 is a native Linux preview of the Rust and Slint
+      PadRelay 2.0.0 is a native Linux controller
       editor. It is a separate package from the PadRelay Legacy desktop build.
       Installing it leaves PadRelay Legacy, its menu entry and its udev rules in place.
     </p>
@@ -21,8 +21,8 @@
     <p>
       Offline editing and the in-app Test view are available without a controller.
       Try controls offline, import a Steam layout or share controls with
-      Windows users. Physical controller play, wireless reconnection and
-      rumble still need end-to-end checks on hardware.
+      Windows users. Use either trackpad as a mouse or stick and choose
+      a shortcut for gyro aiming.
     </p>
   </description>
   <launchable type="desktop-id">padrelay-next.desktop</launchable>
@@ -36,6 +36,6 @@
     <category>HardwareSettings</category>
   </categories>
   <releases>
-    <release version="2.0.0-rc.2" date="2026-12-16" type="development"/>
+    <release version="2.0.0" date="2026-12-17" type="stable"/>
   </releases>
 </component>

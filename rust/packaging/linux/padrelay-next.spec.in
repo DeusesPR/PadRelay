@@ -6,7 +6,7 @@ Name:           padrelay-next
 Version:        @VERSION@
 Release:        @RELEASE@
 BuildArch:      x86_64
-Summary:        Preview editor for the 2026 Steam Controller
+Summary:        Remap the 2026 Steam Controller for games and desktop use
 License:        GPL-3.0-only
 URL:            https://github.com/DeusesPR/PadRelay
 AutoReqProv:    no
@@ -32,7 +32,7 @@ Recommends:     hicolor-icon-theme
 Recommends:     (pipewire-libs or pulseaudio-libs or alsa-lib or libasound2)
 
 %description
-PadRelay is a native Linux preview of the Rust and Slint
+PadRelay is a native Linux controller
 editor. It is packaged as padrelay-next and leaves the PadRelay Legacy
 package, menu entry, and udev rules in place.
 
@@ -42,8 +42,8 @@ XDG_CONFIG_HOME. A session udev rule can allow access to /dev/uinput and
 the 2026 Steam Controller hidraw devices.
 
 Try controls offline, import a Steam layout or share controls with
-Windows users. Physical controller play, wireless reconnection and
-rumble still need end-to-end checks on hardware.
+Windows users. Use either trackpad as a mouse or stick and choose
+a shortcut for gyro aiming.
 
 %install
 rm -rf %{buildroot}

@@ -1,8 +1,8 @@
-PadRelay 2.0.0-rc.2 (Windows x64 Preview)
+PadRelay 2.0.0 (Windows x64)
 Third-Party Notices, Licenses, and Credits
 =============================================
 
-This preview of PadRelay uses Rust and Slint. It installs separately from PadRelay Legacy.
+PadRelay uses Rust and Slint. It installs separately from PadRelay Legacy.
 Copyright (c) 2025-2026 Peter Repukat (Alia5)
 Copyright (c) 2026 PadRelay contributors
 

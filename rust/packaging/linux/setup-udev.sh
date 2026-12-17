@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time udev setup for the PadRelay preview.
+# One-time udev setup for PadRelay 2.
 # Writes only PadRelay's rule and module-load files.
 # Run as root for a real install. Use --prefix for an isolated staging directory.
 set -euo pipefail

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the PadRelay Linux x86_64 preview.
+# Package the PadRelay Linux x86_64 release.
 #
 # Usage:
 #   bash rust/packaging/linux/package.sh [input directory] [output directory]
@@ -224,8 +224,7 @@ install_icons() {
 copy_shared_docs() {
     local dest="$1"
     mkdir -p "${dest}"
-    install_regular "${SCRIPT_DIR}/PREVIEW.md" "${dest}/PREVIEW.md" 0644
-    install_regular "${SCRIPT_DIR}/PREVIEW.md" "${dest}/README.md" 0644
+    install_regular "${SCRIPT_DIR}/PLAYER-GUIDE.md" "${dest}/README.md" 0644
     install_regular "${SCRIPT_DIR}/NOTICE-LINUX.md" "${dest}/NOTICE-LINUX.md" 0644
     install_regular "${HOLD}/SOURCE-REVISION.txt" "${dest}/SOURCE-REVISION.txt" 0644
     install_regular "${HOLD}/RUNTIME-NOTES.txt" "${dest}/RUNTIME-NOTES.txt" 0644
@@ -301,7 +300,7 @@ Files: *
 Copyright: 2025-2026 Peter Repukat (Alia5)
            2026 PadRelay contributors
 License: GPL-3.0-only
- PadRelay project source is GPL-3.0-or-later. This preview binary is
+ PadRelay project source is GPL-3.0-or-later. This binary is
  distributed under GPL-3.0-only because it links Slint under GPL-3.0-only.
  The GPL text is in /usr/share/common-licenses/GPL-3 and under
  /usr/share/doc/padrelay-next/licenses/PadRelay/LICENSE.txt.
@@ -345,8 +344,8 @@ Homepage: https://github.com/DeusesPR/PadRelay
 Installed-Size: ${INSTALLED_SIZE}
 Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxi6, libxcursor1, libdbus-1-3, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libudev1, udev, curl, xdg-utils, xdg-desktop-portal
 Recommends: hicolor-icon-theme, libpipewire-0.3-0t64 | libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
-Description: Preview editor for the 2026 Steam Controller
- PadRelay is a native Linux preview of the Rust and Slint
+Description: Remap the 2026 Steam Controller for games and desktop use
+ PadRelay is a native Linux controller
  editor. It is a separate package from the PadRelay Legacy desktop build
  and leaves that package, its menu entry, and its udev rules in place.
  .
@@ -357,8 +356,8 @@ Description: Preview editor for the 2026 Steam Controller
  Controller hidraw devices.
  .
  Try controls offline, import a Steam layout or share controls with
- Windows users. Physical controller play, wireless reconnection and
- rumble still need end-to-end checks on hardware.
+ Windows users. Use either trackpad as a mouse or stick and choose
+ a shortcut for gyro aiming.
 EOF
 chmod 0644 "${DEB_ROOT}/DEBIAN/control"
 install -m 0755 "${SCRIPT_DIR}/deb-postinst.sh" "${DEB_ROOT}/DEBIAN/postinst"

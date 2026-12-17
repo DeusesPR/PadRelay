@@ -8,7 +8,7 @@
   #define RepoRoot "..\..\.."
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.0.0-rc.2"
+  #define AppVersion "2.0.0"
 #endif
 #ifndef VersionInfoVersion
   #define VersionInfoVersion "2.0.0.0"
@@ -19,14 +19,14 @@
 AppId={{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905}
 AppName=PadRelay
 AppVersion={#AppVersion}
-AppVerName=PadRelay {#AppVersion} (Preview)
-UninstallDisplayName=PadRelay ({#AppVersion} Preview)
+AppVerName=PadRelay {#AppVersion}
+UninstallDisplayName=PadRelay {#AppVersion}
 VersionInfoVersion={#VersionInfoVersion}
 VersionInfoProductName=PadRelay
 VersionInfoProductVersion={#VersionInfoVersion}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoTextVersion={#AppVersion}
-VersionInfoDescription=PadRelay {#AppVersion} Preview Setup for Windows x64
+VersionInfoDescription=PadRelay {#AppVersion} Setup for Windows x64
 VersionInfoCompany=PadRelay contributors
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
@@ -34,7 +34,7 @@ AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
 AppUpdatesURL=https://github.com/DeusesPR/PadRelay/releases
 AppCopyright=Copyright 2025-2026 Peter Repukat and PadRelay contributors
 DefaultDirName={localappdata}\PadRelay-Next
-DefaultGroupName=PadRelay (Preview)
+DefaultGroupName=PadRelay
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -57,7 +57,7 @@ SolidCompression=yes
 LicenseFile={#RepoRoot}\LICENSE.txt
 SetupIconFile={#RepoRoot}\assets\logo\padrelay.ico
 UninstallDisplayIcon={app}\PadRelay-Next.exe
-; Check only this preview's installed binaries before replacing or removing files.
+; Check only the installed PadRelay 2 binaries before replacing or removing files.
 CloseApplications=no
 
 [Messages]
@@ -75,10 +75,10 @@ FinishedHeadingLabel=PadRelay is installed
 FinishedLabel=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
 FinishedLabelNoIcons=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
 FinishedRestartLabel=The driver installer asked Windows to restart. You can restart later. The editor and mapping tester work before then.%n%nRestart now?
-ClickFinish=Quit PadRelay Legacy before using a controller with this preview.
+ClickFinish=Quit PadRelay Legacy before using a controller with PadRelay.
 
 [Tasks]
-Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay (Preview)"; GroupDescription: "Shortcuts"; Flags: unchecked
+Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay"; GroupDescription: "Shortcuts"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\PadRelay-Next.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -90,12 +90,18 @@ Source: "{#StageDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreve
 Source: "{#StageDir}\FIRST-USE-GUIDE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Dirs]
+; The root PadRelay.lnk may still launch Legacy.
+Name: "{userprograms}\PadRelay"
+
 [Icons]
-Name: "{userprograms}\PadRelay (Preview)"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion} Preview"; BeforeInstall: UpgradeShortcut('{userprograms}')
-Name: "{userdesktop}\PadRelay (Preview)"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion} Preview"; Tasks: desktopicon; BeforeInstall: UpgradeShortcut('{userdesktop}')
+Name: "{userprograms}\PadRelay\PadRelay"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion}"; Check: ShortcutAvailable('{userprograms}\PadRelay\PadRelay'); BeforeInstall: UpgradeShortcut('{userprograms}', 'PadRelay\PadRelay')
+Name: "{userdesktop}\PadRelay"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion}"; Tasks: desktopicon; Check: ShortcutAvailable('{userdesktop}\PadRelay'); BeforeInstall: UpgradeShortcut('{userdesktop}', 'PadRelay')
+; Only use a versioned desktop link if that name belongs to another app.
+Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Comment: "PadRelay {#AppVersion}"; Tasks: desktopicon; Check: NeedSeparateDesktopIcon; BeforeInstall: UpgradeShortcut('{userdesktop}', 'PadRelay (2.0)')
 
 [Run]
-; Optional launch of this preview only. The usbip-win2 installer is not a [Run] entry.
+; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
 Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 ; Setup leaves sign-in entries unchanged during installation.
@@ -134,32 +140,55 @@ type
     function Load(Path: String; Mode: DWORD): HResult;
   end;
 
-// Only move a shortcut that belongs to this exact install. The original
-// PadRelay.lnk belongs to Legacy and may be in the same Start menu.
-procedure UpgradeShortcut(const Folder: String);
+// Never replace a Legacy or custom shortcut, even if the name matches.
+function OwnedShortcut(const Path: String): Boolean;
 var
-  OldLink, NewLink, Target, Args: String;
+  Target, Args: String;
   Link: IShellLinkW;
 begin
-  OldLink := ExpandConstant(Folder + '\PadRelay Next.lnk');
-  NewLink := ExpandConstant(Folder + '\PadRelay (Preview).lnk');
-  if not FileExists(OldLink) or FileExists(NewLink) then
-    Exit;
+  Result := False;
   try
     Link := IShellLinkW(CreateComObject(StringToGuid('{00021401-0000-0000-C000-000000000046}')));
-    OleCheck(IPersistFile(Link).Load(OldLink, 0));
+    OleCheck(IPersistFile(Link).Load(Path, 0));
     SetLength(Target, 32768);
     SetLength(Args, 32768);
     OleCheck(Link.GetPath(Target, Length(Target), 0, 4));
     OleCheck(Link.GetArguments(Args, Length(Args)));
     Target := Copy(Target, 1, Pos(#0, Target) - 1);
-    if (Args[1] = #0) and
-       (CompareText(Target, ExpandConstant('{app}\PadRelay-Next.exe')) = 0) then
-      if not RenameFile(OldLink, NewLink) then
-        Log('Kept the previous shortcut because it could not be renamed.');
+    Result := (Args[1] = #0) and
+      (CompareText(Target, ExpandConstant('{app}\PadRelay-Next.exe')) = 0);
   except
-    Log('Kept the previous shortcut because its target could not be verified.');
+    Log('Kept the existing shortcut because its target could not be verified.');
   end;
+end;
+
+function ShortcutAvailable(const Name: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant(Name + '.lnk');
+  Result := not FileExists(Path) or OwnedShortcut(Path);
+end;
+
+function NeedSeparateDesktopIcon(): Boolean;
+begin
+  Result := not ShortcutAvailable('{userdesktop}\PadRelay') and
+    ShortcutAvailable('{userdesktop}\PadRelay (2.0)');
+end;
+
+procedure UpgradeShortcut(const Folder, Name: String);
+var
+  OldLink, NewLink: String;
+begin
+  NewLink := ExpandConstant(Folder + '\' + Name + '.lnk');
+  if FileExists(NewLink) then
+    Exit;
+  OldLink := ExpandConstant(Folder + '\PadRelay (Preview).lnk');
+  if not (FileExists(OldLink) and OwnedShortcut(OldLink)) then
+    OldLink := ExpandConstant(Folder + '\PadRelay Next.lnk');
+  if FileExists(OldLink) and OwnedShortcut(OldLink) then
+    if not RenameFile(OldLink, NewLink) then
+      Log('Kept the previous shortcut because it could not be renamed.');
 end;
 
 function UserChoseDriverInstall(): Boolean;
@@ -177,7 +206,7 @@ begin
   else
     Result := 'Detected an existing usbip-win2 driver.';
   Result := Result + ' PadRelay will reuse it and will not repair, upgrade, or remove it.' + #13#10#13#10 +
-    'PadRelay Legacy and its settings stay in place. Profiles for this preview stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
+    'PadRelay Legacy and its settings stay in place. PadRelay profiles stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
     'You can edit and test as soon as Setup finishes.';
   if (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
     Result := Result + #13#10#13#10 +
