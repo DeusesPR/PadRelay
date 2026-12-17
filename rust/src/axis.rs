@@ -1,6 +1,7 @@
 //! The seven analog sources use the same names, ranges and response curves on
 //! every platform. Source indexes belong to a layout, never to an SDL device.
-use crate::layout::INPUTS;
+pub mod activation;
+pub use activation::Activation;
 use serde::{Deserialize, Serialize};
 
 pub const N: usize = 7;
@@ -111,8 +112,8 @@ pub struct Axis {
     pub threshold: u8,
     #[serde(default, skip_serializing_if = "zero")]
     pub soft: u8,
-    #[serde(default, with = "activation", skip_serializing_if = "Option::is_none")]
-    pub activation: Option<u8>,
+    #[serde(default, skip_serializing_if = "Activation::is_always")]
+    pub activation: Activation,
 }
 
 fn zero(i: &u8) -> bool {
@@ -120,31 +121,6 @@ fn zero(i: &u8) -> bool {
 }
 fn is_false(i: &bool) -> bool {
     !*i
-}
-
-mod activation {
-    use super::*;
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u8>, D::Error> {
-        let value = String::deserialize(de)?;
-        if value.is_empty() {
-            return Ok(None);
-        }
-        INPUTS
-            .iter()
-            .position(|s| *s == value)
-            .map(|n| Some(n as u8))
-            .ok_or_else(|| serde::de::Error::custom("unknown gyro activation button"))
-    }
-    pub fn serialize<S: serde::Serializer>(id: &Option<u8>, ser: S) -> Result<S::Ok, S::Error> {
-        match id {
-            Some(i) => ser.serialize_str(
-                INPUTS
-                    .get(*i as usize)
-                    .ok_or_else(|| serde::ser::Error::custom("invalid gyro button"))?,
-            ),
-            None => ser.serialize_str(""),
-        }
-    }
 }
 
 impl Axis {
@@ -163,7 +139,7 @@ impl Axis {
             invert_y: false,
             threshold: if matches!(index, 2 | 3) { 70 } else { 0 },
             soft: 0,
-            activation: None,
+            activation: Activation::default(),
         }
     }
 
@@ -206,10 +182,8 @@ impl Axis {
             self.threshold = 0;
             self.soft = 0;
         }
-        if let Some(source) = self.activation
-            && (index != 6 || source as usize >= INPUTS.len())
-        {
-            return Err("Choose a controller button to activate the gyro.".into());
+        if index != 6 && !self.activation.is_always() {
+            return Err("Only the gyro has an activation shortcut.".into());
         }
         Ok(self)
     }
@@ -317,7 +291,7 @@ mod tests {
                 let mut axis = Axis::stock(i);
                 axis.target = target;
                 if i == 6 {
-                    axis.activation = Some(28);
+                    axis.activation = "lg-touch".parse().unwrap();
                 }
                 let json = serde_json::to_string(&axis).unwrap();
                 if i == 6 {
@@ -352,10 +326,10 @@ mod tests {
         );
         assert!(
             Axis {
-                activation: Some(48),
-                ..Axis::stock(6)
+                activation: "a".parse().unwrap(),
+                ..Axis::stock(0)
             }
-            .checked(6)
+            .checked(0)
             .is_err()
         );
     }

@@ -60,6 +60,9 @@ export component AxisPanel inherits VerticalLayout {
     in property <int> axis-index;
     in property <[string]> targets;
     in property <[string]> activators;
+    in property <bool> gyro-advanced;
+    in property <string> gyro-summary;
+    callback configure-gyro();
     in property <[int]> values;
     in property <int> target;
     in property <bool> active;
@@ -78,9 +81,18 @@ export component AxisPanel inherits VerticalLayout {
         title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
         Choice {field-label:parent.title; model:root.targets; selection:root.target;chosen(index)=>{root.adjust(8,index);}}
     }
-    if root.axis-index==6 && root.active : Field {
-        title:"Activate gyro";
-        Choice {field-label: "Activate gyro"; model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
+    if root.axis-index==6 && root.active : VerticalLayout {
+        spacing:5px;
+        Muted {text:"Activate gyro";}
+        HorizontalLayout {
+            spacing:6px;
+            if !root.gyro-advanced : Choice {field-label: "Activate gyro"; model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
+            if root.gyro-advanced : Label {text:root.gyro-summary;wrap:word-wrap;horizontal-stretch:1;font-size:14px;}
+            KeyButton {
+                title:root.gyro-advanced ? "Edit…" : "More…";compact:true;width:72px;
+                accessible-label:"Customize gyro activation";hit=>{root.configure-gyro();}
+            }
+        }
     }
     if root.trigger : VerticalLayout {
         spacing:9px;

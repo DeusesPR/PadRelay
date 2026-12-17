@@ -143,6 +143,10 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<ControlRow> {
         };
         let mut output = a.target.label().to_owned();
         if a.target != axis::Target::Off {
+            if i == 6 && !a.activation.is_always() {
+                output.push_str("  ·  ");
+                output.push_str(&a.activation.summary());
+            }
             output.push_str(&format!(
                 "  ·  {}% sensitivity  ·  {}",
                 a.sensitivity,
@@ -150,7 +154,7 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<ControlRow> {
             ));
         }
         let aliases = if i == 6 {
-            "motion activation tilt"
+            "motion activation tilt shortcut aim"
         } else if matches!(i, 2 | 3) {
             "threshold pull analog"
         } else {

@@ -1,5 +1,8 @@
 use super::*;
-use padrelay::axis::{self, Curve, Target};
+use padrelay::axis::{
+    self, Curve, Target,
+    activation::{self, Behavior},
+};
 
 /// Physical button ID of the click (or full pull) for each analog control.
 const MAIN: [usize; 6] = [6, 7, 22, 23, 21, 20];
@@ -63,6 +66,30 @@ impl Editor {
         w.set_axis_active(a.target != Target::Off);
         w.set_axis_mouse(a.target == Target::Mouse);
         w.set_gyro_step(axis::GYRO_MOUSE_STEP);
+        if index == 6 {
+            let gyro = a.activation;
+            w.set_gyro_members(strings(gyro.members().map(activation::label)));
+            w.set_gyro_summary(gyro.summary().into());
+            w.set_gyro_advanced(gyro.needs_v2());
+            w.set_gyro_behavior(gyro.behavior() as i32);
+            w.set_gyro_any(gyro.any());
+            let editor = gyro.members().find(|&i| {
+                i < NAMES.len()
+                    && !l.reserves_button(i)
+                    && l.digital(self.layer, i).output == EDITOR
+            });
+            w.set_gyro_pad_note(if let Some(id) = editor {
+                format!(
+                    "{} also opens PadRelay. Remove that action to aim without opening the editor.",
+                    activation::label(id)
+                )
+                .into()
+            } else if gyro.includes(10) && l.digital(self.layer, 10).output == 11 {
+                "Steam still sends Xbox Guide. Change its action if it opens an overlay.".into()
+            } else {
+                "Pick a button on the diagram. It keeps its normal action.".into()
+            });
+        }
         w.set_directions(if a.target.directional() {
             axis::directions(index).map_or(-1, |i| i as i32)
         } else {
@@ -83,7 +110,10 @@ impl Editor {
                 a.curve as i32,
                 a.invert_x as i32,
                 a.invert_y as i32,
-                a.activation.map_or(0, |i| i as i32 + 1),
+                a.activation
+                    .controller()
+                    .checked_ilog2()
+                    .map_or(0, |i| i as i32 + 1),
                 a.radial as i32,
                 a.target.directional() as i32,
             ]
@@ -134,10 +164,9 @@ impl Editor {
             5 => a.invert_x = value != 0,
             6 => a.invert_y = value != 0,
             7 if index == 6 => {
-                a.activation = if value <= 0 {
-                    None
-                } else {
-                    Some((value - 1) as u8)
+                a.activation = Default::default();
+                if value > 0 {
+                    a.activation.set((value - 1) as usize, true)?;
                 }
             }
             8 => {
@@ -185,6 +214,55 @@ impl Editor {
             _ => format!("{}   →   {}", axis::LABELS[index], a.target.label()),
         };
         w.set_hint(hint.into());
+        Ok(())
+    }
+
+    pub(super) fn change_gyro(&mut self, w: &App, key: &str, value: usize) -> Result<(), String> {
+        if !w.get_gyro_setup()
+            || !w.get_tuning()
+            || w.get_axis_index() != 6
+            || w.get_ask_resume()
+            || !w.get_page().is_empty()
+            || self.opening
+            || w.get_testing()
+            || w.get_playing()
+        {
+            return Ok(());
+        }
+        let mut gyro = self.book.profile().layout.axis(self.layer, 6);
+        let before = gyro.activation;
+        let a = &mut gyro.activation;
+        match key {
+            "gyro-pad" if value < NAMES.len() => a.set(value, true)?,
+            "gyro-key" if value < activation::COUNT - activation::KEY_START => {
+                a.set(activation::KEY_START + value, true)?
+            }
+            "gyro-mouse" if value < 5 => a.set(activation::MOUSE_START + value, true)?,
+            "gyro-remove" => {
+                let id = a.members().nth(value).ok_or("Choose an input to remove.")?;
+                a.set(id, false)?;
+            }
+            "gyro-always" => *a = Default::default(),
+            "gyro-any" => a.set_any(value != 0),
+            "gyro-behavior" => a.set_behavior(match value {
+                0 => Behavior::Hold,
+                1 => Behavior::Toggle,
+                2 => Behavior::Pause,
+                _ => return Err("Choose how to activate the gyro.".into()),
+            }),
+            _ => return Err("Choose a gyro control from the list.".into()),
+        }
+        if before == *a {
+            w.set_hint("That input is already selected.".into());
+            return Ok(());
+        }
+        self.record();
+        self.book
+            .profile_mut()
+            .layout
+            .set_axis(self.layer, 6, gyro)?;
+        self.refresh(w);
+        w.set_hint(gyro.activation.summary().into());
         Ok(())
     }
 

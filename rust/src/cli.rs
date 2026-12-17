@@ -33,7 +33,7 @@ const HELP: &str = r#"PadRelay · controller tools
   padrelay-next switch NAME INPUT [--second INPUT] [--hold-ms MS] [--toggle]
   padrelay-next axis SOURCE [--target OUTPUT] [--deadzone N] [--sensitivity %]
                 [--curve linear|precision|aggressive] [--response axial|radial]
-                [--invert-x on|off] [--invert-y on|off] [--activation INPUT|always]
+                [--invert-x on|off] [--invert-y on|off] [--activation SHORTCUT|always]
                 [--soft %] [--threshold %]
   padrelay-next rumble PERCENT
   padrelay-next validate FILE
@@ -51,6 +51,10 @@ Use import FILE --changes to compare against Default or the selected game.
 
 For gyro mouse, each --deadzone step is 0.25 degrees/second (4 means 1 degree/second).
 For trackpad mouse it sets the touch noise filter. Other axes use percent travel.
+Gyro shortcuts accept controller inputs, key IDs or mouse buttons. Use + for all
+or | for any. Hold is the default. Quote combinations in your shell.
+  --activation "lt+rpad-touch"    --activation "toggle:lb|rb"
+  --activation "pause:key-162+mouse-right"
 
 Choose Play with PadRelay input first. The launch command then keeps SDL
 games from also reading the physical Steam Controller. Outside direct play

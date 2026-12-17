@@ -18,7 +18,7 @@ use crate::{
     feedback,
     input::{DeviceInfo, Frame, Input, Source},
     profiles::{Library, Store, root},
-    runtime::{Mapper, Sample, sdl_path},
+    runtime::{GyroKeys, Mapper, Sample, sdl_path},
 };
 pub use delivery::{Delivery, OutputReport};
 use delivery::{Fault, PendingDesktop};
@@ -249,6 +249,7 @@ struct Player {
     block_goodbye: bool,
     editor_down: bool,
     mapper: Option<Mapper>,
+    gyro_keys: GyroKeys,
     profile: usize,
     gate: Gate,
     layer: usize,
@@ -306,6 +307,7 @@ impl Play {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
                 editor_down: false,
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
+                gyro_keys: GyroKeys::default(),
                 profile,
                 gate: frames[slot].as_ref().map_or_else(Gate::default, |f| {
                     Gate::at(&lib.calibration[slot].for_mapping(f))
@@ -319,6 +321,7 @@ impl Play {
     fn disconnect(&mut self, devices: &mut impl Devices, slot: usize) -> Result<(), String> {
         devices.unplug(slot);
         self.players[slot].mapper = None;
+        self.players[slot].gyro_keys = GyroKeys::default();
         self.players[slot].layer = 0;
         self.players[slot].editor_down = false;
         self.merge.send(devices, slot, Outputs::default(), [0; 2])
@@ -342,6 +345,9 @@ impl Play {
             Mapper::new(&data.layout, data.tuning.clone())
         });
         let (filtered, modifiers) = p.gate.filter(mapper, f, now);
+        if !mapper.gyro_buttons().is_empty() {
+            mapper.set_gyro_buttons(p.gyro_keys.read(mapper.gyro_buttons()));
+        }
         let Sample {
             actions,
             buttons,

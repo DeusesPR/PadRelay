@@ -29,7 +29,7 @@ libc = { version = "0.2", features = ["extra_traits"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-lite = { version = "2", optional = true }
 zbus = { version = "5", optional = true }
-x11rb = { version = "0.13", optional = true }
+x11rb = { version = "0.13", features = ["xinput"], optional = true }
 
 [features]
 default = ["editor"]

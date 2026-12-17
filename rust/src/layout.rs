@@ -657,7 +657,7 @@ impl Layout {
             || (0..self.layer_count()).any(|layer| {
                 let b = self.digital(layer, GUIDE);
                 let gyro = self.axis(layer, 6);
-                (gyro.target != Target::Off && gyro.activation == Some(GUIDE as u8))
+                (gyro.target != Target::Off && gyro.activation.includes(GUIDE))
                     || b.also != 0
                     || b.mode != Mode::Held
                     || (b.output != default_binding(GUIDE).output

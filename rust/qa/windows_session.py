@@ -322,12 +322,18 @@ class Timeline:
 
         self.stages = [
             [line for n in range(11, 15) for line in add(n)],
-            # All gestures start and end inside one SDL drain. The gyro turns
-            # 0.08 rad in 10 ms, followed by a swipe to the edge of the pad.
+            # One SDL drain. With only one touch the first turn must be silent.
+            # With both, turn 0.08 rad in 10 ms then swipe to the pad edge.
             [
+                "capsense 14 0 1 1050000000",
+                "gyro 14 0 0 0 1060000000",
+                "gyro 14 -1 8 0 1070000000",
+                "capsense 14 1 1 1075000000",
                 "gyro 14 0 0 0 1080000000",
                 "gyro 14 -1 8 0 1090000000",
                 "gyro 14 0 0 0 1095000000",
+                "capsense 14 0 0 1097000000",
+                "capsense 14 1 0 1098000000",
                 "button 11 0 1",
                 "button 11 0 0",
                 "axis 13 2 32767",
@@ -462,7 +468,7 @@ def startup(exe, home, arguments):
         ["axis", "left-pad", "--target", "d-pad"],
         ["map", "lpad-left", "x"],
         ["axis", "right-pad", "--target", "mouse", "--deadzone", "0", "--sensitivity", "200"],
-        ["axis", "gyro", "--target", "mouse", "--sensitivity", "200"],
+        ["axis", "gyro", "--target", "mouse", "--sensitivity", "200", "--activation", "ls-touch+rs-touch"],
     ):
         subprocess.run(
             [exe, *cmd], cwd=home, env=env, capture_output=True, timeout=10, check=True

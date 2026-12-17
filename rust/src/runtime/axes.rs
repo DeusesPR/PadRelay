@@ -2,8 +2,12 @@
 //! Each controller owns one Router. Only construction allocates.
 use super::mouse::Mouse;
 use crate::{
+    actions::Outputs,
     analog::Tuning,
-    axis::{self, Axis, Target},
+    axis::{
+        self, Axis, Target,
+        activation::{Behavior, DesktopButtons},
+    },
     engine::{Binding, Derived, Engine, Mode},
     input::{Frame, Sampling},
     layout::Layout,
@@ -77,18 +81,24 @@ struct State {
     previous_sticks: [i16; 4],
     mouse: Mouse,
     gyro: GyroClock,
+    aim: Aim,
 }
 
 pub(super) struct Router {
     routes: Vec<Routes>,
     state: State,
     modifiers: u64,
+    pub(super) desktop_down: DesktopButtons,
 }
 #[derive(Default)]
 pub(super) struct Projected {
     pub digital: Derived,
+    sticks: [[f32; 2]; 2],
+    dt: u64,
+    switching: bool,
     pub axes: [i16; 6],
     pub motion: [i32; 2],
+    pub gyro_enabled: bool,
     pub gyro_active: bool,
 }
 
@@ -115,6 +125,88 @@ fn directions([x, y]: [f32; 2]) -> u64 {
         | (u64::from(x < 0.0 && -x >= y.abs() * 0.5) << 2)
         | (u64::from(x > 0.0 && x >= y.abs() * 0.5) << 3)
 }
+#[derive(Default)]
+struct Aim {
+    directions: u64,
+    shortcut_down: bool,
+    latched: bool,
+}
+
+impl Aim {
+    fn direction(&self, axis: Axis, position: [f32; 2], first: usize) -> u64 {
+        // Below a quarter of travel, a stick resting just off centre must
+        // not toggle gyro. Hysteresis keeps a held direction from bouncing.
+        let previous = self.directions & (15 << first);
+        let minimum = axis.deadzone.max(25) - if previous != 0 { 5 } else { 0 };
+        let [x, y] = position;
+        let threshold = f32::from(minimum) * 0.01;
+        if x * x + y * y >= threshold * threshold {
+            directions(position) << first
+        } else {
+            0
+        }
+    }
+
+    // A direction shortcut may coexist with any analog target. Keep these
+    // extra directions out of the digital report and the Xbox D-pad.
+    fn analog_directions(&self, axes: &[Axis; axis::N], f: &Frame, wanted: u64) -> u64 {
+        let mut result = 0;
+        for side in 0..2 {
+            let stick = 40 + side * 4;
+            if wanted & (15 << stick) != 0 && !axes[side].target.directional() {
+                let xy = [normalize(f.axes[side * 2]), normalize(f.axes[side * 2 + 1])];
+                result |= self.direction(axes[side], xy, stick);
+            }
+            let pad = 32 + side * 4;
+            if wanted & (15 << pad) != 0
+                && !axes[side + 4].target.directional()
+                && let Some((x, y)) = f.pads[side]
+                && x.is_finite()
+                && y.is_finite()
+            {
+                result |= self.direction(axes[side + 4], [2. * x - 1., 2. * y - 1.], pad);
+            }
+        }
+        result
+    }
+
+    fn enabled(
+        &mut self,
+        axes: &[Axis; axis::N],
+        f: &Frame,
+        sample: &Projected,
+        mut desktop: DesktopButtons,
+        outputs: Outputs,
+    ) -> bool {
+        let gyro = axes[6];
+        if gyro.target == Target::Off {
+            return false;
+        }
+        let activation = gyro.activation;
+        if activation.is_always() {
+            return true;
+        }
+        let wanted = activation.controller();
+        if wanted >> 32 != 0 {
+            self.directions = self.analog_directions(axes, f, wanted);
+        }
+        if !activation.desktop().is_empty() {
+            desktop = desktop.with_actions(activation.desktop(), outputs);
+        }
+        let down = activation.matched(sample.digital.pressed | self.directions, desktop);
+        let rising = down && !self.shortcut_down && !sample.switching;
+        self.shortcut_down = down;
+        match activation.behavior() {
+            Behavior::Hold => down,
+            Behavior::Pause => !down,
+            Behavior::Toggle => {
+                self.latched ^= rising;
+                self.latched
+            }
+        }
+    }
+}
+
 fn add_stick(sticks: &mut [[f32; 2]; 2], target: Target, v: [f32; 2]) {
     let i = match target {
         Target::LeftStick => 0,
@@ -142,6 +234,7 @@ impl Router {
             routes,
             state: State::default(),
             modifiers,
+            desktop_down: DesktopButtons::default(),
         }
     }
 
@@ -151,13 +244,31 @@ impl Router {
         let track = |axis: Axis| axis.target.directional() || axis.target == Target::Mouse;
         let mut sampling = Sampling::default();
         for route in &self.routes {
-            sampling.gyro |= route.axes[6].target != Target::Off;
+            let gyro = route.axes[6];
+            sampling.gyro |= gyro.target != Target::Off;
+            let directions = if gyro.target != Target::Off {
+                gyro.activation.controller()
+            } else {
+                0
+            };
             for side in 0..2 {
-                sampling.sticks[side] |= track(route.axes[side]);
-                sampling.pads[side] |= track(route.axes[4 + side]);
+                sampling.sticks[side] |=
+                    track(route.axes[side]) || directions & (15 << (40 + side * 4)) != 0;
+                sampling.pads[side] |=
+                    track(route.axes[4 + side]) || directions & (15 << (32 + side * 4)) != 0;
             }
         }
         sampling
+    }
+
+    pub(super) fn desktop_shortcuts(&self) -> DesktopButtons {
+        self.routes
+            .iter()
+            .map(|r| r.axes[6])
+            .filter(|a| a.target != Target::Off)
+            .fold(DesktopButtons::default(), |keys, gyro| {
+                keys.union(gyro.activation.desktop())
+            })
     }
 
     /// Shortcut trigger thresholds always come from Base, even when the active
@@ -200,6 +311,7 @@ impl Router {
         if switching {
             state.mouse = Mouse::default();
             state.gyro.suspend(state.gyro.stamp);
+            state.aim = Aim::default();
         }
         let mut groups = 0u64;
         let mut sticks = [[0.0; 2]; 2];
@@ -310,32 +422,9 @@ impl Router {
             }
         }
 
-        let gyro = axes[6];
-        let enabled = gyro.target != Target::Off
-            && gyro
-                .activation
-                .is_none_or(|bit| pressed & (1u64 << bit) != 0);
-        if !enabled {
-            state.gyro.suspend(f.gyro_ns);
-        } else if let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, dt) {
-            if gyro.target == Target::Mouse {
-                result.gyro_active = state.mouse.gyro(gyro, f.gyro, elapsed);
-            } else {
-                let v = gyro.vector(
-                    -f.gyro[1] / axis::GYRO_REFERENCE,
-                    -f.gyro[0] / axis::GYRO_REFERENCE,
-                );
-                result.gyro_active = v != [0.0; 2];
-                add_stick(&mut sticks, gyro.target, v);
-                state.gyro.mouse_active = false;
-            }
-        } else {
-            state.gyro.mouse_active = false;
-        }
-        for (out, &v) in result.axes[..4].iter_mut().zip(sticks.as_flattened()) {
-            *out = stick_value(v);
-        }
-        result.motion = state.mouse.drain();
+        result.sticks = sticks;
+        result.dt = dt;
+        result.switching = switching;
         result.digital.pressed = pressed;
         if switching {
             result.digital.carried |= state.active_groups;
@@ -346,6 +435,42 @@ impl Router {
         state.down = pressed;
         state.last_ms = Some(ms);
         result
+    }
+
+    /// Evaluate mapped keyboard and mouse shortcuts after all bindings for
+    /// this report, before rounding the combined sticks or pointer movement.
+    pub fn finish(&mut self, f: &Frame, ms: u64, outputs: Outputs, result: &mut Projected) {
+        let state = &mut self.state;
+        let axes = &self.routes[state.layer].axes;
+        let gyro = axes[6];
+        let enabled = state
+            .aim
+            .enabled(axes, f, result, self.desktop_down, outputs);
+        result.gyro_enabled = enabled;
+        if !enabled {
+            state.gyro.suspend(f.gyro_ns);
+        } else if let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, result.dt) {
+            if gyro.target == Target::Mouse {
+                result.gyro_active = state.mouse.gyro(gyro, f.gyro, elapsed);
+            } else {
+                let v = gyro.vector(
+                    -f.gyro[1] / axis::GYRO_REFERENCE,
+                    -f.gyro[0] / axis::GYRO_REFERENCE,
+                );
+                result.gyro_active = v != [0.0; 2];
+                add_stick(&mut result.sticks, gyro.target, v);
+                state.gyro.mouse_active = false;
+            }
+        } else {
+            state.gyro.mouse_active = false;
+        }
+        for (out, &v) in result.axes[..4]
+            .iter_mut()
+            .zip(result.sticks.as_flattened())
+        {
+            *out = stick_value(v);
+        }
+        result.motion = state.mouse.drain();
     }
 
     pub fn travel(&self, engine: &Engine, buttons: u64, axes: &mut [i16; 6]) {

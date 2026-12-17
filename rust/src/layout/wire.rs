@@ -176,7 +176,7 @@ impl Exchange {
             layout.layers[n - 1].overrides = overrides;
         }
         if file.format == FORMAT && layout.needs_v2() {
-            return Err("Circular response and fine vibration levels need the newer PadRelay layout format.".into());
+            return Err("This layout needs the newer format for gyro shortcuts, circular response or fine vibration levels.".into());
         }
         let sounds = feedback::decode_sounds(file.sounds)?;
         feedback::validate_sounds(&layout.cues(), &sounds)?;
@@ -207,11 +207,18 @@ impl Layout {
     /// Both legacy readers use a strict schema. Keep writing v1 until the
     /// player actually selects a control that needs the newer format.
     pub fn needs_v2(&self) -> bool {
-        self.has_radial() || !self.reduction.is_multiple_of(25)
+        self.has_radial() || !self.reduction.is_multiple_of(25) || self.has_gyro_shortcuts()
+    }
+
+    fn has_gyro_shortcuts(&self) -> bool {
+        (0..self.layer_count()).any(|layer| self.axis(layer, 6).activation.needs_v2())
     }
 
     pub fn earlier_changes(&self) -> Vec<String> {
         let mut changes = Vec::new();
+        if self.has_gyro_shortcuts() {
+            changes.push("Gyro will be off in sets with advanced activation. PadRelay Legacy supports holding one controller input.".to_owned());
+        }
         if self.has_radial() {
             changes.push("PadRelay Legacy uses separate X and Y deadzones. Diagonals and response curves may feel different.".to_owned());
         }
@@ -248,6 +255,9 @@ impl Layout {
                 .filter_map(|(i, axis)| Some((i, axis.as_mut()?)))
         });
         for (index, axis) in base.chain(overrides) {
+            if index == 6 && axis.activation.needs_v2() {
+                *axis = Axis::stock(6);
+            }
             if axis.radial && matches!(index, 4 | 5) {
                 if axis.target.directional() {
                     axis.deadzone = axis.deadzone.max(axis.threshold.min(95));

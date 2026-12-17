@@ -409,7 +409,7 @@ mod tests {
         assert!(Settings::blocked_by(&l));
         let mut l = Layout::default();
         let mut gyro = l.axis(0, 6);
-        gyro.activation = Some(10);
+        gyro.activation = "guide".parse().unwrap();
         gyro.target = crate::axis::Target::RightStick;
         l.set_axis(0, 6, gyro).unwrap();
         assert!(Settings::blocked_by(&l));

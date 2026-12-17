@@ -12,7 +12,7 @@ use crate::{
     instance,
     layout::INPUTS,
     relay::{Notice, Request, SLOTS, Snapshot, client::Client},
-    runtime::{Mapper, Sample},
+    runtime::{GyroKeys, Mapper, Sample},
 };
 use serde::Serialize;
 use std::{
@@ -76,6 +76,7 @@ pub(super) fn devices(a: &Args) -> Result<String, String> {
 
 struct Pad {
     mapper: Mapper,
+    gyro_keys: GyroKeys,
     controls: Controls,
     cursor: u64,
     pulse_base: u64,
@@ -85,6 +86,7 @@ impl Pad {
     fn new(doc: &Document) -> Self {
         Self {
             mapper: Mapper::from_layout(&doc.layout),
+            gyro_keys: GyroKeys::default(),
             controls: Controls::default(),
             cursor: 0,
             pulse_base: 0,
@@ -95,6 +97,14 @@ impl Pad {
         let frame = self.controls.combine(raw);
         // A late batch of hardware edges must not wind timers backwards.
         self.cursor = self.cursor.max(ms);
+        if !self.mapper.gyro_buttons().is_empty() {
+            let selected = if raw.is_some() {
+                self.mapper.gyro_buttons()
+            } else {
+                Default::default()
+            };
+            self.mapper.set_gyro_buttons(self.gyro_keys.read(selected));
+        }
         let sample = self.mapper.update(&frame, self.controls.held, self.cursor);
         if sample.rates == 0 {
             self.pulse_base = sample.pulses;

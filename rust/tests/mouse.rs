@@ -35,6 +35,53 @@ fn swipe(axis: Axis, start: f32, travel: f32, reports: u64, step_ms: u64) -> i32
 }
 
 #[test]
+fn either_touchpad_can_drive_either_stick_while_the_other_swipes() {
+    for side in [0, 1] {
+        for (target, index) in [(Target::LeftStick, 0), (Target::RightStick, 2)] {
+            let mut layout = Layout::default();
+            let pad = 4 + side;
+            let other = 1 - side;
+            layout
+                .change_axis(
+                    0,
+                    pad,
+                    Axis {
+                        target,
+                        ..Axis::stock(pad)
+                    },
+                )
+                .unwrap();
+            layout
+                .change_axis(
+                    0,
+                    other + 4,
+                    Axis {
+                        deadzone: 0,
+                        ..pointer(other + 4, 100)
+                    },
+                )
+                .unwrap();
+            let mut mapper = Mapper::from_layout(&layout);
+            let mut frame = Frame::default();
+            frame.pads[side] = Some((1., 0.5));
+            frame.pads[other] = Some((0.25, 0.75));
+            let first = mapper.update(&frame, 0, 0);
+            assert_eq!(first.axes[index], i16::MAX);
+            assert_eq!(first.motion, [0, 0]);
+            frame.pads[other] = Some((0.5, 0.625));
+            frame.pads[side] = Some((0.5, 0.));
+            let moving = mapper.update(&frame, 0, 4);
+            assert_eq!(moving.axes[index + 1], i16::MIN);
+            assert_eq!(moving.motion, [200, -100]);
+            assert_eq!(moving.buttons, 0);
+            let released = mapper.update(&Frame::default(), 0, 8);
+            assert_eq!(released.axes, [0; 6]);
+            assert_eq!(released.motion, [0; 2]);
+        }
+    }
+}
+
+#[test]
 fn trackpad_swipes_have_the_same_travel_at_the_center_and_edges() {
     for gain in [100, 200] {
         let travel = [0., 0.4375, 0.875].map(|start| swipe(pointer(5, gain), start, 0.125, 25, 4));

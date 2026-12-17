@@ -6,6 +6,7 @@ use padrelay::{input::Frame, profiles::Profile, runtime::Sample};
 
 pub(super) struct Preview {
     mapper: Mapper,
+    gyro_keys: padrelay::runtime::GyroKeys,
     diagram: Option<Box<diagram::Diagram>>,
     controller_layer: usize,
     controller_pulses: u64,
@@ -38,6 +39,7 @@ impl Preview {
     pub fn new(draft: &Profile) -> Self {
         Self {
             mapper: Mapper::new(&draft.layout, draft.tuning.clone()),
+            gyro_keys: Default::default(),
             diagram: None,
             controller_layer: 0,
             controller_pulses: 0,
@@ -263,6 +265,19 @@ impl Preview {
 }
 
 impl Editor {
+    pub(super) fn test_gyro(w: &App, layout: &Layout, layer: usize) {
+        let axis = layout.axis(layer, 6);
+        let active = axis.target != padrelay::axis::Target::Off;
+        let warm = axis.activation.is_always()
+            || axis.activation.behavior() == padrelay::axis::activation::Behavior::Pause;
+        w.set_gyro_enabled(active && warm);
+        w.set_gyro_test_shortcut(if active {
+            axis.activation.summary().into()
+        } else {
+            SharedString::default()
+        });
+    }
+
     pub(super) fn simulate(&mut self, w: &App) {
         self.preview_frame(
             w,
@@ -288,6 +303,17 @@ impl Editor {
         let axes = p.axes;
         let layout = &self.book.profile().layout;
         let connected = self.snapshot.ids[self.slot].is_some();
+        let keys = p.mapper.gyro_buttons();
+        if !keys.is_empty() {
+            let listen = w.get_testing() && w.get_page().is_empty() && focus::active(w);
+            let down = p
+                .gyro_keys
+                .read(if listen { keys } else { Default::default() });
+            p.mapper.set_gyro_buttons(down);
+            if let Some(diagram) = &mut p.diagram {
+                diagram.mapper.set_gyro_buttons(down);
+            }
+        }
         let (frame, sample, previous) = p.read(layout, connected.then_some(corrected), now);
         let held = layout
             .switch(w.get_example() as usize)
@@ -296,6 +322,12 @@ impl Editor {
             w.set_simulating_switch(held);
         }
         let switched = p.new_source;
+        if switched || layer_before != sample.layer {
+            Self::test_gyro(w, layout, sample.layer);
+        }
+        if (connected || p.diagram.is_some()) && w.get_gyro_enabled() != sample.gyro_enabled {
+            w.set_gyro_enabled(sample.gyro_enabled);
+        }
         if switched {
             w.set_screen_test(p.diagram.is_some());
         }
@@ -449,7 +481,7 @@ mod tests {
         assert_eq!(p.action(), "—");
         let mut g = draft.layout.axis(0, 6);
         g.target = Target::RightStick;
-        g.activation = Some(4);
+        g.activation = "lb".parse().unwrap();
         draft.layout.set_axis(0, 6, g).unwrap();
         let mut p = Preview::new(&draft);
         update(&mut p, &raw, 0);

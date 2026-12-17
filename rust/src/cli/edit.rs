@@ -160,10 +160,18 @@ fn axis(doc: &mut Document, a: &Args, n: usize, section: &str) -> Result<(), Str
         if idx != 6 {
             return Err("Only the gyro has an activation input.".into());
         }
-        axis.activation = match input {
-            "always" | "none" => None,
-            _ => Some(source(input)? as u8),
+        let name = alias(input);
+        if name.is_empty() {
+            return Err("Choose a gyro input or always.".into());
+        }
+        axis.activation = if name == "none" {
+            Default::default()
+        } else {
+            name.parse()?
         };
+        if doc.is_conf() && axis.activation.needs_v2() {
+            return Err("Use a PadRelay JSON layout for gyro shortcuts. Legacy .conf supports holding one controller input.".into());
+        }
     }
     doc.layout.change_axis(n, idx, axis)?;
     if doc.is_conf() {
@@ -197,12 +205,7 @@ fn axis(doc: &mut Document, a: &Args, n: usize, section: &str) -> Result<(), Str
             ));
         }
         if idx == 6 {
-            fields.push((
-                "activation",
-                axis.activation
-                    .map_or("always", |v| INPUTS[v as usize])
-                    .to_string(),
-            ));
+            fields.push(("activation", axis.activation.to_string()));
         }
         doc.patch(&kind, &fields)?;
     }

@@ -33,6 +33,8 @@ pub(crate) mod vdf;
 mod x11;
 #[cfg(all(target_os = "linux", feature = "editor"))]
 pub use x11::ReturnTarget;
+#[cfg(all(target_os = "linux", feature = "editor"))]
+pub(crate) use x11::session_name as local_x11;
 
 #[cfg(test)]
 mod tests;

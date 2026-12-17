@@ -74,6 +74,16 @@ advance 1
 expect_action key-32 1
 release rpad-click
 expect_action key-32 0
+gyro 0 -3.5 0
+expect_axis rx 0 0
+pad right down 0.5 0.5
+expect_axis rx 0 0
+press r4
+expect_axis rx 32767 32767
+release r4
+expect_axis rx 0 0
+pad right up
+gyro 0 0 0
 """
 )
 
@@ -139,6 +149,7 @@ def linux(directory: Path) -> None:
     run("simulate", "--script", "-", script=AXIAL)
     run("map", "rpad-click", "key-32", "--mode", "long", "--delay", "500")
     run("axis", "left-stick", "--response", "radial", "--sensitivity", "108")
+    run("axis", "gyro", "--target", "right-stick", "--activation", "rpad-touch+key-65+mouse-right")
     run("simulate", "--script", "-", script=RADIAL)
     sys.stdout.buffer.write(export(run, directory, V2))
 

@@ -1,14 +1,17 @@
 //! One mapper per slot. The preview uses the same transformation without opening an output.
 mod axes;
 mod mouse;
+mod shortcuts;
 use crate::{
     actions::{self, Outputs},
     analog::Tuning,
+    axis::activation::DesktopButtons,
     engine::Engine,
     input::{Frame, Sampling},
     layout::Layout,
 };
 pub(crate) use axes::apply_tuning;
+pub use shortcuts::GyroKeys;
 use std::path::PathBuf;
 
 pub fn sdl_path() -> Result<PathBuf, String> {
@@ -45,10 +48,13 @@ pub struct Mapper {
     mapping: Engine,
     router: axes::Router,
     pub(crate) sampling: Sampling,
+    gyro_buttons: DesktopButtons,
 }
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
     pub pressed: u64,
+    /// The configured shortcut allows aiming, even when the sensor is still.
+    pub gyro_enabled: bool,
     /// A fresh gyro sample passed the active set's enable and deadzone checks.
     pub gyro_active: bool,
     pub buttons: u64,
@@ -77,9 +83,18 @@ impl Mapper {
         let sampling = router.sampling();
         Self {
             mapping,
+            gyro_buttons: router.desktop_shortcuts(),
             router,
             sampling,
         }
+    }
+
+    pub fn gyro_buttons(&self) -> DesktopButtons {
+        self.gyro_buttons
+    }
+
+    pub fn set_gyro_buttons(&mut self, down: DesktopButtons) {
+        self.router.desktop_down = down;
     }
 
     pub(crate) fn held_modifiers(&self, frame: &Frame) -> u64 {
@@ -99,9 +114,12 @@ impl Mapper {
             sample = self.router.project(frame, input, ms, layer);
             sample.digital
         }) & actions::XBOX_MASK;
+        self.router
+            .finish(frame, ms, self.mapping.outputs(), &mut sample);
         self.router.travel(&self.mapping, buttons, &mut sample.axes);
         Sample {
             pressed: sample.digital.pressed,
+            gyro_enabled: sample.gyro_enabled,
             gyro_active: sample.gyro_active,
             buttons: buttons & !(3 << 16),
             axes: sample.axes,

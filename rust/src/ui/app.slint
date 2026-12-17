@@ -7,6 +7,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { Choice, Check, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
 import { Cap, Point, Deck, Highlight, Pen, Trace, Overlay, Paddles } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
+import { GyroControls } from "gyro.slint";
 import { BindingPanel } from "binding.slint";
 import { MappingLesson } from "practice.slint";
 
@@ -165,6 +166,8 @@ export component App inherits Window {
     in property <string> switch-name;
     in property <string> result;
     in property <string> live-set;
+    in property <string> gyro-test-shortcut;
+    in property <bool> gyro-enabled;
     in property <string> input;
     in property <string> count;
     in property <string> meters;
@@ -222,6 +225,20 @@ export component App inherits Window {
     in property <[int]> values;
     in property <[string]> targets;
     in property <[string]> activators;
+    in property <[string]> gyro-pad-choices;
+    in property <[string]> gyro-members;
+    in property <string> gyro-summary;
+    in property <string> gyro-desktop-note;
+    in property <string> gyro-pad-note;
+    in property <bool> gyro-advanced;
+    in property <int> gyro-behavior;
+    in property <bool> gyro-any;
+    in-out property <bool> gyro-setup;
+    function show-gyro-setup(open:bool) {
+        root.listening=false;
+        root.capturing=false;
+        root.gyro-setup=open;
+    }
     in property <int> axis-index:-1;
     in property <int> axis-target;
     in property <string> axis-label;
@@ -286,6 +303,7 @@ export component App inherits Window {
                 if root.page!="" {root.command("close");}
                 else if root.creating {root.command("cancel-set");}
                 else if root.testing {root.command("edit");}
+                else if root.gyro-setup {root.show-gyro-setup(false);}
                 else if root.advanced {root.advanced=false;}
                 else if root.listening || root.details {root.command("map");}
                 else {return reject;}
@@ -409,7 +427,7 @@ export component App inherits Window {
                 if root.side!=2 : Deck {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
                     locate(x,y,depth)=>{return root.locate(true,x,y,root.pose[0],root.pose[1],depth);}
-                    pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating || root.gyro-setup;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.last-view=1;root.pick(n);}
                 }
                 if root.side==0 : Rectangle {width:1px;}
@@ -417,7 +435,7 @@ export component App inherits Window {
                     single:root.side!=0;title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
                     paddles:root.paddles;
                     locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
-                    pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
+                    pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating || root.gyro-setup;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
                     pick(n)=>{root.last-view=2;root.pick(n);}
                 }
                 if root.side-open && (!root.playing || root.parked-edit) : Rectangle {
@@ -432,11 +450,12 @@ export component App inherits Window {
                         init => { self.content-height = self.measured-height; }
                         changed measured-height => { self.content-height = self.measured-height; }
                         property <int> selection:root.creating ? -1 : root.testing ? -2 :
-                            root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
+                            root.gyro-setup ? -3 : root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
                         changed selection=>{self.content-y=0px;}
                         panel := VerticalLayout {
                             width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
                             if root.testing : TestPanel {
+                                gyro-shortcut:root.gyro-test-shortcut;gyro-enabled:root.gyro-enabled;
                                 short:root.short;low:root.low;
                                 connected:root.link-info.connection!="";on-screen:root.screen-test;sets:root.sets;example:root.example;trying:root.simulating-switch;
                                 shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
@@ -459,17 +478,26 @@ export component App inherits Window {
                                 spacing:10px;
                                 HorizontalLayout {
                                     spacing:8px;
-                                    if root.axis-index>=0 : Heading {text:root.advanced && root.short ? root.sources[root.chosen] : root.axis-label; horizontal-stretch:1;}
+                                    if root.axis-index>=0 : Heading {text:root.gyro-setup ? "Gyro activation" : root.advanced && root.short ? root.sources[root.chosen] : root.axis-label; horizontal-stretch:1;}
                                     if root.axis-index<0 : Choice {field-label: "Button input"; model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
-                                    KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{root.command("map");}}
+                                    KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{if root.gyro-setup {root.show-gyro-setup(false);} else {root.command("map");}}}
                                 }
                                 if root.axis-index>=0 && root.axis-index<6 && !(root.short && root.advanced) : AxisTabs {
                                     axis-index:root.axis-index; main-input:root.axis-main; touch-input:root.axis-touch;
                                     chosen:root.chosen; directions:root.directions; tuning:root.tuning;
                                     page(id)=>{if id<0 {root.change("axis",root.axis-index);} else {root.change("digital",id);}}
                                 }
-                                if root.tuning : AxisPanel {
+                                if root.tuning && root.gyro-setup : GyroControls {
+                                    pad-note:root.gyro-pad-note;
+                                    pad-choices:root.gyro-pad-choices;key-choices:root.key-list;members:root.gyro-members;
+                                    behavior:root.gyro-behavior;any:root.gyro-any;desktop-note:root.gyro-desktop-note;
+                                    listening <=> root.listening;capturing <=> root.capturing;
+                                    capture(s)=>{root.capture(s);} change(k,n)=>{root.change(k,n);}
+                                }
+                                if root.tuning && !root.gyro-setup : AxisPanel {
                                     tight:root.small;
+                                    gyro-advanced:root.gyro-advanced;gyro-summary:root.gyro-summary;
+                                    configure-gyro=>{root.show-gyro-setup(true);}
                                     axis-index:root.axis-index;targets:root.targets;target:root.axis-target;
                                     mouse-output:root.axis-mouse;gyro-step:root.gyro-step;
                                     activators:root.activators; active:root.axis-active;base:root.layer==0;
@@ -814,7 +842,7 @@ export component App inherits Window {
             padding-top: root.short ? 6px : root.small ? 10px : 15px; padding-bottom:self.padding-top;
             KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
             if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
-            if root.editing && root.page=="" && !root.creating : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
+            if root.editing && root.page=="" && !root.creating && !root.gyro-setup : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
             HorizontalLayout {
                 padding-left:root.narrow ? 0px : 12px; padding-right:self.padding-left;
                 horizontal-stretch:1;

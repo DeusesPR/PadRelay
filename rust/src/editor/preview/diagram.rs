@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) struct Diagram {
-    mapper: Mapper,
+    pub(super) mapper: Mapper,
     target: usize,
     preheld: u64,
     offset: u64,

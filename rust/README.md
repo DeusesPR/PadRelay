@@ -79,6 +79,24 @@ In **Edit**, select **Gyro**, a trackpad or a stick and choose **Mouse movement*
 
 Existing layouts keep their saved numbers. For mouse movement, the gyro now uses 0.25°/s per stored deadzone step and the trackpad filters around your finger anywhere on the pad. A layout tuned to compensate for the older response may need lower sensitivity. Virtual stick output keeps its original settings.
 
+### Choose when gyro is active
+
+1. In **Edit → Gyro**, set **Gyro output** to **Mouse movement**, **Xbox left stick** or **Xbox right stick**.
+2. In **Activate gyro**, choose one control or select **More…** to combine inputs. To aim while touching the right trackpad and pulling the left trigger, add **R pad touch** and **L2**. Choose **All inputs together**. Choose **Any one input** if either should work on its own.
+3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, change button sets or reconnect. Choose **Clear inputs** to go back to always on.
+
+Click a button on the diagram to add it to the shortcut. Choose a touch or a trigger stage from the list. In **Test → Movement**, check that the gyro indicator switches on and off before trying it in a game.
+
+The controls keep their existing actions. Keyboard keys and mouse buttons mapped to the controller work on both platforms. Windows and local Linux X11 sessions also accept physical keys and mouse buttons. On Wayland, choose controller inputs or map the key or mouse button to your controller. PadRelay does not grab the desktop shortcuts. A game can still respond to them.
+
+Use **Export layout** to share a combination between updated versions. **Export for Legacy** turns off gyro in sets with unsupported shortcuts and explains the change before export. A single held controller input still works in older layouts.
+
+For the terminal, try `axis gyro --target mouse --activation "lt+rpad-touch"`. Use `+` for all, `|` for any, and an optional `toggle:` or `pause:` prefix. Run `controls` to find input names and key IDs.
+
+### Use a touchpad as a stick
+
+Select **L pad** or **R pad**, open **Move** and change **Send movement to**. Each pad can control either Xbox stick, mouse movement, the D-pad or the D-pad while clicked. The two pads can have different targets. Their clicks and touches have separate bindings.
+
 ## Find a controller and try sounds
 
 1. Wake the controller and choose its **Pad** in the editor. Open **Tools → Find controller**. On wider screens there’s also a bell button at the top.

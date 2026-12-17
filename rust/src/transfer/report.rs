@@ -69,8 +69,8 @@ fn analog(a: Axis, index: usize) -> String {
         if a.invert_y {
             parts.push("Invert Y".into());
         }
-        if let Some(activation) = a.activation {
-            parts.push(format!("Hold {}", NAMES[activation as usize]));
+        if !a.activation.is_always() {
+            parts.push(a.activation.summary());
         }
     }
     parts.join("  ·  ")

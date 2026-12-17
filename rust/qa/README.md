@@ -6,7 +6,13 @@ Run `cargo test --manifest-path rust/Cargo.toml --locked --no-default-features -
 
 The combined package task also exchanges real files between the staged Windows and Linux apps. To repeat just this check after building both, run `python -B rust/qa/transfer.py` from the repository root on Windows with WSL. Each app uses an empty, temporary profile folder on its own file system.
 
-Windows exports an older-compatible layout. Linux imports it, changes the left stick to radial response, adds a long press and sends the new format back. Both apps must reproduce each file byte for byte under the same name. Simulated presses check the Steam editor action, Rapid timing, a dual keyboard and mouse action, a delayed two-button shortcut, two-stage trigger behavior, stick direction and the new long press. No controller or desktop input is sent.
+Windows exports an older-compatible layout. Linux imports it, changes the left stick to radial response, adds a long press and a gyro shortcut, then sends the new format back. Both apps must reproduce each file byte for byte under the same name. Simulated presses check the Steam editor action, Rapid timing, a dual keyboard and mouse action, a delayed two-button shortcut, two-stage trigger behavior, stick direction and the new long press. The gyro must require both a right trackpad touch and R4's two mapped actions. No controller or desktop input is sent.
+
+## Pointer movement and gyro activation
+
+Run `cargo test --manifest-path rust/Cargo.toml --locked --test mouse --test gyro --test axes` to check swipes, sample timing, slow and fast turns, both trackpads driving either stick, and held, paused and toggled shortcuts.
+
+Run `python -B rust/qa/gyro.py rust/target/debug/padrelay.exe` after building Windows. On Linux use `python3 -B rust/qa/gyro.py rust/target/debug/padrelay --x11`, adjusting the executable path if you use a separate Cargo target directory. The test captures a key in the real editor, combines it with a touch, and checks the saved shortcut. Add `--scale 1.5` for high DPI or `--output DIRECTORY` for screenshots. The optional X11 check holds keys and mouse buttons on a private Xvfb server and runs the normally ignored reader test.
 
 ## Switch between a game and an unsaved draft
 

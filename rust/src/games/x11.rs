@@ -27,16 +27,21 @@ fn local_display(name: &str) -> Option<String> {
     ))
 }
 
+// XWayland does not see the whole desktop. Use only a local X11 session
+// for foreground game selection and optional keyboard/mouse shortcuts.
+pub(crate) fn session_name() -> Option<String> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("WAYLAND_SOCKET").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland"))
+    {
+        return None;
+    }
+    local_display(&std::env::var("DISPLAY").ok()?)
+}
+
 impl Display {
     pub fn open() -> Option<Self> {
-        // XWayland's last active X11 window can be a *background* game.
-        if std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var_os("WAYLAND_SOCKET").is_some()
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland"))
-        {
-            return None;
-        }
-        let name = local_display(&std::env::var("DISPLAY").ok()?)?;
+        let name = session_name()?;
         let (connection, screen) = RustConnection::connect(Some(&name)).ok()?;
         let root = connection.setup().roots.get(screen)?.root;
         let atom = |name| Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom);

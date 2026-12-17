@@ -143,7 +143,14 @@ impl Editor {
     pub fn new(w: &App, book: Workspace, offline: bool, input: padrelay::input::Source) -> Self {
         live::Live::initialize(w);
         w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
-        w.set_activators(strings(std::iter::once("Always on").chain(NAMES)));
+        let gyro_inputs = (0..NAMES.len()).map(padrelay::axis::activation::label);
+        w.set_activators(strings(
+            std::iter::once("Always on").chain(gyro_inputs.clone()),
+        ));
+        w.set_gyro_pad_choices(strings(
+            std::iter::once("Choose a controller input").chain(gyro_inputs),
+        ));
+        w.set_gyro_desktop_note(padrelay::runtime::GyroKeys::guidance().into());
         w.set_outputs(strings(OUTPUT));
         w.set_other_outputs(strings(
             OUTPUT
@@ -296,6 +303,7 @@ impl Editor {
         w.set_screen_test(false);
         w.set_simulating_switch(false);
         w.set_live_set("Base controls".into());
+        Self::test_gyro(w, &self.book.profile().layout, 0);
         w.set_count("".into());
         w.set_result("—".into());
         w.set_input("—".into());
@@ -306,6 +314,7 @@ impl Editor {
     }
 
     fn close_panel(&self, w: &App) {
+        w.set_gyro_setup(false);
         w.set_creating(false);
         w.set_editing_switch(0);
         w.set_tuning(false);
@@ -372,6 +381,12 @@ impl Editor {
             self.prepare_click(w, 1 << id);
             self.preview.toggle_input(id);
             self.simulate(w);
+            return;
+        }
+        if w.get_gyro_setup() {
+            w.set_listening(false);
+            w.set_capturing(false);
+            self.change(w, "gyro-pad", id);
             return;
         }
         if w.get_creating() {
@@ -525,6 +540,9 @@ impl Editor {
         if w.get_testing() || w.get_playing() || self.opening {
             return Ok(());
         }
+        if key.starts_with("gyro-") {
+            return self.change_gyro(w, key, n);
+        }
         if key == "digital" {
             self.digital_page(w, n);
             return Ok(());
@@ -626,7 +644,11 @@ impl Editor {
         if code != 0
             && let Some(n) = actions::VKS.iter().position(|v| *v == code)
         {
-            self.change(w, "output", n);
+            if w.get_gyro_setup() {
+                self.change(w, "gyro-key", n - actions::KEYBOARD as usize);
+            } else {
+                self.change(w, "output", n);
+            }
         } else {
             w.set_hint("That key couldn’t be captured. Choose a key from the list.".into());
         }
@@ -1257,6 +1279,19 @@ impl Editor {
             self.show_pad(w, &corrected, down);
         }
         if down == 0 || w.get_ask_resume() {
+            return;
+        }
+        if w.get_gyro_setup() {
+            if w.get_listening() && focus::active(w) {
+                // Ignore incidental grip touches when a click arrives with them.
+                let clicks = down & ((1 << 26) - 1);
+                let mut selected = if clicks != 0 { clicks } else { down };
+                w.set_listening(false);
+                while selected != 0 {
+                    self.change(w, "gyro-pad", selected.trailing_zeros() as usize);
+                    selected &= selected - 1;
+                }
+            }
             return;
         }
         if (w.get_listening() || w.get_creating()) && focus::active(w) {

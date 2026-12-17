@@ -45,7 +45,7 @@ fn portable_advanced_axes_and_set_cues_roundtrip() {
     assert!(l.uses_desktop());
     assert_eq!(l.reduction(), 25);
     assert_eq!(l.cue(1).unwrap().vibration, 2);
-    assert_eq!(l.axis(1, 6).activation, Some(22));
+    assert_eq!(l.axis(1, 6).activation.to_string(), "lt");
     assert_eq!(l.axis(1, 6).curve, Curve::Precision);
     assert_eq!(l.digital(0, 40), held(3)); // Inactive by design.
     assert_eq!(l.digital(0, 23).output, 0);
@@ -279,7 +279,7 @@ fn integrated_mouse_is_relative_fractional_and_does_not_jump_between_touches() {
         6,
         Axis {
             target: Target::Mouse,
-            activation: Some(26),
+            activation: "ls-touch".parse().unwrap(),
             ..Axis::stock(6)
         },
     )
@@ -357,7 +357,7 @@ fn only_new_sensor_reports_move_the_pointer_and_stale_aim_expires() {
     let mut layout = Layout::default();
     let route = |target| Axis {
         target,
-        activation: None,
+        activation: Default::default(),
         deadzone: 0,
         ..Axis::stock(6)
     };
@@ -406,7 +406,7 @@ fn activating_gyro_cannot_replay_a_turn_from_before_aiming() {
             6,
             Axis {
                 target: Target::RightStick,
-                activation: Some(0),
+                activation: "a".parse().unwrap(),
                 deadzone: 0,
                 ..Axis::stock(6)
             },

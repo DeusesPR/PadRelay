@@ -193,6 +193,41 @@ fn offline_preview_has_ordered_edges_and_four_independent_players() {
 }
 
 #[test]
+fn gyro_shortcuts_round_trip_and_invalid_edits_leave_profiles_intact() {
+    let h = Home::new();
+    let file = "shortcuts.json";
+    let args = |s| {
+        [
+            "axis",
+            "gyro",
+            "--profile",
+            file,
+            "--target",
+            "right-stick",
+            "--activation",
+            s,
+        ]
+    };
+    h.cmd(&args("toggle:lt+rpad-touch"));
+    h.cmd(&["validate", file]);
+    assert!(h.read(file).contains("toggle:lt+rpad-touch"));
+    h.cmd(&args("pause:mouse-right|key-65|l4"));
+    let good = h.read(file);
+    assert!(good.contains("pause:l4|mouse-right|key-65"));
+    assert!(h.error(&args("lb|rb+x")).contains("either all or any"));
+    assert_eq!(h.read(file), good);
+    h.cmd(&args("always"));
+    assert!(!h.read(file).contains("activation"));
+    let legacy = "profile.conf";
+    h.write(legacy, "[general]\nname = Arcade\n");
+    let mut args = args("toggle:lb");
+    args[3] = legacy;
+    assert!(h.error(&args).contains("JSON"));
+    assert_eq!(h.read(legacy), "[general]\nname = Arcade\n");
+    assert!(h.unsaved());
+}
+
+#[test]
 fn legacy_linux_edit_preserves_comments_and_never_exports_them() {
     let h = Home::new();
     let file = "profile.conf";

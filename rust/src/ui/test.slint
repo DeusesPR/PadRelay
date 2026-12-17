@@ -63,6 +63,8 @@ component VectorPad inherits Rectangle {
 }
 
 component MovementPanel inherits VerticalLayout {
+    in property <string> gyro-shortcut;
+    in property <bool> gyro-enabled;
     in property <[Position]> points;
     in property <int> left-pull;
     in property <int> right-pull;
@@ -88,6 +90,13 @@ component MovementPanel inherits VerticalLayout {
             KeyButton {title:"Release";compact:true;enabled:root.point.active;hit=>{root.gesture(root.current,0,0,false);}}
         }
     }
+    if root.gyro-shortcut!="" || root.current==4 : Label {
+        text:root.gyro-shortcut=="" ? "Gyro is off. Choose an output in Edit → Gyro." :
+            root.gyro-shortcut=="Always on" ? "Gyro always on" :
+            (root.gyro-enabled ? "Gyro on" : "Gyro paused") + "  ·  " + root.gyro-shortcut;
+        color:root.gyro-enabled ? Ink.mint : Ink.muted;
+        wrap:word-wrap;
+    }
     // Replacing a repeater model on a value change drops the slider's
     // pointer grab and focus mid-gesture. Keep the rows and bind each value.
     for name[i] in ["L2", "R2"] : HorizontalLayout {
@@ -103,6 +112,8 @@ component MovementPanel inherits VerticalLayout {
 }
 
 export component TestPanel inherits VerticalLayout {
+    in property <string> gyro-shortcut;
+    in property <bool> gyro-enabled;
     in property <bool> short;
     in property <bool> low;
     private property <bool> early: short && (low || sets.length>1) && tab==0;
@@ -166,6 +177,7 @@ export component TestPanel inherits VerticalLayout {
         Label {text:root.shortcut;wrap:word-wrap;color:Ink.mint;}
     }
     if root.tab==1 : MovementPanel {
+        gyro-shortcut:root.gyro-shortcut;gyro-enabled:root.gyro-enabled;
         points:root.points;left-pull:root.left-pull;right-pull:root.right-pull;
         gesture(i,x,y,active)=>{root.gesture(i,x,y,active);}
     }

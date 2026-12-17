@@ -115,12 +115,16 @@ fn fixture() -> [u8; 32] {
     let layout = &mut profiles.profile_mut(game).unwrap().layout;
     layout.set_digital(0, a, b);
     for source in [5, 6] {
-        let axis = Axis {
+        let mut axis = Axis {
             target: Target::Mouse,
             deadzone: 0,
             sensitivity: 200,
             ..Axis::stock(source)
         };
+        if source == 6 {
+            // L4 supplies both mapped actions even on a headless desktop.
+            axis.activation = "rs-touch+key-65+mouse-left".parse().unwrap();
+        }
         layout.set_axis(0, source, axis).unwrap();
     }
     let dir = root().unwrap();

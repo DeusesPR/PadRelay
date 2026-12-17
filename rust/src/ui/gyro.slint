@@ -1,0 +1,113 @@
+import { Choice, Divider, Field, KeyButton, Label, Muted } from "common.slint";
+
+export component GyroControls inherits VerticalLayout {
+    in property <[string]> pad-choices;
+    in property <[string]> key-choices;
+    in property <[string]> members;
+    in property <int> behavior;
+    in property <bool> any;
+    in property <string> desktop-note;
+    in property <string> pad-note;
+    in-out property <bool> listening;
+    in-out property <bool> capturing;
+    private property <int> family:0;
+    callback change(string,int);
+    callback capture(string);
+    spacing:10px;
+
+    if root.members.length==0 : Muted {
+        text:"Gyro is always on. Add an input to choose when you aim.";
+        wrap:word-wrap;
+    }
+    if root.members.length>0 : Field {
+        title:"Activate gyro";
+        Choice {
+            field-label:parent.title;
+            model:["Hold to aim", "Press to toggle", "Pause while held"];
+            selection:root.behavior;
+            chosen(n)=>{root.change("gyro-behavior",n);}
+        }
+    }
+    if root.members.length>1 : Field {
+        title:root.behavior==2 ? "When to pause" : root.behavior==1 ? "When to toggle" : "When to activate";
+        Choice {
+            field-label:parent.title;
+            model:["All inputs together", "Any one input"];
+            selection:root.any ? 1 : 0;
+            chosen(n)=>{root.change("gyro-any",n);}
+        }
+    }
+    if root.members.length>0 : VerticalLayout {
+        spacing:5px;
+        for entry[n] in root.members : HorizontalLayout {
+            spacing:6px;
+            Label {
+                text:(n==0 ? "" : root.any ? "or   " : "+   ") + entry;
+                horizontal-stretch:1;font-size:14px;font-weight:600;
+            }
+            KeyButton {
+                title:"Remove";compact:true;quiet:true;width:78px;
+                accessible-label:"Remove "+entry;
+                hit=>{root.change("gyro-remove",n);}
+            }
+        }
+        Divider {}
+    }
+    HorizontalLayout {
+        spacing:4px;
+        Label {
+            text:root.members.length==0 ? "Add an input" : "Add another input";
+            font-size:14px;font-weight:600;horizontal-stretch:1;
+        }
+        if root.members.length>0 : KeyButton {
+            title:"Clear inputs";compact:true;quiet:true;width:110px;
+            accessible-label:"Clear all inputs and keep gyro always on";
+            hit=>{root.listening=false;root.capturing=false;root.change("gyro-always",0);}
+        }
+    }
+    HorizontalLayout {
+        spacing:5px;
+        for item[n] in ["Controller","Keyboard","Mouse"] : KeyButton {
+            title:item;compact:true;dense:true;horizontal-stretch:1;selected:root.family==n;
+            hit=>{root.listening=false;root.capturing=false;root.family=n;}
+        }
+    }
+    if root.family==0 : Choice {
+        field-label:"Add controller input";model:root.pad-choices;selection:0;
+        chosen(n)=>{root.listening=false;if n>0 {root.change("gyro-pad",n - 1);}}
+    }
+    if root.family==0 : KeyButton {
+        title:root.listening ? "Press a control  ·  Cancel" : "Use a controller press…";
+        icon:@image-url("icons/press.svg");compact:true;selected:root.listening;
+        hit=>{root.listening=!root.listening;}
+    }
+    if root.family==1 : VerticalLayout {
+        spacing:6px;
+        Choice {
+            field-label:"Add keyboard key";model:root.key-choices;selection:0;
+            chosen(n)=>{if n>0 {root.change("gyro-key",n - 1);}}
+        }
+        KeyButton {
+            title:root.capturing ? "Press a key  ·  Esc cancels" : "Press a key…";
+            compact:true;selected:root.capturing;
+            hit=>{root.capturing=true;capture-scope.focus();}
+        }
+        capture-scope := FocusScope {
+            height:0px;enabled:root.capturing;
+            key-pressed(e)=>{
+                if e.text==Key.Escape {root.capturing=false;} else {root.capture(e.text);}
+                return accept;
+            }
+            focus-changed-event=>{if !self.has-focus {root.capturing=false;}}
+        }
+    }
+    if root.family==2 : Choice {
+        field-label:"Add mouse button";selection:0;
+        model:["Choose a mouse button","Left","Right","Middle","Back","Forward"];
+        chosen(n)=>{if n>0 {root.change("gyro-mouse",n - 1);}}
+    }
+    Muted {
+        text:root.family==0 ? root.pad-note : root.desktop-note;
+        font-size:13px;wrap:word-wrap;
+    }
+}

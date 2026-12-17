@@ -547,9 +547,18 @@ pub(super) fn verify(revision: [u8; 32]) {
     pad.state(0, false);
     mouse.event(2, 0, 200);
     mouse.event(2, 0, -600);
+    // A turn with only RS touch must not reach evdev. Then hold L4, which
+    // maps to A on the keyboard plus the left mouse button, and turn back.
+    let touch = 1 << 20;
+    let both = touch | (1 << 17);
+    pad.state(touch, false);
+    let mut blocked = pad.report(touch);
+    blocked[44..46].copy_from_slice(&8192_i16.to_le_bytes());
+    pad.send(blocked);
+    pad.state(both, false);
+    pad.state(both, false);
     // One fresh 4.032 ms sample at 500 and 250 degrees/s, then stop.
-    pad.state(0, false);
-    let mut packet = pad.report(0);
+    let mut packet = pad.report(both);
     packet[44..46].copy_from_slice(&(-8192_i16).to_le_bytes());
     packet[40..42].copy_from_slice(&4096_i16.to_le_bytes());
     pad.send(packet);
@@ -557,7 +566,9 @@ pub(super) fn verify(revision: [u8; 32]) {
     mouse.event(2, 0, 14);
     mouse.event(2, 1, -7);
     drop(mouse);
-    println!("Raw BLE trackpad and gyro motion reached evdev at 200% sensitivity");
+    println!(
+        "Raw BLE trackpad and gyro motion reached evdev at 200% sensitivity with a mixed gyro shortcut"
+    );
     xbox.rumble(125, |expected| {
         until("return vibration via HID", || {
             pad.motors.try_iter().any(|m| m == expected).then_some(())
