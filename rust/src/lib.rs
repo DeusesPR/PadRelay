@@ -20,6 +20,9 @@ pub mod locator;
 pub mod migrate;
 pub mod profiles;
 pub mod relay;
+#[cfg(target_os = "linux")]
+#[path = "access/rendezvous.rs"]
+mod rendezvous;
 pub mod runtime;
 pub mod signal;
 pub mod sounds;

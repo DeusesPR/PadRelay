@@ -98,6 +98,32 @@ impl DesktopButtons {
     pub fn intersection(self, other: Self) -> Self {
         Self([self.0[0] & other.0[0], self.0[1] & other.0[1]])
     }
+    pub(crate) fn without(self, other: Self) -> Self {
+        Self([self.0[0] & !other.0[0], self.0[1] & !other.0[1]])
+    }
+
+    /// Convert the desktop state we emitted, excluding wheel impulses. This
+    /// runs only on keyboard or mouse button transitions, never on motion.
+    pub(crate) fn emitted(state: crate::desktop::DesktopState) -> Self {
+        const KEY_INDEX: [usize; 256] = {
+            let mut map = [0; 256];
+            let mut i = actions::KEYBOARD as usize;
+            while i < actions::VKS.len() {
+                map[actions::VKS[i] as usize] = KEY_START + i - actions::KEYBOARD as usize;
+                i += 1;
+            }
+            map
+        };
+        let mut result = Self([u64::from(state.mouse & 31), 0]);
+        for (word, mut bits) in state.keys.into_iter().enumerate() {
+            while bits != 0 {
+                let vk = word * 64 + bits.trailing_zeros() as usize;
+                result.set(KEY_INDEX[vk], true);
+                bits &= bits - 1;
+            }
+        }
+        result
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -216,9 +242,17 @@ impl FromStr for Activation {
             return Err("Choose either all or any of the gyro controls.".into());
         }
         for input in names.split(['+', '|']) {
-            let i = (0..COUNT)
-                .find(|&i| name(i) == input)
-                .ok_or("Unknown gyro activation input.")?;
+            let i = (0..COUNT).find(|&i| name(i) == input).ok_or_else(|| {
+                if (1..=40).contains(&input.len())
+                    && input
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                {
+                    format!("Unknown gyro activation input '{input}'.")
+                } else {
+                    "Choose a valid input for each part of the gyro shortcut.".to_string()
+                }
+            })?;
             if result.includes(i) {
                 return Err("Choose each gyro input only once.".into());
             }

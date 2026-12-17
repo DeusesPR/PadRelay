@@ -12,6 +12,8 @@ pub struct GyroKeys {
     selected: DesktopButtons,
     #[cfg(all(target_os = "linux", feature = "editor"))]
     worker: Option<x11::Worker>,
+    #[cfg(all(target_os = "linux", feature = "editor"))]
+    warned: bool,
 }
 
 impl GyroKeys {
@@ -46,6 +48,7 @@ impl GyroKeys {
                 } else {
                     x11::Worker::start(selected)
                 };
+                self.warned = self.worker.is_none() && !physical_desktop();
             }
             self.worker
                 .as_mut()
@@ -56,6 +59,32 @@ impl GyroKeys {
             let _ = selected;
             DesktopButtons::default()
         }
+    }
+
+    /// A cached desktop sample from before a mapped key-up cannot confirm
+    /// that the OS has released that key yet. Windows polls synchronously.
+    pub(crate) fn sampled_after(&self, time: Option<std::time::Instant>) -> bool {
+        #[cfg(all(target_os = "linux", feature = "editor"))]
+        if let Some(time) = time {
+            return self.worker.as_ref().is_some_and(|w| w.sampled_after(time));
+        }
+        let _ = time;
+        true
+    }
+
+    /// Report an interruption once per shortcut selection. A missing local
+    /// X11 session is already explained in the picker on other desktops.
+    pub fn take_warning(&mut self) -> Option<&'static str> {
+        #[cfg(all(target_os = "linux", feature = "editor"))]
+        if !self.warned && !self.selected.is_empty() {
+            let warning = match &self.worker {
+                Some(worker) => worker.warning()?,
+                None => "Could not start the X11 gyro shortcut reader. Use a controller input.",
+            };
+            self.warned = true;
+            return Some(warning);
+        }
+        None
     }
 }
 

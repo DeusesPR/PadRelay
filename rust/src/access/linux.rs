@@ -248,7 +248,11 @@ pub(super) fn settle(before: bool) {
     let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
         return;
     };
-    let deadline = Instant::now() + Duration::from_millis(400);
+    // A controller with no active request gets only the discovery window.
+    // Once the relay has an Xbox endpoint and is waiting on the service,
+    // keep both add events behind the same bounded lease handshake.
+    let discovery = Instant::now() + Duration::from_millis(400);
+    let deadline = discovery + Duration::from_millis(rendezvous::LEASE_TIMEOUT_MS);
     if numbered(name, "input") {
         let Ok(phys) = fs::read_to_string(dir.join("phys")) else {
             return;
@@ -309,10 +313,19 @@ pub(super) fn settle(before: bool) {
     let Ok(ready) = rendezvous::address(name) else {
         return;
     };
+    let Ok(pending) = rendezvous::address(&rendezvous::pending(name)) else {
+        return;
+    };
+    let mut requested = false;
     while probe.connect_addr(&play).is_ok()
         && probe.connect_addr(&ready).is_err()
         && Instant::now() < deadline
     {
+        if probe.connect_addr(&pending).is_ok() {
+            requested = true;
+        } else if requested || Instant::now() >= discovery {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
 }

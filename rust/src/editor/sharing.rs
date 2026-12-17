@@ -303,7 +303,7 @@ impl Sharing {
         }));
         data.title = p.title.as_str().into();
         data.has_audio = p.has_audio();
-        data.extended = p.layout.needs_v2();
+        data.extended = !p.layout.earlier_changes().is_empty();
         data.ready = true;
         data.loading = false;
         data.message = "".into();
@@ -563,13 +563,17 @@ fn export(
     older: bool,
     w: &App,
 ) -> Result<(), String> {
-    if older
-        && selection.layout.needs_v2()
+    let changes = if older {
+        selection.layout.earlier_changes()
+    } else {
+        Vec::new()
+    };
+    if !changes.is_empty()
         && !confirm(
             "Export for PadRelay Legacy?",
             &format!(
                 "{}\n\nYour current layout stays the same.",
-                selection.layout.earlier_changes().join("\n\n")
+                changes.join("\n\n")
             ),
         )
     {

@@ -44,6 +44,18 @@ pub(super) fn write_axes(options: [Option<Axis>; axis::N]) -> Axes {
         .collect()
 }
 
+// Keep inactive choices in the player's private profile. A disabled gyro
+// should not impose an advanced shortcut requirement on a shared layout.
+fn shared_axes(mut options: [Option<Axis>; axis::N]) -> Axes {
+    if let Some(gyro) = &mut options[6]
+        && gyro.target == Target::Off
+        && gyro.activation.needs_v2()
+    {
+        gyro.activation = Default::default();
+    }
+    write_axes(options)
+}
+
 fn as_u8(v: Option<i32>) -> Result<u8, String> {
     u8::try_from(v.unwrap_or(0)).map_err(|_| "Invalid feedback setting.".into())
 }
@@ -175,7 +187,14 @@ impl Exchange {
             }
             layout.layers[n - 1].overrides = overrides;
         }
-        if file.format == FORMAT && layout.needs_v2() {
+        // A direction was already a legal single input in v1. New writers
+        // flag its use on an analog source, but still accept old files.
+        if file.format == FORMAT
+            && (layout.has_radial()
+                || !layout.reduction.is_multiple_of(25)
+                || (0..layout.layer_count())
+                    .any(|layer| layout.axis(layer, 6).activation.needs_v2()))
+        {
             return Err("This layout needs the newer format for gyro shortcuts, circular response or fine vibration levels.".into());
         }
         let sounds = feedback::decode_sounds(file.sounds)?;
@@ -207,17 +226,51 @@ impl Layout {
     /// Both legacy readers use a strict schema. Keep writing v1 until the
     /// player actually selects a control that needs the newer format.
     pub fn needs_v2(&self) -> bool {
-        self.has_radial() || !self.reduction.is_multiple_of(25) || self.has_gyro_shortcuts()
+        self.has_radial()
+            || !self.reduction.is_multiple_of(25)
+            || (0..self.layer_count()).any(|layer| self.advanced_gyro(layer))
     }
 
-    fn has_gyro_shortcuts(&self) -> bool {
-        (0..self.layer_count()).any(|layer| self.axis(layer, 6).activation.needs_v2())
+    pub(crate) fn advanced_gyro(&self, layer: usize) -> bool {
+        let gyro = self.axis(layer, 6);
+        if gyro.target == Target::Off {
+            return false;
+        }
+        let shortcut = gyro.activation;
+        if shortcut.needs_v2() {
+            return true;
+        }
+        // A single held direction is available on Legacy only if this
+        // particular set sends that stick or trackpad to a D-pad.
+        let input = shortcut.controller().trailing_zeros() as usize;
+        input >= 32
+            && axis::source_axis(input).is_some_and(|i| !self.axis(layer, i).target.directional())
     }
 
     pub fn earlier_changes(&self) -> Vec<String> {
         let mut changes = Vec::new();
-        if self.has_gyro_shortcuts() {
-            changes.push("Gyro will be off in sets with advanced activation. PadRelay Legacy supports holding one controller input.".to_owned());
+        let any = |condition: fn(&Self, usize) -> bool| {
+            (0..self.layer_count()).any(|layer| condition(self, layer))
+        };
+        if any(Self::advanced_gyro) {
+            changes.push("Gyro will be off in sets with unsupported shortcuts. Legacy supports one held controller input. Stick and trackpad directions require D-pad output.".to_owned());
+        }
+        if any(|l, n| l.axis(n, 6).target == Target::Mouse && !l.advanced_gyro(n)) {
+            changes.push("Legacy reads the gyro stillness threshold as a percentage. Small movements may need a lower deadzone.".to_owned());
+        }
+        if any(|l, n| [4, 5].iter().any(|&i| l.axis(n, i).target == Target::Mouse)) {
+            changes.push("Legacy uses a center deadzone for trackpad mouse movement. Swipes near the center may feel different.".to_owned());
+        }
+        if any(|l, n| {
+            let gyro = l.axis(n, 6);
+            gyro.target != Target::Off
+                && !l.advanced_gyro(n)
+                && (gyro.activation.includes(24) || gyro.activation.includes(25))
+        }) {
+            changes.push(
+                "In Legacy, squeezing a trigger all the way can cancel soft-pull gyro aiming."
+                    .to_owned(),
+            );
         }
         if self.has_radial() {
             changes.push("PadRelay Legacy uses separate X and Y deadzones. Diagonals and response curves may feel different.".to_owned());
@@ -247,6 +300,21 @@ impl Layout {
     pub fn for_earlier_versions(&self) -> Self {
         let mut copy = self.clone();
         copy.reduction = self.rounded_reduction();
+        // Resolve the original targets first. An inherited gyro can be
+        // compatible in Base and incompatible in a set, or vice versa.
+        for n in 0..self.layer_count() {
+            let mut gyro = self.axis(n, 6);
+            if self.advanced_gyro(n) {
+                gyro = Axis::stock(6);
+            } else if gyro.target == Target::Off && gyro.activation.needs_v2() {
+                gyro.activation = Default::default();
+            }
+            if n == 0 {
+                copy.axes[6] = gyro;
+            } else if copy.layers[n - 1].axes[6].is_some() || gyro != copy.axes[6] {
+                copy.layers[n - 1].axes[6] = Some(gyro);
+            }
+        }
         let base = copy.axes.iter_mut().enumerate();
         let overrides = copy.layers.iter_mut().flat_map(|l| {
             l.axes
@@ -255,9 +323,6 @@ impl Layout {
                 .filter_map(|(i, axis)| Some((i, axis.as_mut()?)))
         });
         for (index, axis) in base.chain(overrides) {
-            if index == 6 && axis.activation.needs_v2() {
-                *axis = Axis::stock(6);
-            }
             if axis.radial && matches!(index, 4 | 5) {
                 if axis.target.directional() {
                     axis.deadzone = axis.deadzone.max(axis.threshold.min(95));
@@ -289,7 +354,7 @@ impl Layout {
                 base.insert(name.to_string(), binding_to_file(b)?);
             }
         }
-        let axes = write_axes(std::array::from_fn(|i| {
+        let axes = shared_axes(std::array::from_fn(|i| {
             (self.axes[i] != Axis::stock(i)).then_some(self.axes[i])
         }));
         let mut sets = Vec::new();
@@ -302,7 +367,7 @@ impl Layout {
                     entries.insert(name.to_string(), BindingFile::off());
                 }
             }
-            let axes = write_axes(layer.axes);
+            let axes = shared_axes(layer.axes);
             sets.push(ActionSetFile {
                 name: layer.name.clone(),
                 hold: INPUTS[layer.source].to_owned(),

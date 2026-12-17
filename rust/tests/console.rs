@@ -211,10 +211,16 @@ fn gyro_shortcuts_round_trip_and_invalid_edits_leave_profiles_intact() {
     h.cmd(&args("toggle:lt+rpad-touch"));
     h.cmd(&["validate", file]);
     assert!(h.read(file).contains("toggle:lt+rpad-touch"));
+    h.cmd(&args("toggle:Steam+View+menu+qam"));
+    assert!(h.read(file).contains("toggle:back+start+guide+quick"));
     h.cmd(&args("pause:mouse-right|key-65|l4"));
     let good = h.read(file);
     assert!(good.contains("pause:l4|mouse-right|key-65"));
     assert!(h.error(&args("lb|rb+x")).contains("either all or any"));
+    assert!(
+        h.error(&args("pause:lt+typo-trigger"))
+            .contains("typo-trigger")
+    );
     assert_eq!(h.read(file), good);
     h.cmd(&args("always"));
     assert!(!h.read(file).contains("activation"));
@@ -223,6 +229,8 @@ fn gyro_shortcuts_round_trip_and_invalid_edits_leave_profiles_intact() {
     let mut args = args("toggle:lb");
     args[3] = legacy;
     assert!(h.error(&args).contains("JSON"));
+    args[7] = "ls-right";
+    assert!(h.error(&args).contains("D-pad"));
     assert_eq!(h.read(legacy), "[general]\nname = Arcade\n");
     assert!(h.unsaved());
 }

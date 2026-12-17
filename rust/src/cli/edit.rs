@@ -17,6 +17,16 @@ fn alias(s: &str) -> String {
         _ => lower,
     }
 }
+
+fn shortcut_names(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    for part in s.split_inclusive([':', '+', '|']) {
+        let name = part.trim_end_matches([':', '+', '|']);
+        result.push_str(&alias(name));
+        result.push_str(&part[name.len()..]);
+    }
+    result
+}
 pub(super) fn source(name: &str) -> Result<usize, String> {
     let canonical = alias(name);
     INPUTS
@@ -160,7 +170,7 @@ fn axis(doc: &mut Document, a: &Args, n: usize, section: &str) -> Result<(), Str
         if idx != 6 {
             return Err("Only the gyro has an activation input.".into());
         }
-        let name = alias(input);
+        let name = shortcut_names(input);
         if name.is_empty() {
             return Err("Choose a gyro input or always.".into());
         }
@@ -175,6 +185,9 @@ fn axis(doc: &mut Document, a: &Args, n: usize, section: &str) -> Result<(), Str
     }
     doc.layout.change_axis(n, idx, axis)?;
     if doc.is_conf() {
+        if (0..doc.layout.layer_count()).any(|layer| doc.layout.advanced_gyro(layer)) {
+            return Err("Use a PadRelay JSON layout to activate gyro with directions on a stick or trackpad that does not send D-pad input.".into());
+        }
         let kind = format!("{section}axis.{}", axis::NAMES[idx]);
         let mut fields = vec![
             (

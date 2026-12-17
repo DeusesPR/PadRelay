@@ -12,7 +12,7 @@ pub use use_notice::InputStatus;
 mod timing;
 use crate::{
     actions::{EDITOR, Outputs},
-    axis::{Axis, Target},
+    axis::{Axis, Target, activation::DesktopButtons},
     calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
     feedback,
@@ -201,6 +201,9 @@ impl Gate {
 struct DesktopMerge {
     held: [DesktopState; SLOTS],
     last: DesktopState,
+    emitted: DesktopButtons,
+    settling: [DesktopButtons; SLOTS],
+    released: Option<std::time::Instant>,
 }
 impl DesktopMerge {
     fn update(&mut self, slot: usize, actions: Outputs) -> DesktopState {
@@ -217,6 +220,31 @@ impl DesktopMerge {
         merged.mouse |= wheel;
         merged
     }
+    // Desktop APIs include our own synthetic key and mouse presses. Only the
+    // originating mapper can use them, via its same-frame action report.
+    // A release can precede the next X11 reply, or a complete tap can fall
+    // between two samples of a sibling. Require a fresh up before rearming.
+    fn physical(&mut self, slot: usize, down: DesktopButtons, fresh: bool) -> DesktopButtons {
+        let waiting = &mut self.settling[slot];
+        let physical = down.without(self.emitted.union(*waiting));
+        if fresh {
+            *waiting = waiting.intersection(down);
+        }
+        physical
+    }
+
+    fn record_keys(&mut self, merged: DesktopState) {
+        let emitted = DesktopButtons::emitted(merged);
+        let released = self.emitted.without(emitted);
+        if !released.is_empty() {
+            for waiting in &mut self.settling {
+                *waiting = waiting.union(released);
+            }
+            self.released = Some(std::time::Instant::now());
+        }
+        self.emitted = emitted;
+    }
+
     fn send(
         &mut self,
         desktop: &mut impl Devices,
@@ -227,6 +255,9 @@ impl DesktopMerge {
         let merged = self.update(slot, actions);
         if merged != self.last || motion != [0; 2] {
             desktop.keys(merged, motion)?;
+            if merged != self.last {
+                self.record_keys(merged);
+            }
             self.last = merged;
         }
         if merged.mouse & 0x60 != 0 {
@@ -303,6 +334,7 @@ impl Play {
                 }
             }
             let data = lib.profile(profile).unwrap();
+            self.merge.settling[slot] = DesktopButtons::default();
             *p = Player {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
                 editor_down: false,
@@ -340,13 +372,16 @@ impl Play {
         let p = &mut self.players[slot];
         let f = lib.calibration[slot].for_mapping(&f);
         let mapper = p.mapper.get_or_insert_with(|| {
+            self.merge.settling[slot] = DesktopButtons::default();
             let data = lib.profile(p.profile).expect("validated profile");
             p.gate = Gate::at(&f);
             Mapper::new(&data.layout, data.tuning.clone())
         });
         let (filtered, modifiers) = p.gate.filter(mapper, f, now);
         if !mapper.gyro_buttons().is_empty() {
-            mapper.set_gyro_buttons(p.gyro_keys.read(mapper.gyro_buttons()));
+            let down = p.gyro_keys.read(mapper.gyro_buttons());
+            let fresh = p.gyro_keys.sampled_after(self.merge.released);
+            mapper.set_gyro_buttons(self.merge.physical(slot, down, fresh));
         }
         let Sample {
             actions,
@@ -691,8 +726,7 @@ impl Puck {
     }
 }
 #[cfg(target_os = "linux")]
-#[path = "access/rendezvous.rs"]
-mod rendezvous;
+use crate::rendezvous;
 
 #[derive(Default)]
 struct Session {
@@ -898,10 +932,13 @@ impl Session {
         input: &mut Input,
     ) -> Result<(), String> {
         let previous = self.play.players[slot].layer;
-        match self
+        let event = self
             .play
-            .sample(&mut self.devices, &self.library, slot, frame, ms)?
-        {
+            .sample(&mut self.devices, &self.library, slot, frame, ms)?;
+        if let Some(warning) = self.play.players[slot].gyro_keys.take_warning() {
+            notify(Notice::Warning(format!("Pad {} · {warning}", slot + 1)))?;
+        }
+        match event {
             Some(Event::Open) if self.play.editor_attached => {
                 let Some(id) = self.current.ids[slot] else {
                     return Ok(());

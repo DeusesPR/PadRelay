@@ -190,6 +190,65 @@ fn shared_keys_survive_one_players_release_and_another_players_disconnect() {
 }
 
 #[test]
+fn mapped_keys_and_mouse_cannot_latch_a_siblings_gyro() {
+    use crate::axis::Activation;
+    let mut merge = DesktopMerge::default();
+    let mut devices = Mock::default();
+    let mouse = index("mouse-right").unwrap();
+    let key = index("key-65").unwrap();
+    let pair = Outputs::pair(mouse, key);
+    let none = DesktopButtons::default();
+    let raw = "mouse-right+key-65"
+        .parse::<Activation>()
+        .unwrap()
+        .desktop();
+    let other = "key-66".parse::<Activation>().unwrap().desktop();
+    let mut layout = crate::layout::Layout::default();
+    let gyro = Axis {
+        target: Target::RightStick,
+        activation: "toggle:mouse-right|key-65".parse().unwrap(),
+        ..Axis::stock(6)
+    };
+    layout.set_axis(0, 6, gyro).unwrap();
+    layout.set_binding(
+        0,
+        0,
+        Binding {
+            output: mouse,
+            also: key,
+            ..Binding::default()
+        },
+    );
+    let mut owner = Mapper::from_layout(&layout);
+    let mut second = Mapper::from_layout(&layout);
+    let local = owner.update(&frame(1), 0, 1);
+    assert!(local.gyro_enabled);
+    merge.send(&mut devices, 0, local.actions, [0; 2]).unwrap();
+    assert_eq!(merge.physical(1, raw.union(other), true), other);
+    second.set_gyro_buttons(merge.physical(1, raw, true));
+    assert!(!second.update(&frame(0), 0, 1).gyro_enabled);
+    // A second origin holding the same key keeps the exclusion alive.
+    merge.send(&mut devices, 2, pair, [0; 2]).unwrap();
+    merge
+        .send(&mut devices, 0, Outputs::default(), [0; 2])
+        .unwrap();
+    assert_eq!(merge.physical(1, raw, true), none);
+    merge
+        .send(&mut devices, 2, Outputs::default(), [0; 2])
+        .unwrap();
+    // Ignore cached reads older than the key-up, including a quick tap
+    // between player 4's samples. Each reader must see its own release.
+    assert_eq!(merge.physical(1, none, false), none);
+    assert_eq!(merge.physical(1, raw, true), none);
+    assert_eq!(merge.physical(1, none, true), none);
+    assert_eq!(merge.physical(3, raw, true), none);
+    second.set_gyro_buttons(merge.physical(1, raw, true));
+    assert!(second.update(&frame(0), 0, 2).gyro_enabled);
+    assert_eq!(merge.physical(3, none, true), none);
+    assert_eq!(merge.physical(3, raw, true), raw);
+}
+
+#[test]
 fn independent_wheel_edges_and_no_event_replay() {
     let (mut merge, mut d) = (DesktopMerge::default(), Mock::default());
     let up = Outputs::pair(index("wheel-up").unwrap(), 0);

@@ -93,6 +93,7 @@ pub(super) struct Router {
 #[derive(Default)]
 pub(super) struct Projected {
     pub digital: Derived,
+    soft_pulls: u64,
     sticks: [[f32; 2]; 2],
     dt: u64,
     switching: bool,
@@ -193,7 +194,10 @@ impl Aim {
         if !activation.desktop().is_empty() {
             desktop = desktop.with_actions(activation.desktop(), outputs);
         }
-        let down = activation.matched(sample.digital.pressed | self.directions, desktop);
+        let down = activation.matched(
+            sample.digital.pressed | sample.soft_pulls | self.directions,
+            desktop,
+        );
         let rising = down && !self.shortcut_down && !sample.switching;
         self.shortcut_down = down;
         match activation.behavior() {
@@ -311,7 +315,13 @@ impl Router {
         if switching {
             state.mouse = Mouse::default();
             state.gyro.suspend(state.gyro.stamp);
-            state.aim = Aim::default();
+            // A shift to unrelated bindings should not switch off an
+            // inherited gyro toggle. A different shortcut starts unlatched.
+            if previous.axes[6].target != axes[6].target
+                || previous.axes[6].activation != axes[6].activation
+            {
+                state.aim = Aim::default();
+            }
         }
         let mut groups = 0u64;
         let mut sticks = [[0.0; 2]; 2];
@@ -341,6 +351,11 @@ impl Router {
                 axis.soft_threshold(),
                 was_down & soft != 0 || state.deep[side],
             );
+            // The full-pull action supersedes the soft action, but a gyro
+            // shortcut follows the physical threshold through the entire pull.
+            if low && self.modifiers & soft == 0 {
+                result.soft_pulls |= soft;
+            }
             if low || high {
                 groups |= mask;
             }

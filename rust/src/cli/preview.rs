@@ -104,6 +104,9 @@ impl Pad {
                 Default::default()
             };
             self.mapper.set_gyro_buttons(self.gyro_keys.read(selected));
+            if let Some(warning) = self.gyro_keys.take_warning() {
+                eprintln!("{warning}");
+            }
         }
         let sample = self.mapper.update(&frame, self.controls.held, self.cursor);
         if sample.rates == 0 {

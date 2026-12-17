@@ -9,6 +9,13 @@ mkdir -p "$units" "$root"/{etc/systemd/system,root,home,lib/systemd,var/tmp,usr/
 cp /lib/systemd/systemd "$root/lib/systemd/"
 cp /lib/systemd/system/{basic,local-fs,local-fs-pre,sysinit,shutdown,umount,paths,swap,slices,sockets,timers}.target "$units/"
 install -m 0644 packaging/linux/padrelay-next-input{.socket,@.service} "$units/"
+if [[ ${PADRELAY_GUEST_SLOW_SERVICE:-0} == 1 ]]; then
+    # Reproduce a cold service start while a game scans for reconnected pads.
+    # Only the disposable guest gets this drop-in.
+    slow="$units/padrelay-next-input@.service.d"
+    mkdir -p "$slow"
+    printf '[Service]\nExecStartPre=/bin/busybox sleep 1\n' > "$slow/slow-start.conf"
+fi
 cp -L /usr/lib/os-release "$root/etc/os-release"
 touch "$root/etc/machine-id"
 ln -s /run "$root/var/run"

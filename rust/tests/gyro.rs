@@ -36,6 +36,17 @@ fn x11_desktop_shortcut() {
         DesktopButtons::default()
     );
     assert_eq!(reader.read(keys("key-66")), DesktopButtons::default());
+    // Standard buttons also work on a core X11 pointer without XI2.
+    let core = keys("key-65+mouse-right+mouse-middle");
+    let start = Instant::now();
+    while reader.read(core) != keys("key-65+mouse-right") {
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "X11 core pointer shortcut missing"
+        );
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(reader.take_warning().is_none());
 }
 
 fn layout(trigger: &str) -> Layout {
@@ -229,7 +240,69 @@ fn trigger_touch_and_button_combo_does_not_steal_normal_actions() {
 }
 
 #[test]
-fn toggle_is_edge_triggered_per_controller_and_resets_on_switch() {
+fn soft_shortcuts_follow_physical_travel_even_after_a_full_pull() {
+    for (side, trigger) in ["lt-soft", "rt-soft"].into_iter().enumerate() {
+        for behavior in ["hold", "pause", "toggle"] {
+            let mut l = layout(&format!("{behavior}:{trigger}"));
+            l.set_binding(
+                0,
+                24 + side,
+                Binding {
+                    output: 1,
+                    ..Default::default()
+                },
+            );
+            let mut m = Mapper::from_layout(&l);
+            // Soft at 15%, full at 70%, release soft below 12%. A second
+            // pull goes straight to full and must count as a single press.
+            for (i, (travel, held, toggle, soft_action)) in [
+                (0, false, false, false),
+                (4900, false, false, false),
+                (5000, true, true, true),
+                (16000, true, true, true),
+                (32767, true, true, false),
+                (32767, true, true, false),
+                (16000, true, true, false),
+                (4000, true, true, false),
+                (3800, false, true, false),
+                (0, false, true, false),
+                (32767, true, false, false),
+                (8000, true, false, false),
+                (0, false, false, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let ms = i as u64 * 4;
+                let mut f = turn(ms, 0);
+                f.axes[4 + side] = travel;
+                let s = m.update(&f, 0, ms);
+                let enabled = match behavior {
+                    "toggle" => toggle,
+                    "pause" => !held,
+                    _ => held,
+                };
+                assert_eq!(s.gyro_enabled, enabled, "{behavior}:{trigger} at {i}");
+                assert_eq!(s.actions.contains(1), soft_action, "soft binding at {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn either_stage_stays_active_through_the_return_travel() {
+    for (side, id) in ["lt-soft|lt", "rt-soft|rt"].into_iter().enumerate() {
+        let mut m = Mapper::from_layout(&layout(id));
+        for (i, v) in [0, 9000, 31000, 13000, 5000, 0].into_iter().enumerate() {
+            let mut f = turn(i as u64, 0);
+            f.axes[side + 4] = v;
+            assert_eq!(m.update(&f, 0, i as u64).gyro_enabled, v != 0);
+        }
+    }
+}
+
+#[test]
+fn toggle_is_edge_triggered_per_controller_and_survives_an_inherited_gyro() {
     let mut l = layout("toggle:lb+rb");
     l.add_layer("Photo", 16, false, 0).unwrap();
     let mut a = Mapper::from_layout(&l);
@@ -244,10 +317,10 @@ fn toggle_is_edge_triggered_per_controller_and_resets_on_switch() {
         (both, false),
         (0, false),
         (both, true),
-        (both | 1 << 16, false),
-        (both, false),
-        (0, false),
+        (both | 1 << 16, true),
         (both, true),
+        (0, true),
+        (both, false),
     ]
     .into_iter()
     .enumerate()
@@ -262,6 +335,31 @@ fn toggle_is_edge_triggered_per_controller_and_resets_on_switch() {
     }
     let mut reconnected = Mapper::from_layout(&l);
     assert!(!reconnected.update(&turn(80, 0), 0, 80).gyro_active);
+}
+
+#[test]
+fn changing_the_shortcut_or_gyro_output_starts_with_a_fresh_toggle() {
+    for (target, shortcut) in [
+        (Target::LeftStick, "toggle:a"),
+        (Target::RightStick, "toggle:b"),
+    ] {
+        let mut l = layout("toggle:a");
+        l.add_layer("Photo", 16, false, 0).unwrap();
+        l.set_axis(
+            1,
+            6,
+            Axis {
+                target,
+                activation: shortcut.parse().unwrap(),
+                ..l.axis(0, 6)
+            },
+        )
+        .unwrap();
+        let mut m = Mapper::from_layout(&l);
+        assert!(m.update(&turn(0, 1), 0, 0).gyro_enabled);
+        assert!(!m.update(&turn(4, 3 | (1 << 16)), 0, 4).gyro_enabled);
+        assert!(!m.update(&turn(8, 3), 0, 8).gyro_enabled);
+    }
 }
 
 #[test]
@@ -323,4 +421,96 @@ fn shared_combinations_survive_reopening_and_downgrade_safely() {
     let wire: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     assert_eq!(wire["format"], FORMAT);
     assert_eq!(wire["Profile"]["axes"]["gyro"]["activation"], "rpad-touch");
+}
+
+#[test]
+fn legacy_direction_shortcuts_follow_each_sets_effective_target() {
+    for (shortcut, idx) in [
+        ("ls-right", 0),
+        ("rs-up", 1),
+        ("lpad-left", 4),
+        ("rpad-down", 5),
+    ] {
+        let mut l = layout(shortcut);
+        assert!(l.needs_v2(), "{shortcut}");
+        assert_eq!(l.for_earlier_versions().axis(0, 6).target, Target::Off);
+        l.add_layer("Aim", 16, false, 0).unwrap();
+        let original = l.axis(0, idx);
+        let dpad = Axis {
+            target: Target::DPad,
+            ..original
+        };
+        l.set_axis(1, idx, dpad).unwrap();
+        let copy = l.for_earlier_versions();
+        assert_eq!(copy.axis(0, 6).target, Target::Off);
+        assert_eq!(copy.axis(1, 6), l.axis(1, 6));
+        assert!(!copy.needs_v2());
+        l.set_axis(0, idx, dpad).unwrap();
+        assert!(!l.needs_v2());
+        l.set_axis(1, idx, original).unwrap();
+        let copy = l.for_earlier_versions();
+        assert_eq!(copy.axis(0, 6), l.axis(0, 6));
+        assert_eq!(copy.axis(1, 6).target, Target::Off);
+        assert!(!copy.needs_v2());
+        assert!(l.earlier_changes().join(" ").contains("D-pad"));
+    }
+    // Older producers could write this as v1. Still accept their files.
+    let old = serde_json::json!({"format": FORMAT, "Profile": {"axes": {"gyro": {
+        "target":"right-stick", "activation":"ls-right", "sensitivity":100, "curve":"linear","deadzone":0
+    }}}});
+    assert!(
+        Layout::decode(&serde_json::to_vec(&old).unwrap())
+            .unwrap()
+            .needs_v2()
+    );
+}
+
+#[test]
+fn legacy_mouse_warnings_and_disabled_gyro_do_not_change_local_settings() {
+    let mut l = layout("toggle:lt-soft+a");
+    l.set_axis(
+        0,
+        6,
+        Axis {
+            target: Target::Off,
+            ..l.axis(0, 6)
+        },
+    )
+    .unwrap();
+    assert!(l.earlier_changes().is_empty());
+    assert!(!l.needs_v2());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("inactive.json");
+    l.save(&file).unwrap();
+    assert!(
+        Layout::load(&file)
+            .unwrap()
+            .axis(0, 6)
+            .activation
+            .is_always()
+    );
+    assert_eq!(l.axis(0, 6).activation, "toggle:lt-soft+a".parse().unwrap());
+    l.set_axis(
+        0,
+        6,
+        Axis {
+            target: Target::Mouse,
+            deadzone: 20,
+            ..Axis::stock(6)
+        },
+    )
+    .unwrap();
+    assert!(!l.needs_v2());
+    assert!(l.earlier_changes().join(" ").contains("stillness"));
+    l.set_axis(
+        0,
+        5,
+        Axis {
+            target: Target::Mouse,
+            ..Axis::stock(5)
+        },
+    )
+    .unwrap();
+    assert!(l.earlier_changes().join(" ").contains("trackpad"));
+    assert_eq!(l.for_earlier_versions().axis(0, 6).deadzone, 20);
 }

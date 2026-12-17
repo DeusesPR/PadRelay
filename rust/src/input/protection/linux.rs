@@ -1,6 +1,7 @@
 //! A connection to the installed, socket-activated controller access helper.
 //! Never wait for the service manager or run a privileged command on the input thread.
 use super::{Access, Guard, Protection};
+use crate::rendezvous;
 use std::{
     ffi::CStr,
     fs::File,
@@ -10,7 +11,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{
             fs::{FileTypeExt, OpenOptionsExt},
-            net::UnixStream,
+            net::{UnixDatagram, UnixStream},
         },
     },
 };
@@ -22,6 +23,9 @@ pub(in crate::input) struct Lease {
     // The same independent descriptor doubles as the sound port. No new
     // reader may open the controller once the device rule is in effect.
     audio: File,
+    // Let udev distinguish a live request for this exact node from a pad
+    // with no working Xbox output. The kernel clears it on exit or failure.
+    pending: Option<UnixDatagram>,
     deadline: u64,
     active: bool,
 }
@@ -152,16 +156,16 @@ impl Lease {
         product: u16,
         now: u64,
     ) -> Result<Self, Protection> {
-        if index(path).is_none() {
-            return Err(Protection::Unavailable);
-        }
+        let n = index(path).ok_or(Protection::Unavailable)?;
         let stream = connect().map_err(|_| Protection::Unavailable)?;
         let audio = controller(path, product).ok_or(Protection::Unavailable)?;
+        let pending = rendezvous::mark(&rendezvous::pending(&format!("hidraw{n}")));
         send_controller(&stream, &audio).map_err(|_| Protection::Unavailable)?;
         Ok(Self {
             stream,
             audio,
-            deadline: now.saturating_add(3_000),
+            pending,
+            deadline: now.saturating_add(rendezvous::LEASE_TIMEOUT_MS),
             active: false,
         })
     }
@@ -180,6 +184,7 @@ impl Access for Lease {
         match self.stream.read(&mut byte) {
             Ok(1) if !self.active && byte[0] == 1 => {
                 self.active = true;
+                self.pending = None;
                 Protection::Active
             }
             Err(e)

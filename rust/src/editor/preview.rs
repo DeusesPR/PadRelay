@@ -310,6 +310,9 @@ impl Editor {
                 .gyro_keys
                 .read(if listen { keys } else { Default::default() });
             p.mapper.set_gyro_buttons(down);
+            if let Some(warning) = p.gyro_keys.take_warning() {
+                w.set_hint(warning.into());
+            }
             if let Some(diagram) = &mut p.diagram {
                 diagram.mapper.set_gyro_buttons(down);
             }

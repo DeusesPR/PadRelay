@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from editor_ui import Editor, Window, require
+from editor_ui import Editor, Window, read_change, require
 
 
 def x11_keys(window):
@@ -55,9 +55,9 @@ def check(options):
             editor.click(790, 675)  # Add L4 directly from the back of the controller.
             editor.click(1300, 190)  # Done
             editor.frame("gyro-summary")
+            previous = json.loads(editor.file.read_bytes())
             editor.click(1130, 774)  # Save
-            editor.frame()
-            saved = json.loads(editor.file.read_bytes())["default"]
+            saved = read_change(editor.file, previous, "Saving the gyro shortcut")["default"]
             require('"l4+rpad-touch+key-39"' in json.dumps(saved), "The shortcut wasn't saved")
             editor.click(1300, 325)  # Edit
             editor.size(1130, 670)
