@@ -496,6 +496,30 @@ fn resume_passes_stick_motion_and_restores_only_momentary_shortcuts() {
 }
 
 #[test]
+fn resuming_a_held_set_switch_does_not_toggle_gyro_until_a_new_press() {
+    let mut layout = crate::layout::Layout::default();
+    let mut gyro = layout.axis(0, 6);
+    gyro.target = crate::axis::Target::RightStick;
+    gyro.activation = "toggle:l4".parse().unwrap();
+    layout.set_axis(0, 6, gyro).unwrap();
+    layout.add_layer("Aim", 16, false, 0).unwrap();
+    let mut mapper = Mapper::from_layout(&layout);
+    let l4 = 1 << 16;
+    let mut gate = Gate::at(&frame(l4));
+    for (ms, buttons, layer, enabled) in [
+        (0, l4, 1, false),
+        (4, l4, 1, false),
+        (8, 0, 0, false),
+        (12, l4, 1, true),
+        (16, 0, 0, true),
+    ] {
+        let (f, modifiers) = gate.filter(&mut mapper, frame(buttons), ms);
+        let sample = mapper.update(&f, modifiers, ms);
+        assert_eq!((sample.layer, sample.gyro_enabled), (layer, enabled));
+    }
+}
+
+#[test]
 fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_actions() {
     use crate::axis::{Axis, Target};
     use crate::layout::Shortcut;

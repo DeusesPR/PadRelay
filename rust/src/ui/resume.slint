@@ -39,6 +39,12 @@ export component ResumePrompt inherits Rectangle {
     FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape { root.go-back(); return accept; }
+            // Buttons handle their own navigation. After a click on the
+            // backdrop or prompt text, restart on the non-destructive choice.
+            if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow
+                || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                cancel.focus();
+            }
             return accept;
         }
         Rectangle {

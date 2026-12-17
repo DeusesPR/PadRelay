@@ -338,6 +338,74 @@ fn toggle_is_edge_triggered_per_controller_and_survives_an_inherited_gyro() {
 }
 
 #[test]
+fn inherited_gyro_toggles_once_on_the_same_report_as_a_set_switch() {
+    let l4 = 1 << 16;
+    for (shortcut, buttons) in [("l4", l4), ("a", l4 | 1), ("l4+a", l4 | 1)] {
+        for toggle_set in [false, true] {
+            let mut l = layout(&format!("toggle:{shortcut}"));
+            l.add_layer("Photo", 16, toggle_set, 0).unwrap();
+            let mut m = Mapper::from_layout(&l);
+            for (i, (pressed, layer, enabled)) in [
+                (0, 0, false),
+                (buttons, 1, true),
+                (buttons, 1, true),
+                (0, usize::from(toggle_set), true),
+                (buttons, usize::from(!toggle_set), false),
+                (0, 0, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let ms = i as u64 * 4;
+                let s = m.update(&turn(ms, pressed), 0, ms);
+                assert_eq!(
+                    (s.layer, s.gyro_enabled),
+                    (layer, enabled),
+                    "{shortcut} toggle set={toggle_set} at {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn soft_gyro_toggle_counts_fast_and_gradual_pulls_that_switch_sets() {
+    for (side, name) in ["lt-soft", "rt-soft"].into_iter().enumerate() {
+        for stage in [22, 24] {
+            let mut l = layout(&format!("toggle:{name}"));
+            l.add_layer("Aim", stage + side, false, 0).unwrap();
+            let mut m = Mapper::from_layout(&l);
+            for (i, (travel, enabled)) in [
+                (0, false),
+                (32767, true),
+                (16000, true),
+                (0, true),
+                (32767, false),
+                (0, false),
+                (12000, true),
+                (32767, true),
+                (12000, true),
+                (0, true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let ms = i as u64 * 4;
+                let mut f = turn(ms, 0);
+                f.axes[4 + side] = travel;
+                let s = m.update(&f, 0, ms);
+                let in_set = travel == 32767 || (stage == 24 && travel > 0);
+                assert_eq!(
+                    (s.layer, s.gyro_enabled),
+                    (usize::from(in_set), enabled),
+                    "{name} switch stage {stage} at {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn changing_the_shortcut_or_gyro_output_starts_with_a_fresh_toggle() {
     for (target, shortcut) in [
         (Target::LeftStick, "toggle:a"),

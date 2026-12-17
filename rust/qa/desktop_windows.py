@@ -336,6 +336,7 @@ class Window:
         # Keys go directly to the private test HWND.
         vk, scan = {
             "Escape": (0x1B, 0x01),
+            "Tab": (0x09, 0x0F),
             "Return": (0x0D, 0x1C),
             "Home": (0x24, 0x47),
             "End": (0x23, 0x4F),

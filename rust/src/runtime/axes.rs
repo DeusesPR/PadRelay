@@ -96,7 +96,6 @@ pub(super) struct Projected {
     soft_pulls: u64,
     sticks: [[f32; 2]; 2],
     dt: u64,
-    switching: bool,
     pub axes: [i16; 6],
     pub motion: [i32; 2],
     pub gyro_enabled: bool,
@@ -198,7 +197,7 @@ impl Aim {
             sample.digital.pressed | sample.soft_pulls | self.directions,
             desktop,
         );
-        let rising = down && !self.shortcut_down && !sample.switching;
+        let rising = down && !self.shortcut_down;
         self.shortcut_down = down;
         match activation.behavior() {
             Behavior::Hold => down,
@@ -301,6 +300,10 @@ impl Router {
     pub(super) fn seed(&mut self, modifiers: u64, layer: usize) -> [Axis; 2] {
         self.state.down = modifiers;
         let axes = &self.routes[layer].axes;
+        // A modifier restored on resume was already held before Play started.
+        self.state.aim.shortcut_down = axes[6]
+            .activation
+            .matched(modifiers, DesktopButtons::default());
         [axes[0], axes[1]]
     }
 
@@ -315,12 +318,16 @@ impl Router {
         if switching {
             state.mouse = Mouse::default();
             state.gyro.suspend(state.gyro.stamp);
-            // A shift to unrelated bindings should not switch off an
-            // inherited gyro toggle. A different shortcut starts unlatched.
+            // An inherited shortcut keeps its edge history, including a fresh
+            // press that also switches sets. On a new binding, sample the
+            // current hold before accepting any new toggle presses.
             if previous.axes[6].target != axes[6].target
                 || previous.axes[6].activation != axes[6].activation
             {
-                state.aim = Aim::default();
+                state.aim = Aim {
+                    shortcut_down: true,
+                    ..Aim::default()
+                };
             }
         }
         let mut groups = 0u64;
@@ -439,7 +446,6 @@ impl Router {
 
         result.sticks = sticks;
         result.dt = dt;
-        result.switching = switching;
         result.digital.pressed = pressed;
         if switching {
             result.digital.carried |= state.active_groups;

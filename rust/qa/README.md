@@ -20,7 +20,9 @@ Run `python -B rust/qa/app_switch.py --output dist/switch-check` on Windows or u
 
 Start in Play without a controller. Connecting Pad 1 must show one corner notice before the first press. If a game keeps focus after a Steam press, Xbox A must work while Steam is held and after a delayed restore behind the game. Accept the next request, then press Steam again to resume. Take focus back before the service acknowledges Pause and verify that the next button still reaches the game. Cancel a pending request with a second tap.
 
-At 800 × 400, **Discard & play…** must ask for confirmation, preserve the saved file and return to a clean editor. Recreate the edit and use **Save & play** from the keyboard. On Windows, send Right Arrow between focus loss and restoration to the private test window. Both the file and virtual Xbox output must show the new mapping. Check that Left Arrow wraps from Cancel to Discard and that keyboard navigation stays inside the confirmation until Back is selected.
+At 800 × 400, **Discard & play…** must ask for confirmation, preserve the saved file and return to a clean editor. Recreate the edit and use **Save & play** from the keyboard. On Windows, send Right Arrow between focus loss and restoration to the private test window. Both the file and virtual Xbox output must show the new mapping.
+
+Click the dimmed background and press Tab to focus **Cancel**. Check that Left Arrow wraps from Cancel to Discard. In the confirmation, click the explanation and press an arrow key to focus **Back**. Keyboard navigation must stay inside the confirmation until Back is selected.
 
 With Xbox Y saved and Xbox X in the draft, switch to an unrelated app, then a saved game. Only the game should receive Y. The first press shows a brief message and leaves the game focused. Reopen the same draft from the taskbar, a second launch, the controller and the Windows tray. **Keep draft & play** must preserve X even after a delayed minimize. **Cancel**, Escape and Enter with initial focus leave the draft intact.
 

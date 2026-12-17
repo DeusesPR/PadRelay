@@ -858,16 +858,23 @@ def run(exe, home, output):
         editor.click(929, 305)  # Cancel
         verify_draft("cancelled")
         prompt(11)
+        editor.click(110, 160)  # The dimmed background can take keyboard focus.
+        app.key("Tab")  # Return to Cancel without committing any changes.
         app.key("Left")  # Wrap from Cancel to Discard & play.
         app.key("Return")
         confirmation = editor.frame("discard-keyboard")
-        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800
+        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800, (
+            "Tab did not restore prompt navigation after clicking the background"
+        )
+        editor.click(715, 410)  # Confirmation text, outside both buttons.
+        app.key("Left")  # Return to Back without choosing Discard.
         # Only Back and Discard are available in the confirmation.
         app.key("Right")
         app.key("Right")
         app.key("Return")
         dialog = editor.frame()
         assert editor.region(dialog, 398, 364, 160, 42).count(bytes.fromhex("ff7767")) > 850
+        print("Tab and arrows recovered Cancel and Back after clicks outside the buttons.")
         app.key("Escape")
         verify_draft("escaped")
         prompt(13)

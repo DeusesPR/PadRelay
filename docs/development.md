@@ -153,7 +153,8 @@ The main release covers Windows and Linux. Use a clean checkout of the reviewed 
 
    The staging step works offline. It verifies the package receipts and checksums, reads committed blobs for PadRelay and SDL, verifies each selected crate against Cargo.lock and reopens the ZIP to check every entry. Use `--source-only` to build just the source archive and its checksum. Use `--output` to select a new directory.
 4. Check the six assets in `dist/PadRelay-vX.Y.Z` for the correct version, credits and private data. Put the Windows installer, three Linux packages, complete source ZIP and `SHA256SUMS.txt` on the draft tagged `padrelay-next-vX.Y.Z`. Use **PadRelay** as the display name and retain the `PadRelay-Next-` filenames for earlier updaters. Link the earlier releases under **PadRelay Legacy**.
-5. Compare the uploaded digests with the local files before making the stable release Latest. Verify anonymous downloads, updates from the previous builds, and no repeat offer on the new build. The public site uses `main/docs`. Use pinned links for Legacy downloads. Old links that requested the Legacy installer from Latest will no longer resolve.
+5. Compare the uploaded digests with the local files. Confirm that the tag points to the reviewed commit. Fast-forward `main` to that commit and publish the stable release as Latest. If the branches have diverged, review and rebuild the merged revision before publishing.
+6. Verify anonymous downloads, updates from the previous builds, and no repeat offer on the new build. Check the download links after the public site deploys from `main/docs`. Use pinned links for Legacy downloads. Old links that requested the Legacy installer from Latest will no longer resolve.
 
 ### PadRelay Legacy
 
