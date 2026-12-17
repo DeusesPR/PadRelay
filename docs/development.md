@@ -138,6 +138,25 @@ Automated tests cover SDL virtual pads, the mapper, editor, virtual Xbox endpoin
 
 ## Installer and releases
 
+### PadRelay 2.0 and later
+
+The main release covers Windows and Linux. Use a clean checkout of the reviewed commit, including the pinned SDL submodule. Follow the [desktop build requirements](../rust/README.md#build-from-source) and [package checks](../rust/qa/README.md). Keep each platform’s existing package identifiers so preview users can upgrade in place.
+
+1. Set the version in the Rust manifest, lockfile, installer, notices, site and download links. Check the tag and all four upgrade filenames against the previous version’s updater.
+2. Run `rust/Package-Preview.ps1` on Windows with WSL. Alternatively, run it with `-WindowsOnly` and run `bash rust/Package-Preview.sh` in a separate clean Linux checkout of the same commit. For separate builds, copy the complete `dist/rust-next-linux-packages` directory into the Windows checkout, including `package-revision.json`. Each build records the hashes and commit for staging.
+3. From the repository root, fetch the two targets once and stage the downloads using Python 3.11 or newer. Replace `REVIEWED_COMMIT` with the full reviewed Git hash.
+
+   ```powershell
+   cargo fetch --manifest-path rust/Cargo.toml --locked --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu
+   python -B rust/packaging/release.py --expect REVIEWED_COMMIT
+   ```
+
+   The staging step works offline. It verifies the package receipts and checksums, reads committed blobs for PadRelay and SDL, verifies each selected crate against Cargo.lock and reopens the ZIP to check every entry. Use `--source-only` to build just the source archive and its checksum. Use `--output` to select a new directory.
+4. Check the six assets in `dist/PadRelay-vX.Y.Z` for the correct version, credits and private data. Put the Windows installer, three Linux packages, complete source ZIP and `SHA256SUMS.txt` on the draft tagged `padrelay-next-vX.Y.Z`. Use **PadRelay** as the display name and retain the `PadRelay-Next-` filenames for earlier updaters. Link the earlier releases under **PadRelay Legacy**.
+5. Compare the uploaded digests with the local files before making the stable release Latest. Verify anonymous downloads, updates from the previous builds, and no repeat offer on the new build. The public site uses `main/docs`. Use pinned links for Legacy downloads. Old links that requested the Legacy installer from Latest will no longer resolve.
+
+### PadRelay Legacy
+
 Maintainers can run the [Windows release build](https://github.com/DeusesPR/PadRelay/actions/workflows/windows.yml) on demand. It verifies LLVM-MinGW, builds from the selected revision on a GitHub-hosted runner, runs tests, checks the source package and saves only the unsigned PadRelay executables. It cannot sign or publish. See the [Code signing policy](signing.md).
 
 Use Inno Setup 6.7 with `ISCC.exe` on PATH, or pass its full path with `-Iscc`. The probes use temporary files and disposable programs. They do not install the app or launch the driver. The optional online driver test downloads the pinned upstream installer and verifies its hash.
@@ -154,8 +173,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Source.ps1
 1. Update the version in `installer/PadRelay.iss`, `cmd/padrelay/padrelay.rc`, the site, notices and release documentation. Keep the setup AppId and update asset name stable. Retain the GPL and dependency credits.
 2. Build from a clean release commit with the exact pinned SDL tree. Run the developer build, race tests and installer probes. Check upgrades and real hardware on a suitable Windows PC. Disclose checks that are still pending.
 3. To sign, use a trusted code-signing certificate with a private key in the Windows certificate store and the Windows SDK. Supply its thumbprint to `Build.ps1 -CertificateThumbprint`. The script timestamps and checks signatures. Keep private keys and credentials out of the repository. Without a certificate, disclose that binaries are unsigned.
-4. Publish stable builds through GitHub Releases with a unique tag `padrelay-vX.Y.Z` at that commit. Attach `PadRelay-Setup-x64.exe`, `PadRelay-vX.Y.Z-source.zip`, `PadRelay-4K.mp4`, `PadRelay-4K.png` and a `SHA256SUMS.txt` covering all four assets. Publish the Linux desktop packages and corresponding source under `linux-vX.Y.Z` as a separate preview. Keep the Windows release marked Latest for the Windows updater. Use the full 3840 × 2160 trailer export and the matching editor image in `docs/media`. Review the staged file list, fixtures, images, video and ZIP contents for private information before publishing. The source packager checks source identity and license coverage and rejects local profiles, sounds and logs.
-5. Verify anonymous downloads and SHA-256 against local files. Confirm that an older client sees the new release and a current one sees no update. The stable [direct download](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Setup-x64.exe) should return the latest installer. The site is published from `main/docs`.
+4. Use `padrelay-vX.Y.Z` for Windows and `linux-vX.Y.Z` for Linux. Label both **PadRelay Legacy** and leave Latest on the main desktop edition. Include the installer or packages, matching Legacy source, checksums and any accompanying media. Review all staged files for private data.
+5. Verify anonymous downloads and SHA-256 against local files. Confirm that Legacy clients see only their own release series. For example, the [Legacy 1.2.1 installer](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) always points to that version.
 
 The updater reads stable release metadata from `DeusesPR/PadRelay`. Forks distributing their own binaries should change `update.DefaultRepo`, publisher URLs and site links. The test API override accepts loopback addresses only. The app checks the release URL, digest and size and asks before installing. A digest protects integrity relative to the release. It does not establish the publisher’s identity.
 

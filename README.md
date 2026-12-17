@@ -37,6 +37,8 @@
 
 Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/SHA256SUMS.txt) from the same release. In your downloads folder, run `Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe` in PowerShell or `sha256sum --check --ignore-missing SHA256SUMS.txt` on Linux. The Windows hash should match the line for the installer. On Linux, look for your package name followed by `OK`.
 
+[Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
+
 ## PadRelay Legacy
 
 The earlier Windows and Linux editions remain available. They install separately and may still be called **PadRelay** on your computer. Quit Legacy before using PadRelay 2. Choose **Guide → Bring over Legacy profiles** in PadRelay to copy your controls while keeping the originals.

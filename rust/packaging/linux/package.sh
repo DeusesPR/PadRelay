@@ -82,6 +82,9 @@ require_cmd md5sum "Install coreutils."
 require_cmd python3 "Install Python 3."
 require_cmd install "Install coreutils."
 
+revision_check="$REPO_ROOT/rust/packaging/revision.py"
+GIT_COMMIT="$(python3 -B "$revision_check")"
+git_home="$HOME"
 INPUT="$(cd -- "$1" && pwd -P)" || die "Input directory does not exist: $1"
 mkdir -p -- "$2"
 OUTPUT="$(cd -- "$2" && pwd -P)" || die "Could not create output directory: $2"
@@ -131,12 +134,6 @@ export PATH="$CARGO_HOME/bin:$PATH"
 export HOME="${WORK_DIR}/home"
 mkdir -p "${HOME}"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME || true
-
-if GIT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null)" && [[ "${GIT_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
-    :
-else
-    GIT_COMMIT="unknown"
-fi
 
 HOLD="${WORK_DIR}/hold"
 mkdir -p "${HOLD}"
@@ -397,6 +394,7 @@ env HOME="${WORK_DIR}/rpm-home" rpmbuild \
     -bb "${RPM_TOP}/SPECS/padrelay-next.spec"
 BUILT_RPM="$(find "${RPM_TOP}/RPMS" -type f -name 'padrelay-next-*.rpm' -print -quit)"
 [[ -n "${BUILT_RPM}" && -f "${BUILT_RPM}" ]] || die "rpmbuild did not produce an RPM."
+HOME="$git_home" python3 -B "$revision_check" --expect "$GIT_COMMIT" >/dev/null
 install -m 0644 "${BUILT_RPM}" "${OUTPUT}/${ARCHIVE_NAME}.rpm"
 (
     cd -- "${OUTPUT}"

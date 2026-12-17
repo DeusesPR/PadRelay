@@ -83,13 +83,15 @@ Existing layouts keep their saved numbers. For mouse movement, the gyro now uses
 
 1. In **Edit → Gyro**, set **Gyro output** to **Mouse movement**, **Xbox left stick** or **Xbox right stick**.
 2. In **Activate gyro**, choose one control or select **More…** to combine inputs. To aim while touching the right trackpad and pulling the left trigger, add **R pad touch** and **L2**. Choose **All inputs together**. Choose **Any one input** if either should work on its own.
-3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, change button sets or reconnect. Choose **Clear inputs** to go back to always on.
+3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, reconnect or switch to a set with a different gyro shortcut or output. Choose **Clear inputs** to go back to always on.
 
-Click a button on the diagram to add it to the shortcut. Choose a touch or a trigger stage from the list. In **Test → Movement**, check that the gyro indicator switches on and off before trying it in a game.
+Click a button on the diagram to add it to the shortcut. Choose a touch or a trigger stage from the list. A soft pull keeps the gyro shortcut active through a full squeeze until you ease below the soft stage. This leaves the trigger’s own soft and full actions independent. In **Test → Movement**, check that the gyro indicator switches on and off before trying it in a game.
 
-The controls keep their existing actions. Keyboard keys and mouse buttons mapped to the controller work on both platforms. Windows and local Linux X11 sessions also accept physical keys and mouse buttons. On Wayland, choose controller inputs or map the key or mouse button to your controller. PadRelay does not grab the desktop shortcuts. A game can still respond to them.
+The controls keep their existing actions. Keyboard and mouse actions mapped on the same controller also work as shortcuts. Physical keyboards and mice are shared by all players on Windows and local Linux X11 desktops. PadRelay filters out its own simulated presses, so if another player maps the same key, release it before pressing it again. Games can still respond to these keys.
 
-Use **Export layout** to share a combination between updated versions. **Export for Legacy** turns off gyro in sets with unsupported shortcuts and explains the change before export. A single held controller input still works in older layouts.
+On Wayland, choose controller inputs or map the key or mouse button to your controller. On X11, side buttons require XInput 2. Windows desktop restrictions can prevent key detection, for example when playing with elevated permissions. Use a controller shortcut if your game blocks desktop input.
+
+Use **Export layout** to share a combination between updated versions. **Export for Legacy** explains any changes before export and turns off gyro in sets with unsupported shortcuts. Legacy accepts a single held controller input. Stick and trackpad directions require a D-pad output in that set. Legacy also interprets gyro and trackpad mouse thresholds differently, so check those controls after import.
 
 For the terminal, try `axis gyro --target mouse --activation "lt+rpad-touch"`. Use `+` for all, `|` for any, and an optional `toggle:` or `pause:` prefix. Run `controls` to find input names and key IDs.
 

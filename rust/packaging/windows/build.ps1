@@ -134,6 +134,9 @@ function Stage-SdlLicenses([string]$RepoRootPath, [string]$LicenseRoot) {
     throw "Missing SDL3 license sources. Initialize deps/SDL or provide dist/runtime-licenses/SDL3."
 }
 
+$revisionCheck = Join-Path $repoRoot 'rust\packaging\revision.py'
+$rev = & python -B $revisionCheck
+if ($LASTEXITCODE -ne 0 -or $rev -notmatch '^[0-9a-f]{40}$') { throw 'Cannot verify the release checkout.' }
 $resolvedIscc = Resolve-IsccPath -Requested $Iscc -RepoRootPath $repoRoot
 
 if (-not $InputDir) {
@@ -180,16 +183,8 @@ try {
     if ($LASTEXITCODE) { throw 'Refusing to package local paths.' }
 
     # Stage mandatory root notices, license, credits, and first-use guide.
-    $licenseSrc = if (Test-Path -LiteralPath (Join-Path $resolvedInputDir 'LICENSE.txt') -PathType Leaf) {
-        Join-Path $resolvedInputDir 'LICENSE.txt'
-    } else {
-        Join-Path $repoRoot 'LICENSE.txt'
-    }
-    $noticeSrc = if (Test-Path -LiteralPath (Join-Path $resolvedInputDir 'NOTICE.md') -PathType Leaf) {
-        Join-Path $resolvedInputDir 'NOTICE.md'
-    } else {
-        Join-Path $repoRoot 'NOTICE.md'
-    }
+    $licenseSrc = Join-Path $repoRoot 'LICENSE.txt'
+    $noticeSrc = Join-Path $repoRoot 'NOTICE.md'
     $thirdPartySrc = Join-Path $packagingDir 'THIRD-PARTY-NOTICES.txt'
     $guideSrc = Join-Path $packagingDir 'FIRST-USE-GUIDE.txt'
     $usbipLicenseSrc = Join-Path $repoRoot 'installer\licenses\usbip-win2-LICENSE.txt'
@@ -234,8 +229,6 @@ try {
         }
     }
 
-    $rev = & git -C $repoRoot rev-parse --verify HEAD
-    if ($LASTEXITCODE -ne 0 -or $rev -notmatch '^[0-9a-f]{40}$') { throw 'Build from a Git checkout.' }
     $record = @(
         "PadRelay $Version",
         "Source https://github.com/DeusesPR/PadRelay/tree/$rev",
@@ -274,6 +267,8 @@ try {
         throw "Expected installer output was not created: $installerPath"
     }
 
+    & python -B $revisionCheck --expect $rev | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Checkout changed during packaging.' }
     $sha256 = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $shaPath = Join-Path $resolvedOutDir "$installerName.sha256"
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

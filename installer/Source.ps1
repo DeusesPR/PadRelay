@@ -25,6 +25,7 @@ function Assert-SourceState {
     # Check the app tree before assembling either dependency. A layout can
     # contain game paths, account IDs, custom sounds and personal bindings.
     foreach ($path in Invoke-SourceGit $root @('ls-tree', '-r', '--name-only', $commit)) {
+        if ($path.StartsWith('rust/', [StringComparison]::Ordinal)) { continue }
         if ($path -match '(^|/)(data|layouts|sounds|logs|dist)/|\.(vdf|log|wav|pfx|p12|pem|key|blend[0-9]*|exe|dll|syso|json)$|(^|/)(\.env(\..*)?|diagnose\.txt|(padrelay|config|standalone-profiles)\.(toml|ya?ml))$') {
             throw "Check for local data before publishing: $path"
         }
@@ -158,8 +159,8 @@ $hashes = @{}
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
     # Archive committed bytes, never the working tree or generated binaries.
-    # Promotional videos are separate from the buildable source.
-    Invoke-SourceGit $root @('-c', 'core.autocrlf=false', 'archive', '--format=zip', '-0', "--output=$appZip", $commit, '--', '.', ':(exclude)*.mp4')
+    # Legacy ships separately from the Rust edition and promotional videos.
+    Invoke-SourceGit $root @('-c', 'core.autocrlf=false', 'archive', '--format=zip', '-0', "--output=$appZip", $commit, '--', '.', ':(exclude)rust', ':(exclude)*.mp4')
     Invoke-SourceGit $sdl @('-c', 'core.autocrlf=false', 'archive', '--format=zip', '-0', "--output=$sdlZip", $pin)
     [IO.Compression.ZipFile]::ExtractToDirectory($appZip, $module)
     Push-Location -LiteralPath $module

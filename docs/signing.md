@@ -14,6 +14,16 @@ Only PadRelay’s own application and installer are candidates for signing. Thir
 
 **PadRelay keeps controller activity, game detection, profiles and logs on your PC by default.** The app has no usage analytics or automatic crash uploads.
 
+### PadRelay 2.0 for Windows and Linux
+
+- **Updates.** Automatic checks start off. Turn them on in **Tools → Updates & startup** for a daily check while the app runs, or use **Check now**. GitHub receives your IP address and the PadRelay version. You choose whether to download a package and whether to open it. Windows Setup can also offer to download and verify the separate usbip-win2 driver.
+- **Controller and game detection.** The app checks local controller access, game libraries, running games and possible input conflicts. Game profiles, executable paths, calibration, sound files and backups stay on your computer. Standalone play works with Steam closed. Choosing Steam Input lets Steam handle the controller and its layout.
+- **Gyro shortcuts.** Selecting keyboard or mouse inputs lets PadRelay check their current state during Play or a focused Test. Windows checks the selected controls with `GetAsyncKeyState`. Reading that API can affect other programs that rely on its “pressed since last check” bit. On local X11 desktops a worker queries key and pointer state about every 4 ms and keeps only the selected bits. Physical shortcuts are unavailable on Wayland. PadRelay does not record typed text or install keyboard hooks.
+- **Local connections.** The Windows Xbox output uses a USB/IP connection on the local computer. On Linux a systemd socket starts an access helper on demand for automatic double-input protection. While playing it limits new opens of the selected physical controller for your account. The restriction ends when you return to the editor, disconnect the controller or quit. See [Prevent double input](../rust/README.md#prevent-double-input).
+- **Sharing.** Export creates a local file. Check the layout name, mappings and any sound attachments before sharing. Only send diagnostic information or original Steam files after checking for identifying details.
+
+### PadRelay Legacy for Windows
+
 - **Local checks.** At startup and when you choose **Check setup**, PadRelay checks for the virtual controller driver and compares running program names with a list of possible controller conflicts. It does not save or upload the process list. Profile backups and calibration stay on this PC.
 - **Game matching.** Add game reads local game libraries. With game profiles configured, PadRelay checks which application is in front to choose the active controls. It does not send your game list to a server.
 - **Updates.** A new installation offers automatic checks by default. When enabled, PadRelay checks GitHub daily while running, at most once every 24 hours. GitHub receives your IP address and the PadRelay version. Clear the option during setup or right-click PadRelay near the clock and turn off **Check for PadRelay updates automatically**. You can still check manually. PadRelay asks before downloading an app update.
@@ -22,6 +32,8 @@ Only PadRelay’s own application and installer are candidates for signing. Thir
 - **Connections.** The bundled controller service runs on the local PC. If you configure an external VIIPER server, input goes to the server you choose. Optional keyboard and mouse forwarding can send those events there too.
 - **Sharing.** Export writes a file to the location you choose. Review the mapping names, bindings and any included audio before sharing. Local profiles, imported Steam layouts and logs can contain paths or account information. [Review the files](guide.md#backups-and-privacy) before sending reports or posting to GitHub.
 
+### External services
+
 GitHub hosts the website, source code and downloads. These services have their own privacy policies, including [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement), [Steam](https://store.steampowered.com/privacy_agreement/) and [Microsoft](https://www.microsoft.com/en-us/privacy/privacystatement).
 
-[Player guide](guide.md) · [Uninstall and remove local data](guide.md#uninstall) · [Licenses and credits](../NOTICE.md)
+[PadRelay guide](../rust/README.md) · [Legacy Windows guide](guide.md) · [Remove Legacy data](guide.md#uninstall) · [Licenses and credits](../NOTICE.md)

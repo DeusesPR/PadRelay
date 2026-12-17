@@ -4,8 +4,12 @@ param([switch]$AllScales, [switch]$WindowsOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Resolve-Path -LiteralPath "$PSScriptRoot\..")
 try {
+    $revision = & python -B rust/packaging/revision.py
+    if ($LASTEXITCODE -ne 0) { throw 'Start the build in a clean release checkout.' }
     & .\rust\Build.ps1
     & .\rust\packaging\windows\Test-Installer.ps1 -VerifyFiles -OutDir dist\rust-next-windows-packages
+    & python -B rust/packaging/revision.py --expect $revision --record windows
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the Windows package revision.' }
     if (-not $WindowsOnly) {
         wsl.exe --exec bash rust/Package-Preview.sh --from-windows
         if ($LASTEXITCODE) { throw 'Linux package build failed.' }

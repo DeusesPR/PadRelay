@@ -1,4 +1,4 @@
-# PadRelay 1.2.0
+# PadRelay 2.0.0
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
 
@@ -20,20 +20,22 @@ In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks 
 
 ## Source for this release
 
-Download [PadRelay-v1.2.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.0/PadRelay-v1.2.0-source.zip) alongside the [Windows installer](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.0). This archive includes the app, installer scripts, artwork, Go packages in `vendor` and the SDL source tree. GitHub’s automatic repository archives omit the submodule contents and vendored packages.
+Download [PadRelay-v2.0.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-v2.0.0-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.0), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
 
-`SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See `README.md` for build instructions and `vendor/modules.txt` for package versions. The [SDL build script](installer/Build-SDL.ps1) builds the controller library from the included source and patch. Setup installs the GPL text at `licenses/PadRelay/LICENSE.txt` and third-party texts under `licenses` in the application folder.
+`SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See the [build instructions](rust/README.md#build-from-source), `rust/Cargo.lock` and `dependency-sources/SHA256SUMS.txt` in the source ZIP. The release packages include the GPL text and third-party notices under `licenses`.
+
+PadRelay Legacy has separate source downloads for [Windows 1.2.1](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-v1.2.1-source.zip) and [Linux 0.3.0](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-0.3.0-source.tar.gz).
 
 ## Windows components
 
 - **[Simple DirectMedia Layer](https://github.com/libsdl-org/SDL/tree/ea3042350d3aac4b83ae83047185ba703d8f0a5c)** is copyright © 1997–2026 Sam Lantinga, distributed under the zlib license. PadRelay builds a modified `SDL3.dll` from this revision. The [receiver patch](installer/patches/triton-reconnect.patch) resets controller state at reconnect, handles failed vibration requests and corrects motion timing. The [Steam button patch](installer/patches/triton-guide.patch) preserves the actual release time for short taps. The unmodified upstream files remain in `deps/SDL`.
 - SDL includes work from HIDAPI, yuv2rgb, Microsoft GameInput, Valve, the Khronos Group, Mesa, Sun’s fdlibm, stb_image and miniz. Their notices are in `licenses/SDL3` and the original SDL source files.
 - **[usbip-win2 v.0.9.8.1](https://github.com/vadimgrn/usbip-win2/tree/55e1fa7f0c2157017b02dc1f3236e98169a535e4)** is copyright © 2021–2026 Vadym Hrynchyshyn, distributed under BSD-2-Clause. If the driver is needed, Setup verifies a separate [upstream installer](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) from the same folder or a download. The driver installer is outside the PadRelay packages.
-- The Windows installer uses [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan. The app is built with [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/tree/20261202). These tools are separate downloads. The compiled programs include LLVM runtime code under Apache-2.0 with LLVM exceptions and MinGW-w64 runtime components under the terms in `licenses/LLVM` and `licenses/MinGW-w64`.
+- The Windows installer uses [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan. The app is built with Rust and Slint. Its SDL library is built with [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/tree/20261202). These tools are separate downloads. The compiled programs include LLVM runtime code under Apache-2.0 with LLVM exceptions and MinGW-w64 runtime components under the terms in `licenses/LLVM` and `licenses/MinGW-w64`.
 
-## Go components
+## PadRelay Legacy for Windows and the optional Go bridge
 
-PadRelay links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are also used in the Windows x64 build. Full notices for the Go runtime and modules are under `licenses/Go`.
+The Legacy Windows app uses [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are used in Legacy. Its Go runtime and module notices are under `licenses/Go`. PadRelay 2.0.0 uses native Rust output by default.
 
 | Component | Credits | Terms |
 | --- | --- | --- |
