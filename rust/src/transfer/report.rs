@@ -41,7 +41,7 @@ fn analog(a: Axis, index: usize) -> String {
     }
     if a.target != Target::Off {
         if a.deadzone != 0 {
-            parts.push(format!("Deadzone {}%", a.deadzone));
+            parts.push(a.deadzone_text(index));
         }
         if a.sensitivity != 100 {
             parts.push(format!("Sensitivity {}%", a.sensitivity));
@@ -49,7 +49,8 @@ fn analog(a: Axis, index: usize) -> String {
         if a.curve != Curve::Linear {
             parts.push(a.curve.label().to_string());
         }
-        if a.radial {
+        let relative_mouse = a.target == Target::Mouse && matches!(index, 4..=6);
+        if a.radial && (!relative_mouse || a.curve != Curve::Linear) {
             parts.push(
                 if matches!(index, 2 | 3) {
                     "Gentle curve"
@@ -192,6 +193,27 @@ mod tests {
         actions::EDITOR,
         engine::{Binding, Mode},
     };
+
+    #[test]
+    fn review_shows_the_actual_mouse_filter_and_units() {
+        let gyro = Axis {
+            target: Target::Mouse,
+            deadzone: 5,
+            radial: true,
+            ..Axis::stock(6)
+        };
+        let detail = analog(gyro, 6);
+        assert!(detail.contains("Stillness threshold 1.25°/s"));
+        assert!(!detail.contains("Circular"));
+        assert!(analog(gyro, 5).contains("Touch noise filter 5%"));
+        assert!(analog(gyro, 1).contains("Deadzone 5%"));
+        let stick = Axis {
+            target: Target::RightStick,
+            ..gyro
+        };
+        assert!(analog(stick, 6).contains("Deadzone 5%"));
+    }
+
     #[test]
     fn preview_distinguishes_rapid_toggle_and_does_not_count_dormant_controls() {
         let mut l = Layout::default();

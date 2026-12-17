@@ -229,6 +229,8 @@ export component App inherits Window {
     in property <int> axis-touch;
     in property <int> directions;
     in property <bool> axis-active;
+    in property <bool> axis-mouse;
+    in property <float> gyro-step;
     in property <string> stage-soft;
     in property <string> stage-full;
     // Keep the player's full-map preference. When a sidebar leaves too
@@ -469,6 +471,7 @@ export component App inherits Window {
                                 if root.tuning : AxisPanel {
                                     tight:root.small;
                                     axis-index:root.axis-index;targets:root.targets;target:root.axis-target;
+                                    mouse-output:root.axis-mouse;gyro-step:root.gyro-step;
                                     activators:root.activators; active:root.axis-active;base:root.layer==0;
                                     values:root.values;soft-action:root.stage-soft;full-action:root.stage-full;
                                     adjust(k,v)=>{root.adjust(k,v);}reset=>{root.command("reset-axis");}

@@ -144,8 +144,9 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<ControlRow> {
         let mut output = a.target.label().to_owned();
         if a.target != axis::Target::Off {
             output.push_str(&format!(
-                "  ·  {}% sensitivity  ·  {}% deadzone",
-                a.sensitivity, a.deadzone
+                "  ·  {}% sensitivity  ·  {}",
+                a.sensitivity,
+                a.deadzone_text(i)
             ));
         }
         let aliases = if i == 6 {

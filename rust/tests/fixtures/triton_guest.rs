@@ -172,7 +172,7 @@ impl Controller {
         publish(&self.fd, &buf);
     }
 
-    fn state(&mut self, buttons: u32, motion: bool) {
+    fn report(&mut self, buttons: u32) -> [u8; 64] {
         // See TritonMTUNoQuat_t in the pinned SDL steam/controller_structs.h.
         self.seq += 1;
         let mut packet = [0; 64];
@@ -180,6 +180,11 @@ impl Controller {
         packet[1] = self.seq as u8;
         packet[2..6].copy_from_slice(&buttons.to_le_bytes());
         packet[30..34].copy_from_slice(&(self.seq * 4032).to_le_bytes());
+        packet
+    }
+
+    fn state(&mut self, buttons: u32, motion: bool) {
+        let mut packet = self.report(buttons);
         if motion {
             for (offset, val) in [
                 (6, 16384i16),
@@ -524,6 +529,35 @@ pub(super) fn verify(revision: [u8; 32]) {
     pad.state(0, false);
     xbox.event(1, 0x131, 0);
     println!("Raw BLE A became Xbox B and returned to neutral");
+    // Create the desktop device before the motion under test so the reader
+    // sees even the first relative event. L4 holds the left mouse button.
+    pad.state(1 << 17, false);
+    let mut mouse = Reader::new(&devices(DESKTOP, 1)[0]);
+    until("L4 pressed the mouse button", || {
+        mouse.held(0x110).then_some(())
+    });
+    pad.state(0, false);
+    mouse.event(1, 0x110, 0);
+    // Touch at 75%, move to 87.5%, then travel back through the center.
+    for x in [16384_i16, 24576, 0] {
+        let mut packet = pad.report(1 << 21);
+        packet[24..26].copy_from_slice(&x.to_le_bytes());
+        pad.send(packet);
+    }
+    pad.state(0, false);
+    mouse.event(2, 0, 200);
+    mouse.event(2, 0, -600);
+    // One fresh 4.032 ms sample at 500 and 250 degrees/s, then stop.
+    pad.state(0, false);
+    let mut packet = pad.report(0);
+    packet[44..46].copy_from_slice(&(-8192_i16).to_le_bytes());
+    packet[40..42].copy_from_slice(&4096_i16.to_le_bytes());
+    pad.send(packet);
+    pad.state(0, false);
+    mouse.event(2, 0, 14);
+    mouse.event(2, 1, -7);
+    drop(mouse);
+    println!("Raw BLE trackpad and gyro motion reached evdev at 200% sensitivity");
     xbox.rumble(125, |expected| {
         until("return vibration via HID", || {
             pad.motors.try_iter().any(|m| m == expected).then_some(())

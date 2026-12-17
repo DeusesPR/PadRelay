@@ -4,6 +4,10 @@ use crate::layout::INPUTS;
 use serde::{Deserialize, Serialize};
 
 pub const N: usize = 7;
+/// Rate in rad/s corresponding to full virtual stick travel at 100% sensitivity.
+pub const GYRO_REFERENCE: f32 = 3.5;
+/// Degrees per second per stored unit when aiming with the mouse.
+pub const GYRO_MOUSE_STEP: f32 = 0.25;
 pub const NAMES: [&str; N] = [
     "left-stick",
     "right-stick",
@@ -177,9 +181,12 @@ impl Axis {
             return Err(format!("{} cannot send {}.", name, self.target.label()));
         }
         if self.deadzone > 95 || !(1..=300).contains(&self.sensitivity) {
-            return Err(format!(
-                "{name} needs a deadzone of 0–95% and sensitivity of 1–300%."
-            ));
+            let setting = match (index, self.target) {
+                (6, Target::Mouse) => "a stillness threshold of 0–95 steps (0.25°/s each)",
+                (4 | 5, Target::Mouse) => "a touch noise filter of 0–95%",
+                _ => "a deadzone of 0–95%",
+            };
+            return Err(format!("{name} needs {setting} and sensitivity of 1–300%."));
         }
         if matches!(index, 2 | 3) {
             if !(1..=100).contains(&self.threshold) || self.soft >= self.threshold {
@@ -207,6 +214,39 @@ impl Axis {
         Ok(self)
     }
 
+    /// Search and layout review must use the same units as the controls.
+    pub fn deadzone_text(self, index: usize) -> String {
+        match (index, self.target) {
+            (6, Target::Mouse) => format!(
+                "Stillness threshold {}°/s",
+                f32::from(self.deadzone) * GYRO_MOUSE_STEP
+            ),
+            (4 | 5, Target::Mouse) => format!("Touch noise filter {}%", self.deadzone),
+            _ => format!("Deadzone {}%", self.deadzone),
+        }
+    }
+
+    /// A pointer needs fine adjustments around stillness. Each step of the
+    /// existing slider is 0.25°/s for gyro mouse, or 1% of stick travel.
+    pub fn gyro_deadzone_rad(self) -> f32 {
+        if self.target == Target::Mouse {
+            (f32::from(self.deadzone) * GYRO_MOUSE_STEP).to_radians()
+        } else {
+            f32::from(self.deadzone) * 0.01 * GYRO_REFERENCE
+        }
+    }
+
+    #[inline]
+    pub(crate) fn response(self, v: f32) -> f32 {
+        match self.curve {
+            Curve::Linear => v,
+            Curve::Precision if self.radial => v.powf(1.8),
+            Curve::Aggressive if self.radial => v.powf(0.65),
+            Curve::Precision => v * v,
+            Curve::Aggressive => v.sqrt(),
+        }
+    }
+
     #[inline]
     pub(crate) fn shape(self, value: f32) -> f32 {
         if !value.is_finite() {
@@ -214,14 +254,7 @@ impl Axis {
         }
         let dead = f32::from(self.deadzone) * 0.01;
         let v = ((value.abs() - dead) / (1.0 - dead)).clamp(0.0, 1.0);
-        let scaled = match self.curve {
-            Curve::Linear => v,
-            Curve::Precision if self.radial => v.powf(1.8),
-            Curve::Aggressive if self.radial => v.powf(0.65),
-            Curve::Precision => v * v,
-            Curve::Aggressive => v.sqrt(),
-        };
-        (scaled * (f32::from(self.sensitivity) * 0.01))
+        (self.response(v) * (f32::from(self.sensitivity) * 0.01))
             .min(1.0)
             .copysign(value)
     }

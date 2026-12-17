@@ -322,8 +322,12 @@ class Timeline:
 
         self.stages = [
             [line for n in range(11, 15) for line in add(n)],
-            # All four gestures start and end inside one SDL drain.
+            # All gestures start and end inside one SDL drain. The gyro turns
+            # 0.08 rad in 10 ms, followed by a swipe to the edge of the pad.
             [
+                "gyro 14 0 0 0 1080000000",
+                "gyro 14 -1 8 0 1090000000",
+                "gyro 14 0 0 0 1095000000",
                 "button 11 0 1",
                 "button 11 0 0",
                 "axis 13 2 32767",
@@ -333,7 +337,8 @@ class Timeline:
                 "touch 12 0 0 0 0 0.5",
                 "touch 14 1 0 1 0.5 0.5",
                 "touch 14 1 0 1 0.75 0.5",
-                "touch 14 1 0 0 0.75 0.5",
+                "touch 14 1 0 1 0.875 0.5",
+                "touch 14 1 0 0 0.875 0.5",
             ],
             ["button 12 0 1", "axis 14 0 16000", "button 14 2 1"],
             ["button 11 0 1"],
@@ -456,7 +461,8 @@ def startup(exe, home, arguments):
         ["map", "rs-right", "y"],
         ["axis", "left-pad", "--target", "d-pad"],
         ["map", "lpad-left", "x"],
-        ["axis", "right-pad", "--target", "mouse", "--deadzone", "0"],
+        ["axis", "right-pad", "--target", "mouse", "--deadzone", "0", "--sensitivity", "200"],
+        ["axis", "gyro", "--target", "mouse", "--sensitivity", "200"],
     ):
         subprocess.run(
             [exe, *cmd], cwd=home, env=env, capture_output=True, timeout=10, check=True
@@ -555,6 +561,8 @@ def run(exe, home, arguments, *, panel=None, reader=None):
                 if r[0] == b"mouse"
             ]
             assert mouse == [
+                (-32, 4, 1, 0),
+                (400, 0, 1, 0),
                 (200, 0, 1, 0),
                 (0, 0, 2, 0),
                 (0, 0, 0x800, 120),

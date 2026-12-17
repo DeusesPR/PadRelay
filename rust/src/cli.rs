@@ -31,7 +31,7 @@ const HELP: &str = r#"PadRelay · controller tools
   padrelay-next show | reset
   padrelay-next map INPUT ACTION [--also ACTION] [--mode MODE] [--rate HZ] [--delay MS]
   padrelay-next switch NAME INPUT [--second INPUT] [--hold-ms MS] [--toggle]
-  padrelay-next axis SOURCE [--target OUTPUT] [--deadzone %] [--sensitivity %]
+  padrelay-next axis SOURCE [--target OUTPUT] [--deadzone N] [--sensitivity %]
                 [--curve linear|precision|aggressive] [--response axial|radial]
                 [--invert-x on|off] [--invert-y on|off] [--activation INPUT|always]
                 [--soft %] [--threshold %]
@@ -48,6 +48,9 @@ Edit Default or select a saved game with --game NAME. Use --set NAME on map
 or axis to edit a set. Use --profile FILE.json or FILE.conf to work on a
 separate file instead. Import reviews a layout until you add --apply.
 Use import FILE --changes to compare against Default or the selected game.
+
+For gyro mouse, each --deadzone step is 0.25 degrees/second (4 means 1 degree/second).
+For trackpad mouse it sets the touch noise filter. Other axes use percent travel.
 
 Choose Play with PadRelay input first. The launch command then keeps SDL
 games from also reading the physical Steam Controller. Outside direct play

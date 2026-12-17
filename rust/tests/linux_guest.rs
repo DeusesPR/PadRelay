@@ -5,6 +5,7 @@
 
 use padrelay::{
     actions,
+    axis::{Axis, Target},
     engine::Binding,
     layout::INPUTS,
     profiles::{Library, Store, root},
@@ -111,11 +112,17 @@ fn fixture() -> [u8; 32] {
         .add("Second player", "/relay/example-game".into(), Some(0))
         .unwrap();
     let (a, b) = bind("a", "b", None);
-    profiles
-        .profile_mut(game)
-        .unwrap()
-        .layout
-        .set_digital(0, a, b);
+    let layout = &mut profiles.profile_mut(game).unwrap().layout;
+    layout.set_digital(0, a, b);
+    for source in [5, 6] {
+        let axis = Axis {
+            target: Target::Mouse,
+            deadzone: 0,
+            sensitivity: 200,
+            ..Axis::stock(source)
+        };
+        layout.set_axis(0, source, axis).unwrap();
+    }
     let dir = root().unwrap();
     let mut store = Store::open(&dir).unwrap();
     store.save(&profiles).unwrap();

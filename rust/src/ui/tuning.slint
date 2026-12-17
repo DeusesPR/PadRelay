@@ -3,6 +3,7 @@ import { Choice, Check, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Di
 export component StepSlider inherits VerticalLayout {
     in property <string> title;
     in property <string> unit:"%";
+    in property <float> display-scale:1;
     in property <int> min-value;
     in property <int> max-value:100;
     in property <int> number;
@@ -12,7 +13,7 @@ export component StepSlider inherits VerticalLayout {
     HorizontalLayout {
         spacing:6px;
         Label { text:root.title;horizontal-stretch:1;font-size:14px; }
-        Label { text:root.number+root.unit;color:Ink.main;font-size:14px;font-weight:600;horizontal-alignment:right;}
+        Label { text:root.number * root.display-scale + root.unit;color:Ink.main;font-size:14px;font-weight:600;horizontal-alignment:right;}
     }
     HorizontalLayout {
         spacing:8px;
@@ -21,7 +22,8 @@ export component StepSlider inherits VerticalLayout {
             minimum:root.min-value;maximum:root.max-value;step:root.step;
             value:root.number;
             changed(v)=>{root.adjust(max(root.min-value,round(v/root.step)*root.step));}
-            accessible-label:root.title;
+            display-scale:root.display-scale;
+            accessible-label:root.unit=="°/s" ? root.title + " in degrees per second" : root.title;
         }
         KeyButton {title:"+";compact:true;width:31px;enabled:root.number<root.max-value;hit=>{root.adjust(min(root.max-value,root.number+root.step));}}
     }
@@ -61,6 +63,10 @@ export component AxisPanel inherits VerticalLayout {
     in property <[int]> values;
     in property <int> target;
     in property <bool> active;
+    in property <bool> mouse-output;
+    in property <float> gyro-step;
+    private property <bool> gyro-mouse:mouse-output && axis-index==6;
+    private property <bool> pad-mouse:mouse-output && (axis-index==4 || axis-index==5);
     in property <bool> base;
     in property <string> soft-action;
     in property <string> full-action;
@@ -85,10 +91,15 @@ export component AxisPanel inherits VerticalLayout {
     }
     if root.active : VerticalLayout {
         spacing:root.tight?7px:11px;
-        StepSlider {title:"Deadzone"; max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}}
+        StepSlider {
+            title:root.gyro-mouse ? "Stillness threshold" : root.pad-mouse ? "Touch noise filter" : "Deadzone";
+            unit:root.gyro-mouse ? "°/s" : "%";
+            display-scale:root.gyro-mouse ? root.gyro-step : 1;
+            max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}
+        }
         StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
         Field {title:"Response curve";Choice {field-label: "Response curve"; model:["Linear","Precision","Aggressive"];selection:root.values[4];chosen(index)=>{root.adjust(4,index);}}}
-        if !root.trigger || root.values[4]!=0 : Check {
+        if (!root.trigger && !root.gyro-mouse && !root.pad-mouse) || root.values[4]!=0 : Check {
             text:root.trigger?"Gentler curve":"Circular response";
             value:root.values[8]>0;changed-to(v)=>{root.adjust(9,v?1:0);}
         }

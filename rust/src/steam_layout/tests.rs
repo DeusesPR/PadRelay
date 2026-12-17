@@ -129,6 +129,22 @@ fn title_falls_back_to_english_localization_and_default() {
 }
 
 #[test]
+fn gyro_mouse_import_uses_the_gyro_noise_threshold() {
+    let imp = convert(
+        br#"controller_mappings {
+        title "Gyro aim"
+        group { id 1 mode joystick_mouse inputs {} }
+        preset { id 0 name Default group_source_bindings { 1 "gyro active" } }
+    }"#,
+    )
+    .unwrap();
+    let doc = parse_import_json(&imp);
+    let gyro = &doc.profile.axes.as_ref().unwrap()["gyro"];
+    assert_eq!(gyro.target, "mouse");
+    assert_eq!(gyro.deadzone, 4);
+}
+
+#[test]
 fn nondefault_axes_and_confirmable_approximations() {
     let vdf = r#"
     controller_mappings {

@@ -304,7 +304,10 @@ fn integrated_mouse_is_relative_fractional_and_does_not_jump_between_touches() {
     f.pads[0] = None;
     f.buttons = 0;
     f.axes[2] = 0;
-    assert_eq!(m.update(&f, 0, 20).motion, [0, 0]);
+    // Twenty ms at quarter stick travel gives five counts. The final
+    // two ms before release complete the fractional count from t=18.
+    assert_eq!(m.update(&f, 0, 20).motion, [1, 0]);
+    assert_eq!(m.update(&f, 0, 21).motion, [0, 0]);
     f.pads[0] = Some((0.1, 0.1));
     assert_eq!(m.update(&f, 0, 22).motion, [0, 0]);
 }

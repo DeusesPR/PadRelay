@@ -1,5 +1,6 @@
 //! Hardware → shortcut → destination set → outputs in a single frame.
 //! Each controller owns one Router. Only construction allocates.
+use super::mouse::Mouse;
 use crate::{
     analog::Tuning,
     axis::{self, Axis, Target},
@@ -74,10 +75,8 @@ struct State {
     deep: [bool; 2],
     active_groups: u64,
     previous_sticks: [i16; 4],
-    pad_pos: [Option<[f32; 2]>; 2],
-    stick_mouse: [bool; 2],
+    mouse: Mouse,
     gyro: GyroClock,
-    delta: [f32; 2],
 }
 
 pub(super) struct Router {
@@ -199,10 +198,8 @@ impl Router {
         let mut result = Projected::default();
         let dt = state.last_ms.map_or(0, |t| ms.saturating_sub(t));
         if switching {
-            state.delta = [0.0; 2];
+            state.mouse = Mouse::default();
             state.gyro.suspend(state.gyro.stamp);
-            state.stick_mouse = [false; 2];
-            state.pad_pos = [None; 2];
         }
         let mut groups = 0u64;
         let mut sticks = [[0.0; 2]; 2];
@@ -276,27 +273,24 @@ impl Router {
                 result.digital.carried |=
                     directions(prior.vector(normalize(a), normalize(b))) << (40 + side * 4);
             }
-            if s.target != Target::Off && (x != 0 || y != 0) {
+            if s.target == Target::Mouse {
+                state.mouse.stick(side, s, normalize(x), normalize(y), dt);
+            } else if s.target != Target::Off && (x != 0 || y != 0) {
                 let v = s.vector(normalize(x), normalize(y));
                 match s.target {
                     Target::DPad => pressed |= directions(v) << (40 + side * 4),
-                    Target::Mouse => {
-                        let moving = v != [0.0; 2];
-                        if moving && state.stick_mouse[side] {
-                            let scale = dt.min(40) as f32;
-                            state.delta[0] += v[0] * scale;
-                            state.delta[1] += v[1] * scale;
-                        }
-                        state.stick_mouse[side] = moving;
-                    }
                     _ => add_stick(&mut sticks, s.target, v),
                 }
-            } else {
-                state.stick_mouse[side] = false;
             }
 
             let pad = axes[4 + side];
-            let mut next = None;
+            if pad.target == Target::Mouse {
+                state.mouse.pad(side, pad, f.pads[side], ms);
+                // Only a switch to another set might need the held direction.
+                if self.routes.len() == 1 {
+                    continue;
+                }
+            }
             if let Some((x, y)) = f.pads[side]
                 && x.is_finite()
                 && y.is_finite()
@@ -311,17 +305,9 @@ impl Router {
                             pressed |= directions(v) << (32 + side * 4);
                         }
                     }
-                    Target::Mouse => {
-                        if let Some(last) = state.pad_pos[side] {
-                            state.delta[0] += (v[0] - last[0]) * 400.0;
-                            state.delta[1] += (v[1] - last[1]) * 400.0;
-                        }
-                        next = Some(v);
-                    }
                     _ => add_stick(&mut sticks, pad.target, v),
                 }
             }
-            state.pad_pos[side] = next;
         }
 
         let gyro = axes[6];
@@ -332,13 +318,14 @@ impl Router {
         if !enabled {
             state.gyro.suspend(f.gyro_ns);
         } else if let Some(elapsed) = state.gyro.elapsed(f.gyro_ns, ms, dt) {
-            let v = gyro.vector(-f.gyro[1] / 3.5, -f.gyro[0] / 3.5);
-            result.gyro_active = v != [0.0; 2];
             if gyro.target == Target::Mouse {
-                let scale = elapsed * 0.7;
-                state.delta[0] += v[0] * scale;
-                state.delta[1] += v[1] * scale;
+                result.gyro_active = state.mouse.gyro(gyro, f.gyro, elapsed);
             } else {
+                let v = gyro.vector(
+                    -f.gyro[1] / axis::GYRO_REFERENCE,
+                    -f.gyro[0] / axis::GYRO_REFERENCE,
+                );
+                result.gyro_active = v != [0.0; 2];
                 add_stick(&mut sticks, gyro.target, v);
                 state.gyro.mouse_active = false;
             }
@@ -348,10 +335,7 @@ impl Router {
         for (out, &v) in result.axes[..4].iter_mut().zip(sticks.as_flattened()) {
             *out = stick_value(v);
         }
-        for (out, d) in result.motion.iter_mut().zip(&mut state.delta) {
-            *out = *d as i32;
-            *d -= *out as f32;
-        }
+        result.motion = state.mouse.drain();
         result.digital.pressed = pressed;
         if switching {
             result.digital.carried |= state.active_groups;

@@ -1,5 +1,6 @@
 //! One mapper per slot. The preview uses the same transformation without opening an output.
 mod axes;
+mod mouse;
 use crate::{
     actions::{self, Outputs},
     analog::Tuning,

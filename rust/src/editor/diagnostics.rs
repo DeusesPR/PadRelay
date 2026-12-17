@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::ReportLine;
 use padrelay::{
+    axis::GYRO_REFERENCE,
     calibration::{Calibration, Category, DiagSnapshot, Sampler},
     health::{Health, Session, State},
     relay::OutputReport,
@@ -568,11 +569,11 @@ impl Editor {
             }
             2 => {
                 values[..5].copy_from_slice(&[
-                    -raw.gyro[1] / 3.5,
-                    -raw.gyro[0] / 3.5,
-                    -corrected.gyro[1] / 3.5,
-                    -corrected.gyro[0] / 3.5,
-                    l.axis(self.layer, 6).deadzone as f32 / 100.0,
+                    -raw.gyro[1] / GYRO_REFERENCE,
+                    -raw.gyro[0] / GYRO_REFERENCE,
+                    -corrected.gyro[1] / GYRO_REFERENCE,
+                    -corrected.gyro[0] / GYRO_REFERENCE,
+                    l.axis(self.layer, 6).gyro_deadzone_rad() / GYRO_REFERENCE,
                 ]);
                 let [pitch, yaw, roll] = corrected.gyro.map(f32::to_degrees);
                 labels[0] = format!(

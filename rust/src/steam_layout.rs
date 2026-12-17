@@ -385,7 +385,9 @@ fn convert_group(
             }
             "joystick_mouse" => {
                 a.target = "mouse".to_string();
-                a.deadzone = 18;
+                if matches!(ax_id, "left-stick" | "right-stick") {
+                    a.deadzone = 18;
+                }
                 warnings.push(&format!("{src} uses PadRelay mouse speed."));
             }
             "absolute_mouse" => {

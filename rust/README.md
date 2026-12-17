@@ -69,6 +69,16 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
 - **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies which preview you are running.
 
+### Aim with the mouse
+
+In **Edit**, select **Gyro**, a trackpad or a stick and choose **Mouse movement**. Start with **Linear** and **100%** sensitivity. Use **Play** to try it in a game. **Test** previews your controls without moving the system pointer.
+
+- **Gyro** moves the pointer as you turn the controller. Use **Activate gyro** to aim only while holding a button or touching a control. If the pointer creeps while the pad is still, run **Tools → Calibration & diagnostics → Gyro** on a flat surface. Increase **Stillness threshold** only as needed. The default is 1°/s.
+- **Trackpad** moves the pointer by the distance you swipe. Lift your finger to reposition it. Increase **Touch noise filter** if the pointer shakes under a resting finger.
+- **Stick** controls speed. Increase **Deadzone** if the stick moves the pointer when released. **Sensitivity** sets the speed at full travel.
+
+Existing layouts keep their saved numbers. For mouse movement, the gyro now uses 0.25°/s per stored deadzone step and the trackpad filters around your finger anywhere on the pad. A layout tuned to compensate for the older response may need lower sensitivity. Virtual stick output keeps its original settings.
+
 ## Find a controller and try sounds
 
 1. Wake the controller and choose its **Pad** in the editor. Open **Tools → Find controller**. On wider screens there’s also a bell button at the top.

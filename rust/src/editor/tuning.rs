@@ -61,6 +61,8 @@ impl Editor {
         w.set_targets(strings(options.iter().map(|target| target.label())));
         w.set_axis_target(options.iter().position(|t| *t == a.target).unwrap_or(0) as i32);
         w.set_axis_active(a.target != Target::Off);
+        w.set_axis_mouse(a.target == Target::Mouse);
+        w.set_gyro_step(axis::GYRO_MOUSE_STEP);
         w.set_directions(if a.target.directional() {
             axis::directions(index).map_or(-1, |i| i as i32)
         } else {
@@ -164,6 +166,12 @@ impl Editor {
         l.change_axis(self.layer, index, a)?;
         self.refresh(w);
         let hint = match key {
+            0 if index == 6 && a.target == Target::Mouse => {
+                "Lower the threshold for finer aim. Raise it if the pointer drifts at rest.".into()
+            }
+            0 if matches!(index, 4 | 5) && a.target == Target::Mouse => {
+                "Raise the filter if the pointer moves when your finger is still.".into()
+            }
             9 if a.radial && !matches!(index, 2 | 3) => {
                 "Circular response keeps your aim angle on diagonals.".into()
             }

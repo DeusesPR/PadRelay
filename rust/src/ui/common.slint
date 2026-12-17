@@ -272,6 +272,7 @@ export component Field inherits VerticalLayout {
 export component Divider inherits Rectangle { height: 1px; background: Ink.hairline; }
 
 export component Slider inherits Rectangle {
+    in property <float> display-scale:1;
     in property <int> minimum;
     in property <int> maximum:100;
     in property <int> step:1;
@@ -330,11 +331,11 @@ export component Slider inherits Rectangle {
     }
     accessible-role:slider;
     accessible-enabled:enabled;
-    accessible-value:value;
-    accessible-value-minimum:minimum;
-    accessible-value-maximum:maximum;
-    accessible-value-step:step;
-    accessible-action-set-value(v)=>{if v.is-float() {root.update(v.to-float());}}
+    accessible-value:value * display-scale;
+    accessible-value-minimum:minimum * display-scale;
+    accessible-value-maximum:maximum * display-scale;
+    accessible-value-step:step * display-scale;
+    accessible-action-set-value(v)=>{if v.is-float() {root.update(v.to-float() / root.display-scale);}}
     accessible-action-increment=>{root.update(root.value + root.step);}
     accessible-action-decrement=>{root.update(root.value - root.step);}
 }
