@@ -52,8 +52,8 @@ pub const MAX_PENDING_IN: usize = 64;
 /// Upper bound on rejected handshake connections before abandoning accept.
 const MAX_REJECTED_HANDSHAKES: usize = 16;
 
-const HANDSHAKE_IO_TIMEOUT: Duration = Duration::from_secs(2);
-const DRAIN_NEUTRAL_TIMEOUT: Duration = Duration::from_millis(75);
+pub(super) const HANDSHAKE_IO_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const DRAIN_NEUTRAL_TIMEOUT: Duration = Duration::from_millis(75);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(2);
 const BASE_SYSFS_PATH: &str = "/sys/devices/pci0000:00/0000:00:08.1/0000:00:04:00.3/usb";
 
@@ -134,9 +134,32 @@ impl CancelToken {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct PendingInUrb {
-    seq: u32,
-    max_len: usize,
+pub(super) struct ImportDeviceMeta {
+    pub vid: u16,
+    pub pid: u16,
+    pub bcd_device: u16,
+    pub speed: u32,
+    pub class: u8,
+    pub subclass: u8,
+    pub protocol: u8,
+    pub num_interfaces: u8,
+}
+
+const XBOX360_IMPORT_META: ImportDeviceMeta = ImportDeviceMeta {
+    vid: XBOX360_VID,
+    pid: XBOX360_PID,
+    bcd_device: XBOX360_BCD_DEVICE,
+    speed: XBOX360_SPEED_FULL,
+    class: 0xff,
+    subclass: 0xff,
+    protocol: 0xff,
+    num_interfaces: XBOX360_NUM_INTERFACES,
+};
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PendingInUrb {
+    pub seq: u32,
+    pub max_len: usize,
 }
 
 struct PendingInState {
@@ -159,15 +182,208 @@ impl PendingInState {
     }
 }
 
-struct EndpointState {
-    queue: InputQueue,
-    rumble: Mutex<Option<(u16, u16)>>,
-    imported: AtomicBool,
-    disconnected: AtomicBool,
-    closing: AtomicBool,
+pub(super) struct LoopbackLink {
+    pub imported: AtomicBool,
+    pub disconnected: AtomicBool,
+    pub closing: AtomicBool,
     active_stream: Mutex<Option<TcpStream>>,
     import_mu: Mutex<ImportStatus>,
     import_cv: Condvar,
+}
+
+impl LoopbackLink {
+    pub fn new() -> Self {
+        Self {
+            imported: AtomicBool::new(false),
+            disconnected: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            active_stream: Mutex::new(None),
+            import_mu: Mutex::new(ImportStatus::Waiting),
+            import_cv: Condvar::new(),
+        }
+    }
+
+    pub fn bind_listener() -> Result<(TcpListener, u16), String> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .map_err(|e| format!("failed to bind loopback USB/IP listener: {e}"))?;
+        let local_addr = listener
+            .local_addr()
+            .map_err(|e| format!("failed to query loopback listener address: {e}"))?;
+        let port = local_addr.port();
+        if port == 0 {
+            return Err("loopback USB/IP listener bound to port 0".to_string());
+        }
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("failed to configure non-blocking listener: {e}"))?;
+        Ok((listener, port))
+    }
+
+    pub fn mark_imported(&self) {
+        self.imported.store(true, Ordering::Release);
+        let mut guard = self.import_mu.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = ImportStatus::Imported;
+        self.import_cv.notify_all();
+    }
+
+    pub fn mark_import_failed(&self, err: String) {
+        self.disconnected.store(true, Ordering::Release);
+        let mut guard = self.import_mu.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*guard, ImportStatus::Waiting) {
+            *guard = ImportStatus::Failed(err);
+        }
+        self.import_cv.notify_all();
+    }
+
+    pub fn set_stream(&self, stream: Option<TcpStream>) {
+        let mut guard = self.active_stream.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = stream;
+    }
+
+    pub fn shutdown_stream(&self) {
+        let guard = self.active_stream.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stream) = guard.as_ref() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    pub fn mark_disconnected(&self) {
+        self.disconnected.store(true, Ordering::Release);
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected.load(Ordering::Acquire)
+    }
+
+    pub fn wait_imported(
+        &self,
+        timeout: Duration,
+        cancel: &CancelToken,
+        cancel_msg: &str,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.import_mu.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            match &*guard {
+                ImportStatus::Imported => return Ok(()),
+                ImportStatus::Failed(err) => return Err(err.clone()),
+                ImportStatus::Waiting => {
+                    if cancel.is_cancelled() {
+                        return Err(cancel_msg.to_string());
+                    }
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err("timed out waiting for USB/IP client import".to_string());
+                    }
+                    let remaining = deadline
+                        .saturating_duration_since(now)
+                        .min(Duration::from_millis(20));
+                    let (g, _) = self
+                        .import_cv
+                        .wait_timeout(guard, remaining)
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = g;
+                }
+            }
+        }
+    }
+
+    pub fn accept_client(
+        &self,
+        listener: TcpListener,
+        identity: &SessionIdentity,
+        dev: ImportDeviceMeta,
+        cancel: &CancelToken,
+        accept_timeout: Duration,
+    ) -> Option<TcpStream> {
+        let deadline = Instant::now() + accept_timeout;
+        let mut rejected = 0usize;
+
+        let stream = loop {
+            if cancel.is_cancelled() || self.closing.load(Ordering::Acquire) {
+                self.mark_import_failed("USB/IP endpoint cancelled before import".to_string());
+                return None;
+            }
+            if Instant::now() >= deadline {
+                self.mark_import_failed("timed out waiting for loopback USB/IP client".to_string());
+                return None;
+            }
+
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    if peer.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
+                        rejected += 1;
+                        let _ = stream.shutdown(Shutdown::Both);
+                        if rejected >= MAX_REJECTED_HANDSHAKES {
+                            self.mark_import_failed(
+                                "too many rejected USB/IP connection attempts".to_string(),
+                            );
+                            return None;
+                        }
+                        continue;
+                    }
+                    match stream.try_clone() {
+                        Ok(handle) => self.set_stream(Some(handle)),
+                        Err(err) => {
+                            self.mark_import_failed(format!(
+                                "Cannot track USB/IP connection: {err}"
+                            ));
+                            return None;
+                        }
+                    }
+                    if cancel.is_cancelled() {
+                        self.shutdown_stream();
+                        return None;
+                    }
+                    match handle_import_handshake_for(&stream, identity, dev, deadline, cancel) {
+                        Ok(()) => break stream,
+                        Err(_) => {
+                            self.set_stream(None);
+                            rejected += 1;
+                            let _ = stream.shutdown(Shutdown::Both);
+                            if rejected >= MAX_REJECTED_HANDSHAKES {
+                                self.mark_import_failed(
+                                    "too many rejected USB/IP handshake attempts".to_string(),
+                                );
+                                return None;
+                            }
+                        }
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
+                Err(err) => {
+                    self.mark_import_failed(format!("loopback USB/IP accept failed: {err}"));
+                    return None;
+                }
+            }
+        };
+
+        drop(listener);
+
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_nodelay(true);
+        if cancel.is_cancelled() {
+            return None;
+        }
+        if let Err(err) = stream
+            .set_read_timeout(None)
+            .and_then(|()| stream.set_write_timeout(Some(HANDSHAKE_IO_TIMEOUT)))
+        {
+            self.mark_import_failed(format!("Cannot configure USB/IP connection: {err}"));
+            self.shutdown_stream();
+            return None;
+        }
+        self.mark_imported();
+        Some(stream)
+    }
+}
+
+struct EndpointState {
+    queue: InputQueue,
+    rumble: Mutex<Option<(u16, u16)>>,
+    link: LoopbackLink,
 }
 
 #[derive(Debug, Clone)]
@@ -182,45 +398,12 @@ impl EndpointState {
         Self {
             queue: InputQueue::new(),
             rumble: Mutex::new(None),
-            imported: AtomicBool::new(false),
-            disconnected: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
-            active_stream: Mutex::new(None),
-            import_mu: Mutex::new(ImportStatus::Waiting),
-            import_cv: Condvar::new(),
-        }
-    }
-
-    fn mark_imported(&self) {
-        self.imported.store(true, Ordering::Release);
-        let mut guard = self.import_mu.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = ImportStatus::Imported;
-        self.import_cv.notify_all();
-    }
-
-    fn mark_import_failed(&self, err: String) {
-        self.disconnected.store(true, Ordering::Release);
-        let mut guard = self.import_mu.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*guard, ImportStatus::Waiting) {
-            *guard = ImportStatus::Failed(err);
-        }
-        self.import_cv.notify_all();
-    }
-
-    fn set_stream(&self, stream: Option<TcpStream>) {
-        let mut guard = self.active_stream.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = stream;
-    }
-
-    fn shutdown_stream(&self) {
-        let guard = self.active_stream.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stream) = guard.as_ref() {
-            let _ = stream.shutdown(Shutdown::Both);
+            link: LoopbackLink::new(),
         }
     }
 
     fn mark_disconnected(&self) {
-        self.disconnected.store(true, Ordering::Release);
+        self.link.mark_disconnected();
         self.queue.close();
     }
 }
@@ -269,18 +452,7 @@ impl LocalEndpoint {
         accept_timeout: Duration,
         cancel: Arc<CancelToken>,
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .map_err(|e| format!("failed to bind loopback USB/IP listener: {e}"))?;
-        let local_addr = listener
-            .local_addr()
-            .map_err(|e| format!("failed to query loopback listener address: {e}"))?;
-        let port = local_addr.port();
-        if port == 0 {
-            return Err("loopback USB/IP listener bound to port 0".to_string());
-        }
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| format!("failed to configure non-blocking listener: {e}"))?;
+        let (listener, port) = LoopbackLink::bind_listener()?;
 
         let identity = SessionIdentity::allocate(slot);
         let state = Arc::new(EndpointState::new());
@@ -289,10 +461,12 @@ impl LocalEndpoint {
         // Keep the socket alive while a final release report is pending.
         let stopping = Arc::clone(&state);
         cancel.on_cancel(move || {
-            stopping.shutdown_stream();
+            stopping.link.shutdown_stream();
             stopping.mark_disconnected();
-            if !stopping.imported.load(Ordering::Acquire) {
-                stopping.mark_import_failed("Xbox endpoint attach cancelled".into());
+            if !stopping.link.imported.load(Ordering::Acquire) {
+                stopping
+                    .link
+                    .mark_import_failed("Xbox endpoint attach cancelled".into());
             }
         });
         let state_bg = Arc::clone(&state);
@@ -326,40 +500,13 @@ impl LocalEndpoint {
 
     /// Waits until the single valid `OP_REQ_IMPORT` completes or fails/times out.
     pub fn wait_imported(&self, timeout: Duration) -> Result<(), String> {
-        let deadline = Instant::now() + timeout;
-        let mut guard = self
-            .state
-            .import_mu
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        loop {
-            match &*guard {
-                ImportStatus::Imported => return Ok(()),
-                ImportStatus::Failed(err) => return Err(err.clone()),
-                ImportStatus::Waiting => {
-                    if self.cancel.is_cancelled() {
-                        return Err("Xbox endpoint attach cancelled".to_string());
-                    }
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err("timed out waiting for USB/IP client import".to_string());
-                    }
-                    let remaining = deadline
-                        .saturating_duration_since(now)
-                        .min(Duration::from_millis(20));
-                    let (g, _) = self
-                        .state
-                        .import_cv
-                        .wait_timeout(guard, remaining)
-                        .unwrap_or_else(|e| e.into_inner());
-                    guard = g;
-                }
-            }
-        }
+        self.state
+            .link
+            .wait_imported(timeout, &self.cancel, "Xbox endpoint attach cancelled")
     }
 
     pub fn is_disconnected(&self) -> bool {
-        self.state.disconnected.load(Ordering::Acquire)
+        self.state.link.is_disconnected()
     }
 
     pub fn submit(&mut self, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
@@ -401,14 +548,14 @@ impl LocalEndpoint {
     /// Drains a final neutral report if connected, then tears down the socket
     /// and joins the server thread cleanly.
     pub fn close(&mut self) {
-        if self.state.closing.swap(true, Ordering::AcqRel) {
+        if self.state.link.closing.swap(true, Ordering::AcqRel) {
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
             return;
         }
 
-        if self.state.imported.load(Ordering::Acquire) && !self.is_disconnected() {
+        if self.state.link.imported.load(Ordering::Acquire) && !self.is_disconnected() {
             let _ = self.state.queue.drain_neutral(DRAIN_NEUTRAL_TIMEOUT);
         }
 
@@ -433,92 +580,21 @@ fn run_endpoint_server(
     cancel: Arc<CancelToken>,
     accept_timeout: Duration,
 ) {
-    let deadline = Instant::now() + accept_timeout;
-    let mut rejected = 0usize;
-
-    let stream = loop {
-        if cancel.is_cancelled() || state.closing.load(Ordering::Acquire) {
-            state.mark_import_failed("Xbox endpoint cancelled before import".to_string());
-            return;
-        }
-        if Instant::now() >= deadline {
-            state.mark_import_failed("timed out waiting for loopback USB/IP client".to_string());
-            return;
-        }
-
-        match listener.accept() {
-            Ok((stream, peer)) => {
-                if peer.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
-                    rejected += 1;
-                    let _ = stream.shutdown(Shutdown::Both);
-                    if rejected >= MAX_REJECTED_HANDSHAKES {
-                        state.mark_import_failed(
-                            "too many rejected USB/IP connection attempts".to_string(),
-                        );
-                        return;
-                    }
-                    continue;
-                }
-                match stream.try_clone() {
-                    Ok(handle) => state.set_stream(Some(handle)),
-                    Err(err) => {
-                        state.mark_import_failed(format!("Cannot track USB/IP connection: {err}"));
-                        return;
-                    }
-                }
-                // Cover cancellation racing with registration of this socket.
-                if cancel.is_cancelled() {
-                    state.shutdown_stream();
-                    return;
-                }
-                match handle_import_handshake(&stream, &identity, deadline, &cancel) {
-                    Ok(()) => break stream,
-                    Err(_) => {
-                        state.set_stream(None);
-                        rejected += 1;
-                        let _ = stream.shutdown(Shutdown::Both);
-                        if rejected >= MAX_REJECTED_HANDSHAKES {
-                            state.mark_import_failed(
-                                "too many rejected USB/IP handshake attempts".to_string(),
-                            );
-                            return;
-                        }
-                    }
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(ACCEPT_POLL_INTERVAL);
-            }
-            Err(err) => {
-                state.mark_import_failed(format!("loopback USB/IP accept failed: {err}"));
-                return;
-            }
-        }
+    let Some(stream) = state.link.accept_client(
+        listener,
+        &identity,
+        XBOX360_IMPORT_META,
+        &cancel,
+        accept_timeout,
+    ) else {
+        return;
     };
-
-    // Drop listener immediately: strictly one client per slot endpoint.
-    drop(listener);
-
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_nodelay(true);
-    if cancel.is_cancelled() {
-        return;
-    }
-    if let Err(err) = stream
-        .set_read_timeout(None)
-        .and_then(|()| stream.set_write_timeout(Some(HANDSHAKE_IO_TIMEOUT)))
-    {
-        state.mark_import_failed(format!("Cannot configure USB/IP connection: {err}"));
-        state.shutdown_stream();
-        return;
-    }
-    state.mark_imported();
 
     let _ = run_urb_stream(stream, &identity, &state, &cancel);
 
     state.mark_disconnected();
-    state.shutdown_stream();
-    state.set_stream(None);
+    state.link.shutdown_stream();
+    state.link.set_stream(None);
 }
 
 // Winsock shutdown(SD_BOTH) on a cloned handle does not reliably interrupt
@@ -565,7 +641,7 @@ fn wait_readable(
     }
 }
 
-fn read_message(
+pub(super) fn read_message(
     mut stream: &TcpStream,
     mut buf: &mut [u8],
     cancel: &CancelToken,
@@ -595,9 +671,10 @@ fn read_message(
     Ok(())
 }
 
-fn handle_import_handshake(
+fn handle_import_handshake_for(
     mut stream: &TcpStream,
     identity: &SessionIdentity,
+    dev: ImportDeviceMeta,
     accept_deadline: Instant,
     cancel: &CancelToken,
 ) -> Result<(), String> {
@@ -648,7 +725,7 @@ fn handle_import_handshake(
         return Err("busid mismatch".to_string());
     }
 
-    let reply = build_import_reply(identity);
+    let reply = build_import_reply_for(identity, dev);
     stream
         .write_all(&reply)
         .map_err(|e| format!("write import reply: {e}"))?;
@@ -658,7 +735,7 @@ fn handle_import_handshake(
     Ok(())
 }
 
-pub fn build_import_reply(identity: &SessionIdentity) -> Vec<u8> {
+pub(super) fn build_import_reply_for(identity: &SessionIdentity, dev: ImportDeviceMeta) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + EXPORT_IMPORT_BODY_LEN);
     // MgmtHeader (8 bytes)
     out.extend_from_slice(&USBIP_VERSION.to_be_bytes());
@@ -681,17 +758,39 @@ pub fn build_import_reply(identity: &SessionIdentity) -> Vec<u8> {
 
     out.extend_from_slice(&identity.bus_id.to_be_bytes());
     out.extend_from_slice(&identity.dev_id.to_be_bytes());
-    out.extend_from_slice(&XBOX360_SPEED_FULL.to_be_bytes());
-    out.extend_from_slice(&XBOX360_VID.to_be_bytes());
-    out.extend_from_slice(&XBOX360_PID.to_be_bytes());
-    out.extend_from_slice(&XBOX360_BCD_DEVICE.to_be_bytes());
-    out.push(0xff); // bDeviceClass
-    out.push(0xff); // bDeviceSubClass
-    out.push(0xff); // bDeviceProtocol
+    out.extend_from_slice(&dev.speed.to_be_bytes());
+    out.extend_from_slice(&dev.vid.to_be_bytes());
+    out.extend_from_slice(&dev.pid.to_be_bytes());
+    out.extend_from_slice(&dev.bcd_device.to_be_bytes());
+    out.push(dev.class); // bDeviceClass
+    out.push(dev.subclass); // bDeviceSubClass
+    out.push(dev.protocol); // bDeviceProtocol
     out.push(0x01); // bConfigurationValue
     out.push(0x01); // bNumConfigurations
-    out.push(XBOX360_NUM_INTERFACES); // bNumInterfaces
+    out.push(dev.num_interfaces); // bNumInterfaces
     out
+}
+
+pub(super) fn write_ret_submit_raw(
+    writer: &Mutex<TcpStream>,
+    seq: u32,
+    actual_len: u32,
+    payload: &[u8],
+) -> io::Result<()> {
+    let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
+    let mut packet = [0u8; URB_HEADER_LEN + XBOX360_REPORT_LEN];
+    packet[0..4].copy_from_slice(&RET_SUBMIT.to_be_bytes());
+    packet[4..8].copy_from_slice(&seq.to_be_bytes());
+    packet[24..28].copy_from_slice(&actual_len.to_be_bytes());
+    if payload.len() <= XBOX360_REPORT_LEN {
+        let end = URB_HEADER_LEN + payload.len();
+        packet[URB_HEADER_LEN..end].copy_from_slice(payload);
+        guard.write_all(&packet[..end])?;
+    } else {
+        guard.write_all(&packet[..URB_HEADER_LEN])?;
+        guard.write_all(payload)?;
+    }
+    Ok(())
 }
 
 fn write_ret_submit(
@@ -739,7 +838,7 @@ fn write_ret_submit(
     Ok(())
 }
 
-fn write_ret_unlink(writer: &Mutex<TcpStream>, seq: u32, status: i32) -> io::Result<()> {
+pub(super) fn write_ret_unlink(writer: &Mutex<TcpStream>, seq: u32, status: i32) -> io::Result<()> {
     let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
     let mut hdr = [0u8; URB_HEADER_LEN];
     hdr[0..4].copy_from_slice(&RET_UNLINK.to_be_bytes());
@@ -783,7 +882,7 @@ fn run_urb_stream(
         cv.notify_all();
     }
     state.queue.close();
-    state.shutdown_stream();
+    state.link.shutdown_stream();
     let _ = in_worker.join();
 
     read_result

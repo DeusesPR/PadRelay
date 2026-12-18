@@ -1,8 +1,9 @@
 //! Kernel object synchronization and session handoff between the Session 0
 //! sign-in service and interactive user PadRelay sessions.
 use super::ConsoleState;
+use super::pad::SignInHost;
 use super::session::{query_console_state, switched_to_other_console_session};
-use crate::{input::Frame, layout::Layout, relay::Gate, runtime::Mapper};
+use crate::input::Frame;
 use std::{
     ffi::c_void,
     io,
@@ -251,7 +252,7 @@ pub(crate) struct UserHandoff {
     was_locked: bool,
     next_check_ms: u64,
     initialized: bool,
-    lock_mappers: [Option<(Mapper, Gate)>; 4],
+    lock_host: SignInHost,
 }
 
 impl Default for UserHandoff {
@@ -271,7 +272,7 @@ impl UserHandoff {
             was_locked: false,
             next_check_ms: 0,
             initialized: false,
-            lock_mappers: Default::default(),
+            lock_host: SignInHost::default(),
         }
     }
 
@@ -360,7 +361,7 @@ impl UserHandoff {
     }
 
     pub(crate) fn clear_lock_mappers(&mut self) {
-        self.lock_mappers = Default::default();
+        self.lock_host.reset();
     }
 
     pub(crate) fn sync(&mut self, ms: u64, wants_ownership: bool) -> SessionRoute {
@@ -451,17 +452,27 @@ impl UserHandoff {
         }
     }
 
-    pub(crate) fn map_locked_xbox(
+    pub(crate) fn is_locked(&self) -> bool {
+        self.was_locked
+    }
+
+    pub(crate) fn step_locked(
         &mut self,
         slot: usize,
         frame: Frame,
         ms: u64,
-    ) -> (u64, [i16; 6]) {
-        let entry = self.lock_mappers[slot]
-            .get_or_insert_with(|| (Mapper::from_layout(&Layout::default()), Gate::at(&frame)));
-        let (filtered, modifiers) = entry.1.filter(&mut entry.0, frame, ms);
-        let sample = entry.0.update(&filtered, modifiers, ms);
-        (sample.buttons, sample.axes)
+    ) -> (u64, [i16; 6], Option<(u16, u16, u32)>) {
+        self.lock_host.step(slot, frame, ms)
+    }
+
+    pub(crate) fn disconnect_slot(&mut self, slot: usize, ms: u64) {
+        if self.was_locked {
+            self.lock_host.disconnect_slot(slot, ms);
+        }
+    }
+
+    pub(crate) fn poll_locked_hid(&mut self, ms: u64) {
+        self.lock_host.poll_hid(ms);
     }
 }
 

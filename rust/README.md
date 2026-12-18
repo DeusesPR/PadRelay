@@ -157,9 +157,14 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ### Windows sign-in and lock screen (console unlock)
 
-To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in** (requires `usbip-win2`). Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` using a stock 1:1 Xbox 360 layout with no custom desktop macros or profile files.
+To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in** (requires `usbip-win2`). Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` with hardcoded sign-in controls (no custom desktop macros or user profile files):
 
-Once you unlock Windows, the sign-in service detaches immediately and hands control back to your regular PadRelay session with your saved profiles. You can manage it from a terminal with `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
+- **Xbox 360 controls (default)**: Stock 1:1 Xbox 360 gamepad input for Windows 11 Xbox Mode and Gamepad Keyboard navigation.
+- **Trackpad mouse**: **Right Trackpad** moves the mouse cursor; **Right Trackpad Click** or **R4** left-clicks to wake the lock screen, select a user tile, focus the PIN box, or click keys.
+- **On-Screen Keyboard & quick keys**: **Quick (`…`)** toggles Windows' built-in On-Screen Keyboard (`Win+Ctrl+O`). **L4** sends `Backspace`, **R5** sends `Enter`, and **L5** sends `Escape`.
+- **Direct `0–9` controller PIN mode**: Click the **Left Trackpad** to switch buttons into a dedicated number pad (rumble confirmation): **D-pad** clockwise = `1` (Up), `2` (Right), `3` (Down), `4` (Left); **Y / B / A / X** clockwise = `5`, `6`, `7`, `8`; **LB** = `9`; **RB** = `0`; **LT / L4** = `Backspace`; **RT / Start / R5** = `Enter`; **Back (View)** or clicking **Left Trackpad** again returns to Xbox controls.
+
+Once you unlock Windows, the sign-in service and sign-in HID device detach immediately and hand control back to your regular PadRelay session with your saved profiles. If you lock the screen (`Win+L`) while PadRelay is running, PadRelay automatically uses these same sign-in controls until you unlock. You can manage the service from a terminal with `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
 
 ## Build from source
 

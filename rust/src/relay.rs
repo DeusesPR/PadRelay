@@ -29,6 +29,8 @@ use std::{
     time::Duration,
 };
 pub use timing::Observation;
+#[cfg(windows)]
+pub(crate) use timing::edge_ms;
 
 #[cfg(target_os = "linux")]
 use crate::linux_output::Output;
@@ -1075,6 +1077,12 @@ impl Session {
                     .unwrap_or_default()
             });
         }
+        #[cfg(windows)]
+        if self.signin.is_locked() {
+            for s in &mut sampling {
+                s.pads[1] = true;
+            }
+        }
         let mut frames = input.poll_timed_edges(sampling, |slot, frame, stamp_ns| {
             if let Some(id) = ids[slot] {
                 latest[slot] = timing::edge_ms(stamp_ns, latest[slot], ms);
@@ -1112,6 +1120,8 @@ impl Session {
         };
         for (i, previous) in ids.into_iter().enumerate() {
             if previous != self.current.ids[i] {
+                #[cfg(windows)]
+                self.signin.disconnect_slot(i, ms);
                 if self.sounds.busy(i) {
                     input.stop_sound(i, true);
                 }
@@ -1199,16 +1209,25 @@ impl Session {
                 }
                 for e in edges.iter() {
                     let f = self.library.calibration[e.slot].for_mapping(&e.frame);
-                    let (buttons, axes) = self.signin.map_locked_xbox(e.slot, f, e.time_ms);
+                    let (buttons, axes, rumble) = self.signin.step_locked(e.slot, f, e.time_ms);
+                    if let Some((low, high, dur)) = rumble {
+                        self.haptics[e.slot].cue = (low, high);
+                        self.haptics[e.slot].until = ms + u64::from(dur);
+                    }
                     self.submit_locked(e.slot, buttons, axes)?;
                 }
                 for (slot, frame) in frames.iter().enumerate() {
                     if let Some(f) = frame {
                         let f = self.library.calibration[slot].for_mapping(f);
-                        let (buttons, axes) = self.signin.map_locked_xbox(slot, f, ms);
+                        let (buttons, axes, rumble) = self.signin.step_locked(slot, f, ms);
+                        if let Some((low, high, dur)) = rumble {
+                            self.haptics[slot].cue = (low, high);
+                            self.haptics[slot].until = ms + u64::from(dur);
+                        }
                         self.submit_locked(slot, buttons, axes)?;
                     }
                 }
+                self.signin.poll_locked_hid(ms);
                 edges.clear();
             }
             crate::signin::SessionRoute::Normal { exited_lock } => {

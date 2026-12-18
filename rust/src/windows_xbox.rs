@@ -24,6 +24,7 @@
 #[cfg(windows)]
 mod driver;
 mod queue;
+pub(crate) mod signin_hid;
 mod usbip;
 mod xbox360;
 
@@ -34,12 +35,13 @@ pub(crate) use tests::measurement_pair;
 #[cfg(all(test, windows))]
 pub(crate) use usbip::queue_pair;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use signin_hid::{HID_QUEUE_CAP, HidEndpoint, KBD_REPORT_LEN, MOUSE_REPORT_LEN, push_mouse_report};
 use usbip::{CancelToken, LocalEndpoint};
 
 pub const MAX_SLOTS: usize = 4;
@@ -72,6 +74,7 @@ struct SessionRegistry {
     // Only this slot's next attach and the final shutdown wait for its last
     // neutral transfer. Other controllers keep polling.
     closing: [Mutex<Option<std::thread::JoinHandle<()>>>; MAX_SLOTS],
+    signin_closing: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl SessionRegistry {
@@ -110,6 +113,30 @@ impl SessionRegistry {
         }
     }
 
+    fn retire_signin(&self, endpoint: HidEndpoint) {
+        let mut closing = self
+            .signin_closing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(prior) = closing.take() {
+            let _ = prior.join();
+        }
+        *closing = std::thread::Builder::new()
+            .name("SignIn HID release".to_string())
+            .spawn(move || drop(endpoint))
+            .ok();
+    }
+
+    fn finish_signin_release(&self) {
+        let mut closing = self
+            .signin_closing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = closing.take() {
+            let _ = worker.join();
+        }
+    }
+
     fn cancel_all(&self) {
         let tokens: Vec<Arc<CancelToken>> = {
             let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -121,6 +148,7 @@ impl SessionRegistry {
         for slot in 0..MAX_SLOTS {
             self.finish_release(slot);
         }
+        self.finish_signin_release();
     }
 }
 
@@ -280,20 +308,79 @@ impl Drop for OutputCore {
     }
 }
 
+trait LoopbackEndpoint: Sized + Send + 'static {
+    fn start_at(slot: usize, timeout: Duration, cancel: Arc<CancelToken>) -> Result<Self, String>;
+    fn port(&self) -> u16;
+    fn bus_id(&self) -> &str;
+    fn wait_imported(&self, timeout: Duration) -> Result<(), String>;
+    fn is_disconnected(&self) -> bool;
+    fn close(&mut self);
+}
+
+impl LoopbackEndpoint for LocalEndpoint {
+    fn start_at(slot: usize, timeout: Duration, cancel: Arc<CancelToken>) -> Result<Self, String> {
+        Self::start(slot, timeout, cancel)
+    }
+    fn port(&self) -> u16 {
+        Self::port(self)
+    }
+    fn bus_id(&self) -> &str {
+        self.bus_id_str()
+    }
+    fn wait_imported(&self, timeout: Duration) -> Result<(), String> {
+        Self::wait_imported(self, timeout)
+    }
+    fn is_disconnected(&self) -> bool {
+        Self::is_disconnected(self)
+    }
+    fn close(&mut self) {
+        Self::close(self);
+    }
+}
+
+impl LoopbackEndpoint for HidEndpoint {
+    fn start_at(_slot: usize, timeout: Duration, cancel: Arc<CancelToken>) -> Result<Self, String> {
+        Self::start(timeout, cancel)
+    }
+    fn port(&self) -> u16 {
+        Self::port(self)
+    }
+    fn bus_id(&self) -> &str {
+        self.bus_id_str()
+    }
+    fn wait_imported(&self, timeout: Duration) -> Result<(), String> {
+        Self::wait_imported(self, timeout)
+    }
+    fn is_disconnected(&self) -> bool {
+        Self::is_disconnected(self)
+    }
+    fn close(&mut self) {
+        Self::close(self);
+    }
+}
+
 fn attach_slot(
     backend: Arc<dyn AttachBackend>,
     slot: usize,
     cancel: &Arc<CancelToken>,
 ) -> Result<LocalEndpoint, String> {
+    attach_loopback_endpoint(backend, slot, cancel)
+}
+
+fn attach_loopback_endpoint<E: LoopbackEndpoint>(
+    backend: Arc<dyn AttachBackend>,
+    slot: usize,
+    cancel: &Arc<CancelToken>,
+) -> Result<E, String> {
     if cancel.is_cancelled() {
         return Err(format!("attach slot {slot} cancelled"));
     }
 
     let timeout = backend.attach_timeout();
     let deadline = Instant::now() + timeout;
-    let mut endpoint = LocalEndpoint::start(slot, timeout, Arc::clone(cancel))?;
+    let mut endpoint = E::start_at(slot, timeout, Arc::clone(cancel))?;
     let port = endpoint.port();
-    let bus_id = endpoint.bus_id_str().to_owned();
+    let bus_id = endpoint.bus_id().to_owned();
 
     // Run backend.attach on a separate thread so timeout/cancellation returns
     // promptly even if a driver IOCTL is slow to unwind.
@@ -348,11 +435,190 @@ fn attach_slot(
         cancel.cancel();
         endpoint.close();
         return Err(format!(
-            "virtual Xbox controller on slot {slot} disconnected during attach"
+            "virtual USB device on slot {slot} disconnected during attach"
         ));
     }
 
     Ok(endpoint)
+}
+
+enum HidConnection {
+    Retiring,
+    Attaching {
+        rx: Receiver<Result<HidEndpoint, String>>,
+        cancel: Arc<CancelToken>,
+    },
+    Live(HidEndpoint),
+    Backoff(Instant),
+}
+
+struct SignInHidCore {
+    backend: Arc<dyn AttachBackend>,
+    registry: Arc<SessionRegistry>,
+    state: HidConnection,
+    pending_keys: VecDeque<[u8; KBD_REPORT_LEN]>,
+    pending_mouse: VecDeque<[u8; MOUSE_REPORT_LEN]>,
+}
+
+impl SignInHidCore {
+    fn new(
+        backend: Arc<dyn AttachBackend>,
+        registry: Arc<SessionRegistry>,
+    ) -> Result<Self, String> {
+        let state = Self::open(Arc::clone(&backend), Arc::clone(&registry), None)?;
+        Ok(Self {
+            backend,
+            registry,
+            state,
+            pending_keys: VecDeque::new(),
+            pending_mouse: VecDeque::new(),
+        })
+    }
+
+    fn open(
+        backend: Arc<dyn AttachBackend>,
+        registry: Arc<SessionRegistry>,
+        stale: Option<HidEndpoint>,
+    ) -> Result<HidConnection, String> {
+        let (tx, rx) = mpsc::channel();
+        let cancel = CancelToken::new();
+        let cancel_worker = Arc::clone(&cancel);
+        let reg_id = registry.register(Arc::clone(&cancel));
+        let registry_worker = Arc::clone(&registry);
+
+        std::thread::Builder::new()
+            .name("SignIn HID attach".to_string())
+            .spawn(move || {
+                registry_worker.finish_signin_release();
+                drop(stale);
+                let result = attach_loopback_endpoint::<HidEndpoint>(backend, 0, &cancel_worker);
+                registry_worker.unregister(reg_id);
+                let _ = tx.send(result);
+            })
+            .map_err(|e| {
+                registry.unregister(reg_id);
+                e.to_string()
+            })?;
+
+        Ok(HidConnection::Attaching { rx, cancel })
+    }
+
+    fn poll(&mut self) -> Result<(), String> {
+        match &self.state {
+            HidConnection::Attaching { rx, .. } => match rx.try_recv() {
+                Ok(Ok(ep)) => {
+                    for report in self.pending_keys.drain(..) {
+                        if ep.submit_key(report).is_err() {
+                            break;
+                        }
+                    }
+                    for report in self.pending_mouse.drain(..) {
+                        if ep.submit_mouse(report).is_err() {
+                            break;
+                        }
+                    }
+                    if ep.is_disconnected() {
+                        self.state = HidConnection::Backoff(
+                            Instant::now() + self.backend.backoff_duration(),
+                        );
+                    } else {
+                        self.state = HidConnection::Live(ep);
+                    }
+                }
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => {
+                    return Err("sign-in HID attach worker stopped".into());
+                }
+                Ok(Err(_err)) => {
+                    self.pending_keys.clear();
+                    self.pending_mouse.clear();
+                    self.state =
+                        HidConnection::Backoff(Instant::now() + self.backend.backoff_duration());
+                }
+            },
+            HidConnection::Backoff(at) => {
+                if Instant::now() >= *at {
+                    self.state =
+                        Self::open(Arc::clone(&self.backend), Arc::clone(&self.registry), None)?;
+                }
+            }
+            HidConnection::Retiring => return Err("sign-in HID worker stopped".into()),
+            HidConnection::Live(ep) => {
+                if ep.is_disconnected() {
+                    let HidConnection::Live(stale) =
+                        std::mem::replace(&mut self.state, HidConnection::Retiring)
+                    else {
+                        unreachable!()
+                    };
+                    self.state = Self::open(
+                        Arc::clone(&self.backend),
+                        Arc::clone(&self.registry),
+                        Some(stale),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn submit_key(&mut self, report: [u8; KBD_REPORT_LEN]) -> Result<(), String> {
+        self.poll()?;
+        match &self.state {
+            HidConnection::Attaching { .. } => {
+                if self.pending_keys.len() >= HID_QUEUE_CAP {
+                    self.pending_keys.pop_front();
+                }
+                self.pending_keys.push_back(report);
+                Ok(())
+            }
+            HidConnection::Backoff(_) | HidConnection::Retiring => Ok(()),
+            HidConnection::Live(ep) => {
+                if ep.submit_key(report).is_ok() {
+                    return Ok(());
+                }
+                if self.pending_keys.len() >= HID_QUEUE_CAP {
+                    self.pending_keys.pop_front();
+                }
+                self.pending_keys.push_back(report);
+                self.poll()
+            }
+        }
+    }
+
+    fn submit_mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]) -> Result<(), String> {
+        self.poll()?;
+        match &self.state {
+            HidConnection::Attaching { .. } => {
+                push_mouse_report(&mut self.pending_mouse, report);
+                Ok(())
+            }
+            HidConnection::Backoff(_) | HidConnection::Retiring => Ok(()),
+            HidConnection::Live(ep) => {
+                if ep.submit_mouse(report).is_ok() {
+                    return Ok(());
+                }
+                push_mouse_report(&mut self.pending_mouse, report);
+                self.poll()
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn ready(&self) -> bool {
+        matches!(self.state, HidConnection::Live(_))
+    }
+}
+
+impl Drop for SignInHidCore {
+    fn drop(&mut self) {
+        self.pending_keys.clear();
+        self.pending_mouse.clear();
+        match std::mem::replace(&mut self.state, HidConnection::Retiring) {
+            HidConnection::Attaching { cancel, .. } => cancel.cancel(),
+            HidConnection::Live(ep) => self.registry.retire_signin(ep),
+            HidConnection::Backoff(_) | HidConnection::Retiring => {}
+        }
+    }
 }
 
 /// SetupAPI enumerates the interface without opening or attaching a device.
@@ -429,6 +695,31 @@ impl Output {
     /// Non-blocking poll for the latest `(low, high)` rumble motor magnitudes (`0..=65535`).
     pub fn feedback(&mut self) -> Option<(u16, u16)> {
         self.inner.feedback()
+    }
+}
+
+#[cfg(windows)]
+pub struct SignInHid {
+    inner: SignInHidCore,
+}
+
+#[cfg(windows)]
+impl SignInHid {
+    pub fn new() -> Result<Self, String> {
+        let inner = SignInHidCore::new(Arc::new(WindowsBackend), global_registry())?;
+        Ok(Self { inner })
+    }
+
+    pub fn poll(&mut self) -> Result<(), String> {
+        self.inner.poll()
+    }
+
+    pub fn submit_key(&mut self, report: [u8; KBD_REPORT_LEN]) -> Result<(), String> {
+        self.inner.submit_key(report)
+    }
+
+    pub fn submit_mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]) -> Result<(), String> {
+        self.inner.submit_mouse(report)
     }
 }
 

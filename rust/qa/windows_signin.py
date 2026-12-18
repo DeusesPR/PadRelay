@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -21,6 +22,62 @@ from pathlib import Path
 import windows_session as ws
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class SignInHid:
+    """Client of the Composite HID keyboard + 16-bit relative mouse USB/IP endpoint (bus 2-1)."""
+
+    def __init__(self, stack, home, attempt=0):
+        bus = b"2-1"
+
+        def attached():
+            ports = [p for p, name in ws.rows(home / "attached") if name == bus]
+            return int(ports[attempt]) if len(ports) > attempt else None
+
+        self.port = ws.until("sign-in HID (2-1) to attach", attached)
+        self.conn = stack.enter_context(
+            socket.create_connection(("127.0.0.1", self.port), timeout=4)
+        )
+        self.seq = 0
+        self.conn.sendall(struct.pack(">HHI32s", 0x111, 0x8003, 0, bus))
+        reply = self.read(320)
+        assert struct.unpack_from(">HHI", reply) == (0x111, 3, 0)
+        assert struct.unpack_from(">HH", reply, 308) == (0x1209, 0x5052)
+        assert reply[319] == 2  # bNumInterfaces == 2
+        assert reply[264:296].rstrip(b"\0") == bus
+
+        # Verify HID Report Descriptors for both keyboard (63 bytes) and mouse (52 bytes).
+        assert len(self.control_in(bytes([0x81, 0x06, 0x00, 0x22, 0, 0, 64, 0]), 64)) == 63
+        assert len(self.control_in(bytes([0x81, 0x06, 0x00, 0x22, 1, 0, 64, 0]), 64)) == 52
+
+    def read(self, length):
+        result = b""
+        while len(result) < length:
+            part = self.conn.recv(length - len(result))
+            if not part:
+                raise EOFError("Sign-in HID connection closed early")
+            result += part
+        return result
+
+    def control_in(self, setup, xfer_len):
+        return self._in_transfer(0, setup, xfer_len)
+
+    def read_ep1(self):
+        return self._in_transfer(1, b"\0" * 8, 8)
+
+    def read_ep2(self):
+        data = self._in_transfer(2, b"\0" * 8, 8)
+        assert len(data) == 5, f"unexpected mouse report len {len(data)}"
+        return struct.unpack("<Bhh", data)
+
+    def _in_transfer(self, ep, setup, xfer_len):
+        self.seq += 1
+        req = struct.pack(">7I12x8s", 1, self.seq, 0, 1, ep, 0, xfer_len, setup)
+        self.conn.sendall(req)
+        hdr = self.read(48)
+        cmd, seq, _, _, _, status, length = struct.unpack_from(">7I", hdr)
+        assert cmd == 3 and seq == self.seq and status == 0, hdr
+        return self.read(length) if length else b""
 
 
 def build_qa_cli(directory: Path) -> Path:
@@ -190,8 +247,28 @@ def verify() -> None:
             svc_dir / "script",
             [
                 ["add 11 0x28de 0x1302"],
-                ["button 11 0 1"],
-                ["button 11 0 0"],
+                ["button 11 0 1"],  # step 1: stock Xbox A down
+                ["button 11 0 0"],  # step 2: stock Xbox A up
+                [  # step 3: Right Trackpad swipe right + Right Trackpad Click (button 21)
+                    "touch 11 1 0 1 0.2 0.5",
+                    "touch 11 1 0 1 0.5 0.5",
+                    "touch 11 1 0 1 0.8 0.5",
+                    "button 11 21 1",
+                    "button 11 21 0",
+                    "touch 11 1 0 0 0.8 0.5",
+                ],
+                ["button 11 15 1", "button 11 15 0"],  # step 4: Quick (...) -> Win+Ctrl+O
+                ["button 11 20 1", "button 11 20 0"],  # step 5: Left Trackpad Click (20) -> PIN mode
+                [  # step 6: Direct PIN digits & edit keys
+                    "button 11 11 1", "button 11 11 0",  # D-pad Up -> '1'
+                    "button 11 3 1",  "button 11 3 0",   # Y -> '5'
+                    "button 11 9 1",  "button 11 9 0",   # LB -> '9'
+                    "button 11 10 1", "button 11 10 0",  # RB -> '0'
+                    "button 11 17 1", "button 11 17 0",  # L4 -> Backspace
+                    "button 11 6 1",  "button 11 6 0",   # Start -> Enter
+                ],
+                ["button 11 4 1", "button 11 4 0"],   # step 7: Back -> exit PIN mode cleanly
+                ["button 11 0 1", "button 11 0 0"],   # step 8: fresh Xbox A tap after exit
             ],
         )
         (svc_dir / "cursor").write_text("0", encoding="ascii")
@@ -201,10 +278,13 @@ def verify() -> None:
             [
                 ["add 21 0x28de 0x1302"],
                 ["button 21 0 1", "button 21 0 0"],  # step 1: unlocked A tap -> B + Space
-                ["button 21 0 1"],  # step 2: held A during Win+L lock -> stock A (0x1000)
-                [],  # step 3: unlock while A still held -> Gate suppresses (0x0000)
-                ["button 21 0 0"],  # step 4: release A
-                ["button 21 0 1", "button 21 0 0"],  # step 5: fresh A tap -> B + Space
+                ["button 21 0 1", "button 21 0 0"],  # step 2: locked stock A without HID (2-1)
+                ["button 21 20 1", "button 21 20 0"],  # step 3: locked Left Trackpad Click -> PIN mode + attach 2-1
+                ["button 21 11 1", "button 21 11 0"],  # step 4: locked PIN digit '1'
+                ["button 21 4 1", "button 21 4 0", "button 21 0 1"],  # step 5: exit PIN + hold A across unlock
+                [],  # step 6: unlock while A still held -> Gate suppresses (0x0000)
+                ["button 21 0 0"],  # step 7: release A
+                ["button 21 0 1", "button 21 0 0"],  # step 8: fresh A tap -> B + Space
             ],
         )
         (user_dir / "cursor").write_text("0", encoding="ascii")
@@ -279,10 +359,53 @@ def verify() -> None:
             svc_pad.expect(0x1000)
             ws.advance_cursor(svc_dir, 2)
             svc_pad.expect(0x0000)
+            assert [name for _, name in ws.rows(svc_dir / "attached")] == [b"1-1"], (
+                "Sign-in HID attached eagerly before trackpad/PIN activity"
+            )
             assert not (svc_dir / "desktop").exists(), "Pre-login service injected desktop keys"
-            print("1. Pre-login stock Xbox A verified without desktop input.")
+            print("1a. Pre-login stock Xbox A verified without eager 2-1 attach or desktop injection.")
 
-            # 2. User signs in and starts relay -> service yields & detaches cleanly.
+            # 1b. Right Trackpad swipe + click attaches 2-1 and emits mouse motion + left click.
+            ws.advance_cursor(svc_dir, 3)
+            svc_hid = SignInHid(stack, svc_dir, attempt=0)
+            seen_dx = 0
+            seen_click = False
+            last_buttons = 0
+            while True:
+                buttons, dx, _dy = svc_hid.read_ep2()
+                seen_dx += dx
+                if buttons & 1:
+                    seen_click = True
+                last_buttons = buttons
+                if seen_dx > 0 and seen_click and last_buttons == 0:
+                    break
+            print(f"1b. Right Trackpad swipe (dx={seen_dx}) + click verified on HID bus 2-1.")
+
+            # 1c. Quick (...) toggles Windows On-Screen Keyboard (Win+Ctrl+O).
+            ws.advance_cursor(svc_dir, 4)
+            assert svc_hid.read_ep1() == bytes([0x09, 0, 0x12, 0, 0, 0, 0, 0])
+            assert svc_hid.read_ep1() == bytes(8)
+            print("1c. Quick (...) emitted Win+Ctrl+O On-Screen Keyboard toggle.")
+
+            # 1d. Left Trackpad Click (20) enters Direct 0-9 PIN Mode with haptic confirmation.
+            ws.advance_cursor(svc_dir, 5)
+            ws.until("PIN mode rumble cue", lambda: len(ws.rows(svc_dir / "motors")) > 0)
+            ws.advance_cursor(svc_dir, 6)
+            for usage in (0x1E, 0x22, 0x26, 0x27, 0x2A, 0x28):
+                assert svc_hid.read_ep1() == bytes([0, 0, usage, 0, 0, 0, 0, 0])
+                assert svc_hid.read_ep1() == bytes(8)
+            svc_pad.expect(0x0000)
+
+            # Exit via Back (never leaks Xbox Back), then fresh A resumes Xbox 0x1000 -> 0x0000.
+            ws.advance_cursor(svc_dir, 7)
+            svc_pad.expect(0x0000)
+            ws.advance_cursor(svc_dir, 8)
+            svc_pad.expect(0x1000)
+            svc_pad.expect(0x0000)
+            assert not (svc_dir / "desktop").exists(), "Pre-login service injected Win32 SendInput"
+            print("1d. Direct 0-9 PIN Mode, rumble cue, and clean Xbox resumption verified.")
+
+            # 2. User signs in and starts relay -> service yields & detaches both 1-1 and 2-1.
             write_state(svc_dir / "console_state", "unlocked")
             relay = stack.enter_context(
                 subprocess.Popen(
@@ -319,15 +442,18 @@ def verify() -> None:
             relay.stdin.flush()
             wait(lambda m: m == "Started")
 
-            # Service USB/IP connection must be closed upon handoff; user opens slot 0.
-            def svc_detached():
+            # Service USB/IP connections (Xbox 1-1 and HID 2-1) must close on handoff.
+            def detached(endpoint_fn):
                 try:
-                    svc_pad.transfer()
+                    endpoint_fn()
                     return False
                 except (EOFError, OSError):
                     return True
 
-            ws.until("sign-in service to detach USB/IP slot on handoff", svc_detached)
+            ws.until(
+                "sign-in service to detach Xbox 1-1 and HID 2-1 on handoff",
+                lambda: detached(svc_pad.transfer) and detached(svc_hid.read_ep1),
+            )
             user_pad = ws.Xbox(stack, user_dir, 1, attempt=0)
             user_pad.expect(0x0000)
 
@@ -335,32 +461,44 @@ def verify() -> None:
             user_pad.expect(0x2000)
             user_pad.expect(0x0000)
             assert len(ws.rows(user_dir / "desktop")) == 2
-            print("2. Unlock handoff detached service slot and activated custom user remap.")
+            print("2. Unlock handoff detached 1-1 & 2-1 and activated custom user remap.")
 
-            # 3. Mid-game Win+L lock while user relay stays active: service stays idle
-            # and user relay temporarily switches to stock Xbox A with zero key output.
+            # 3. Mid-game Win+L lock while user relay stays active: service stays idle,
+            # user relay starts in stock Xbox A, then Direct PIN Mode attaches 2-1 on demand.
             write_state(svc_dir / "console_state", "signin")
             time.sleep(0.15)
             ws.advance_cursor(user_dir, 2)
             user_pad.expect(0x1000)
-            assert len(ws.rows(svc_dir / "attached")) == 1, "Service attached duplicate pad during lock"
-            assert len(ws.rows(user_dir / "attached")) == 1, "User pad disconnected during lock"
-            assert len(ws.rows(user_dir / "desktop")) == 2, "Custom desktop key fired during lock"
-            print("3. Mid-game Win+L lock used stock Xbox A without dropping controller or leaking keys.")
+            user_pad.expect(0x0000)
+            assert [name for _, name in ws.rows(user_dir / "attached")] == [b"1-1"]
 
-            # 4. Unlock while A is still held -> Gate suppresses held PIN press, then fresh press works.
-            write_state(svc_dir / "console_state", "unlocked")
             ws.advance_cursor(user_dir, 3)
+            user_hid = SignInHid(stack, user_dir, attempt=0)
+            ws.advance_cursor(user_dir, 4)
+            assert user_hid.read_ep1() == bytes([0, 0, 0x1E, 0, 0, 0, 0, 0])
+            assert user_hid.read_ep1() == bytes(8)
+
+            # Exit PIN mode via Back and hold A across unlock.
+            ws.advance_cursor(user_dir, 5)
+            user_pad.expect(0x1000)
+            assert len(ws.rows(svc_dir / "attached")) == 2, "Service attached during user Win+L lock"
+            assert len(ws.rows(user_dir / "desktop")) == 2, "Custom desktop key fired during lock"
+            print("3. Mid-game Win+L lock supported Xbox A and Direct PIN digit '1' without leaking keys.")
+
+            # 4. Unlock detaches 2-1, Gate suppresses held A, and fresh A tap works again.
+            write_state(svc_dir / "console_state", "unlocked")
+            ws.until("user HID 2-1 to detach on unlock", lambda: detached(user_hid.read_ep1))
+            ws.advance_cursor(user_dir, 6)
             user_pad.expect(0x0000)
             assert len(ws.rows(user_dir / "desktop")) == 2
 
-            ws.advance_cursor(user_dir, 4)
+            ws.advance_cursor(user_dir, 7)
             user_pad.expect(0x0000)
-            ws.advance_cursor(user_dir, 5)
+            ws.advance_cursor(user_dir, 8)
             user_pad.expect(0x2000)
             user_pad.expect(0x0000)
             assert len(ws.rows(user_dir / "desktop")) == 4
-            print("4. Unlock suppressed still-held PIN button and resumed custom user profile.")
+            print("4. Unlock detached 2-1, suppressed held A, and resumed custom user profile.")
 
             # Clean shutdown of service.
             (svc_dir / "stop_service").write_bytes(b"stop")
@@ -368,7 +506,7 @@ def verify() -> None:
             relay.stdin.close()
             assert relay.wait(timeout=5) == 0
             assert len(ws.rows(user_dir / "desktop")) == 4
-            assert len(ws.rows(svc_dir / "attached")) == 1
+            assert len(ws.rows(svc_dir / "attached")) == 2
 
     print("Windows multi-process sign-in & lock handoff checks passed.")
 

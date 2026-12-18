@@ -439,6 +439,30 @@ impl Output {
     }
 }
 
+/// Placeholder for optional legacy-bridge comparison builds; pre-login HID input
+/// uses the native Rust USB/IP backend.
+#[cfg(windows)]
+pub struct SignInHid;
+
+#[cfg(windows)]
+impl SignInHid {
+    pub fn new() -> Result<Self, String> {
+        Err("Sign-in HID input requires native USB/IP output.".into())
+    }
+
+    pub fn poll(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn submit_key(&mut self, _report: [u8; 8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn submit_mouse(&mut self, _report: [u8; 5]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

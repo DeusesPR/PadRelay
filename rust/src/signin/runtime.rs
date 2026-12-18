@@ -1,13 +1,12 @@
 //! Hardened Session 0 service runtime for pre-login and lock-screen Xbox 360
 //! passthrough using strictly stock `Layout::default()`.
+use super::pad::{SignInHost, SignInPad};
 use super::session::query_console_state;
 use super::sync::{self, ServiceSync};
 use super::{ConsoleState, SERVICE_NAME, should_relay_at_signin};
 use crate::{
     input::{Frame, Input, Source},
-    layout::Layout,
-    relay::{Gate, SLOTS},
-    runtime::Mapper,
+    relay::SLOTS,
     windows_output::{Output, RelaySession},
 };
 use std::{
@@ -209,65 +208,79 @@ fn sanitize_environment() {
 }
 
 struct ActiveRelay {
-    _relay_session: RelaySession,
     pads: [Option<Output>; SLOTS],
-    mappers: [Option<(Mapper, Gate)>; SLOTS],
+    host: SignInHost,
     backoff_until: [u64; SLOTS],
     ids: [Option<u32>; SLOTS],
+    latest_ms: [u64; SLOTS],
     input: Input,
+    _relay_session: RelaySession,
 }
 
 impl ActiveRelay {
     fn open(sdl_dll: &Path) -> Result<Self, String> {
         let input = Input::open_idle(sdl_dll, Source::Direct, SLOTS)?;
         Ok(Self {
-            _relay_session: RelaySession,
             pads: Default::default(),
-            mappers: Default::default(),
+            host: SignInHost::default(),
             backoff_until: [0; SLOTS],
             ids: [None; SLOTS],
+            latest_ms: [0; SLOTS],
             input,
+            _relay_session: RelaySession,
         })
     }
 
     fn poll_once(&mut self) -> Result<bool, String> {
         let ms = self.input.ticks_ns() / 1_000_000;
-        let mut edges: Vec<(usize, Frame)> = Vec::with_capacity(16);
-        let frames = self.input.poll_with_edges(|slot, frame| {
-            edges.push((slot, frame));
-        });
+        let mut latest = self.latest_ms;
+        let mut edges: Vec<(usize, Frame, u64)> = Vec::with_capacity(16);
+        let frames =
+            self.input
+                .poll_timed_edges([SignInPad::sampling(); SLOTS], |slot, frame, stamp_ns| {
+                    latest[slot] = crate::relay::edge_ms(stamp_ns, latest[slot], ms);
+                    edges.push((slot, frame, latest[slot]));
+                });
         let ids: [Option<u32>; SLOTS] = std::array::from_fn(|i| self.input.slot_id(i));
         for slot in 0..SLOTS {
             if ids[slot] != self.ids[slot] || frames[slot].is_none() {
                 self.pads[slot] = None;
-                self.mappers[slot] = None;
+                self.host.disconnect_slot(slot, ms);
                 self.backoff_until[slot] = 0;
+                self.latest_ms[slot] = ms;
             }
         }
         self.ids = ids;
+        if ids.iter().all(Option::is_none) {
+            self.host.drop_hid_preserving_backoff();
+        }
 
-        for (slot, edge) in edges {
+        for (slot, edge, edge_ms) in edges {
             if ids[slot].is_some() {
-                self.step_slot(slot, edge, ms, true);
+                self.step_slot(slot, edge, edge_ms, true);
             }
         }
         for (slot, frame) in frames.into_iter().enumerate() {
             let Some(f) = frame else {
                 continue;
             };
+            self.latest_ms[slot] = ms;
             self.step_slot(slot, f, ms, false);
-            if let Some((low, high)) = self.pads[slot].as_mut().and_then(Output::feedback) {
+            if let Some((low, high)) = self.pads[slot].as_mut().and_then(Output::feedback)
+                && !self.host.is_pin_mode(slot)
+            {
                 self.input.rumble(slot, low, high, 250);
             }
         }
+        self.host.poll_hid(ms);
         Ok(ids.iter().any(Option::is_some))
     }
 
     fn step_slot(&mut self, slot: usize, frame: Frame, ms: u64, edge_only: bool) {
-        let entry = self.mappers[slot]
-            .get_or_insert_with(|| (Mapper::from_layout(&Layout::default()), Gate::at(&frame)));
-        let (filtered, modifiers) = entry.1.filter(&mut entry.0, frame, ms);
-        let sample = entry.0.update(&filtered, modifiers, ms);
+        let (buttons, axes, rumble) = self.host.step(slot, frame, ms);
+        if let Some((low, high, dur)) = rumble {
+            self.input.rumble(slot, low, high, dur);
+        }
         if self.pads[slot].is_none() {
             if edge_only || ms < self.backoff_until[slot] {
                 return;
@@ -281,7 +294,7 @@ impl ActiveRelay {
             }
         }
         if let Some(pad) = self.pads[slot].as_mut()
-            && pad.submit(sample.buttons, sample.axes).is_err()
+            && pad.submit(buttons, axes).is_err()
         {
             self.pads[slot] = None;
             self.backoff_until[slot] = ms.saturating_add(2000);
@@ -291,6 +304,7 @@ impl ActiveRelay {
 
 impl Drop for ActiveRelay {
     fn drop(&mut self) {
+        self.host.reset();
         for slot in 0..SLOTS {
             if let Some(mut pad) = self.pads[slot].take() {
                 let _ = pad.submit(0, [0; 6]);

@@ -9,6 +9,8 @@
 
 #[cfg(windows)]
 mod manage;
+#[cfg(any(windows, test))]
+pub(crate) mod pad;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
@@ -76,7 +78,7 @@ impl Status {
                 "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
             }
             Self::Disabled => {
-                "Enable Xbox controller input before signing in so you can enter your Windows PIN without a keyboard."
+                "Use stock Xbox controls, Right Trackpad mouse, Quick (…) On-Screen Keyboard, or Left Trackpad 0–9 PIN mode before signing in."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."
@@ -85,7 +87,7 @@ impl Status {
                 "Installed sign-in service does not match this PadRelay copy. Update it to match your version."
             }
             Self::Enabled => {
-                "Enabled. Your controller works as a stock Xbox pad on the Windows sign-in screen."
+                "Enabled. Right Trackpad moves the pointer, Quick (…) toggles On-Screen Keyboard, Left Trackpad click enters 0–9 PIN mode, and Xbox controls work normally."
             }
         }
     }

@@ -2,7 +2,7 @@
 //! physical report to a monotonic clock shared by the two local processes.
 use serde::{Deserialize, Serialize};
 
-pub(super) fn edge_ms(stamp_ns: u64, previous: u64, now: u64) -> u64 {
+pub(crate) fn edge_ms(stamp_ns: u64, previous: u64, now: u64) -> u64 {
     // A missing timestamp is possible for synthetic or older backend events.
     // Never rewind a mapper across a tick it has already processed.
     if stamp_ns == 0 {
