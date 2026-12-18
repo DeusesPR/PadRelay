@@ -78,7 +78,7 @@ impl Status {
                 "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
             }
             Self::Disabled => {
-                "Use stock Xbox controls, Right Trackpad mouse, Quick (…) On-Screen Keyboard, or Left Trackpad 0–9 PIN mode before signing in."
+                "Experimental. Use stock Xbox controls, Right Trackpad mouse, Quick (…) On-Screen Keyboard, or Left Trackpad 0–9 PIN mode before signing in."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."
@@ -87,7 +87,7 @@ impl Status {
                 "Installed sign-in service does not match this PadRelay copy. Update it to match your version."
             }
             Self::Enabled => {
-                "Enabled. Right Trackpad moves the pointer, Quick (…) toggles On-Screen Keyboard, Left Trackpad click enters 0–9 PIN mode, and Xbox controls work normally."
+                "Enabled (Experimental). Right Trackpad moves the pointer, Quick (…) toggles On-Screen Keyboard, Left Trackpad click enters 0–9 PIN mode, and Xbox controls work normally."
             }
         }
     }

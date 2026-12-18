@@ -152,19 +152,19 @@ pub(crate) fn evaluate_signin(status: crate::signin::Status) -> Option<Line> {
         | crate::signin::Status::DriverMissing
         | crate::signin::Status::Disabled => None,
         crate::signin::Status::Enabled => Some(Line {
-            title: "Windows sign-in controller ready".to_string(),
-            detail: "The optional PadRelaySignIn service is running and provides stock Xbox controller input at sign-in and lock screens."
+            title: "Windows sign-in controller ready (Experimental)".to_string(),
+            detail: "The optional experimental PadRelaySignIn service is running and provides Xbox, trackpad mouse, On-Screen Keyboard toggle, and 0–9 PIN input at sign-in and lock screens."
                 .to_string(),
             state: State::Good,
         }),
         crate::signin::Status::Stopped => Some(Line {
-            title: "Windows sign-in controller stopped".to_string(),
+            title: "Windows sign-in controller stopped (Experimental)".to_string(),
             detail: "The optional PadRelaySignIn service is installed, but not running. Start it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
                 .to_string(),
             state: State::Warning,
         }),
         crate::signin::Status::NeedsUpdate => Some(Line {
-            title: "Windows sign-in controller needs update".to_string(),
+            title: "Windows sign-in controller needs update (Experimental)".to_string(),
             detail: "The installed PadRelaySignIn service does not match this PadRelay copy. Update it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
                 .to_string(),
             state: State::Warning,

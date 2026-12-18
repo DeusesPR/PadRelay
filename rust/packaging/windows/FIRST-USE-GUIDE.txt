@@ -1,4 +1,4 @@
-PadRelay 2.0.0 - First-Use Guide
+PadRelay 2.0.1 - First-Use Guide
 ===================================================
 
 Start playing
@@ -126,6 +126,12 @@ Sign-In Auto-Start
 ------------------
 - This installer does not create or overwrite Windows startup (Run) entries.
 - Optional sign-in auto-start is managed exclusively inside PadRelay.
+- Optional Tools > Updates & startup > Use controller at Windows sign-in
+  (Experimental) lets you use stock Xbox controls, Right Trackpad mouse,
+  Quick (...) On-Screen Keyboard, or Left Trackpad click 0-9 PIN mode before
+  signing in. It requires usbip-win2 and one-time administrator permission. Turn
+  it off in PadRelay or with "PadRelay-Next-CLI.exe sign-in disable" before
+  uninstalling.
 
 Uninstalling and Your Personal Data
 -----------------------------------

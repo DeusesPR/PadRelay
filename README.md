@@ -2,16 +2,16 @@
 
 **Play with your 2026 Steam Controller on Windows or Linux without running Steam.** PadRelay presents an Xbox 360 controller to your game. You can remap buttons, use the trackpads and gyro for aiming, and share the same layouts between systems.
 
-## Download PadRelay 2.0.0
+## Download PadRelay 2.0.1
 
 | System | Download |
 | --- | --- |
-| Windows x64 | [Windows Setup](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-Setup-x64.exe) |
-| Ubuntu or Debian x86-64 | [DEB package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.deb) |
-| Fedora or compatible x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.rpm) |
-| Other Linux x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-Next-linux-x86_64.tar.gz) · [Setup guide](rust/packaging/linux/PLAYER-GUIDE.md) |
+| Windows x64 | [Windows Setup](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/PadRelay-Next-Setup-x64.exe) |
+| Ubuntu or Debian x86-64 | [DEB package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/PadRelay-Next-linux-x86_64.deb) |
+| Fedora or compatible x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/PadRelay-Next-linux-x86_64.rpm) |
+| Other Linux x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/PadRelay-Next-linux-x86_64.tar.gz) · [Setup guide](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-[Release notes](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0) · [SHA-256 checksums](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/SHA256SUMS.txt) · [Player guide](rust/README.md)
+[Release notes](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.1) · [SHA-256 checksums](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/SHA256SUMS.txt) · [Player guide](rust/README.md)
 
 **Upgrading from RC1 or RC2?** Quit PadRelay from the tray, then install the new package. Look for **PadRelay** in your application menu. Your saved controls stay in place. The filenames still include `Next` so existing installations can update.
 
@@ -30,12 +30,13 @@
 - **[Set up gyro](rust/README.md#choose-when-gyro-is-active)** with a button, touch, trigger or combination. Hold to aim, toggle on a press or pause while held. You can also use physical keys and mouse buttons on Windows and local X11.
 - **[Share a layout](rust/README.md#switch-computers-or-bring-over-a-layout)** with another player or between Windows and Linux. Check a new mapping in **Test** before saving it.
 - **[Find a controller](rust/README.md#find-a-controller-and-try-sounds)** or choose a sound for connecting and disconnecting. PadRelay leaves the controller firmware alone.
+- **[Unlock Windows from the couch (Experimental)](rust/README.md#windows-sign-in-and-lock-screen-experimental)** on Windows x64 with Xbox controls, Right Trackpad mouse, an On-Screen Keyboard shortcut or a 0–9 controller PIN mode before signing in.
 
 [Get help with a control](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose) · [Build from source](rust/README.md#build-from-source) · [Test and package](rust/qa/README.md) · [Contribute](CONTRIBUTING.md)
 
 ## Verify your download
 
-Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/SHA256SUMS.txt) from the same release. In your downloads folder, run `Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe` in PowerShell or `sha256sum --check --ignore-missing SHA256SUMS.txt` on Linux. The Windows hash should match the line for the installer. On Linux, look for your package name followed by `OK`.
+Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/SHA256SUMS.txt) from the same release. In your downloads folder, run `Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe` in PowerShell or `sha256sum --check --ignore-missing SHA256SUMS.txt` on Linux. The Windows hash should match the line for the installer. On Linux, look for your package name followed by `OK`.
 
 [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 

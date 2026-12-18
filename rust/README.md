@@ -2,7 +2,7 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Download PadRelay 2.0.0**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.0) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Download PadRelay 2.0.1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.1) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
 Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
@@ -155,9 +155,9 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 | Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
 | Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Player guide](packaging/linux/PLAYER-GUIDE.md) | `padrelay-next help` |
 
-### Windows sign-in and lock screen (console unlock)
+### Windows sign-in and lock screen (Experimental)
 
-To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in** (requires `usbip-win2`). Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` with hardcoded sign-in controls (no custom desktop macros or user profile files):
+To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in (Experimental)** (requires `usbip-win2`). This opt-in feature is **experimental** while we dial it in across Windows setups. Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` with hardcoded sign-in controls (no custom desktop macros or user profile files):
 
 - **Xbox 360 controls (default)**: Stock 1:1 Xbox 360 gamepad input for Windows 11 Xbox Mode and Gamepad Keyboard navigation.
 - **Trackpad mouse**: **Right Trackpad** moves the mouse cursor; **Right Trackpad Click** or **R4** left-clicks to wake the lock screen, select a user tile, focus the PIN box, or click keys.
@@ -168,12 +168,12 @@ Once you unlock Windows, the sign-in service and sign-in HID device detach immed
 
 ## Build from source
 
-Use a current stable Rust toolchain. The [2.0.0 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-v2.0.0-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.0.1 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.1/PadRelay-v2.0.1-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
 
 ```sh
-git clone --branch padrelay-next-v2.0.0 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.1 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features
