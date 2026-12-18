@@ -1,9 +1,11 @@
 //! A check, a package download, and opening setup are separate decisions.
 use super::{App, Editor, strings};
 use crate::ui::ReleaseInfo;
+use padrelay::signin;
 use padrelay::updates::{Downloaded, Package, Transfer, Updates};
 use slint::ComponentHandle;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 const STEAM_SETTINGS: &str = "steam://open/settings";
 const UNAVAILABLE: &str = "Update checks are unavailable in this session.";
@@ -16,6 +18,9 @@ pub(super) struct Version {
     transfer: Option<Transfer>,
     reviewing: bool,
     problem: String,
+    offline: bool,
+    signin: signin::Status,
+    signin_task: Option<Receiver<Result<signin::Status, String>>>,
 }
 
 impl Version {
@@ -23,6 +28,11 @@ impl Version {
         let supported = cfg!(any(windows, target_os = "linux"));
         w.set_version(padrelay::build_label().into());
         w.set_can_check(!offline && supported);
+        let initial_signin = if offline || !cfg!(windows) {
+            signin::Status::Unsupported
+        } else {
+            signin::status()
+        };
         let state = Self {
             checker: (!offline && supported).then(|| Updates::new(directory)),
             preferred: None,
@@ -30,12 +40,65 @@ impl Version {
             saved: None,
             reviewing: false,
             problem: String::new(),
+            offline,
+            signin: initial_signin,
+            signin_task: None,
         };
         state.refresh(w);
         state
     }
 
+    fn apply_signin(&self, w: &App) {
+        w.set_show_signin(cfg!(windows));
+        w.set_signin_busy(self.signin_task.is_some());
+        w.set_signin_enabled(self.signin.is_enabled());
+        w.set_signin_removable(!self.offline && self.signin.needs_repair());
+        w.set_signin_can_change(
+            !self.offline
+                && self.signin.is_supported()
+                && (self.signin.is_installed() || self.signin != signin::Status::DriverMissing),
+        );
+        w.set_signin_action(self.signin.primary_action_label().into());
+        w.set_signin_status(
+            if self.offline {
+                "Sign-in controller settings are unavailable in offline preview."
+            } else {
+                self.signin.summary()
+            }
+            .into(),
+        );
+    }
+
+    fn refresh_signin_status(&mut self, w: &App) {
+        if !self.offline && cfg!(windows) {
+            self.signin = signin::status();
+        }
+        self.apply_signin(w);
+    }
+
+    fn start_signin_change(&mut self, w: &App, force_disable: bool) -> Result<(), String> {
+        if self.offline || !cfg!(windows) {
+            return Err("Windows sign-in configuration is unavailable in this session.".into());
+        }
+        if self.signin_task.is_some() {
+            return Ok(());
+        }
+        let current = self.signin;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("padrelay-signin".into())
+            .spawn(move || {
+                let _ = tx.send(signin::toggle_or_repair_from_ui(current, force_disable));
+            })
+            .map_err(|e| format!("Could not start sign-in setup task: {e}"))?;
+        self.signin_task = Some(rx);
+        self.apply_signin(w);
+        w.set_hint("Confirm the Windows prompt to update sign-in controller support.".into());
+        Ok(())
+    }
+
     fn refresh(&self, w: &App) {
+        self.apply_signin(w);
         if let Some(updates) = &self.checker {
             w.set_update_ready(updates.available().is_some());
             w.set_checking_version(updates.busy());
@@ -132,6 +195,26 @@ impl Version {
     // is pending cannot be surprised by a delayed installer or app exit.
     pub(super) fn tick(&mut self, w: &App, can_open: bool) {
         let mut refresh = false;
+        if let Some(rx) = &self.signin_task {
+            match rx.try_recv() {
+                Ok(Ok(next)) => {
+                    self.signin = next;
+                    self.signin_task = None;
+                    self.apply_signin(w);
+                    w.set_hint(next.summary().into());
+                }
+                Ok(Err(error)) => {
+                    self.signin_task = None;
+                    self.refresh_signin_status(w);
+                    w.set_hint(error.into());
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.signin_task = None;
+                    self.refresh_signin_status(w);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if self.transfer.is_some() && w.get_page() != "release" {
             self.cancel();
         }
@@ -239,11 +322,17 @@ impl Editor {
             w.set_capturing(false);
             w.set_listening(false);
             w.set_page("updates".into());
+            self.version.refresh_signin_status(w);
             self.version.refresh(w);
             w.set_hint(
                 "Checks exclude PadRelay Legacy. You choose when to install updates.".into(),
             );
             return Ok(());
+        }
+        if matches!(cmd, "update-signin" | "update-signin-disable") {
+            return self
+                .version
+                .start_signin_change(w, cmd == "update-signin-disable");
         }
         if cmd == "update-steam" {
             if self.shell.offline {

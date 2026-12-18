@@ -23,6 +23,7 @@ const HELP: &str = r#"PadRelay · controller tools
 
   padrelay-next help | version | controls | profiles
   padrelay-next doctor | devices
+  padrelay-next sign-in status | enable | disable
   padrelay-next run [--max-players 1..4] [--no-watch] [--verbose] [--steam-input] [--stdio]
   padrelay-next launch -- PROGRAM [ARG ...]
   padrelay-next preview [--offline | --steam-input]
@@ -110,6 +111,7 @@ fn execute(args: Args) -> Result<String, String> {
             document::import(&args)?;
             Ok(String::new())
         }
+        "sign-in" => crate::signin::cli_command(&args.words[0]),
         "export" => {
             let doc = Document::open(&args, false)?;
             let dest = std::path::absolute(&args.words[0]).map_err(|e| e.to_string())?;

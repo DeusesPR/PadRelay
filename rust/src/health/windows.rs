@@ -146,13 +146,43 @@ pub(crate) fn evaluate_driver(status: &DriverStatus) -> Line {
     }
 }
 
+pub(crate) fn evaluate_signin(status: crate::signin::Status) -> Option<Line> {
+    match status {
+        crate::signin::Status::Unsupported
+        | crate::signin::Status::DriverMissing
+        | crate::signin::Status::Disabled => None,
+        crate::signin::Status::Enabled => Some(Line {
+            title: "Windows sign-in controller ready".to_string(),
+            detail: "The optional PadRelaySignIn service is running and provides stock Xbox controller input at sign-in and lock screens."
+                .to_string(),
+            state: State::Good,
+        }),
+        crate::signin::Status::Stopped => Some(Line {
+            title: "Windows sign-in controller stopped".to_string(),
+            detail: "The optional PadRelaySignIn service is installed, but not running. Start it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
+                .to_string(),
+            state: State::Warning,
+        }),
+        crate::signin::Status::NeedsUpdate => Some(Line {
+            title: "Windows sign-in controller needs update".to_string(),
+            detail: "The installed PadRelaySignIn service does not match this PadRelay copy. Update it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
+                .to_string(),
+            state: State::Warning,
+        }),
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn scan_windows(_exe_dir: Option<&Path>) -> Vec<Line> {
-    vec![
+    let mut lines = vec![
         #[cfg(feature = "legacy-bridge")]
         evaluate_bridge(inspect_bridge_in_dir(_exe_dir)),
         evaluate_driver(&probe_usbip_driver()),
-    ]
+    ];
+    if let Some(signin_line) = evaluate_signin(crate::signin::status()) {
+        lines.push(signin_line);
+    }
+    lines
 }
 
 #[cfg(windows)]

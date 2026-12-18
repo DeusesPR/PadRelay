@@ -25,6 +25,7 @@ pub mod relay;
 mod rendezvous;
 pub mod runtime;
 pub mod signal;
+pub mod signin;
 pub mod sounds;
 pub mod steam_layout;
 pub mod transfer;

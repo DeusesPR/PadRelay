@@ -86,6 +86,13 @@ export component App inherits Window {
     in property <bool> has-tray;
     in property <bool> can-startup;
     in property <bool> startup;
+    in property <bool> show-signin;
+    in property <bool> signin-enabled;
+    in property <bool> signin-busy;
+    in property <bool> signin-can-change;
+    in property <bool> signin-removable;
+    in property <string> signin-action: "Enable sign-in";
+    in property <string> signin-status;
     in property <ReleaseInfo> release-info;
     in property <bool> update-ready;
     in property <bool> can-check;
@@ -607,6 +614,7 @@ export component App inherits Window {
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
                         root.page=="double-input" ? (root.low ? 214px : 350px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
+                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) :
                         444px;
                     if root.page=="input" : ControllerInput {
                         protection-status: root.protect-input ? root.protection-status : "";
@@ -703,6 +711,28 @@ export component App inherits Window {
                                 Muted {text:root.startup?"PadRelay starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
                             }
                             KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
+                        }
+                        if root.show-signin : Divider {}
+                        if root.show-signin : HorizontalLayout {
+                            spacing:16px;
+                            VerticalLayout {
+                                spacing:7px;horizontal-stretch:1;
+                                Label {text:"Use controller at Windows sign-in";font-weight:700;}
+                                Muted {text:root.signin-status;wrap:word-wrap;}
+                            }
+                            if root.signin-removable : KeyButton {
+                                width:132px; height:38px;
+                                title:"Disable";
+                                enabled:root.signin-can-change && !root.signin-busy;
+                                hit=>{root.command("update-signin-disable");}
+                            }
+                            KeyButton {
+                                width:180px; height:38px;
+                                title:root.signin-busy ? "Working…" : root.signin-action;
+                                selected:root.signin-enabled;
+                                enabled:root.signin-can-change && !root.signin-busy;
+                                hit=>{root.command("update-signin");}
+                            }
                         }
                         Divider {}
                         HorizontalLayout {

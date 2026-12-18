@@ -132,7 +132,7 @@ pub enum Notice {
 /// profile. Movement should resume immediately. Stick gestures bound to
 /// mouse or D-pad actions must return to center before beginning a new press.
 #[derive(Default)]
-struct Gate {
+pub(crate) struct Gate {
     initial: Option<Frame>,
     modifiers: u64,
     buttons: u64,
@@ -142,7 +142,7 @@ struct Gate {
 }
 
 impl Gate {
-    fn at(f: &Frame) -> Self {
+    pub(crate) fn at(f: &Frame) -> Self {
         Self {
             initial: Some(*f),
             modifiers: 0,
@@ -158,7 +158,7 @@ impl Gate {
         axis.vector(x, y) != [0.0; 2]
     }
 
-    fn filter(&mut self, mapper: &mut Mapper, mut f: Frame, now: u64) -> (Frame, u64) {
+    pub(crate) fn filter(&mut self, mapper: &mut Mapper, mut f: Frame, now: u64) -> (Frame, u64) {
         if let Some(initial) = self.initial.take() {
             let (modifiers, axes) = mapper.resume(&initial, now);
             self.modifiers = modifiers;
@@ -417,6 +417,23 @@ impl Play {
         *self = Self::default();
         devices.pause()
     }
+    #[cfg(windows)]
+    fn reset_players_after_lock(&mut self, lib: &Library, frames: &Frames) {
+        for (slot, p) in self.players.iter_mut().enumerate() {
+            self.merge.settling[slot] = DesktopButtons::default();
+            p.editor_down = false;
+            p.layer = 0;
+            p.gyro_keys = GyroKeys::default();
+            if let Some(data) = lib.profile(p.profile)
+                && p.mapper.is_some()
+            {
+                p.mapper = Some(Mapper::new(&data.layout, data.tuning.clone()));
+                p.gate = frames[slot].as_ref().map_or_else(Gate::default, |f| {
+                    Gate::at(&lib.calibration[slot].for_mapping(f))
+                });
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -586,6 +603,23 @@ impl Native {
             )))?;
         }
         Ok(())
+    }
+    #[cfg(windows)]
+    fn zero_pads(&mut self) {
+        for slot in 0..SLOTS {
+            if let Some(pad) = self.pads[slot].as_mut()
+                && let Err(error) = pad.submit(0, [0; 6])
+            {
+                self.faults[slot].fail(self.now, error, 2000);
+                self.unplug(slot);
+            }
+        }
+    }
+    #[cfg(windows)]
+    fn unplug_all(&mut self) {
+        for slot in 0..SLOTS {
+            self.unplug(slot);
+        }
     }
 }
 
@@ -763,6 +797,8 @@ struct Session {
     direct_play: Option<std::fs::File>,
     #[cfg(target_os = "linux")]
     hotplug: Option<std::os::unix::net::UnixDatagram>,
+    #[cfg(windows)]
+    signin: crate::signin::UserHandoff,
     protect: bool,
     protection: [Protection; SLOTS],
     watch: Option<use_notice::Watch>,
@@ -799,7 +835,23 @@ impl Session {
             layers,
             state: Box::new(self.current),
         })?;
+        #[cfg(windows)]
+        if !self.devices.pads.iter().any(Option::is_some) {
+            self.signin.release_play();
+        }
         neutral
+    }
+    #[cfg(windows)]
+    fn submit_locked(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
+        if self.play.running {
+            self.devices.send(slot, buttons, axes)?;
+        } else if let Some(pad) = self.devices.pads[slot].as_mut()
+            && let Err(error) = pad.submit(buttons, axes)
+        {
+            self.devices.faults[slot].fail(self.devices.now, error, 2000);
+            self.devices.unplug(slot);
+        }
+        Ok(())
     }
     fn rescale(&mut self, choices: Choices) {
         for (h, profile) in self.haptics.iter_mut().zip(choices) {
@@ -852,6 +904,8 @@ impl Session {
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
             Control::Play(mut lib, choices, editor_attached, protect) => {
+                #[cfg(windows)]
+                self.signin.prepare_play();
                 self.protect = protect && input.source() == Source::Direct;
                 #[cfg(target_os = "linux")]
                 if self.protect != self.hotplug.is_some() {
@@ -1109,7 +1163,69 @@ impl Session {
             .watch
             .as_mut()
             .and_then(|watch| watch.observe(&self.current, edges));
-        if self.play.running {
+        #[cfg(windows)]
+        let route = {
+            let wants = self.play.running || self.devices.pads.iter().any(Option::is_some);
+            self.signin.sync(ms, wants)
+        };
+        #[cfg(windows)]
+        match route {
+            crate::signin::SessionRoute::DisconnectedFromConsole => {
+                if self.play.running || self.devices.pads.iter().any(Option::is_some) {
+                    self.play.merge = Default::default();
+                    let _ = self.devices.pause();
+                    self.devices.unplug_all();
+                    input.release_guards();
+                    self.protection = Default::default();
+                    for (slot, player) in self.play.players.iter_mut().enumerate() {
+                        player.mapper = None;
+                        player.gyro_keys = GyroKeys::default();
+                        player.layer = 0;
+                        player.editor_down = false;
+                        self.haptics[slot].game = (0, 0);
+                        self.haptics[slot].until = 0;
+                    }
+                }
+                edges.clear();
+            }
+            crate::signin::SessionRoute::LockedStockXbox { entered_lock } => {
+                if entered_lock {
+                    self.play.merge = Default::default();
+                    let _ = self.devices.pause();
+                    for h in &mut self.haptics {
+                        h.game = (0, 0);
+                        h.until = 0;
+                    }
+                }
+                for e in edges.iter() {
+                    let f = self.library.calibration[e.slot].for_mapping(&e.frame);
+                    let (buttons, axes) = self.signin.map_locked_xbox(e.slot, f, e.time_ms);
+                    self.submit_locked(e.slot, buttons, axes)?;
+                }
+                for (slot, frame) in frames.iter().enumerate() {
+                    if let Some(f) = frame {
+                        let f = self.library.calibration[slot].for_mapping(f);
+                        let (buttons, axes) = self.signin.map_locked_xbox(slot, f, ms);
+                        self.submit_locked(slot, buttons, axes)?;
+                    }
+                }
+                edges.clear();
+            }
+            crate::signin::SessionRoute::Normal { exited_lock } => {
+                if exited_lock {
+                    self.devices.zero_pads();
+                    if self.play.running {
+                        self.play
+                            .reset_players_after_lock(&self.library, &self.current.frames);
+                    }
+                }
+            }
+        }
+        #[cfg(windows)]
+        let normal_route = matches!(route, crate::signin::SessionRoute::Normal { .. });
+        #[cfg(not(windows))]
+        let normal_route = true;
+        if self.play.running && normal_route {
             for e in edges.iter() {
                 self.step(e.slot, e.frame, e.time_ms, input)?;
             }
@@ -1121,10 +1237,17 @@ impl Session {
             edges.clear();
         }
         if self.play.running {
-            let status = self.devices.protect(input, self.protect);
-            if self.protection != status {
-                self.protection = status;
-                notify(Notice::Protection(status))?;
+            #[cfg(windows)]
+            let allow_protect =
+                !matches!(route, crate::signin::SessionRoute::DisconnectedFromConsole);
+            #[cfg(not(windows))]
+            let allow_protect = true;
+            if allow_protect {
+                let status = self.devices.protect(input, self.protect);
+                if self.protection != status {
+                    self.protection = status;
+                    notify(Notice::Protection(status))?;
+                }
             }
         }
         if let Some((ticket, slot)) = used {
@@ -1155,7 +1278,7 @@ impl Session {
                         continue;
                     }
                 }
-                if self.devices.faults[slot].blocked() {
+                if !normal_route || self.devices.faults[slot].blocked() {
                     h.game = (0, 0);
                 } else if let Some(motors) = pad.feedback()
                     && self.play.running

@@ -43,6 +43,7 @@ impl Args {
                 "verbose no-watch steam-input stdio",
             ),
             "validate" => (1, "", ""),
+            "sign-in" => (1, "", ""),
             "export" => (1, "profile game", "sounds earlier"),
             "import" => (1, "game index", "apply sounds accept-warnings changes"),
             _ => {
@@ -148,6 +149,9 @@ mod tests {
             "rumble 30 80",
             "show --apply",
             "import --apply",
+            "sign-in",
+            "sign-in enable --offline",
+            "sign-in a b",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

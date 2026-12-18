@@ -489,6 +489,15 @@ begin
     Result := (Problem = '')
   else
     Result := RetryFileCheck(Problem);
+  if Result and (not UninstallSilent) and
+     RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PadRelaySignIn') then
+  begin
+    if SuppressibleMsgBox(
+      'Optional Windows sign-in controller support (PadRelaySignIn) is currently enabled in Program Files.' + #13#10#13#10 +
+      'Choose Cancel to disable it first in PadRelay -> Tools -> Updates & startup, or choose OK to uninstall only this per-user copy of PadRelay.',
+      mbInformation, MB_OKCANCEL, IDOK) = IDCANCEL then
+      Result := False;
+  end;
 end;
 
 // Remove only the sign-in command created by this installation.

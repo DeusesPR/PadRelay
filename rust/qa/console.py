@@ -41,6 +41,8 @@ def verify(executable: Path, directory: Path) -> None:
     run = terminal(executable, directory)
     if not re.match(r"^PadRelay \d+\.\d+\.\d+\b", run("--version")):
         raise RuntimeError("Unexpected terminal version.")
+    if not run("sign-in", "status").startswith("sign-in: "):
+        raise RuntimeError("Unexpected sign-in status output.")
     name = "Travel layout.json"
     run("map", "l4", "x", "--profile", name)
     run("validate", name)

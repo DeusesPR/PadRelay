@@ -155,6 +155,12 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 | Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
 | Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Player guide](packaging/linux/PLAYER-GUIDE.md) | `padrelay-next help` |
 
+### Windows sign-in and lock screen (console unlock)
+
+To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in** (requires `usbip-win2`). Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` using a stock 1:1 Xbox 360 layout with no custom desktop macros or profile files.
+
+Once you unlock Windows, the sign-in service detaches immediately and hands control back to your regular PadRelay session with your saved profiles. You can manage it from a terminal with `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
+
 ## Build from source
 
 Use a current stable Rust toolchain. The [2.0.0 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.0/PadRelay-v2.0.0-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.

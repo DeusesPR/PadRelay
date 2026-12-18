@@ -11,7 +11,7 @@ use super::linux::{
     inspect_uinput_with, parse_triton_uevent,
 };
 use super::windows::{
-    BRIDGE_DLL_NAME, BridgeStatus, DriverStatus, evaluate_bridge, evaluate_driver,
+    BRIDGE_DLL_NAME, BridgeStatus, DriverStatus, evaluate_bridge, evaluate_driver, evaluate_signin,
     inspect_bridge_in_dir, sanitize_version,
 };
 use super::{Health, Line, SdlStatus, State, evaluate_sdl, inspect_sdl_in_dir};
@@ -419,4 +419,26 @@ fn steam_is_a_source_only_when_explicitly_selected() {
     let warning = super::conflicts::for_source(Ok(tracker.results()), true);
     assert_eq!(warning.state, State::Warning);
     assert!(warning.title.contains("DS4Windows") && !warning.title.contains("Steam"));
+}
+
+#[test]
+fn windows_signin_health_reports_only_when_installed() {
+    for hidden in [
+        crate::signin::Status::Unsupported,
+        crate::signin::Status::DriverMissing,
+        crate::signin::Status::Disabled,
+    ] {
+        assert!(evaluate_signin(hidden).is_none());
+    }
+    let ready = evaluate_signin(crate::signin::Status::Enabled).unwrap();
+    assert_eq!(ready.state, State::Good);
+    assert!(ready.detail.contains("PadRelaySignIn"));
+
+    let stopped = evaluate_signin(crate::signin::Status::Stopped).unwrap();
+    assert_eq!(stopped.state, State::Warning);
+    assert!(stopped.detail.contains("not running"));
+
+    let stale = evaluate_signin(crate::signin::Status::NeedsUpdate).unwrap();
+    assert_eq!(stale.state, State::Warning);
+    assert!(stale.detail.contains("does not match"));
 }
