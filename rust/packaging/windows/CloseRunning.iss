@@ -37,18 +37,52 @@ begin
     '$ErrorActionPreference = ''SilentlyContinue''' + #13#10 +
     '$d = $Dir.TrimEnd(''\'') + ''\''' + #13#10 +
     'function Get-Mine {' + #13#10 +
-    '  @(Get-CimInstance Win32_Process | Where-Object {' + #13#10 +
+    '  @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
     '    ($_.Name -eq ''PadRelay-Next.exe'' -or $_.Name -eq ''PadRelay-Next-CLI.exe'') -and' + #13#10 +
     '    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })' + #13#10 +
     '}' + #13#10 +
-    '$mine = Get-Mine' + #13#10 +
     'if ($CheckWindow) {' + #13#10 +
-    '  foreach ($p in $mine) {' + #13#10 +
-    '    $g = Get-Process -Id $p.ProcessId' + #13#10 +
-    '    if ($g -and $g.MainWindowHandle -ne [IntPtr]::Zero) { exit 2 }' + #13#10 +
+    '  # Exit 0 only when sure no PadRelay window is on screen; any error exits 1' + #13#10 +
+    '  # and Setup then asks instead of closing PadRelay.' + #13#10 +
+    '  $ErrorActionPreference = ''Stop''' + #13#10 +
+    '  try {' + #13#10 +
+    '    $ids = [uint32[]]@(Get-Mine | ForEach-Object { [uint32]$_.ProcessId })' + #13#10 +
+    '    if ($ids.Count -eq 0) { exit 0 }' + #13#10 +
+    '    Add-Type -TypeDefinition @''' + #13#10 +
+    'using System;' + #13#10 +
+    'using System.Text;' + #13#10 +
+    'using System.Runtime.InteropServices;' + #13#10 +
+    'public static class PadRelayWindows {' + #13#10 +
+    '  delegate bool EnumProc(IntPtr hwnd, IntPtr data);' + #13#10 +
+    '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);' + #13#10 +
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);' + #13#10 +
+    '  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);' + #13#10 +
+    '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);' + #13#10 +
+    '  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int size);' + #13#10 +
+    '  // A visible, unowned top-level window other than PadRelay''s short status popups.' + #13#10 +
+    '  public static bool AnyOpen(uint[] ids) {' + #13#10 +
+    '    bool found = false;' + #13#10 +
+    '    EnumWindows(delegate (IntPtr hwnd, IntPtr data) {' + #13#10 +
+    '      uint pid;' + #13#10 +
+    '      GetWindowThreadProcessId(hwnd, out pid);' + #13#10 +
+    '      if (Array.IndexOf(ids, pid) < 0 || !IsWindowVisible(hwnd) || GetWindow(hwnd, 4) != IntPtr.Zero) return true;' + #13#10 +
+    '      StringBuilder name = new StringBuilder(256);' + #13#10 +
+    '      GetClassNameW(hwnd, name, name.Capacity);' + #13#10 +
+    '      if (name.ToString().StartsWith("PadRelayNextPopup_", StringComparison.Ordinal)) return true;' + #13#10 +
+    '      found = true;' + #13#10 +
+    '      return false;' + #13#10 +
+    '    }, IntPtr.Zero);' + #13#10 +
+    '    return found;' + #13#10 +
     '  }' + #13#10 +
-    '  exit 0' + #13#10 +
     '}' + #13#10 +
+    '''@' + #13#10 +
+    '    if ([PadRelayWindows]::AnyOpen($ids)) { exit 2 }' + #13#10 +
+    '    exit 0' + #13#10 +
+    '  } catch {' + #13#10 +
+    '    exit 1' + #13#10 +
+    '  }' + #13#10 +
+    '}' + #13#10 +
+    '$mine = Get-Mine' + #13#10 +
     '# Close front ends first: each relay child then sees its input end and' + #13#10 +
     '# releases its virtual controllers itself. Stop anything left after 4 s.' + #13#10 +
     '$mine | Where-Object { $_.CommandLine -notmatch ''(^|\s)--relay(\s|$)'' } |' + #13#10 +
@@ -78,10 +112,16 @@ begin
     Log('Could not start PowerShell to check or close PadRelay. Code=' + IntToStr(Result));
 end;
 
-// True when a PadRelay from Dir shows a window, so it may hold unsaved edits.
+// True when a PadRelay from Dir shows a window (so it may hold unsaved edits)
+// or when the check itself fails. Status popups do not count.
 function PadRelayWindowOpenIn(Dir: String): Boolean;
+var
+  Code: Integer;
 begin
-  Result := RunCloseScript(Dir, ' -CheckWindow') = 2;
+  Code := RunCloseScript(Dir, ' -CheckWindow');
+  Result := Code <> 0;
+  if Code <> 0 then
+    Log('PadRelay window check returned ' + IntToStr(Code) + '; asking before closing.');
 end;
 
 // Closes PadRelay processes from Dir, front ends first so relays end cleanly.

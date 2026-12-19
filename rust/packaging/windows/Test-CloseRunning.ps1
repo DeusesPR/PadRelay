@@ -35,7 +35,8 @@ $root = Join-Path $env:TEMP ('padrelay-close-running-' + [guid]::NewGuid().ToStr
 $appDir = Join-Path $root "Pad'Relay App"
 $otherDir = Join-Path $root 'OtherCopy'
 $visibleDir = Join-Path $root 'Visible'
-New-Item -ItemType Directory -Path $appDir, $otherDir, $visibleDir | Out-Null
+$popupDir = Join-Path $root 'PopupOnly'
+New-Item -ItemType Directory -Path $appDir, $otherDir, $visibleDir, $popupDir | Out-Null
 $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
 $stand = @()
 $quit = $null
@@ -63,6 +64,40 @@ try {
         if ($g -and $g.MainWindowHandle -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 200
     }
+    # A tray-only PadRelay showing just a status popup (same window class prefix
+    # as PadRelay's popups). It must not count as an open editor window.
+    $popupScript = Join-Path $root 'popup.ps1'
+    Set-Content -LiteralPath $popupScript -Encoding ASCII -Value @'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class ProbePopup {
+  public delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct WNDCLASS { public uint style; public WndProc proc; public int cls; public int wnd; public IntPtr inst; public IntPtr icon; public IntPtr cursor; public IntPtr bg; public string menu; public string name; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref WNDCLASS c);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint ex, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr p);
+  [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
+  static WndProc keep = DefWindowProcW;
+  public static IntPtr Show() {
+    WNDCLASS c = new WNDCLASS();
+    c.proc = keep; c.inst = GetModuleHandleW(null); c.name = "PadRelayNextPopup_1_1";
+    RegisterClassW(ref c);
+    return CreateWindowExW(0x08000088, c.name, "PadRelay", 0x90000000, 0, 0, 40, 40, IntPtr.Zero, IntPtr.Zero, c.inst, IntPtr.Zero);
+  }
+}
+"@
+if ([ProbePopup]::Show() -eq [IntPtr]::Zero) { exit 3 }
+Start-Sleep -Seconds 120
+'@
+    $popupExe = Join-Path $popupDir 'PadRelay-Next.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Destination $popupExe
+    $stand += Start-Process -FilePath $popupExe -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $popupScript) -PassThru
+    Start-Sleep -Seconds 4
+    if ($stand[5].HasExited) { throw "Popup stand-in did not start (exit $($stand[5].ExitCode))." }
+    # .NET picks the visible popup as MainWindowHandle; that was the old false positive.
+    if ((Get-Process -Id $stand[5].Id).MainWindowHandle -eq [IntPtr]::Zero) { throw 'Popup stand-in window is not visible.' }
     Start-Sleep -Milliseconds 300
 
     Copy-Item -LiteralPath $helperSource -Destination (Join-Path $root 'CloseRunning.iss')
@@ -92,6 +127,8 @@ begin
   Log('quit signalled=' + YesNo(AskPadRelayToQuit()));
   Log('window app=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:APP}'))));
   Log('window visible=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:VIS}'))));
+  Log('window popup=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:POP}'))));
+  Log('window missing=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:POP}') + '\NoSuchFolder')));
   ForceClosePadRelayIn(ExpandConstant('{param:APP}'));
   Log('Probe completed safely');
 end;
@@ -102,7 +139,7 @@ end;
 
     function Invoke-Probe([string]$Label) {
         $log = Join-Path $root "$Label.log"
-        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}"' -f $log, $appDir, $visibleDir
+        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}"' -f $log, $appDir, $visibleDir, $popupDir
         $process = Start-Process -FilePath $probeExe -ArgumentList $options -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(90000)) {
             try { $process.Kill() } catch { }
@@ -127,6 +164,9 @@ end;
     if ($stand[4].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
     if ($text -notmatch 'window app=no') { throw 'Background PadRelay processes must not count as an open window.' }
     if ($text -notmatch 'window visible=yes') { throw 'A PadRelay window on screen must be detected.' }
+    if ($text -notmatch 'window popup=no') { throw 'A status popup alone must not count as an open window.' }
+    if ($text -notmatch 'window missing=no') { throw 'A folder with no PadRelay running must not count as an open window.' }
+    if ($stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
     # 2. A listening editor receives Setup's quit request.
     $name = 'Local\PadRelay.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C.Quit'

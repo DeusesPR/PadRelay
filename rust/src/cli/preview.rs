@@ -38,7 +38,7 @@ pub(super) fn claim() -> Result<instance::Instance, String> {
 }
 
 pub(super) fn devices(a: &Args) -> Result<String, String> {
-    let _instance = claim()?;
+    let owner = claim()?;
     let client = Client::new(source(a))?;
     let start = Instant::now();
     loop {
@@ -66,6 +66,9 @@ pub(super) fn devices(a: &Args) -> Result<String, String> {
                 text.push_str("No supported controller connected.\n");
             }
             return Ok(text);
+        }
+        if owner.quit_requested() {
+            return Err("PadRelay Setup asked PadRelay to quit for an update.".into());
         }
         if inbox.stopped || start.elapsed() > Duration::from_secs(10) {
             return Err("Controller reader did not respond.".into());
@@ -342,7 +345,7 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
     if !live && !a.has("offline") {
         eprintln!("No bundled controller reader. Previewing simulated controls only.");
     }
-    let _owner = live.then(claim).transpose()?;
+    let owner = live.then(claim).transpose()?;
     let mut client = if live {
         Some(Client::new(source(a))?)
     } else {
@@ -363,6 +366,14 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
     let mut monitoring = None;
     let mut awake_until = 0;
     while !preview.closed {
+        if owner
+            .as_ref()
+            .is_some_and(instance::Instance::quit_requested)
+        {
+            // Setup is replacing PadRelay's files. Release the controllers.
+            eprintln!("PadRelay Setup asked PadRelay to quit for an update.");
+            break;
+        }
         let slot = preview.selected;
         let next = (0..preview.doc.layout.layer_count())
             .any(|i| preview.doc.layout.axis(i, 6).target != crate::axis::Target::Off)
