@@ -135,7 +135,7 @@ begin
     '$mine = @(Get-Mine)' + #13#10 +
     '# A process is identified by ID and start time, and re-checked by name and' + #13#10 +
     '# install path before each stop, so a reused process ID is never touched.' + #13#10 +
-    'function Get-Key($q) { ''{0}|{1}'' -f $q.ProcessId, $q.CreationDate }' + #13#10 +
+    'function Get-Key($q) { ''{0}|{1}'' -f $q.ProcessId, $q.CreationDate.Ticks }' + #13#10 +
     '$keys = @($mine | ForEach-Object { Get-Key $_ })' + #13#10 +
     'function Get-Left { @(Get-Found | Where-Object { $keys -contains (Get-Key $_) }) }' + #13#10 +
     '# Close front ends first: each relay child then sees its input end and' + #13#10 +
