@@ -19,7 +19,6 @@ export component ReleasePanel inherits VerticalLayout {
     in property <string> status;
     in property <bool> checking;
     in property <bool> small;
-    in property <bool> playing;
     in property <bool> unsaved;
     in property <bool> active: root.info.progress>=0;
     in property <bool> offered: root.info.available!="";
@@ -80,13 +79,13 @@ export component ReleasePanel inherits VerticalLayout {
             }
             if !root.active : Muted {
                 text: root.info.saved ?
-                    "Saved and verified. You can open it below or install it later from your chosen folder." :
+                    "Saved and verified. Ready to open setup." :
                     "PadRelay checks the file size and SHA-256 against GitHub and the published checksum.";
                 color: root.info.saved ? Ink.mint : Ink.muted;
             }
             if root.active : HorizontalLayout {
                 spacing: 15px;
-                Label { text: root.info.reviewing ? "Verifying saved file" : root.info.progress>0 ? "Downloading" : "Checking release"; }
+                Label { text: root.info.reviewing ? "Verifying and starting setup" : root.info.progress>0 ? "Downloading" : "Checking release"; }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
@@ -112,11 +111,10 @@ export component ReleasePanel inherits VerticalLayout {
         Muted {
             horizontal-stretch: 1;
             wrap: word-wrap;
-            text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the request." :
-                root.info.saved ? (root.unsaved ? "Save or undo your edits before opening the update." :
-                    root.playing ? "Return to Edit before opening the update." :
-                    "Opening the package closes PadRelay. Your saved profiles stay on this computer.") :
-                root.info.formats.length>0 ? "Choose a folder to save the update. Setup only opens when you ask." : "";
+            text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
+                root.info.saved ? (root.unsaved ? "Save or undo your edits before starting the update." :
+                    "Verified and ready. Starting setup closes PadRelay; your saved profiles stay on this computer.") :
+                root.info.formats.length>0 ? "Downloads and verifies automatically, then closes PadRelay to start Setup." : "";
         }
         if root.active : KeyButton {
             width: 176px; height: 40px; title: "Cancel";
@@ -128,8 +126,8 @@ export component ReleasePanel inherits VerticalLayout {
         }
         if !root.active && root.info.formats.length > 0 : KeyButton {
             width: 208px; height: 40px; primary: true;
-            title: root.info.saved ? "Open package & quit" : "Download and verify…";
-            enabled: !root.checking && (!root.info.saved || (!root.playing && !root.unsaved));
+            title: root.info.saved ? "Open setup & quit" : "Download & install";
+            enabled: !root.checking && (!root.info.saved || !root.unsaved);
             hit => {root.command(root.info.saved ? "update-open" : "update-download");}
         }
     }

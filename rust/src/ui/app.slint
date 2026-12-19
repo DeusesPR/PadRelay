@@ -667,7 +667,7 @@ export component App inherits Window {
                     }
                     if root.page=="release" : ReleasePanel {
                         info:root.release-info; installed:root.version; status:root.update-status;
-                        checking:root.checking-version; small:root.small; playing:root.playing;
+                        checking:root.checking-version; small:root.small;
                         unsaved:root.dirty || root.creating;
                         command(k)=>{root.command(k);}
                         choose(n)=>{root.change("update-format",n);}

@@ -4,7 +4,7 @@ use crate::ui::ReleaseInfo;
 use padrelay::signin;
 use padrelay::updates::{Downloaded, Package, Transfer, Updates};
 use slint::ComponentHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 const STEAM_SETTINGS: &str = "steam://open/settings";
@@ -13,10 +13,13 @@ const REVIEW: &str = "Review the new version before downloading it.";
 
 pub(super) struct Version {
     checker: Option<Updates>,
+    data_dir: PathBuf,
     preferred: Option<String>,
     saved: Option<Downloaded>,
     transfer: Option<Transfer>,
     reviewing: bool,
+    auto_open: bool,
+    download_seq: u64,
     problem: String,
     offline: bool,
     signin: signin::Status,
@@ -35,10 +38,13 @@ impl Version {
         };
         let state = Self {
             checker: (!offline && supported).then(|| Updates::new(directory)),
+            data_dir: directory.to_path_buf(),
             preferred: None,
             transfer: None,
             saved: None,
             reviewing: false,
+            auto_open: false,
+            download_seq: 0,
             problem: String::new(),
             offline,
             signin: initial_signin,
@@ -149,6 +155,7 @@ impl Version {
     fn cancel(&mut self) {
         self.transfer = None;
         self.reviewing = false;
+        self.auto_open = false;
         self.problem.clear();
     }
 
@@ -163,7 +170,7 @@ impl Version {
         }
     }
 
-    fn begin(&mut self, w: &App, open: bool) -> Result<(), String> {
+    fn begin(&mut self, w: &App, open: bool, can_open: bool) -> Result<(), String> {
         if w.get_page() != "release" || self.transfer.is_some() {
             return Ok(());
         }
@@ -180,12 +187,14 @@ impl Version {
                 .ok_or("Download and verify the package first.")?;
             self.transfer = Some(saved.recheck()?);
             self.reviewing = true;
-        } else if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Save the verified update in this folder")
-            .pick_folder()
-        {
+            self.auto_open = false;
+        } else {
+            self.download_seq = self.download_seq.wrapping_add(1);
+            let root = updates_root(&self.data_dir);
+            let folder = prepare_update_folder_in(&root, package.sha256(), self.download_seq)?;
             self.transfer = Some(package.download(&folder)?);
             self.reviewing = false;
+            self.auto_open = can_open;
         }
         self.refresh(w);
         Ok(())
@@ -230,19 +239,41 @@ impl Version {
             self.transfer = None;
             let opening = std::mem::take(&mut self.reviewing);
             match result {
-                Ok(saved) if !opening => self.saved = Some(saved),
+                Ok(saved) if !opening => {
+                    self.saved = Some(saved);
+                    if std::mem::take(&mut self.auto_open)
+                        && can_open
+                        && w.window().is_visible()
+                        && !w.window().is_minimized()
+                        && let Some(saved) = self.saved.as_ref()
+                    {
+                        match saved.recheck() {
+                            Ok(transfer) => {
+                                self.transfer = Some(transfer);
+                                self.reviewing = true;
+                            }
+                            Err(e) => self.problem = e,
+                        }
+                    }
+                }
                 Ok(saved) => {
                     if can_open && w.window().is_visible() && !w.window().is_minimized() {
                         match saved
                             .checked_path()
-                            .ok_or("Verify the package again.")
-                            .and_then(open_package)
-                        {
+                            .ok_or_else(|| "Verify the package again.".to_owned())
+                            .and_then(|p| {
+                                open_package(p).map_err(|_| {
+                                    format!(
+                                        "Could not open the installer automatically. Run it from: {}",
+                                        p.display()
+                                    )
+                                })
+                            }) {
                             Ok(()) => {
                                 let _ = slint::quit_event_loop();
                                 return;
                             }
-                            Err(e) => self.problem = e.into(),
+                            Err(e) => self.problem = e,
                         }
                     } else {
                         self.problem = "Setup was paused. Reopen it when you are ready.".into();
@@ -365,8 +396,8 @@ impl Editor {
                 let page = updates.url().ok_or("Check for updates first.")?;
                 open_link(page)?;
             }
-            "update-download" => return self.version.begin(w, false),
-            "update-open" if can_open => return self.version.begin(w, true),
+            "update-download" => return self.version.begin(w, false, can_open),
+            "update-open" if can_open => return self.version.begin(w, true, can_open),
             "update-cancel" => self.version.cancel(),
             _ => {}
         }
@@ -380,10 +411,68 @@ impl Editor {
             && !self.opening
             && !self.book.dirty()
             && !w.get_creating()
-            && !w.get_playing()
             && !w.get_ask_resume()
             && w.get_page() == "release"
     }
+}
+
+fn updates_root(fallback_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(local).join("PadRelay-Next").join("updates");
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(cache) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(cache).join("PadRelay-Next").join("updates");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home)
+                .join(".cache")
+                .join("PadRelay-Next")
+                .join("updates");
+        }
+    }
+    let temp = std::env::temp_dir();
+    if !temp.as_os_str().is_empty() {
+        temp.join("PadRelay-Next-updates")
+    } else {
+        fallback_dir.join("updates")
+    }
+}
+
+fn prepare_update_folder_in(root: &Path, sha256: &str, seq: u64) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(root)
+        .map_err(|_| "Could not prepare a local folder for the update.".to_owned())?;
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("v-"))
+            {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+    let raw: String = sha256
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(12)
+        .collect();
+    let short = if raw.is_empty() { "pkg" } else { raw.as_str() };
+    let pid = std::process::id();
+    for attempt in 0..16u64 {
+        let dir = root.join(format!("v-{short}-{pid}-{}", seq.wrapping_add(attempt)));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("Could not prepare a local folder for the update.".to_owned()),
+        }
+    }
+    Err("Could not prepare a local folder for the update.".to_owned())
 }
 
 fn valid_page(url: &str) -> bool {
@@ -510,7 +599,40 @@ fn open_with_system(item: &std::ffi::OsStr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Community, valid_page};
+    use super::{Community, prepare_update_folder_in, valid_page};
+
+    #[test]
+    fn update_staging_creates_unique_dirs_prunes_stale_and_keeps_unrelated_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let unrelated_dir = root.path().join("keep-me");
+        let unrelated_file = root.path().join("notes.txt");
+        let stale = root.path().join("v-old123456789-1-1");
+        std::fs::create_dir(&unrelated_dir).unwrap();
+        std::fs::write(&unrelated_file, b"keep").unwrap();
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("old.exe"), b"old").unwrap();
+
+        let first = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 1).unwrap();
+        assert!(first.starts_with(root.path()));
+        assert!(
+            first
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("v-fd585e62a091-")
+        );
+        assert!(!stale.exists());
+        assert!(unrelated_dir.exists());
+        assert!(unrelated_file.exists());
+
+        let second = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 2).unwrap();
+        assert_ne!(first, second);
+        assert!(!first.exists());
+        assert!(second.exists());
+        assert!(unrelated_dir.exists());
+        assert!(unrelated_file.exists());
+    }
     #[test]
     fn community_links_only_browse_layouts_or_open_blank_forms() {
         let issues = "https://github.com/DeusesPR/PadRelay/issues";
