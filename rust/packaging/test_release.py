@@ -33,7 +33,7 @@ class ReleaseTests(unittest.TestCase):
                     with tarfile.open(package, "w:gz") as tar:
                         info = tarfile.TarInfo(name[:-7] + "/SOURCE-REVISION.txt")
                         data = (f"PadRelay-Commit {self.commit}\nSDL {self.pin}\n"
-                                "Package-Version 2.0.1\n").encode()
+                                "Package-Version 2.0.2\n").encode()
                         info.size = len(data)
                         tar.addfile(info, io.BytesIO(data))
                 else:
@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
         return self.root / f"dist/rust-next-{target}-packages"
 
     def stage(self, commit=None, pin=None):
-        return release.stage_packages(self.out, commit or self.commit, "2.0.1", pin or self.pin)
+        return release.stage_packages(self.out, commit or self.commit, "2.0.2", pin or self.pin)
 
     def test_approved_packages_match(self):
         staged = self.stage()
@@ -73,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
                 f"{name}-1.0.0.crate": checksum for name in ("windows", "linux", "optional")
             })
             with self.assertRaisesRegex(ValueError, "Missing PadRelay"):
-                release.dependencies("2.0.1")
+                release.dependencies("2.0.2")
             lock.write_text("package = []", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Cargo.lock"):
                 release.dependencies("1.0.0")

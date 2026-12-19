@@ -7,7 +7,7 @@
   <summary>Remap the 2026 Steam Controller for games and desktop use</summary>
   <description>
     <p>
-      PadRelay 2.0.1 is a native Linux controller
+      PadRelay 2.0.2 is a native Linux controller
       editor. It is a separate package from the PadRelay Legacy desktop build.
       Installing it leaves PadRelay Legacy, its menu entry and its udev rules in place.
     </p>
@@ -36,6 +36,7 @@
     <category>HardwareSettings</category>
   </categories>
   <releases>
+    <release version="2.0.2" date="2026-12-18" type="stable"/>
     <release version="2.0.1" date="2026-12-18" type="stable"/>
     <release version="2.0.0" date="2026-12-17" type="stable"/>
   </releases>
