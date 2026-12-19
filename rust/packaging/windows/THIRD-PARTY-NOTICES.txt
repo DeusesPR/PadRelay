@@ -1,4 +1,4 @@
-PadRelay 2.0.3 (Windows x64)
+PadRelay 2.0.4 (Windows x64)
 Third-Party Notices, Licenses, and Credits
 =============================================
 
