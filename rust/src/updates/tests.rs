@@ -704,11 +704,12 @@ fn first_check_can_opt_in_before_saving_any_profile() {
 }
 
 #[test]
-fn upgrade_feed_offers_2_0_6_to_earlier_2_0_releases() {
-    let tag = "padrelay-next-v2.0.6";
+fn upgrade_feed_offers_2_0_7_to_earlier_2_0_releases() {
+    let tag = "padrelay-next-v2.0.7";
     for files in [WINDOWS_FILES, LINUX_FILES] {
         let body = list(vec![published(tag, files[0])]);
         for current in [
+            "2.0.6",
             "2.0.5",
             "2.0.4",
             "2.0.3",
@@ -719,11 +720,11 @@ fn upgrade_feed_offers_2_0_6_to_earlier_2_0_releases() {
             "2.0.0-rc.2",
         ] {
             let found = offer(&body, current, files).expect(current);
-            assert_eq!(found.version, "2.0.6");
+            assert_eq!(found.version, "2.0.7");
             assert_eq!(found.tag, tag);
             assert_eq!(found.page, page_url(tag));
         }
-        assert!(offer(&body, "2.0.6", files).is_none());
+        assert!(offer(&body, "2.0.7", files).is_none());
     }
 }
 

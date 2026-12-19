@@ -1,4 +1,4 @@
-PadRelay 2.0.6 - First-Use Guide
+PadRelay 2.0.7 - First-Use Guide
 ===================================================
 
 Start playing
@@ -139,9 +139,11 @@ Sign-In Auto-Start
   (Experimental) lets D-pad/Left Stick highlight the PIN (A picks), Right
   Trackpad move the pointer (R2/click left-clicks), Quick (...) toggle the
   On-Screen Keyboard, and Left Trackpad click enter 0-9 PIN mode before signing
-  in. It requires usbip-win2 and one-time administrator permission. Turn it off
+  in. It requires usbip-win2 and administrator permission. Turn it off
   in PadRelay or with "PadRelay-Next-CLI.exe sign-in disable" before
   uninstalling.
+- Open Tools > Check setup to update or start the sign-in service. Choose
+  Update service or Start service and approve the Windows permission prompt.
 
 Uninstalling and Your Personal Data
 -----------------------------------

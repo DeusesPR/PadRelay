@@ -2,7 +2,7 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Download PadRelay 2.0.6**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.6) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Download PadRelay 2.0.7**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.7) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
 Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
@@ -160,12 +160,14 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ### Windows sign-in and lock screen (Experimental)
 
-To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in (Experimental)** (requires `usbip-win2`). This opt-in feature is **experimental** while we dial it in across Windows setups. Windows will ask for administrator permission once to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` with hardcoded sign-in controls (no custom desktop macros or user profile files):
+To unlock a couch or console PC with your controller without a mouse or keyboard, open **Tools → Updates & startup** and turn on both **Start at sign-in** and **Use controller at Windows sign-in (Experimental)** (requires `usbip-win2`). This opt-in feature is **experimental** while we dial it in across Windows setups. Windows will ask for administrator permission to register an isolated `PadRelaySignIn` service under `C:\Program Files\PadRelay-Next\service` with hardcoded sign-in controls (no custom desktop macros or user profile files):
 
 - **PIN highlight & Xbox navigation (default)**: **D-pad** and **Left Stick** move the highlight box across Windows 11's PIN keypad; **A** selects the highlighted digit; **B** backs out.
 - **Trackpad mouse (default)**: **Right Trackpad** moves the mouse cursor; **R2 (`RT`)**, **Right Trackpad Click**, or **R4** left-clicks (without typing `6` on the PIN pad).
 - **On-Screen Keyboard & quick keys**: **Quick (`…`)** toggles Windows' built-in On-Screen Keyboard (`Win+Ctrl+O`). **L4** sends `Backspace`, **R5** sends `Enter`, and **L5** sends `Escape`.
 - **Direct `0–9` controller PIN mode (optional)**: Click the **Left Trackpad** to switch buttons into a dedicated number pad (rumble confirmation): **D-pad** clockwise = `1` (Up), `2` (Right), `3` (Down), `4` (Left); **Y / B / A / X** clockwise = `5`, `6`, `7`, `8`; **LB** = `9`; **RB** = `0`; **LT / L4** = `Backspace`; **RT / Start / R5** = `Enter`; **Back (View)** or clicking **Left Trackpad** again returns to default controls.
+
+After a PadRelay update, the service in Program Files may still be running the earlier version. Open **Tools → Check setup** and choose **Update service…**. If the service is already up to date but stopped, choose **Start service…**. Approve the Windows permission prompt. PadRelay stays open and checks the result. If you cancel or Windows reports an error, the message appears on the card.
 
 Once you unlock Windows, the sign-in service and sign-in HID device detach immediately and hand control back to your regular PadRelay session with your saved `All games` profile (Stock Xbox 360 by default, where trackpads are off and **Steam** sends Xbox Guide). To keep trackpad mouse active automatically after sign-in and have **Steam** open Steam Big Picture instead of Xbox Game Bar, apply **Couch + Xbox (Hybrid)** or **Couch Mode (Toggle Set)** from **Guide → Starter presets**. If you lock the screen (`Win+L`) while PadRelay is running, PadRelay automatically uses these same sign-in controls until you unlock. You can manage the service from a terminal with `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
 
@@ -173,12 +175,12 @@ On Windows, PadRelay 2's installer automatically detects an older **PadRelay Leg
 
 ## Build from source
 
-Use a current stable Rust toolchain. The [2.0.6 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.6/PadRelay-v2.0.6-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.0.7 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.7/PadRelay-v2.0.7-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
 
 ```sh
-git clone --branch padrelay-next-v2.0.6 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.7 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features
