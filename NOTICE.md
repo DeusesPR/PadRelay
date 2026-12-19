@@ -1,6 +1,8 @@
-# PadRelay 2.0.4
+# PadRelay 2.0.5
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
+
+**Modified 19 December 2026 for PadRelay 2.0.5 by the PadRelay contributors.** In-app updates on Windows now run Setup with only a progress window and reopen PadRelay when done (or reopen the unchanged copy after a canceled update), manual upgrades skip the pages already answered, installing waits while a game is being played, the update page shows what is new and the result of the last update with its setup log, a relaunched PadRelay takes over from an editor that is still closing, and the calibration plots no longer move while live readings change.
 
 **Modified 18 December 2026 for PadRelay 2.0.4 by the PadRelay contributors.** Windows Setup and uninstall now close a running desktop PadRelay automatically (tray, sign-in session and relay), with a clean quit request for 2.0.4 and later that keeps unsaved editor changes, a gentle close for older versions that releases virtual controllers first, and a prompt instead whenever a PadRelay window, terminal session or game started through the Steam launch option is running.
 
@@ -28,7 +30,7 @@ In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks 
 
 ## Source for this release
 
-Download [PadRelay-v2.0.4-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.4/PadRelay-v2.0.4-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.4). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.4), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
+Download [PadRelay-v2.0.5-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.5/PadRelay-v2.0.5-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.5). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.0.5), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See the [build instructions](rust/README.md#build-from-source), `rust/Cargo.lock` and `dependency-sources/SHA256SUMS.txt` in the source ZIP. The release packages include the GPL text and third-party notices under `licenses`.
 
@@ -43,7 +45,7 @@ PadRelay Legacy has separate source downloads for [Windows 1.2.2](https://github
 
 ## PadRelay Legacy for Windows and the optional Go bridge
 
-The Legacy Windows app uses [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are used in Legacy. Its Go runtime and module notices are under `licenses/Go`. PadRelay 2.0.4 uses native Rust output by default.
+The Legacy Windows app uses [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are used in Legacy. Its Go runtime and module notices are under `licenses/Go`. PadRelay 2.0.5 uses native Rust output by default.
 
 | Component | Credits | Terms |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-PadRelay 2.0.4 - First-Use Guide
+PadRelay 2.0.5 - First-Use Guide
 ===================================================
 
 Start playing
