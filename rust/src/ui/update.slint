@@ -116,9 +116,9 @@ export component ReleasePanel inherits VerticalLayout {
             wrap: word-wrap;
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
                 root.unsaved ? "Save or undo your edits before downloading an update." :
-                root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens by itself; your saved profiles stay on this computer." :
+                root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens; your profiles are kept. Setup asks first if a game is running." :
                     "Verified and ready. Install the package, then restart PadRelay.") :
-                root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies, then PadRelay closes, updates and reopens by itself." :
+                root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies, then PadRelay closes, updates and reopens. Setup asks first if a game is running." :
                     "Downloads and verifies automatically, then opens the package or its folder.") : "";
         }
         if root.active : KeyButton {

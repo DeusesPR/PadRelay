@@ -104,7 +104,10 @@ Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; Worki
 ; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
 Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 ; PadRelay's in-app updater runs Setup with /SILENT /UPDATE=1: reopen PadRelay when done.
-Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchAfterUpdate
+; A visible wizard has the Launch PadRelay checkbox instead, so never both.
+; Quiet updates keep the player's earlier driver and Legacy answers: silent
+; Setup never downloads the driver or removes Legacy (see DriverOffer.iss).
+Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate
 
 ; Setup leaves sign-in entries unchanged during installation.
 ; Intentionally no [UninstallDelete] or [UninstallRun] section: uninstall keeps
@@ -326,8 +329,9 @@ function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
   // Updating: skip what the player already answered on the first install
-  // (licence, folder, shortcuts, the driver-already-installed note, Ready).
-  // A missing driver or a PadRelay Legacy copy still asks.
+  // (licence, folder, shortcuts, the driver-already-installed note). A missing
+  // driver or a PadRelay Legacy copy still asks. Inno still shows Ready when
+  // it would be the first page, so an upgrade with nothing to ask is one click.
   if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
      (PageID = wpSelectTasks) or (PageID = wpReady) or
      ((DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID))) then
@@ -730,7 +734,7 @@ begin
   end;
   if Result <> '' then
     Exit;
-  // The Ready page, which normally runs this check, is skipped when updating.
+  // The Ready page, which normally runs this check, may be skipped when updating.
   if UpgradeAtStart and (not WizardSilent) then
     RetryLegacyClosed();
   RemoveLegacyIfChosen();

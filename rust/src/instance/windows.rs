@@ -2,6 +2,7 @@ use std::{
     io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr,
+    time::{Duration, Instant},
 };
 
 // The stable Windows application and its installer also use this lock. The
@@ -39,22 +40,64 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+// A launch that finds another owner keeps checking this long for that owner
+// to finish exiting. Setup reopens PadRelay right after asking it to quit (and
+// after a canceled update), so the old editor may still hold the lock while it
+// shuts down; it would never answer the show request.
+const SETTLE: Duration = Duration::from_secs(5);
+// The other process may have taken the lock but not yet opened its event.
+const STARTING: Duration = Duration::from_millis(180);
+
 pub fn acquire(offline: bool, activate: bool) -> io::Result<Option<Instance>> {
     if !offline {
-        return claim(LIVE, activate);
+        return claim_within(LIVE, activate, SETTLE);
     }
     // Previews never open hardware. A sandbox with its own profile directory
     // should neither block nor raise an offline editor on another desktop.
     use sha2::{Digest, Sha256};
     let root = crate::profiles::root().map_err(io::Error::other)?;
     let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    claim(&format!("{OFFLINE}.{hash:x}"), activate)
+    claim_within(&format!("{OFFLINE}.{hash:x}"), activate, SETTLE)
 }
 
+#[cfg(test)]
 fn claim(key: &str, activate: bool) -> io::Result<Option<Instance>> {
+    claim_within(key, activate, Duration::ZERO)
+}
+
+/// Becomes the owner, or asks the current owner (once) to show its editor.
+/// After a successful request this keeps checking for `settle` whether that
+/// owner exits without answering, and then takes its place.
+fn claim_within(key: &str, activate: bool, settle: Duration) -> io::Result<Option<Instance>> {
+    let start = Instant::now();
+    let mut asked = false;
+    loop {
+        let (lock, existed) = open_lock(key)?;
+        if !existed {
+            return own(key, lock).map(Some);
+        }
+        drop(lock);
+        // Sign-in should never interrupt a game started manually.
+        if !activate {
+            return Ok(None);
+        }
+        if !asked {
+            asked = ask_to_show(key);
+        }
+        let waited = start.elapsed();
+        if asked && waited >= settle {
+            return Ok(None);
+        }
+        if !asked && waited >= settle.max(STARTING) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn open_lock(key: &str) -> io::Result<(OwnedHandle, bool)> {
     let name = wide(key);
-    let event = wide(&format!("{key}.ShowEditor"));
-    // SAFETY: names are terminated and valid for each call. The handles are
+    // SAFETY: the name is terminated and valid for the call. The handle is
     // non-inheritable. The mutex is an existence lock, never thread-owned.
     let h = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
     let code = unsafe { GetLastError() };
@@ -63,24 +106,23 @@ fn claim(key: &str, activate: bool) -> io::Result<Option<Instance>> {
     }
     // SAFETY: CreateMutexW returned an owned, non-null handle.
     let lock = unsafe { OwnedHandle::from_raw_handle(h) };
-    if code == ERROR_ALREADY_EXISTS {
-        // Sign-in should never interrupt a game started manually.
-        if !activate {
-            return Ok(None);
-        }
-        super::while_starting(|| {
-            // SAFETY: this call cannot create the event, wait or run commands.
-            let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, event.as_ptr()) };
-            if h.is_null() {
-                return false;
-            }
-            // SAFETY: OpenEventW returned an owned event handle.
-            let ready = unsafe { OwnedHandle::from_raw_handle(h) };
-            unsafe { SetEvent(ready.as_raw_handle()) != 0 }
-        })?;
-        return Ok(None);
-    }
+    Ok((lock, code == ERROR_ALREADY_EXISTS))
+}
 
+fn ask_to_show(key: &str) -> bool {
+    let event = wide(&format!("{key}.ShowEditor"));
+    // SAFETY: this call cannot create the event, wait or run commands.
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, event.as_ptr()) };
+    if h.is_null() {
+        return false;
+    }
+    // SAFETY: OpenEventW returned an owned event handle.
+    let ready = unsafe { OwnedHandle::from_raw_handle(h) };
+    unsafe { SetEvent(ready.as_raw_handle()) != 0 }
+}
+
+fn own(key: &str, lock: OwnedHandle) -> io::Result<Instance> {
+    let event = wide(&format!("{key}.ShowEditor"));
     // SAFETY: an auto-reset event collapses multiple launch requests into one.
     let h = unsafe { CreateEventW(ptr::null(), 0, 0, event.as_ptr()) };
     if h.is_null() {
@@ -95,12 +137,12 @@ fn claim(key: &str, activate: bool) -> io::Result<Option<Instance>> {
     if q.is_null() {
         return Err(io::Error::last_os_error());
     }
-    Ok(Some(Instance {
+    Ok(Instance {
         event,
         // SAFETY: CreateEventW returned an owned, non-null handle.
         quit: unsafe { OwnedHandle::from_raw_handle(q) },
         _lock: lock,
-    }))
+    })
 }
 
 impl Instance {
@@ -146,4 +188,30 @@ fn only_explicit_launches_wake_the_editor() {
     assert!(!first.requested());
     drop(first);
     assert!(claim(&key, true).unwrap().is_some());
+}
+
+#[test]
+fn a_relaunch_takes_over_from_an_owner_that_is_exiting() {
+    let key = format!(r"Local\PadRelay.Next.SettleTest.{}", std::process::id());
+    let first = claim(&key, true).unwrap().unwrap();
+    // Setup reopens PadRelay while the old editor is still shutting down: it
+    // never answers the show request, then releases the lock.
+    let exiting = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(first);
+    });
+    let started = Instant::now();
+    let second = claim_within(&key, true, Duration::from_secs(3)).unwrap();
+    exiting.join().unwrap();
+    assert!(second.is_some(), "the relaunch must become the new owner");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A healthy owner keeps the lock: the relaunch only asks it to show.
+    let started = Instant::now();
+    assert!(
+        claim_within(&key, true, Duration::from_millis(200))
+            .unwrap()
+            .is_none()
+    );
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert!(second.unwrap().requested());
 }

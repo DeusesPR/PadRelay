@@ -9,6 +9,7 @@ pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
 
+#[cfg(unix)]
 fn while_starting(request: impl Fn() -> bool) -> std::io::Result<()> {
     // The other process may have taken the lock but not yet opened its event.
     for _ in 0..12 {

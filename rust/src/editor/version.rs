@@ -655,21 +655,25 @@ fn open_link(url: &str) -> Result<(), String> {
 
 /// Arguments for PadRelay's own Setup when the in-app updater starts it:
 /// a progress window only (no wizard pages), no restart, PadRelay reopened
-/// when done, and a log beside the verified download for support.
-/// Setup still asks if PadRelay keeps unsaved changes or a game is running.
+/// when done. Setup still asks if a game or terminal session keeps PadRelay
+/// open. The log goes beside the verified download when PadRelay could
+/// create that file; otherwise Setup picks its own file in TEMP, because a
+/// named log Setup cannot create aborts it after PadRelay has already quit.
 #[cfg(any(windows, test))]
-fn setup_update_args(log: &Path) -> String {
-    format!(
-        "/SP- /SILENT /NORESTART /UPDATE=1 /LOG=\"{}\"",
-        log.display()
-    )
+fn setup_update_args(log: Option<&Path>) -> String {
+    let log = log.map_or_else(
+        || "/LOG".to_owned(),
+        |l| format!("/LOG=\"{}\"", l.display()),
+    );
+    format!("/SP- /SILENT /NORESTART /UPDATE=1 {log}")
 }
 
 #[cfg(windows)]
 fn open_windows_setup(path: &Path) -> Result<(), String> {
     if path.is_absolute() {
         let log = path.with_file_name("setup.log");
-        let args = std::ffi::OsString::from(setup_update_args(&log));
+        let log = std::fs::File::create(&log).is_ok().then_some(log.as_path());
+        let args = std::ffi::OsString::from(setup_update_args(log));
         if shell_open(path.as_os_str(), Some(&args)) {
             return Ok(());
         }
@@ -856,12 +860,16 @@ mod tests {
     #[test]
     fn in_app_updates_run_setup_quietly_and_reopen_padrelay() {
         let log = Path::new(r"C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log");
-        let args = setup_update_args(log);
+        let args = setup_update_args(Some(log));
         assert_eq!(
             args,
             r#"/SP- /SILENT /NORESTART /UPDATE=1 /LOG="C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log""#
         );
         assert!(!args.contains("/VERYSILENT") && !args.contains("/SUPPRESSMSGBOXES"));
+        assert_eq!(
+            setup_update_args(None),
+            "/SP- /SILENT /NORESTART /UPDATE=1 /LOG"
+        );
         let setup = include_str!("../../packaging/windows/PadRelay-Next.iss");
         assert!(setup.contains("UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';"));
     }
