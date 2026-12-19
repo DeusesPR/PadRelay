@@ -433,14 +433,17 @@ fn windows_signin_health_reports_only_when_installed() {
     }
     let ready = evaluate_signin(crate::signin::Status::Enabled).unwrap();
     assert_eq!(ready.state, State::Good);
+    assert_eq!(ready.fix(), None);
     assert!(ready.detail.contains("PadRelaySignIn"));
 
     let stopped = evaluate_signin(crate::signin::Status::Stopped).unwrap();
     assert_eq!(stopped.state, State::Warning);
+    assert_eq!(stopped.fix(), Some(Fix::SigninStart));
     assert!(stopped.detail.contains("not running"));
 
     let stale = evaluate_signin(crate::signin::Status::NeedsUpdate).unwrap();
     assert_eq!(stale.state, State::Warning);
+    assert_eq!(stale.fix(), Some(Fix::SigninUpdate));
     assert!(stale.detail.contains("does not match"));
 }
 

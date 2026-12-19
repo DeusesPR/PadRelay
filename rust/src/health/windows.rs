@@ -158,14 +158,14 @@ pub(crate) fn evaluate_signin(status: crate::signin::Status) -> Option<Line> {
             state: State::Good,
         }),
         crate::signin::Status::Stopped => Some(Line {
-            title: "Windows sign-in controller stopped (Experimental)".to_string(),
-            detail: "The optional PadRelaySignIn service is installed, but not running. Start it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
+            title: crate::health::SIGNIN_STOPPED.to_string(),
+            detail: "The optional PadRelaySignIn service is installed, but not running. Choose Start service… to ask Windows for permission and start it."
                 .to_string(),
             state: State::Warning,
         }),
         crate::signin::Status::NeedsUpdate => Some(Line {
-            title: "Windows sign-in controller needs update (Experimental)".to_string(),
-            detail: "The installed PadRelaySignIn service does not match this PadRelay copy. Update it in Tools → Updates & startup or with PadRelay-Next-CLI.exe sign-in enable."
+            title: crate::health::SIGNIN_NEEDS_UPDATE.to_string(),
+            detail: "The installed PadRelaySignIn service does not match this PadRelay copy, usually after an update. Choose Update service… to ask Windows for permission and copy this version."
                 .to_string(),
             state: State::Warning,
         }),

@@ -911,6 +911,9 @@ impl Editor {
             "health" => self.setup(w)?,
             "fix-driver" => self.fix_command(w, padrelay::health::Fix::Driver)?,
             "fix-legacy" => self.fix_command(w, padrelay::health::Fix::Legacy)?,
+            "fix-signin-update" | "fix-signin-start" => {
+                self.version.start_signin_repair(w, true)?;
+            }
             "startup" => self.shell.toggle_startup(w)?,
             "quit" => self.quit(w)?,
             _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
@@ -1159,8 +1162,12 @@ impl Editor {
     }
     pub fn tick(&mut self, w: &App) {
         dialog::follow(w);
-        if let Some(ready) = self.version.tick(w, self.can_open_update(w)) {
+        let tick = self.version.tick(w, self.can_open_update(w));
+        if let Some(ready) = tick.update {
             self.launch_update(w, ready);
+        }
+        if tick.recheck_setup {
+            let _ = self.setup(w);
         }
         self.repair_tick(w);
         self.sharing.tick(w);

@@ -11,6 +11,11 @@ const STEAM_SETTINGS: &str = "steam://open/settings";
 const UNAVAILABLE: &str = "Update checks are unavailable in this session.";
 const REVIEW: &str = "Review the new version before downloading it.";
 
+pub(super) struct TickResult {
+    pub update: Option<Downloaded>,
+    pub recheck_setup: bool,
+}
+
 pub(super) struct Version {
     checker: Option<Updates>,
     data_dir: PathBuf,
@@ -24,6 +29,8 @@ pub(super) struct Version {
     problem: String,
     offline: bool,
     signin: signin::Status,
+    signin_error: String,
+    signin_recheck_setup: bool,
     signin_task: Option<Receiver<Result<signin::Status, String>>>,
     /// What happened to the last in-app update, read once at startup.
     outcome: Option<Outcome>,
@@ -52,6 +59,8 @@ impl Version {
             problem: String::new(),
             offline,
             signin: initial_signin,
+            signin_error: String::new(),
+            signin_recheck_setup: false,
             signin_task: None,
             // Setup reopens PadRelay with --after-update once it is done or
             // canceled. Any other start leaves the note while Setup still
@@ -111,6 +120,14 @@ impl Version {
             }
             .into(),
         );
+        w.set_signin_error(self.signin_error.as_str().into());
+    }
+
+    pub(super) fn clear_signin_error(&mut self, w: &App) {
+        if !self.signin_error.is_empty() {
+            self.signin_error.clear();
+            w.set_signin_error("".into());
+        }
     }
 
     fn refresh_signin_status(&mut self, w: &App) {
@@ -120,6 +137,29 @@ impl Version {
         self.apply_signin(w);
     }
 
+    pub(super) fn start_signin_repair(&mut self, w: &App, from_health: bool) -> Result<(), String> {
+        if self.offline || !cfg!(windows) {
+            return Err("Windows sign-in configuration is unavailable in this session.".into());
+        }
+        if self.signin_task.is_some() {
+            return Ok(());
+        }
+        self.signin_error.clear();
+        self.signin_recheck_setup = from_health;
+        let owner = super::dialog::owner_hwnd();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("padrelay-signin".into())
+            .spawn(move || {
+                let _ = tx.send(signin::repair_from_ui(owner));
+            })
+            .map_err(|e| format!("Could not start sign-in setup task: {e}"))?;
+        self.signin_task = Some(rx);
+        self.apply_signin(w);
+        w.set_hint("Confirm the Windows prompt to update sign-in controller support.".into());
+        Ok(())
+    }
+
     fn start_signin_change(&mut self, w: &App, force_disable: bool) -> Result<(), String> {
         if self.offline || !cfg!(windows) {
             return Err("Windows sign-in configuration is unavailable in this session.".into());
@@ -127,12 +167,19 @@ impl Version {
         if self.signin_task.is_some() {
             return Ok(());
         }
+        self.signin_error.clear();
+        self.signin_recheck_setup = false;
         let current = self.signin;
+        let owner = super::dialog::owner_hwnd();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("padrelay-signin".into())
             .spawn(move || {
-                let _ = tx.send(signin::toggle_or_repair_from_ui(current, force_disable));
+                let _ = tx.send(signin::toggle_or_repair_from_ui_with_owner(
+                    current,
+                    force_disable,
+                    owner,
+                ));
             })
             .map_err(|e| format!("Could not start sign-in setup task: {e}"))?;
         self.signin_task = Some(rx);
@@ -273,25 +320,36 @@ impl Version {
 
     // Consume the request exactly once. A user leaving Review while a check
     // is pending cannot be surprised by a delayed installer or app exit.
-    pub(super) fn tick(&mut self, w: &App, can_open: bool) -> Option<Downloaded> {
+    pub(super) fn tick(&mut self, w: &App, can_open: bool) -> TickResult {
         let mut refresh = false;
         let mut ready = None;
+        let mut recheck_setup = false;
         if let Some(rx) = &self.signin_task {
             match rx.try_recv() {
                 Ok(Ok(next)) => {
                     self.signin = next;
+                    self.signin_error.clear();
                     self.signin_task = None;
+                    let from_health = std::mem::take(&mut self.signin_recheck_setup);
                     self.apply_signin(w);
                     w.set_hint(next.summary().into());
+                    if from_health && w.get_page() == "health" {
+                        recheck_setup = true;
+                    }
                 }
                 Ok(Err(error)) => {
                     self.signin_task = None;
+                    self.signin_recheck_setup = false;
+                    self.signin_error = error.clone();
                     self.refresh_signin_status(w);
                     w.set_hint(error.into());
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.signin_task = None;
+                    self.signin_recheck_setup = false;
+                    self.signin_error = "Sign-in service task stopped unexpectedly.".into();
                     self.refresh_signin_status(w);
+                    w.set_hint(self.signin_error.as_str().into());
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -305,7 +363,10 @@ impl Version {
                 if percent != w.get_release_info().progress {
                     self.refresh(w);
                 }
-                return None;
+                return TickResult {
+                    update: None,
+                    recheck_setup,
+                };
             };
             refresh = true;
             self.transfer = None;
@@ -389,7 +450,10 @@ impl Version {
             }
             self.refresh(w);
         }
-        ready
+        TickResult {
+            update: ready,
+            recheck_setup,
+        }
     }
 }
 
@@ -427,6 +491,7 @@ impl Editor {
     pub(super) fn update_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if cmd == "updates" {
             self.version.cancel();
+            self.version.clear_signin_error(w);
             w.set_capturing(false);
             w.set_listening(false);
             w.set_page("updates".into());
@@ -496,8 +561,12 @@ impl Editor {
             "update-cancel" => self.version.cancel(),
             _ => {}
         }
-        if let Some(ready) = self.version.tick(w, can_open) {
+        let tick = self.version.tick(w, can_open);
+        if let Some(ready) = tick.update {
             self.launch_update(w, ready);
+        }
+        if tick.recheck_setup {
+            let _ = self.setup(w);
         }
         self.version.refresh(w);
         Ok(())

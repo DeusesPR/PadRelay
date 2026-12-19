@@ -37,16 +37,146 @@ const SERVICE_CONFIG_FAILURE_ACTIONS: u32 = 2;
 const SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO: u32 = 6;
 const SC_ACTION_RESTART: u32 = 1;
 
+const ERROR_ACCESS_DENIED: i32 = 5;
+const ERROR_SHARING_VIOLATION: i32 = 32;
+const ERROR_LOCK_VIOLATION: i32 = 33;
 const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
 const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
 const ERROR_CANCELLED: i32 = 1223;
+const SYNCHRONIZE: u32 = 0x0010_0000;
 const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_ELEVATION_CLASS: u32 = 20;
 const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040;
 const SEE_MASK_NOASYNC: u32 = 0x0000_0100;
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
 const MOVEFILE_DELAY_UNTIL_REBOOT: u32 = 0x0000_0004;
 const WAIT_TIMEOUT: u32 = 258;
 const INFINITE: u32 = 0xFFFF_FFFF;
+
+const SERVICE_START_PENDING: u32 = 0x0000_0002;
+const SERVICE_STOP_PENDING: u32 = 0x0000_0003;
+
+const EXIT_MAGIC: u32 = 0x5000_0000;
+const EXIT_MAGIC_MASK: u32 = 0xFF00_0000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Step {
+    DriverMissing = 1,
+    InvalidSource = 2,
+    UnsafePath = 3,
+    OpenScm = 4,
+    StopService = 5,
+    CopyCli = 6,
+    CopySdl = 7,
+    ConfigureService = 8,
+    StartService = 9,
+    NotRunning = 10,
+    DeleteService = 11,
+    VerifyFiles = 12,
+}
+
+impl Step {
+    fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::DriverMissing),
+            2 => Some(Self::InvalidSource),
+            3 => Some(Self::UnsafePath),
+            4 => Some(Self::OpenScm),
+            5 => Some(Self::StopService),
+            6 => Some(Self::CopyCli),
+            7 => Some(Self::CopySdl),
+            8 => Some(Self::ConfigureService),
+            9 => Some(Self::StartService),
+            10 => Some(Self::NotRunning),
+            11 => Some(Self::DeleteService),
+            12 => Some(Self::VerifyFiles),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::DriverMissing => "usbip-win2 driver is not available",
+            Self::InvalidSource => "PadRelay files beside the app are missing or invalid",
+            Self::UnsafePath => "the service folder is not safe to write",
+            Self::OpenScm => "could not open Windows Services",
+            Self::StopService => "could not stop the existing sign-in service",
+            Self::CopyCli => "could not replace PadRelay-Next-CLI.exe in Program Files",
+            Self::CopySdl => "could not replace SDL3.dll in Program Files",
+            Self::ConfigureService => "could not update the sign-in service configuration",
+            Self::StartService => "Windows could not start the sign-in service",
+            Self::NotRunning => "the sign-in service stopped or did not finish starting",
+            Self::DeleteService => "could not remove the sign-in service",
+            Self::VerifyFiles => "installed service files do not match this PadRelay copy",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ManageError {
+    step: Step,
+    win32: u32,
+    message: String,
+}
+
+impl ManageError {
+    fn new(step: Step, win32: u32, message: impl Into<String>) -> Self {
+        Self {
+            step,
+            win32,
+            message: message.into(),
+        }
+    }
+
+    fn exit_code(&self) -> i32 {
+        (EXIT_MAGIC | ((self.step as u32) << 16) | (self.win32 & 0xFFFF)) as i32
+    }
+}
+
+fn win32_hint(win32: u32) -> &'static str {
+    match win32 {
+        5 => " Access denied.",
+        32 | 33 => " File is in use by another process. Restart Windows and try again.",
+        1053 => " The service did not respond in time.",
+        1058 => " The service is disabled in Windows Services.",
+        1072 => {
+            " The service is marked for deletion. Close Services or restart Windows, then try again."
+        }
+        _ => "",
+    }
+}
+
+pub(crate) fn decode_exit_code(code: u32) -> String {
+    if (code & EXIT_MAGIC_MASK) == EXIT_MAGIC {
+        let step_byte = ((code >> 16) & 0xFF) as u8;
+        let win32 = code & 0xFFFF;
+        if let Some(step) = Step::from_code(step_byte) {
+            let detail = if win32 != 0 {
+                format!(" (error {win32}).{}", win32_hint(win32))
+            } else {
+                ".".to_string()
+            };
+            return format!(
+                "Updating the sign-in service failed: {}{detail}",
+                step.label()
+            );
+        }
+    }
+    format!("Updating the sign-in service failed (exit code {code}).")
+}
+
+fn last_win32() -> u32 {
+    std::io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or_default() as u32
+}
+
+fn err_win32(err: &std::io::Error) -> u32 {
+    err.raw_os_error().unwrap_or_default() as u32
+}
 
 type ScHandle = *mut c_void;
 type Handle = *mut c_void;
@@ -195,6 +325,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
+    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
     fn CloseHandle(h: Handle) -> i32;
     fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
     fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
@@ -204,6 +335,43 @@ unsafe extern "system" {
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn ShellExecuteExW(exec_info: *mut ShellExecuteInfoW) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *mut c_void, co_init: u32) -> i32;
+    fn CoUninitialize();
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn IsWindow(window: isize) -> i32;
+    fn IsWindowVisible(window: isize) -> i32;
+    fn IsIconic(window: isize) -> i32;
+}
+
+struct ComGuard(bool);
+impl ComGuard {
+    fn init_sta() -> Self {
+        // SAFETY: paired with CoUninitialize only when CoInitializeEx succeeds (>= 0).
+        let hr = unsafe {
+            CoInitializeEx(
+                ptr::null_mut(),
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+            )
+        };
+        Self(hr >= 0)
+    }
+}
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: CoInitializeEx succeeded on this thread.
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
 }
 
 struct ScGuard(ScHandle);
@@ -454,23 +622,37 @@ pub(crate) fn is_elevated() -> bool {
     ok != 0 && elevated != 0
 }
 
-fn run_elevated_cli(action: &str) -> Result<Status, String> {
+fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
     let dir = current_source_dir()?;
     let cli = dir.join("PadRelay-Next-CLI.exe");
     verify_regular_non_reparse_file(&cli)?;
+    let dir_str = dir.to_string_lossy();
+    let clean_dir = dir_str.strip_prefix(r"\\?\").unwrap_or(&dir_str);
     let cli_str = cli.to_string_lossy();
     let clean_cli = cli_str.strip_prefix(r"\\?\").unwrap_or(&cli_str);
+    let _com = ComGuard::init_sta();
+    let hwnd = if owner_hwnd != 0
+        && unsafe {
+            IsWindow(owner_hwnd) != 0
+                && IsWindowVisible(owner_hwnd) != 0
+                && IsIconic(owner_hwnd) == 0
+        } {
+        owner_hwnd as *mut c_void
+    } else {
+        ptr::null_mut()
+    };
     let verb = wide("runas");
     let file = wide(clean_cli);
     let params = wide(&format!("sign-in {action}"));
+    let work_dir = wide(clean_dir);
     let mut sei = ShellExecuteInfoW {
         cb_size: size_of::<ShellExecuteInfoW>() as u32,
         mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        hwnd: ptr::null_mut(),
+        hwnd,
         verb: verb.as_ptr(),
         file: file.as_ptr(),
         parameters: params.as_ptr(),
-        directory: ptr::null(),
+        directory: work_dir.as_ptr(),
         show: 0,
         inst_app: ptr::null_mut(),
         id_list: ptr::null_mut(),
@@ -507,11 +689,31 @@ fn run_elevated_cli(action: &str) -> Result<Status, String> {
         GetExitCodeProcess(proc_guard.0, &mut code);
     }
     if code != 0 {
-        return Err(format!(
-            "Updating the sign-in service failed (exit code {code})."
-        ));
+        return Err(decode_exit_code(code));
     }
-    Ok(status())
+    let next = status();
+    if action == "enable" && next != Status::Enabled {
+        let msg = match next {
+            Status::NeedsUpdate => {
+                "Updating the sign-in service finished, but the installed service files still do not match this PadRelay copy."
+            }
+            Status::Stopped => {
+                "The sign-in service was updated, but Windows left it stopped. Try Start service or check Windows Services."
+            }
+            Status::DriverMissing => {
+                "The usbip-win2 driver is not available. Install the driver before enabling sign-in support."
+            }
+            _ => "The sign-in service did not stay enabled after updating.",
+        };
+        return Err(msg.into());
+    }
+    if action == "disable" && next.is_installed() {
+        return Err(
+            "Windows still reports the sign-in service as installed. Close Services or restart Windows, then try again."
+                .into(),
+        );
+    }
+    Ok(next)
 }
 
 fn ensure_safe_directory(path: &Path) -> Result<(), String> {
@@ -528,25 +730,169 @@ fn ensure_safe_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_verified(src: &Path, dst: &Path) -> Result<(), String> {
-    validate_pe_header(src)?;
-    if dst.exists() && has_reparse_point(dst).map_err(|e| e.to_string())? {
-        return Err(format!("Refusing symlink or junction at {}", dst.display()));
+fn is_transient_lock_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(
+            err.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        )
+}
+
+#[allow(clippy::permissions_set_readonly_false)] // Windows-only module: clears FILE_ATTRIBUTE_READONLY, no Unix mode bits.
+fn clear_readonly(path: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+}
+
+fn is_staging_artifact_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    for stem in ["padrelay-next-cli.", "sdl3."] {
+        if let Some(rest) = lower.strip_prefix(stem) {
+            if rest == "tmp" || rest == "old" {
+                return true;
+            }
+            if let Some(suffix) = rest
+                .strip_prefix("tmp.")
+                .or_else(|| rest.strip_prefix("old."))
+                && !suffix.is_empty()
+                && suffix.bytes().all(|b| b.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn cleanup_staging_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !is_staging_artifact_name(name_str) {
+            continue;
+        }
+        let path = entry.path();
+        if has_reparse_point(&path).unwrap_or(true) {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && meta.file_type().is_file()
+        {
+            clear_readonly(&path);
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn copy_verified(src: &Path, dst: &Path) -> Result<(), (u32, String)> {
+    validate_pe_header(src).map_err(|e| (0, e))?;
+    if dst.exists() && has_reparse_point(dst).map_err(|e| (err_win32(&e), e.to_string()))? {
+        return Err((
+            0,
+            format!("Refusing symlink or junction at {}", dst.display()),
+        ));
     }
     if dst.is_file() && file_digest(src).ok() == file_digest(dst).ok() {
         return Ok(());
     }
-    let tmp = dst.with_extension("tmp");
-    let _ = fs::remove_file(&tmp);
-    fs::copy(src, &tmp).map_err(|e| format!("Failed to stage {}: {e}", dst.display()))?;
-    if let Err(err) = fs::rename(&tmp, dst) {
+    let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
+    if tmp.exists() {
+        if has_reparse_point(&tmp).map_err(|e| (err_win32(&e), e.to_string()))? {
+            return Err((
+                0,
+                format!("Refusing symlink or junction at {}", tmp.display()),
+            ));
+        }
+        clear_readonly(&tmp);
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to install {}: {err}", dst.display()));
     }
-    Ok(())
+    fs::copy(src, &tmp).map_err(|e| {
+        (
+            err_win32(&e),
+            format!("Failed to stage {}: {e}", dst.display()),
+        )
+    })?;
+    if dst.exists() {
+        clear_readonly(dst);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match fs::rename(&tmp, dst) {
+            Ok(()) => return Ok(()),
+            Err(err) if is_transient_lock_error(&err) && Instant::now() < deadline => {
+                sleep(Duration::from_millis(100));
+            }
+            Err(err) if is_transient_lock_error(&err) && dst.exists() => {
+                let old = dst.with_extension(format!("old.{}", std::process::id()));
+                if old.exists() {
+                    if has_reparse_point(&old).map_err(|e| {
+                        let _ = fs::remove_file(&tmp);
+                        (err_win32(&e), e.to_string())
+                    })? {
+                        let _ = fs::remove_file(&tmp);
+                        return Err((
+                            0,
+                            format!("Refusing symlink or junction at {}", old.display()),
+                        ));
+                    }
+                    clear_readonly(&old);
+                    let _ = fs::remove_file(&old);
+                }
+                if let Err(move_err) = fs::rename(dst, &old) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err((
+                        err_win32(&move_err),
+                        format!("Failed to install {}: {err}", dst.display()),
+                    ));
+                }
+                if let Err(replace_err) = fs::rename(&tmp, dst) {
+                    let _ = fs::rename(&old, dst);
+                    let _ = fs::remove_file(&tmp);
+                    return Err((
+                        err_win32(&replace_err),
+                        format!("Failed to install {}: {replace_err}", dst.display()),
+                    ));
+                }
+                if fs::remove_file(&old).is_err() {
+                    let w = wide(&old.to_string_lossy());
+                    // SAFETY: schedule removal of the still-mapped previous binary on reboot.
+                    unsafe {
+                        MoveFileExW(w.as_ptr(), ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+                    }
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp);
+                return Err((
+                    err_win32(&err),
+                    format!("Failed to install {}: {err}", dst.display()),
+                ));
+            }
+        }
+    }
 }
 
-fn stop_and_wait(svc: ScHandle, timeout: Duration) -> Result<(), String> {
+fn open_process_sync(pid: u32) -> Option<WinHandle> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: best-effort handle for waiting on the exiting service process; closed on drop.
+    let h = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+    (!h.is_null()).then_some(WinHandle(h))
+}
+
+fn stop_and_wait(svc: ScHandle, timeout: Duration) -> Result<(), (u32, String)> {
     let mut st = ServiceStatus {
         service_type: 0,
         current_state: 0,
@@ -568,25 +914,12 @@ fn stop_and_wait(svc: ScHandle, timeout: Duration) -> Result<(), String> {
         service_flags: 0,
     };
     let mut needed = 0u32;
-    if unsafe {
-        QueryServiceStatusEx(
-            svc,
-            SC_STATUS_PROCESS_INFO,
-            (&mut ssp as *mut ServiceStatusProcess).cast::<u8>(),
-            size_of::<ServiceStatusProcess>() as u32,
-            &mut needed,
-        )
-    } != 0
-        && ssp.current_state == SERVICE_STOPPED
-    {
-        return Ok(());
-    }
-    unsafe {
-        ControlService(svc, SERVICE_CONTROL_STOP, &mut st);
-    }
+    let mut proc_handle: Option<WinHandle> = None;
+    let mut stop_sent = false;
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if unsafe {
+
+    loop {
+        let ok = unsafe {
             QueryServiceStatusEx(
                 svc,
                 SC_STATUS_PROCESS_INFO,
@@ -594,17 +927,53 @@ fn stop_and_wait(svc: ScHandle, timeout: Duration) -> Result<(), String> {
                 size_of::<ServiceStatusProcess>() as u32,
                 &mut needed,
             )
-        } != 0
-            && ssp.current_state == SERVICE_STOPPED
-        {
-            return Ok(());
+        } != 0;
+        if !ok {
+            let code = last_win32();
+            return Err((
+                code,
+                format!("Failed to query existing sign-in service status (error {code})."),
+            ));
         }
-        sleep(Duration::from_millis(100));
+        if proc_handle.is_none() && ssp.process_id != 0 {
+            proc_handle = open_process_sync(ssp.process_id);
+        }
+        if ssp.current_state == SERVICE_STOPPED {
+            break;
+        }
+        if !stop_sent
+            && ssp.current_state != SERVICE_START_PENDING
+            && ssp.current_state != SERVICE_STOP_PENDING
+        {
+            if unsafe { ControlService(svc, SERVICE_CONTROL_STOP, &mut st) } != 0 {
+                stop_sent = true;
+            } else {
+                let code = last_win32();
+                if code == ERROR_SERVICE_NOT_ACTIVE as u32 {
+                    stop_sent = true;
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err((
+                0,
+                "Timed out waiting for the existing sign-in service to stop.".into(),
+            ));
+        }
+        sleep(Duration::from_millis(50));
     }
-    Err("Timed out waiting for the existing sign-in service to stop.".into())
+
+    if let Some(proc_guard) = proc_handle {
+        let remaining_ms = deadline
+            .checked_duration_since(Instant::now())
+            .map_or(2000, |d| (d.as_millis() as u32).max(2000));
+        // SAFETY: wait for the stopped service process to unmap its executable and DLL.
+        let _ = unsafe { WaitForSingleObject(proc_guard.0, remaining_ms) };
+    }
+    Ok(())
 }
 
-pub(crate) fn enable() -> Result<Status, String> {
+pub(crate) fn enable_with_owner(owner_hwnd: isize) -> Result<Status, String> {
     if !driver_ready() {
         return Err(
             "Install the usbip-win2 driver first before enabling Windows sign-in controller support."
@@ -618,19 +987,47 @@ pub(crate) fn enable() -> Result<Status, String> {
     validate_pe_header(&src_sdl)?;
 
     if !is_elevated() {
-        return run_elevated_cli("enable");
+        return run_elevated_cli("enable", owner_hwnd);
     }
+    enable_elevated().map_err(|e| e.message)
+}
 
-    let trusted = trusted_service_dir()?;
+pub(crate) fn enable_cli() -> Result<Status, (i32, String)> {
+    if !is_elevated() {
+        return enable_with_owner(0).map_err(|m| (1, m));
+    }
+    enable_elevated().map_err(|e| (e.exit_code(), e.message))
+}
+
+fn enable_elevated() -> Result<Status, ManageError> {
+    if !driver_ready() {
+        return Err(ManageError::new(
+            Step::DriverMissing,
+            0,
+            "Install the usbip-win2 driver first before enabling Windows sign-in controller support.",
+        ));
+    }
+    let src_dir = current_source_dir().map_err(|e| ManageError::new(Step::InvalidSource, 0, e))?;
+    let src_cli = src_dir.join("PadRelay-Next-CLI.exe");
+    let src_sdl = src_dir.join("SDL3.dll");
+    validate_pe_header(&src_cli).map_err(|e| ManageError::new(Step::InvalidSource, 0, e))?;
+    validate_pe_header(&src_sdl).map_err(|e| ManageError::new(Step::InvalidSource, 0, e))?;
+
+    let trusted = trusted_service_dir().map_err(|e| ManageError::new(Step::UnsafePath, 0, e))?;
     let root = trusted
         .parent()
-        .ok_or_else(|| "Invalid Program Files directory.".to_string())?;
-    ensure_safe_directory(root)?;
-    ensure_safe_directory(&trusted)?;
+        .ok_or_else(|| ManageError::new(Step::UnsafePath, 0, "Invalid Program Files directory."))?;
+    ensure_safe_directory(root).map_err(|e| ManageError::new(Step::UnsafePath, 0, e))?;
+    ensure_safe_directory(&trusted).map_err(|e| ManageError::new(Step::UnsafePath, 0, e))?;
 
     let manager = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS) };
     if manager.is_null() {
-        return Err("Failed to open Windows Service Control Manager.".into());
+        let code = last_win32();
+        return Err(ManageError::new(
+            Step::OpenScm,
+            code,
+            format!("Failed to open Windows Service Control Manager (error {code})."),
+        ));
     }
     let manager_guard = ScGuard(manager);
 
@@ -638,19 +1035,25 @@ pub(crate) fn enable() -> Result<Status, String> {
     let existing = unsafe { OpenServiceW(manager_guard.0, service_w.as_ptr(), SERVICE_ALL_ACCESS) };
     let existing_guard = (!existing.is_null()).then_some(ScGuard(existing));
     if let Some(svc) = &existing_guard {
-        stop_and_wait(svc.0, Duration::from_secs(10))?;
+        stop_and_wait(svc.0, Duration::from_secs(10))
+            .map_err(|(code, msg)| ManageError::new(Step::StopService, code, msg))?;
     }
+
+    cleanup_staging_files(&trusted);
 
     let dst_cli = trusted.join("PadRelay-Next-CLI.exe");
     let dst_sdl = trusted.join("SDL3.dll");
-    copy_verified(&src_cli, &dst_cli)?;
-    copy_verified(&src_sdl, &dst_sdl)?;
+    copy_verified(&src_cli, &dst_cli)
+        .map_err(|(code, msg)| ManageError::new(Step::CopyCli, code, msg))?;
+    copy_verified(&src_sdl, &dst_sdl)
+        .map_err(|(code, msg)| ManageError::new(Step::CopySdl, code, msg))?;
     let notices = src_dir.join("THIRD-PARTY-NOTICES.txt");
     if notices.is_file() && !has_reparse_point(&notices).unwrap_or(true) {
         let _ = fs::copy(&notices, trusted.join("THIRD-PARTY-NOTICES.txt"));
     }
 
-    let cmd_str = format_service_command(&dst_cli)?;
+    let cmd_str = format_service_command(&dst_cli)
+        .map_err(|e| ManageError::new(Step::ConfigureService, 0, e))?;
     let cmd_w = wide(&cmd_str);
     let display_w = wide(SERVICE_DISPLAY_NAME);
 
@@ -671,7 +1074,12 @@ pub(crate) fn enable() -> Result<Status, String> {
             )
         };
         if ok == 0 {
-            return Err("Failed to update sign-in service configuration.".into());
+            let code = last_win32();
+            return Err(ManageError::new(
+                Step::ConfigureService,
+                code,
+                format!("Failed to update sign-in service configuration (error {code})."),
+            ));
         }
         svc
     } else {
@@ -693,7 +1101,12 @@ pub(crate) fn enable() -> Result<Status, String> {
             )
         };
         if created.is_null() {
-            return Err("Failed to register the Windows sign-in service.".into());
+            let code = last_win32();
+            return Err(ManageError::new(
+                Step::ConfigureService,
+                code,
+                format!("Failed to register the Windows sign-in service (error {code})."),
+            ));
         }
         ScGuard(created)
     };
@@ -753,21 +1166,71 @@ pub(crate) fn enable() -> Result<Status, String> {
     }
 
     if unsafe { StartServiceW(svc_guard.0, 0, ptr::null()) } == 0 {
-        let code = std::io::Error::last_os_error()
-            .raw_os_error()
-            .unwrap_or_default();
-        if code != ERROR_SERVICE_ALREADY_RUNNING {
-            return Err("Registered sign-in service, but Windows could not start it.".into());
+        let code = last_win32();
+        if code != ERROR_SERVICE_ALREADY_RUNNING as u32 {
+            return Err(ManageError::new(
+                Step::StartService,
+                code,
+                format!(
+                    "Registered sign-in service, but Windows could not start it (error {code})."
+                ),
+            ));
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
+
+    let mut ssp = ServiceStatusProcess {
+        service_type: 0,
+        current_state: 0,
+        controls_accepted: 0,
+        win32_exit_code: 0,
+        service_specific_exit_code: 0,
+        check_point: 0,
+        wait_hint: 0,
+        process_id: 0,
+        service_flags: 0,
+    };
+    let mut needed = 0u32;
+    let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if status() == Status::Enabled {
-            return Ok(Status::Enabled);
+        let ok = unsafe {
+            QueryServiceStatusEx(
+                svc_guard.0,
+                SC_STATUS_PROCESS_INFO,
+                (&mut ssp as *mut ServiceStatusProcess).cast::<u8>(),
+                size_of::<ServiceStatusProcess>() as u32,
+                &mut needed,
+            )
+        } != 0;
+        if ok {
+            if ssp.current_state == SERVICE_RUNNING {
+                let current = status();
+                if current == Status::Enabled {
+                    return Ok(Status::Enabled);
+                }
+                return Err(ManageError::new(
+                    Step::VerifyFiles,
+                    0,
+                    "Sign-in service started, but its installed files do not match this PadRelay copy.",
+                ));
+            }
+            if ssp.current_state == SERVICE_STOPPED {
+                return Err(ManageError::new(
+                    Step::NotRunning,
+                    ssp.win32_exit_code,
+                    format!(
+                        "Sign-in service stopped immediately after starting (error {}).",
+                        ssp.win32_exit_code
+                    ),
+                ));
+            }
         }
         sleep(Duration::from_millis(100));
     }
-    Ok(status())
+    Err(ManageError::new(
+        Step::NotRunning,
+        0,
+        "Timed out waiting for the sign-in service to finish starting.",
+    ))
 }
 
 fn remove_file_or_schedule_reboot(path: &Path) {
@@ -783,10 +1246,21 @@ fn remove_file_or_schedule_reboot(path: &Path) {
     }
 }
 
-pub(crate) fn disable() -> Result<Status, String> {
+pub(crate) fn disable_with_owner(owner_hwnd: isize) -> Result<Status, String> {
     if !is_elevated() {
-        return run_elevated_cli("disable");
+        return run_elevated_cli("disable", owner_hwnd);
     }
+    disable_elevated().map_err(|e| e.message)
+}
+
+pub(crate) fn disable_cli() -> Result<Status, (i32, String)> {
+    if !is_elevated() {
+        return disable_with_owner(0).map_err(|m| (1, m));
+    }
+    disable_elevated().map_err(|e| (e.exit_code(), e.message))
+}
+
+fn disable_elevated() -> Result<Status, ManageError> {
     let manager = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
     if !manager.is_null() {
         let manager_guard = ScGuard(manager);
@@ -801,11 +1275,21 @@ pub(crate) fn disable() -> Result<Status, String> {
         if !svc.is_null() {
             let svc_guard = ScGuard(svc);
             let _ = stop_and_wait(svc_guard.0, Duration::from_secs(10));
-            let _ = unsafe { DeleteService(svc_guard.0) };
+            if unsafe { DeleteService(svc_guard.0) } == 0 {
+                let code = last_win32();
+                if code != 1072 {
+                    return Err(ManageError::new(
+                        Step::DeleteService,
+                        code,
+                        format!("Failed to delete sign-in service (error {code})."),
+                    ));
+                }
+            }
         }
     }
 
     if let Ok(trusted) = trusted_service_dir() {
+        cleanup_staging_files(&trusted);
         for name in [
             "PadRelay-Next-CLI.exe",
             "SDL3.dll",
@@ -825,6 +1309,7 @@ pub(crate) fn disable() -> Result<Status, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
     fn service_command_quoting_and_pe_checks() {
@@ -848,5 +1333,67 @@ mod tests {
         let good = temp.path().join("pe.exe");
         fs::write(&good, b"MZ\x90\x00").unwrap();
         assert!(validate_pe_header(&good).is_ok());
+    }
+
+    #[test]
+    fn structured_exit_codes_roundtrip_and_explain_common_win32_errors() {
+        let code = ManageError::new(Step::CopyCli, 32, "busy").exit_code();
+        assert!(code > 0);
+        let msg = decode_exit_code(code as u32);
+        assert!(msg.contains("PadRelay-Next-CLI.exe"));
+        assert!(msg.contains("error 32"));
+        assert!(msg.contains("Restart Windows"));
+
+        for (step, win32, needle) in [
+            (Step::OpenScm, 5, "Access denied"),
+            (Step::StartService, 1053, "did not respond"),
+            (Step::StartService, 1058, "disabled"),
+            (Step::DeleteService, 1072, "marked for deletion"),
+        ] {
+            let encoded = ManageError::new(step, win32, "x").exit_code() as u32;
+            let decoded = decode_exit_code(encoded);
+            assert!(decoded.contains(needle), "{decoded}");
+        }
+        assert!(decode_exit_code(42).contains("exit code 42"));
+    }
+
+    #[test]
+    fn copy_verified_retries_locked_file_and_falls_back_to_rename_aside() {
+        let temp = tempfile::tempdir().unwrap();
+        let src = temp.path().join("src.exe");
+        let dst = temp.path().join("PadRelay-Next-CLI.exe");
+        fs::write(&src, b"MZnew-binary").unwrap();
+        fs::write(&dst, b"MZold-binary").unwrap();
+
+        // 1. Transient exclusive lock released shortly after start.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&dst)
+            .unwrap();
+        let releaser = std::thread::spawn(move || {
+            sleep(Duration::from_millis(250));
+            drop(held);
+        });
+        copy_verified(&src, &dst).unwrap();
+        releaser.join().unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"MZnew-binary");
+
+        // 2. Persistent read+delete-share lock triggers rename-aside fallback.
+        fs::write(&src, b"MZnewer-binary").unwrap();
+        let mapped = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x0000_0001 | 0x0000_0004) // FILE_SHARE_READ | FILE_SHARE_DELETE
+            .open(&dst)
+            .unwrap();
+        copy_verified(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"MZnewer-binary");
+        drop(mapped);
+        cleanup_staging_files(temp.path());
+        assert!(
+            !dst.with_extension(format!("old.{}", std::process::id()))
+                .exists()
+        );
     }
 }

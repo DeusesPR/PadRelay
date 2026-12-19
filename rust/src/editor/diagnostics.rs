@@ -209,6 +209,7 @@ fn small_ms(ns: u64) -> String {
 impl Editor {
     pub(super) fn setup(&mut self, w: &App) -> Result<(), String> {
         w.set_page("health".into());
+        self.version.clear_signin_error(w);
         if self.tools.health.is_some() {
             return Ok(());
         }

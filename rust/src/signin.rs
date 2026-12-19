@@ -130,7 +130,13 @@ pub fn serve() -> i32 {
 }
 
 /// CLI handler for `padrelay-next sign-in status | enable | disable`.
+#[cfg(test)]
 pub fn cli_command(action: &str) -> Result<String, String> {
+    cli_command_code(action).map_err(|(_, msg)| msg)
+}
+
+/// CLI handler returning a structured exit code across UAC elevation.
+pub fn cli_command_code(action: &str) -> Result<String, (i32, String)> {
     match action {
         "status" => {
             let current = status();
@@ -147,43 +153,67 @@ pub fn cli_command(action: &str) -> Result<String, String> {
         "enable" => {
             #[cfg(windows)]
             {
-                let next = manage::enable()?;
+                let next = manage::enable_cli()?;
                 Ok(format!("{}\n", next.summary()))
             }
             #[cfg(not(windows))]
             {
-                Err("Windows sign-in controller support is only available on Windows.".into())
+                Err((
+                    1,
+                    "Windows sign-in controller support is only available on Windows.".into(),
+                ))
             }
         }
         "disable" => {
             #[cfg(windows)]
             {
-                let next = manage::disable()?;
+                let next = manage::disable_cli()?;
                 Ok(format!("{}\n", next.summary()))
             }
             #[cfg(not(windows))]
             {
-                Err("Windows sign-in controller support is only available on Windows.".into())
+                Err((
+                    1,
+                    "Windows sign-in controller support is only available on Windows.".into(),
+                ))
             }
         }
-        _ => Err("Use: sign-in status | enable | disable".into()),
+        _ => Err((1, "Use: sign-in status | enable | disable".into())),
+    }
+}
+
+/// Always install, update, or start the sign-in service (never disables).
+/// Designed to run off the UI thread while Windows UAC is shown.
+pub fn repair_from_ui(owner_hwnd: isize) -> Result<Status, String> {
+    #[cfg(windows)]
+    {
+        manage::enable_with_owner(owner_hwnd)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner_hwnd;
+        Err("Windows sign-in controller support is only available on Windows.".into())
     }
 }
 
 /// Toggle, repair, or disable the sign-in service from the UI updates panel.
 /// Designed to run off the UI thread while Windows UAC is shown.
-pub fn toggle_or_repair_from_ui(current: Status, force_disable: bool) -> Result<Status, String> {
+pub fn toggle_or_repair_from_ui_with_owner(
+    current: Status,
+    force_disable: bool,
+    owner_hwnd: isize,
+) -> Result<Status, String> {
     #[cfg(windows)]
     {
         if force_disable || current.is_enabled() {
-            manage::disable()
+            manage::disable_with_owner(owner_hwnd)
         } else {
-            manage::enable()
+            manage::enable_with_owner(owner_hwnd)
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (current, force_disable);
+        let _ = (current, force_disable, owner_hwnd);
         Err("Windows sign-in controller support is only available on Windows.".into())
     }
 }

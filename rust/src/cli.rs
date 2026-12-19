@@ -86,7 +86,18 @@ fn controls() -> String {
     text
 }
 
-fn execute(args: Args) -> Result<String, String> {
+struct CliError {
+    code: i32,
+    message: String,
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self { code: 1, message }
+    }
+}
+
+fn execute(args: Args) -> Result<String, CliError> {
     match args.verb.as_str() {
         "version" => Ok(format!("PadRelay {}\n", crate::build_label())),
         "help" => Ok(HELP.to_owned()),
@@ -96,9 +107,9 @@ fn execute(args: Args) -> Result<String, String> {
             .names()
             .map(|name| format!("{name}\n"))
             .collect()),
-        "run" => play::run(&args),
-        "preview" => preview::run(&args),
-        "devices" => preview::devices(&args),
+        "run" => Ok(play::run(&args)?),
+        "preview" => Ok(preview::run(&args)?),
+        "devices" => Ok(preview::devices(&args)?),
         "doctor" => {
             let health = Health::scan();
             let doc = Document::open(&args, false)?;
@@ -112,8 +123,9 @@ fn execute(args: Args) -> Result<String, String> {
             document::import(&args)?;
             Ok(String::new())
         }
-        "preset" => document::preset(&args),
-        "sign-in" => crate::signin::cli_command(&args.words[0]),
+        "preset" => Ok(document::preset(&args)?),
+        "sign-in" => crate::signin::cli_command_code(&args.words[0])
+            .map_err(|(code, message)| CliError { code, message }),
         "export" => {
             let doc = Document::open(&args, false)?;
             let dest = std::path::absolute(&args.words[0]).map_err(|e| e.to_string())?;
@@ -128,16 +140,16 @@ fn execute(args: Args) -> Result<String, String> {
             }
             Ok("Layout exported.\n".into())
         }
-        "configure" => terminal::configure(Document::open(&args, true)?),
-        "simulate" => simulate::run(&args),
-        "show" => Document::open(&args, false)?.show(),
+        "configure" => Ok(terminal::configure(Document::open(&args, true)?)?),
+        "simulate" => Ok(simulate::run(&args)?),
+        "show" => Ok(Document::open(&args, false)?.show()?),
         "map" | "axis" | "switch" | "reset" | "rumble" => {
             let mut doc = Document::open(&args, true)?;
             edit::apply(&mut doc, &args)?;
             doc.save()?;
             Ok(format!("Saved {}.\n", doc.title))
         }
-        _ => Err("Use help to list commands.".into()),
+        _ => Err("Use help to list commands.".to_owned().into()),
     }
 }
 
@@ -155,11 +167,11 @@ pub fn entry() -> i32 {
     let args = raw
         .map(|s| {
             s.into_string()
-                .map_err(|_| "Use Unicode arguments.".to_owned())
+                .map_err(|_| CliError::from("Use Unicode arguments.".to_owned()))
         })
         .collect::<Result<Vec<_>, _>>();
     let result = args
-        .and_then(|v| Args::parse(v.into_iter()))
+        .and_then(|v| Args::parse(v.into_iter()).map_err(CliError::from))
         .and_then(execute);
     match result {
         Ok(text) => match io::stdout().lock().write_all(text.as_bytes()) {
@@ -171,8 +183,8 @@ pub fn entry() -> i32 {
             }
         },
         Err(e) => {
-            eprintln!("PadRelay: {e}");
-            1
+            eprintln!("PadRelay: {}", e.message);
+            e.code
         }
     }
 }

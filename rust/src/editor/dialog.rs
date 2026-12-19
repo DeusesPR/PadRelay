@@ -43,6 +43,18 @@ pub fn follow(app: &crate::ui::App) {
     let _ = app;
 }
 
+/// Live visible non-iconic editor HWND for anchoring Windows elevation prompts.
+pub fn owner_hwnd() -> isize {
+    #[cfg(windows)]
+    {
+        platform::owner_hwnd()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use std::cell::Cell;
@@ -136,19 +148,25 @@ mod platform {
         unsafe { CallNextHookEx(0, code, wparam, lparam) }
     }
 
+    pub(super) fn owner_hwnd() -> isize {
+        let editor = EDITOR.get();
+        // SAFETY: these checks only read the state of a window handle.
+        if editor != 0
+            && unsafe {
+                IsWindow(editor) != 0 && IsWindowVisible(editor) != 0 && IsIconic(editor) == 0
+            }
+        {
+            editor
+        } else {
+            0
+        }
+    }
+
     pub(super) fn show(title: &str, text: &str, buttons: u32) -> i32 {
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (title, text) = (wide(title), wide(text));
         let editor = EDITOR.get();
-        // SAFETY: these checks only read the state of a window handle.
-        let owner = if editor != 0
-            && unsafe {
-                IsWindow(editor) != 0 && IsWindowVisible(editor) != 0 && IsIconic(editor) == 0
-            } {
-            editor
-        } else {
-            0
-        };
+        let owner = owner_hwnd();
         // SAFETY: a thread hook with a filter from this module, removed below.
         let hook = unsafe { SetWindowsHookExW(WH_MSGFILTER, hold_paint, 0, GetCurrentThreadId()) };
         // SAFETY: both strings end in a null and outlive the call.

@@ -35,6 +35,8 @@ pub(super) fn key(fix: Fix) -> &'static str {
     match fix {
         Fix::Driver => "driver",
         Fix::Legacy => "legacy",
+        Fix::SigninUpdate => "signin-update",
+        Fix::SigninStart => "signin-start",
     }
 }
 
@@ -54,6 +56,9 @@ impl Editor {
                 "Remove PadRelay Legacy",
                 "PadRelay downloads its Setup from GitHub and checks it. Setup removes PadRelay Legacy and keeps your Legacy profiles and the usbip-win2 driver. PadRelay closes while Setup runs and reopens when it is done.\n\nContinue?",
             ),
+            Fix::SigninUpdate | Fix::SigninStart => {
+                return self.version.start_signin_repair(w, true);
+            }
         };
         if !super::confirm(title, text) {
             return Ok(());
@@ -193,6 +198,8 @@ impl Editor {
             let action = match fix {
                 Fix::Driver => "Install driver",
                 Fix::Legacy => "Remove Legacy",
+                Fix::SigninUpdate => "Update service",
+                Fix::SigninStart => "Start service",
             };
             w.set_hint(format!("{e} Then choose {action} again.").into());
             self.repair.ready = Some((fix, checked));

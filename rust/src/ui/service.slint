@@ -58,7 +58,7 @@ export component MenuItem inherits Rectangle {
     accessible-action-default=>{if enabled {open();}}
 }
 
-// fix: "driver" or "legacy" when PadRelay Setup can make the change.
+// fix: "driver", "legacy", "signin-update", or "signin-start" when Check setup can fix it.
 export struct ReportLine { title:string, detail:string, severity:int, fix:string, }
 export component Setup inherits VerticalLayout {
     in property <[ReportLine]> results;
@@ -67,6 +67,8 @@ export component Setup inherits VerticalLayout {
     // The fix whose Setup is being downloaded, and its percent (-1: finding it).
     in property <string> fixing;
     in property <int> fix-progress: -1;
+    in property <bool> signin-busy;
+    in property <string> signin-error;
     callback again();
     callback fix(string);
     spacing:14px;
@@ -99,13 +101,22 @@ export component Setup inherits VerticalLayout {
                     if row.fix != "" : HorizontalLayout {
                         alignment:start;
                         KeyButton {
-                            icon:row.fix=="driver" ? @image-url("icons/import.svg") : @image-url("icons/close.svg");
-                            primary:row.fix=="driver";
-                            title:root.fixing==row.fix ? (root.fix-progress < 0 ? "Finding Setup…" : root.fix-progress >= 100 ? "Checking Setup…" : "Downloading Setup… " + root.fix-progress + "%")
+                            icon:row.fix=="driver" ? @image-url("icons/import.svg")
+                                : row.fix=="legacy" ? @image-url("icons/close.svg")
+                                : @image-url("icons/update.svg");
+                            primary:row.fix=="driver" || row.fix=="signin-update" || row.fix=="signin-start";
+                            title:row.fix=="signin-update" ? (root.signin-busy ? "Working…" : "Update service…")
+                                : row.fix=="signin-start" ? (root.signin-busy ? "Working…" : "Start service…")
+                                : root.fixing==row.fix ? (root.fix-progress < 0 ? "Finding Setup…" : root.fix-progress >= 100 ? "Checking Setup…" : "Downloading Setup… " + root.fix-progress + "%")
                                 : row.fix=="driver" ? "Install driver…" : "Remove Legacy…";
-                            enabled:root.fixing=="" && !root.checking;
+                            enabled:root.fixing=="" && !root.checking && !root.signin-busy;
                             hit=>{root.fix(row.fix);}
                         }
+                    }
+                    if (row.fix=="signin-update" || row.fix=="signin-start") && root.signin-error != "" : Label {
+                        text:root.signin-error;
+                        color:Ink.coral;
+                        wrap:word-wrap;
                     }
                 }
             }

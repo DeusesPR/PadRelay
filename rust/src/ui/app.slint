@@ -93,6 +93,7 @@ export component App inherits Window {
     in property <bool> signin-removable;
     in property <string> signin-action: "Enable sign-in";
     in property <string> signin-status;
+    in property <string> signin-error;
     in property <ReleaseInfo> release-info;
     in property <bool> update-ready;
     in property <bool> can-check;
@@ -729,6 +730,7 @@ export component App inherits Window {
                                 spacing:7px;horizontal-stretch:1;
                                 Label {text:"Use controller at Windows sign-in (Experimental)";font-weight:700;}
                                 Muted {text:root.signin-status;wrap:word-wrap;}
+                                if root.signin-error != "" : Label {text:root.signin-error;color:Ink.coral;wrap:word-wrap;}
                             }
                             if root.signin-removable : KeyButton {
                                 width:132px; height:38px;
@@ -765,6 +767,7 @@ export component App inherits Window {
                     if root.page=="health" : Setup {
                         results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
                         fixing:root.fixing; fix-progress:root.fix-progress;
+                        signin-busy:root.signin-busy; signin-error:root.signin-error;
                         again=>{root.command("health");}
                         fix(key)=>{root.command("fix-" + key);}
                     }

@@ -52,15 +52,22 @@ pub struct Line {
 
 pub(crate) const DRIVER_MISSING: &str = "Virtual controller driver missing";
 pub(crate) const LEGACY_INSTALLED: &str = "PadRelay Legacy is still installed";
+pub(crate) const SIGNIN_STOPPED: &str = "Windows sign-in controller stopped (Experimental)";
+pub(crate) const SIGNIN_NEEDS_UPDATE: &str =
+    "Windows sign-in controller needs update (Experimental)";
 
-/// A change PadRelay's own Setup can make for a check: what a quiet update
-/// leaves alone. The check itself never makes it.
+/// A change PadRelay can start from a Check setup card. The check itself
+/// never makes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fix {
-    /// Install the usbip-win2 driver.
+    /// Install the usbip-win2 driver through Setup.
     Driver,
-    /// Remove PadRelay Legacy, keeping its profiles and the driver.
+    /// Remove PadRelay Legacy through Setup, keeping its profiles and the driver.
     Legacy,
+    /// Update the installed PadRelaySignIn service to match this copy.
+    SigninUpdate,
+    /// Start the installed PadRelaySignIn service.
+    SigninStart,
 }
 
 impl Line {
@@ -68,6 +75,8 @@ impl Line {
         match self.title.as_str() {
             DRIVER_MISSING => Some(Fix::Driver),
             LEGACY_INSTALLED => Some(Fix::Legacy),
+            SIGNIN_NEEDS_UPDATE => Some(Fix::SigninUpdate),
+            SIGNIN_STOPPED => Some(Fix::SigninStart),
             _ => None,
         }
     }
