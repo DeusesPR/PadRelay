@@ -582,7 +582,7 @@ begin
   ForceClosePadRelayIn(ExpandConstant('{app}'), IncludeCommandLine);
 end;
 
-// Close PadRelay without asking. PadRelay 2.0.4 and later exit cleanly on
+// Close the desktop PadRelay without asking. PadRelay 2.0.4 and later exit cleanly on
 // Setup's quit request and keep unsaved editor changes by refusing to quit.
 // Older versions cannot be asked: Setup closes the desktop app directly only
 // when no PadRelay window is on screen (tray or background sign-in only).
@@ -592,6 +592,10 @@ function CloseRunningPadRelay(): String;
 begin
   Result := WaitForInstallFiles(3000);
   if Result = '' then
+    Exit;
+  // A terminal session may be driving a game. Never interrupt it, not even
+  // through the quit request a terminal `run` owner would obey: ask instead.
+  if TerminalPadRelayRunningIn(ExpandConstant('{app}')) then
     Exit;
   if AskPadRelayToQuit() then
     Result := WaitForInstallFiles(10000)

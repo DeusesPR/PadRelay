@@ -40,8 +40,9 @@ New-Item -ItemType Directory -Path $appDir, $otherDir, $visibleDir, $popupDir | 
 $stand = @()
 $quit = $null
 try {
-    # One stand-in program that sleeps, whatever its arguments. With `run` it
-    # also starts its own `--relay` child, like a terminal play session.
+    # One stand-in program that sleeps, whatever its arguments. With no
+    # arguments (desktop app) or `run` (terminal play) it also starts its own
+    # `--relay` child, like PadRelay does.
     $standExe = Join-Path $root 'stand-in.exe'
     Add-Type -OutputType WindowsApplication -OutputAssembly $standExe -TypeDefinition @'
 using System;
@@ -49,7 +50,7 @@ using System.Diagnostics;
 using System.Threading;
 static class StandIn {
   static void Main(string[] args) {
-    if (args.Length > 0 && args[0] == "run")
+    if (args.Length == 0 || args[0] == "run")
       Process.Start(Process.GetCurrentProcess().MainModule.FileName, "--relay");
     Thread.Sleep(120000);
   }
@@ -121,7 +122,9 @@ Start-Sleep -Seconds 120
     }
     $cliRelay = Get-Child $stand[1].Id
     $termRelay = Get-Child $stand[9].Id
-    $stand += $cliRelay, $termRelay                                                           # 10, 11
+    $desktopRelay = Get-Child $stand[0].Id
+    $otherRelay = Get-Child $stand[2].Id
+    $stand += $cliRelay, $termRelay, $desktopRelay, $otherRelay                               # 10, 11, 12, 13
     Start-Sleep -Milliseconds 300
 
     Copy-Item -LiteralPath $helperSource -Destination (Join-Path $root 'CloseRunning.iss')
@@ -148,6 +151,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := 'probe-checked';
+  Log('terminal app=' + YesNo(TerminalPadRelayRunningIn(ExpandConstant('{param:APP}'))));
+  Log('terminal other=' + YesNo(TerminalPadRelayRunningIn(ExpandConstant('{param:OTHER}'))));
   Log('quit signalled=' + YesNo(AskPadRelayToQuit()));
   Log('window app=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:APP}'))));
   Log('window visible=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:VIS}'))));
@@ -163,7 +168,7 @@ end;
 
     function Invoke-Probe([string]$Label, [string]$All = '0') {
         $log = Join-Path $root "$Label.log"
-        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}" /ALL={4}' -f $log, $appDir, $visibleDir, $popupDir, $All
+        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}" /ALL={4} /OTHER="{5}"' -f $log, $appDir, $visibleDir, $popupDir, $All, $otherDir
         $process = Start-Process -FilePath $probeExe -ArgumentList $options -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(90000)) {
             try { $process.Kill() } catch { }
@@ -181,14 +186,17 @@ end;
     #    install folder's processes are closed.
     $text = Invoke-Probe 'force'
     if ($text -notmatch 'quit signalled=no') { throw 'Quit request must report no when no editor listens.' }
-    foreach ($i in 0, 3, 6) {
+    if ($text -notmatch 'terminal app=yes') { throw 'Terminal sessions in the install folder must be detected.' }
+    if ($text -notmatch 'terminal other=no') { throw 'A desktop app and its relay must not count as a terminal session.' }
+    foreach ($i in 0, 3, 6, 12) {
         if (-not $stand[$i].WaitForExit(6000)) { Write-Host $text; throw "Desktop stand-in $i in the install folder was not closed." }
     }
     Start-Sleep -Milliseconds 500
     $names = @{ 1 = 'CLI session'; 2 = 'other-folder copy'; 4 = 'visible-window copy'; 5 = 'popup copy';
                 7 = 'Steam launch option (launch --)'; 8 = 'configure draft'; 9 = 'terminal run';
-                10 = 'CLI relay'; 11 = 'relay of a terminal run' }
+                10 = 'CLI relay'; 11 = 'relay of a terminal run'; 12 = 'desktop relay'; 13 = 'other-folder relay' }
     foreach ($i in $names.Keys) {
+        if ($i -eq 12) { continue }
         if ($stand[$i].HasExited) { throw "Automatic close must leave the $($names[$i]) running." }
     }
     if ($text -notmatch 'window app=no') { throw 'Background PadRelay processes must not count as an open window.' }
@@ -201,7 +209,7 @@ end;
     foreach ($i in 1, 7, 8, 9, 10, 11) {
         if (-not $stand[$i].WaitForExit(6000)) { throw "The $($names[$i]) was not closed on explicit request." }
     }
-    if ($stand[2].HasExited -or $stand[4].HasExited -or $stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+    if ($stand[2].HasExited -or $stand[4].HasExited -or $stand[5].HasExited -or $stand[13].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
     # 2. A listening editor receives Setup's quit request.
     $name = 'Local\PadRelay.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C.Quit'
@@ -209,6 +217,7 @@ end;
     $quit = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, $name, [ref]$created)
     if (-not $created) { throw "A running PadRelay already owns $name. Quit PadRelay and run this test again." }
     $text = Invoke-Probe 'quit'
+    if ($text -notmatch 'terminal app=no') { throw 'No terminal session may be reported after every PadRelay closed.' }
     if ($text -notmatch 'quit signalled=yes') { throw 'Quit request must report yes when an editor listens.' }
     if (-not $quit.WaitOne(0)) { throw 'The editor quit event was not signalled.' }
     Write-Host 'Close-running probe passed'

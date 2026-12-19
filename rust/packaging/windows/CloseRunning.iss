@@ -38,7 +38,7 @@ end;
 function PadRelayCloseScript(): String;
 begin
   Result :=
-    'param([string]$Dir, [switch]$CheckWindow, [switch]$All)' + #13#10 +
+    'param([string]$Dir, [switch]$CheckWindow, [switch]$CheckTerminal, [switch]$All)' + #13#10 +
     '$ErrorActionPreference = ''SilentlyContinue''' + #13#10 +
     '$d = $Dir.TrimEnd(''\'') + ''\''' + #13#10 +
     '$desktopOptions = ''^--(relay|offline|steam-input|play|edit-profile|review-layout|review-sound)$''' + #13#10 +
@@ -62,14 +62,34 @@ begin
     '  }' + #13#10 +
     '  return $true' + #13#10 +
     '}' + #13#10 +
-    'function Get-Mine {' + #13#10 +
-    '  $found = @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
+    '# Every PadRelay process started from this install folder.' + #13#10 +
+    'function Get-Found {' + #13#10 +
+    '  @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
     '    ($_.Name -eq ''PadRelay-Next.exe'' -or $_.Name -eq ''PadRelay-Next-CLI.exe'') -and' + #13#10 +
     '    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })' + #13#10 +
-    '  if ($All -or $CheckWindow) { return $found }' + #13#10 +
+    '}' + #13#10 +
+    'function Split-Desktop($found) {' + #13#10 +
     '  $byId = @{}' + #13#10 +
-    '  foreach ($p in $found) { $byId[[uint32]$p.ProcessId] = $p }' + #13#10 +
-    '  @($found | Where-Object { Test-Desktop $_ $byId })' + #13#10 +
+    '  foreach ($q in $found) { $byId[[uint32]$q.ProcessId] = $q }' + #13#10 +
+    '  $desktop = @(); $terminal = @()' + #13#10 +
+    '  foreach ($q in $found) { if (Test-Desktop $q $byId) { $desktop += $q } else { $terminal += $q } }' + #13#10 +
+    '  return ,@($desktop, $terminal)' + #13#10 +
+    '}' + #13#10 +
+    'function Get-Mine {' + #13#10 +
+    '  $found = Get-Found' + #13#10 +
+    '  if ($All -or $CheckWindow) { return $found }' + #13#10 +
+    '  (Split-Desktop $found)[0]' + #13#10 +
+    '}' + #13#10 +
+    'if ($CheckTerminal) {' + #13#10 +
+    '  # Exit 3 when a terminal session (a game started through the Steam launch' + #13#10 +
+    '  # option, configure, run or the CLI) is running, 0 when none, 1 on error.' + #13#10 +
+    '  $ErrorActionPreference = ''Stop''' + #13#10 +
+    '  try {' + #13#10 +
+    '    if (@((Split-Desktop (Get-Found))[1]).Count) { exit 3 }' + #13#10 +
+    '    exit 0' + #13#10 +
+    '  } catch {' + #13#10 +
+    '    exit 1' + #13#10 +
+    '  }' + #13#10 +
     '}' + #13#10 +
     'if ($CheckWindow) {' + #13#10 +
     '  # Exit 0 only when sure no PadRelay window is on screen; any error exits 1' + #13#10 +
@@ -118,9 +138,11 @@ begin
     '$ids = @($mine | ForEach-Object { [uint32]$_.ProcessId })' + #13#10 +
     '$mine | Where-Object { $_.CommandLine -notmatch ''(^|\s)--relay(\s|$)'' } |' + #13#10 +
     '  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
+    '# Re-check name and path each time, so a reused process ID is never touched.' + #13#10 +
+    'function Get-Left { @(Get-Found | Where-Object { $ids -contains [uint32]$_.ProcessId }) }' + #13#10 +
     '$deadline = (Get-Date).AddSeconds(4)' + #13#10 +
-    'while ((Get-Process -Id $ids).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
-    '$ids | ForEach-Object { Stop-Process -Id $_ -Force }' + #13#10 +
+    'while ((Get-Left).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
+    'Get-Left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
     'exit 0';
 end;
 
@@ -153,6 +175,19 @@ begin
   Result := Code <> 0;
   if Code <> 0 then
     Log('PadRelay window check returned ' + IntToStr(Code) + '; asking before closing.');
+end;
+
+// True when a terminal PadRelay session from Dir is running (a game started
+// through the Steam launch option, configure, run or the CLI), or when the
+// check fails. Setup then neither signals quit nor closes anything by itself.
+function TerminalPadRelayRunningIn(Dir: String): Boolean;
+var
+  Code: Integer;
+begin
+  Code := RunCloseScript(Dir, ' -CheckTerminal');
+  Result := Code <> 0;
+  if Code <> 0 then
+    Log('PadRelay terminal check returned ' + IntToStr(Code) + '; asking before closing.');
 end;
 
 // Closes PadRelay processes from Dir, front ends first so relays end cleanly.

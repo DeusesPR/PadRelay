@@ -97,6 +97,7 @@ Assert-Match $iss '#include "CloseRunning\.iss"' 'Installer must include CloseRu
 Assert-Match $instanceRs 'const LIVE: &str = r"Local\\PadRelay\.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C";' 'The editor lock key must match the quit event Setup signals.'
 Assert-Match $closeRunning "PadRelayQuitEvent = 'Local\\PadRelay\.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C\.Quit'" 'Setup must signal the editor''s clean-quit event before replacing files.'
 Assert-Match $iss '(?s)function RetryFileCheck.*?Problem := CloseRunningPadRelay\(\);.*?TaskDialogMsgBox' 'Setup must close PadRelay automatically before asking the player anything.'
+Assert-Match $iss "(?s)function CloseRunningPadRelay\(\): String;.*?if TerminalPadRelayRunningIn\(ExpandConstant\('\{app\}'\)\) then\s+Exit;\s+if AskPadRelayToQuit\(\) then" 'Setup must never signal quit or close anything while a terminal PadRelay session (game launch, configure, run) is running.'
 Assert-Match $closeRunning 'StartsWith\(\$d, \[StringComparison\]::OrdinalIgnoreCase\)' 'Setup may only close PadRelay processes started from its own install folder.'
 
 $offerPath = Join-Path $packagingDir 'DriverOffer.iss'
