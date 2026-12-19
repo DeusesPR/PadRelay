@@ -160,7 +160,8 @@ Assert-Match $iss "(?s)procedure DeinitializeSetup\(\);\s+begin\s+if Reopened th
 Assert-Match $iss "RestartNow := RestartRequired and WizardForm\.YesRadio\.Checked;" 'Only a restart the player accepted may keep PadRelay closed.'
 Assert-Match $iss "(?s)procedure CancelButtonClick\(CurPageID: Integer; var Cancel, Confirm: Boolean\);\s+begin\s+if \(ChangeMode <> ''\) and \(CurPageID <> wpInstalling\) then\s+Confirm := False;" 'Cancelling a Check setup change must not warn that PadRelay will not be installed.'
 Assert-Match $iss "(?s)Nothing := NothingToChange\(\);\s+if Nothing <> '' then\s+begin.*?ReopenPadRelay\(\);\s+Result := False;" 'A change with nothing left to do must reopen PadRelay instead of reinstalling.'
-Assert-Match $iss "(?s)LegacyKeptByChoice := LegacyChoicePage\.SelectedValueIndex = 1;.*?if LegacyKeptByChoice and \(LegacyOutcome = 'keep'\) then\s+RememberLegacyKept\(\);" 'Only an explicit Keep on the Legacy page may stop PadRelay from asking again.'
+Assert-Match $iss "(?s)if \(LegacyChoicePage <> nil\) and \(CurPageID = LegacyChoicePage\.ID\) then\s+LegacyKeptByChoice := LegacyChoicePage\.SelectedValueIndex = 1;" 'Only an explicit Keep on the Legacy page may stop PadRelay from asking again.'
+Assert-Match $iss "(?s)if LegacyKeptByChoice and \(LegacyOutcome = 'keep'\) then\s+RememberLegacyKept\(\);" 'Setup must remember Keep only once Legacy was actually kept.'
 Assert-Match $iss "ExpandConstant\('\{userappdata\}\\PadRelay-Next\\legacy-question\.seen'\)" 'The Keep marker must sit beside the PadRelay profiles.'
 $filesSection = [regex]::Match($iss, '(?s)\[Files\](.*?)(\r?\n\[)').Groups[1].Value
 Assert-NotMatch $filesSection 'PadRelayBridge' 'The native transport needs no Go bridge.'
