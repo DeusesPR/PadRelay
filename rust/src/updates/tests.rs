@@ -704,16 +704,16 @@ fn first_check_can_opt_in_before_saving_any_profile() {
 }
 
 #[test]
-fn upgrade_feed_offers_2_0_2_to_earlier_2_0_releases() {
-    let tag = "padrelay-next-v2.0.2";
+fn upgrade_feed_offers_2_0_3_to_earlier_2_0_releases() {
+    let tag = "padrelay-next-v2.0.3";
     for files in [WINDOWS_FILES, LINUX_FILES] {
         let body = list(vec![published(tag, files[0])]);
-        for current in ["2.0.1", "2.0.0", "2.0.0-rc.1", "2.0.0-rc.2"] {
+        for current in ["2.0.2", "2.0.1", "2.0.0", "2.0.0-rc.1", "2.0.0-rc.2"] {
             let found = offer(&body, current, files).expect(current);
-            assert_eq!(found.version, "2.0.2");
+            assert_eq!(found.version, "2.0.3");
             assert_eq!(found.tag, tag);
             assert_eq!(found.page, page_url(tag));
         }
-        assert!(offer(&body, "2.0.2", files).is_none());
+        assert!(offer(&body, "2.0.3", files).is_none());
     }
 }
