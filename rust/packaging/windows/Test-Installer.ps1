@@ -90,7 +90,14 @@ Assert-Match $iss "(?s)PrepareDriverChange\(WizardSilent, DriverPresentAtStart, 
 Assert-Match $iss 'SelectedValueIndex := 1' 'Skip must be the default so Install is an explicit choice.'
 Assert-Match $iss 'Skip the driver\. I can still edit and test' 'The choice page must offer skip and still allow editing and testing.'
 Assert-Match $iss 'procedure OfferDriverInstall\(\);' 'Driver setup must be a procedure so it cannot abort PrepareToInstall by returning an error.'
-Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
+Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if \(Result <> ''''\) and WizardSilent then\s+Result := CloseRunningPadRelay\(\)\s+else if \(Result <> ''''\) and RetryFileCheck\(Result\) then\s+Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
+$closeRunning = Get-Content -LiteralPath (Join-Path $packagingDir 'CloseRunning.iss') -Raw
+$instanceRs = Get-Content -LiteralPath (Join-Path $repoRoot 'rust\src\instance\windows.rs') -Raw
+Assert-Match $iss '#include "CloseRunning\.iss"' 'Installer must include CloseRunning.iss.'
+Assert-Match $instanceRs 'const LIVE: &str = r"Local\\PadRelay\.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C";' 'The editor lock key must match the quit event Setup signals.'
+Assert-Match $closeRunning "PadRelayQuitEvent = 'Local\\PadRelay\.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C\.Quit'" 'Setup must signal the editor''s clean-quit event before replacing files.'
+Assert-Match $iss '(?s)function RetryFileCheck.*?Problem := CloseRunningPadRelay\(\);.*?TaskDialogMsgBox' 'Setup must close PadRelay automatically before asking the player anything.'
+Assert-Match $closeRunning 'StartsWith\(\$d, \[StringComparison\]::OrdinalIgnoreCase\)' 'Setup may only close PadRelay processes started from its own install folder.'
 
 $offerPath = Join-Path $packagingDir 'DriverOffer.iss'
 $offer = Get-Content -LiteralPath $offerPath -Raw
@@ -170,6 +177,14 @@ if ($Iscc) {
     & $legacyProbeScript -Iscc $Iscc
 } else {
     & $legacyProbeScript
+}
+
+# 2c. Probe that Setup closes a running PadRelay from its own folder only.
+$closeProbeScript = Join-Path $packagingDir 'Test-CloseRunning.ps1'
+if ($Iscc) {
+    & $closeProbeScript -Iscc $Iscc
+} else {
+    & $closeProbeScript
 }
 
 # 3. Optional build + metadata verification (never executes installer)

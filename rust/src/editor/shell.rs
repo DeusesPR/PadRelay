@@ -389,6 +389,21 @@ impl Editor {
     /// Launching the desktop shortcut again follows the tray's Open editor path.
     /// Leave the request queued until any in-flight Play/Pause has settled.
     pub fn activate(&mut self, w: &App, instance: &crate::instance::Instance) {
+        if instance.quit_requested() {
+            // Setup is replacing PadRelay's files. Never discard edits for it:
+            // show them instead and let the player choose Try again in Setup.
+            if self.book.dirty() || w.get_creating() {
+                super::focus::show(w);
+                w.set_hint(
+                    "Setup is waiting to update PadRelay. Save or undo your changes, then choose Try again in Setup."
+                        .into(),
+                );
+            } else {
+                // Returning from the event loop drops the relay child too.
+                let _ = slint::quit_event_loop();
+            }
+            return;
+        }
         if !self.opening
             && instance.requested()
             && let Err(e) = self.tray_command(w, Command::Editor)

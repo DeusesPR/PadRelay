@@ -122,6 +122,11 @@ fn claim(dir: &Path, offline: bool, activate: bool) -> io::Result<Option<Instanc
 }
 
 impl Instance {
+    /// Only the Windows installer asks a running editor to quit.
+    pub fn quit_requested(&self) -> bool {
+        false
+    }
+
     pub fn requested(&self) -> bool {
         let Some(wake) = &self.wake else { return false };
         let mut pending = false;

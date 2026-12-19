@@ -29,6 +29,9 @@ unsafe extern "system" {
 
 pub struct Instance {
     event: OwnedHandle,
+    // Setup signals this before replacing files so a running editor (or its
+    // background sign-in/tray session) can stop the relay and exit cleanly.
+    quit: Option<OwnedHandle>,
     _lock: OwnedHandle,
 }
 
@@ -83,9 +86,15 @@ fn claim(key: &str, activate: bool) -> io::Result<Option<Instance>> {
     if h.is_null() {
         return Err(io::Error::last_os_error());
     }
+    let quit = wide(&format!("{key}.Quit"));
+    // SAFETY: the name is terminated. A missing quit event only disables
+    // Setup's clean close; Setup can still ask the player to quit.
+    let q = unsafe { CreateEventW(ptr::null(), 0, 0, quit.as_ptr()) };
     Ok(Some(Instance {
         // SAFETY: CreateEventW succeeded.
         event: unsafe { OwnedHandle::from_raw_handle(h) },
+        // SAFETY: CreateEventW returned an owned handle when non-null.
+        quit: (!q.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(q) }),
         _lock: lock,
     }))
 }
@@ -95,6 +104,30 @@ impl Instance {
         // SAFETY: the event lives for the duration of this zero-timeout wait.
         unsafe { WaitForSingleObject(self.event.as_raw_handle(), 0) == 0 }
     }
+
+    /// Setup asked this editor to quit so it can replace PadRelay's files.
+    pub fn quit_requested(&self) -> bool {
+        // SAFETY: the event lives for the duration of this zero-timeout wait.
+        self.quit
+            .as_ref()
+            .is_some_and(|q| unsafe { WaitForSingleObject(q.as_raw_handle(), 0) == 0 })
+    }
+}
+
+#[test]
+fn setup_can_ask_the_editor_to_quit() {
+    let key = format!(r"Local\PadRelay.Next.QuitTest.{}", std::process::id());
+    let first = claim(&key, true).unwrap().unwrap();
+    assert!(!first.quit_requested());
+    let name = wide(&format!("{key}.Quit"));
+    // SAFETY: the name is terminated; the handle is checked and owned below.
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    assert!(!h.is_null());
+    let setup = unsafe { OwnedHandle::from_raw_handle(h) };
+    assert!(unsafe { SetEvent(setup.as_raw_handle()) } != 0);
+    assert!(first.quit_requested());
+    assert!(!first.quit_requested());
+    assert!(!first.requested());
 }
 
 #[test]

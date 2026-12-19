@@ -67,7 +67,7 @@ WizardSelectTasks=Optional shortcuts
 SelectTasksDesc=Choose optional shortcuts for PadRelay.
 SelectTasksLabel2=Sign-in auto-start is optional and managed inside PadRelay only. Setup does not change Windows startup entries.
 WizardReady=Ready to install PadRelay
-ReadyLabel1=Setup installs PadRelay into your per-user folder. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
+ReadyLabel1=Setup installs PadRelay into your per-user folder and closes a running PadRelay automatically. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
 ReadyLabel2a=Choose Install to continue or Back to review your choices.
 ReadyLabel2b=Choose Install to continue.
 ReadyMemoTasks=Optional shortcuts
@@ -125,6 +125,7 @@ var
 
 #include "DriverOffer.iss"
 #include "LegacyUpgrade.iss"
+#include "CloseRunning.iss"
 
 // Read the existing link through the Windows shell, without resolving or
 // launching it. The unused methods preserve the COM vtable positions.
@@ -561,18 +562,77 @@ begin
     Reason;
 end;
 
+// Poll briefly: PadRelay's own updater quits right after starting Setup.
+function WaitForInstallFiles(Milliseconds: Integer): String;
+var
+  Waited: Integer;
+begin
+  Result := CheckInstallFiles();
+  Waited := 0;
+  while (Result <> '') and (Waited < Milliseconds) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+    Result := CheckInstallFiles();
+  end;
+end;
+
+procedure ForceClosePadRelay();
+begin
+  ForceClosePadRelayIn(ExpandConstant('{app}'));
+end;
+
+// Close PadRelay without user input. A version that supports Setup's quit
+// request exits cleanly and keeps unsaved editor changes by refusing to quit.
+// Older versions (2.0.3 and earlier) cannot be asked, so they are closed
+// directly; their in-app updater already refuses to run with unsaved changes.
+function CloseRunningPadRelay(): String;
+begin
+  Result := WaitForInstallFiles(3000);
+  if Result = '' then
+    Exit;
+  if AskPadRelayToQuit() then
+    Result := WaitForInstallFiles(10000)
+  else
+  begin
+    Log('PadRelay does not support a clean quit request; closing it directly.');
+    ForceClosePadRelay();
+    Result := WaitForInstallFiles(5000);
+  end;
+end;
+
 function RetryFileCheck(Problem: String): Boolean;
+var
+  Labels: TArrayOfString;
 begin
   Result := True;
+  if Problem = '' then
+    Exit;
+  Problem := CloseRunningPadRelay();
+  SetArrayLength(Labels, 2);
+  Labels[0] := 'Close PadRelay and continue';
+  Labels[1] := 'Try again';
   while Problem <> '' do
   begin
-    if SuppressibleMsgBox(Problem + #13#10#13#10 + 'Choose Retry to continue.',
-        mbInformation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
-    begin
-      Result := False;
-      Exit;
+    case TaskDialogMsgBox('PadRelay is still open',
+        'Setup closes PadRelay automatically, but PadRelay stayed open, usually because it has changes that are not saved yet.' + #13#10#13#10 +
+        'To keep them, save them in PadRelay, then choose Try again. ' +
+        'Choose Close PadRelay and continue to discard them and update now. Saved profiles are always kept.' + #13#10#13#10 +
+        Problem,
+        mbConfirmation, MB_YESNOCANCEL, Labels, 0) of
+      IDYES:
+        begin
+          ForceClosePadRelay();
+          Problem := WaitForInstallFiles(5000);
+        end;
+      IDNO:
+        Problem := CloseRunningPadRelay();
+    else
+      begin
+        Result := False;
+        Exit;
+      end;
     end;
-    Problem := CheckInstallFiles();
   end;
 end;
 
@@ -591,6 +651,10 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // A skipped, canceled, or failed driver check or Legacy removal must not abort installation.
   Result := CheckInstallFiles();
+  if (Result <> '') and WizardSilent then
+    Result := CloseRunningPadRelay()
+  else if (Result <> '') and RetryFileCheck(Result) then
+    Result := CheckInstallFiles();
   if Result <> '' then
     Exit;
   RemoveLegacyIfChosen();
@@ -609,7 +673,11 @@ var
 begin
   Problem := CheckInstallFiles();
   if UninstallSilent then
-    Result := (Problem = '')
+  begin
+    if Problem <> '' then
+      Problem := CloseRunningPadRelay();
+    Result := (Problem = '');
+  end
   else
     Result := RetryFileCheck(Problem);
   if Result and (not UninstallSilent) and
