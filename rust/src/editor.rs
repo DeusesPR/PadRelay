@@ -754,6 +754,8 @@ impl Editor {
                     | "health"
                     | "fix-driver"
                     | "fix-legacy"
+                    | "fix-signin-update"
+                    | "fix-signin-start"
                     | "players"
                     | "quit"
                     | "updates"

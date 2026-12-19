@@ -76,7 +76,7 @@ export component Setup inherits VerticalLayout {
         spacing:10px; height:38px;
         Muted {text:"Checks controller access, input delivery and other mapping apps. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
         CopyButton {data:root.summary;}
-        KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking;hit=>{root.again();}}
+        KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking && !root.signin-busy;hit=>{root.again();}}
     }
     scroll := ScrollView {
         horizontal-scrollbar-policy:always-off;

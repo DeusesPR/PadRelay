@@ -149,7 +149,12 @@ fn win32_hint(win32: u32) -> &'static str {
     }
 }
 
-pub(crate) fn decode_exit_code(code: u32) -> String {
+pub(crate) fn decode_exit_code(action: &str, code: u32) -> String {
+    let verb = if action == "disable" {
+        "Disabling"
+    } else {
+        "Updating"
+    };
     if (code & EXIT_MAGIC_MASK) == EXIT_MAGIC {
         let step_byte = ((code >> 16) & 0xFF) as u8;
         let win32 = code & 0xFFFF;
@@ -160,12 +165,12 @@ pub(crate) fn decode_exit_code(code: u32) -> String {
                 ".".to_string()
             };
             return format!(
-                "Updating the sign-in service failed: {}{detail}",
+                "{verb} the sign-in service failed: {}{detail}",
                 step.label()
             );
         }
     }
-    format!("Updating the sign-in service failed (exit code {code}).")
+    format!("{verb} the sign-in service failed (exit code {code}).")
 }
 
 fn last_win32() -> u32 {
@@ -689,7 +694,7 @@ fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
         GetExitCodeProcess(proc_guard.0, &mut code);
     }
     if code != 0 {
-        return Err(decode_exit_code(code));
+        return Err(decode_exit_code(action, code));
     }
     let next = status();
     if action == "enable" && next != Status::Enabled {
@@ -802,7 +807,10 @@ fn copy_verified(src: &Path, dst: &Path) -> Result<(), (u32, String)> {
             format!("Refusing symlink or junction at {}", dst.display()),
         ));
     }
-    if dst.is_file() && file_digest(src).ok() == file_digest(dst).ok() {
+    if dst.is_file()
+        && let (Ok(a), Ok(b)) = (file_digest(src), file_digest(dst))
+        && a == b
+    {
         return Ok(());
     }
     let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
@@ -1339,7 +1347,8 @@ mod tests {
     fn structured_exit_codes_roundtrip_and_explain_common_win32_errors() {
         let code = ManageError::new(Step::CopyCli, 32, "busy").exit_code();
         assert!(code > 0);
-        let msg = decode_exit_code(code as u32);
+        let msg = decode_exit_code("enable", code as u32);
+        assert!(msg.starts_with("Updating "));
         assert!(msg.contains("PadRelay-Next-CLI.exe"));
         assert!(msg.contains("error 32"));
         assert!(msg.contains("Restart Windows"));
@@ -1351,10 +1360,24 @@ mod tests {
             (Step::DeleteService, 1072, "marked for deletion"),
         ] {
             let encoded = ManageError::new(step, win32, "x").exit_code() as u32;
-            let decoded = decode_exit_code(encoded);
+            let action = if step == Step::DeleteService {
+                "disable"
+            } else {
+                "enable"
+            };
+            let decoded = decode_exit_code(action, encoded);
+            assert!(
+                decoded.starts_with(if action == "disable" {
+                    "Disabling "
+                } else {
+                    "Updating "
+                }),
+                "{decoded}"
+            );
             assert!(decoded.contains(needle), "{decoded}");
         }
-        assert!(decode_exit_code(42).contains("exit code 42"));
+        assert!(decode_exit_code("enable", 42).contains("exit code 42"));
+        assert!(decode_exit_code("disable", 42).starts_with("Disabling "));
     }
 
     #[test]

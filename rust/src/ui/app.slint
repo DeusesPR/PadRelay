@@ -621,7 +621,7 @@ export component App inherits Window {
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
                         root.page=="double-input" ? (root.low ? 214px : 350px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
-                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) + (root.update-note!="" ? 30px : 0px) :
+                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) + (root.update-note!="" ? 30px : 0px) + (root.signin-error!="" ? 64px : 0px) :
                         root.page=="updates" ? 444px + (root.update-note!="" ? 30px : 0px) :
                         root.page=="release" && root.release-info.notes!="" ? (root.small ? 540px : 600px) :
                         444px;
