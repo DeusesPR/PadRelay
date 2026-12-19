@@ -132,6 +132,9 @@ component AxisPlot inherits Rectangle {
     in property <int> index;
     in property <bool> trigger;
     background: Ink.panel; border-radius: 12px; min-height:195px;
+    // Share the row by stretch alone: the live reading changes width with
+    // every sample, and must not resize or move the plot.
+    preferred-width: 0px;
     VerticalLayout {
         padding:15px;spacing:9px;
         Label {text:root.title;horizontal-alignment:center;font-size:16px;font-weight:600;height:22px;}
@@ -196,8 +199,9 @@ export component Calibrate inherits VerticalLayout {
         spacing:12px;vertical-stretch:1;
         HorizontalLayout {
             spacing:12px;vertical-stretch:1;
-            for side in [0,1] : AxisPlot {
-                visible:root.tab!=2 || side==0;
+            // Gyro has one plot. A hidden second plot would still take a share
+            // of the row.
+            for side in (root.tab==2 ? [0] : [0,1]) : AxisPlot {
                 title:root.tab==2?"Gyroscope":root.tab==1?(side==0?"L2  ·  Left trigger":"R2  ·  Right trigger"):(side==0?"Left stick":"Right stick");
                 trigger:root.tab==1; index:side * 5; numbers:root.values;reading:root.readings[side];
                 horizontal-stretch:1;
