@@ -913,9 +913,8 @@ impl Editor {
             "health" => self.setup(w)?,
             "fix-driver" => self.fix_command(w, padrelay::health::Fix::Driver)?,
             "fix-legacy" => self.fix_command(w, padrelay::health::Fix::Legacy)?,
-            "fix-signin-update" | "fix-signin-start" => {
-                self.version.start_signin_repair(w, true)?;
-            }
+            "fix-signin-update" => self.fix_command(w, padrelay::health::Fix::SigninUpdate)?,
+            "fix-signin-start" => self.fix_command(w, padrelay::health::Fix::SigninStart)?,
             "startup" => self.shell.toggle_startup(w)?,
             "quit" => self.quit(w)?,
             _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
@@ -1169,7 +1168,7 @@ impl Editor {
             self.launch_update(w, ready);
         }
         if tick.recheck_setup {
-            let _ = self.setup(w);
+            self.recheck_after_signin(w);
         }
         self.repair_tick(w);
         self.sharing.tick(w);

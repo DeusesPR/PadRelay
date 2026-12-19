@@ -182,38 +182,20 @@ pub fn cli_command_code(action: &str) -> Result<String, (i32, String)> {
     }
 }
 
-/// Always install, update, or start the sign-in service (never disables).
-/// Designed to run off the UI thread while Windows UAC is shown.
-pub fn repair_from_ui(owner_hwnd: isize) -> Result<Status, String> {
+/// Apply the action the user chose. A repair always enables the service,
+/// even when the last status read by the Updates page was Enabled.
+pub fn set_enabled_from_ui(enable: bool, owner_hwnd: isize) -> Result<Status, String> {
     #[cfg(windows)]
     {
-        manage::enable_with_owner(owner_hwnd)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = owner_hwnd;
-        Err("Windows sign-in controller support is only available on Windows.".into())
-    }
-}
-
-/// Toggle, repair, or disable the sign-in service from the UI updates panel.
-/// Designed to run off the UI thread while Windows UAC is shown.
-pub fn toggle_or_repair_from_ui_with_owner(
-    current: Status,
-    force_disable: bool,
-    owner_hwnd: isize,
-) -> Result<Status, String> {
-    #[cfg(windows)]
-    {
-        if force_disable || current.is_enabled() {
-            manage::disable_with_owner(owner_hwnd)
-        } else {
+        if enable {
             manage::enable_with_owner(owner_hwnd)
+        } else {
+            manage::disable_with_owner(owner_hwnd)
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (current, force_disable, owner_hwnd);
+        let _ = (enable, owner_hwnd);
         Err("Windows sign-in controller support is only available on Windows.".into())
     }
 }

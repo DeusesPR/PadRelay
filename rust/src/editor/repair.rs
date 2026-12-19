@@ -41,12 +41,11 @@ pub(super) fn key(fix: Fix) -> &'static str {
 }
 
 impl Editor {
-    /// Install driver / Remove Legacy on the Check setup page.
+    /// Sign-in repairs keep PadRelay open. Only Setup needs the editor to close.
     pub(super) fn fix_command(&mut self, w: &App, fix: Fix) -> Result<(), String> {
         if self.repair.task.is_some() {
             return Ok(());
         }
-        self.can_fix(w)?;
         let (title, text) = match fix {
             Fix::Driver => (
                 "Install the virtual controller driver",
@@ -57,9 +56,10 @@ impl Editor {
                 "PadRelay downloads its Setup from GitHub and checks it. Setup removes PadRelay Legacy and keeps your Legacy profiles and the usbip-win2 driver. PadRelay closes while Setup runs and reopens when it is done.\n\nContinue?",
             ),
             Fix::SigninUpdate | Fix::SigninStart => {
-                return self.version.start_signin_repair(w, true);
+                return self.version.start_signin_change(w, true);
             }
         };
+        self.can_fix(w)?;
         if !super::confirm(title, text) {
             return Ok(());
         }

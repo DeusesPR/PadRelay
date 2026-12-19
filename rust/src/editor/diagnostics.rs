@@ -213,6 +213,18 @@ impl Editor {
         if self.tools.health.is_some() {
             return Ok(());
         }
+        self.scan_setup(w)
+    }
+
+    pub(super) fn recheck_after_signin(&mut self, w: &App) {
+        // Supersede any scan begun while Windows was still applying the change.
+        // Keep a failure message next to the newly offered action.
+        if let Err(error) = self.scan_setup(w) {
+            w.set_hint(error.into());
+        }
+    }
+
+    fn scan_setup(&mut self, w: &App) -> Result<(), String> {
         let session = self.route.session(self.shell.offline);
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
@@ -236,7 +248,9 @@ impl Editor {
         w.set_checking(true);
         w.set_setup_summary("".into());
         w.set_setup_lines(Default::default());
-        w.set_hint("Checking local setup…".into());
+        if w.get_signin_error().is_empty() {
+            w.set_hint("Checking local setup…".into());
+        }
         Ok(())
     }
     pub(super) fn signal(&self) -> padrelay::signal::Reading {
@@ -275,7 +289,7 @@ impl Editor {
                     })));
                     self.tools.health = None;
                     w.set_checking(false);
-                    if w.get_page() == "health" {
+                    if w.get_page() == "health" && w.get_signin_error().is_empty() {
                         w.set_hint("Check complete. The summary leaves out personal paths.".into());
                     }
                 }

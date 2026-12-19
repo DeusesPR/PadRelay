@@ -30,7 +30,6 @@ pub(super) struct Version {
     offline: bool,
     signin: signin::Status,
     signin_error: String,
-    signin_recheck_setup: bool,
     signin_task: Option<Receiver<Result<signin::Status, String>>>,
     /// What happened to the last in-app update, read once at startup.
     outcome: Option<Outcome>,
@@ -60,7 +59,6 @@ impl Version {
             offline,
             signin: initial_signin,
             signin_error: String::new(),
-            signin_recheck_setup: false,
             signin_task: None,
             // Setup reopens PadRelay with --after-update once it is done or
             // canceled. Any other start leaves the note while Setup still
@@ -137,7 +135,7 @@ impl Version {
         self.apply_signin(w);
     }
 
-    pub(super) fn start_signin_repair(&mut self, w: &App, from_health: bool) -> Result<(), String> {
+    pub(super) fn start_signin_change(&mut self, w: &App, enable: bool) -> Result<(), String> {
         if self.offline || !cfg!(windows) {
             return Err("Windows sign-in configuration is unavailable in this session.".into());
         }
@@ -145,41 +143,12 @@ impl Version {
             return Ok(());
         }
         self.signin_error.clear();
-        self.signin_recheck_setup = from_health;
         let owner = super::dialog::owner_hwnd();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("padrelay-signin".into())
             .spawn(move || {
-                let _ = tx.send(signin::repair_from_ui(owner));
-            })
-            .map_err(|e| format!("Could not start sign-in setup task: {e}"))?;
-        self.signin_task = Some(rx);
-        self.apply_signin(w);
-        w.set_hint("Confirm the Windows prompt to update sign-in controller support.".into());
-        Ok(())
-    }
-
-    fn start_signin_change(&mut self, w: &App, force_disable: bool) -> Result<(), String> {
-        if self.offline || !cfg!(windows) {
-            return Err("Windows sign-in configuration is unavailable in this session.".into());
-        }
-        if self.signin_task.is_some() {
-            return Ok(());
-        }
-        self.signin_error.clear();
-        self.signin_recheck_setup = false;
-        let current = self.signin;
-        let owner = super::dialog::owner_hwnd();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("padrelay-signin".into())
-            .spawn(move || {
-                let _ = tx.send(signin::toggle_or_repair_from_ui_with_owner(
-                    current,
-                    force_disable,
-                    owner,
-                ));
+                let _ = tx.send(signin::set_enabled_from_ui(enable, owner));
             })
             .map_err(|e| format!("Could not start sign-in setup task: {e}"))?;
         self.signin_task = Some(rx);
@@ -330,23 +299,20 @@ impl Version {
                     self.signin = next;
                     self.signin_error.clear();
                     self.signin_task = None;
-                    let from_health = std::mem::take(&mut self.signin_recheck_setup);
                     self.apply_signin(w);
                     w.set_hint(next.summary().into());
-                    if from_health && w.get_page() == "health" {
-                        recheck_setup = true;
-                    }
+                    recheck_setup = w.get_page() == "health";
                 }
                 Ok(Err(error)) => {
                     self.signin_task = None;
-                    self.signin_recheck_setup = false;
                     self.signin_error = error.clone();
                     self.refresh_signin_status(w);
+                    // Files can be current even if Windows failed to start the service.
+                    recheck_setup = w.get_page() == "health" && self.signin.needs_repair();
                     w.set_hint(error.into());
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.signin_task = None;
-                    self.signin_recheck_setup = false;
                     self.signin_error = "Sign-in service task stopped unexpectedly.".into();
                     self.refresh_signin_status(w);
                     w.set_hint(self.signin_error.as_str().into());
@@ -503,9 +469,8 @@ impl Editor {
             return Ok(());
         }
         if matches!(cmd, "update-signin" | "update-signin-disable") {
-            return self
-                .version
-                .start_signin_change(w, cmd == "update-signin-disable");
+            let enable = cmd == "update-signin" && !self.version.signin.is_enabled();
+            return self.version.start_signin_change(w, enable);
         }
         if cmd == "update-log" {
             let log = self
@@ -566,7 +531,7 @@ impl Editor {
             self.launch_update(w, ready);
         }
         if tick.recheck_setup {
-            let _ = self.setup(w);
+            self.recheck_after_signin(w);
         }
         self.version.refresh(w);
         Ok(())
