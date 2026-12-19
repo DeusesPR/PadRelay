@@ -37,23 +37,34 @@ $otherDir = Join-Path $root 'OtherCopy'
 $visibleDir = Join-Path $root 'Visible'
 $popupDir = Join-Path $root 'PopupOnly'
 New-Item -ItemType Directory -Path $appDir, $otherDir, $visibleDir, $popupDir | Out-Null
-$ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
 $stand = @()
 $quit = $null
 try {
-    foreach ($dir in @($appDir, $otherDir)) {
-        Copy-Item -LiteralPath $ping -Destination (Join-Path $dir 'PadRelay-Next.exe')
+    # One stand-in program that sleeps, whatever its arguments. With `run` it
+    # also starts its own `--relay` child, like a terminal play session.
+    $standExe = Join-Path $root 'stand-in.exe'
+    Add-Type -OutputType WindowsApplication -OutputAssembly $standExe -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Threading;
+static class StandIn {
+  static void Main(string[] args) {
+    if (args.Length > 0 && args[0] == "run")
+      Process.Start(Process.GetCurrentProcess().MainModule.FileName, "--relay");
+    Thread.Sleep(120000);
+  }
+}
+'@
+    function Start-StandIn([string]$Path, [string]$Arguments) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+        Copy-Item -LiteralPath $standExe -Destination $Path -Force
+        if ($Arguments) { Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru }
+        else { Start-Process -FilePath $Path -PassThru }
     }
-    Copy-Item -LiteralPath $ping -Destination (Join-Path $appDir 'PadRelay-Next-CLI.exe')
-    foreach ($exe in @((Join-Path $appDir 'PadRelay-Next.exe'), (Join-Path $appDir 'PadRelay-Next-CLI.exe'), (Join-Path $otherDir 'PadRelay-Next.exe'))) {
-        $stand += Start-Process -FilePath $exe -ArgumentList '-n 120 127.0.0.1' -WindowStyle Hidden -PassThru
-    }
-    # A stand-in relay child: a renamed cmd.exe looping on built-ins only,
-    # whose command line ends with --relay like PadRelay's real relay.
-    $relayExe = Join-Path $appDir 'relay\PadRelay-Next.exe'
-    New-Item -ItemType Directory -Path (Split-Path -Parent $relayExe) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $relayExe
-    $stand += Start-Process -FilePath $relayExe -ArgumentList '/d /c for /l %i in (1,0,2) do @rem --relay' -WindowStyle Hidden -PassThru
+    $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next.exe') ''                       # 0 desktop app
+    $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next-CLI.exe') 'run'                # 1 CLI session
+    $stand += Start-StandIn (Join-Path $otherDir 'PadRelay-Next.exe') ''                     # 2 other folder
+    $stand += Start-StandIn (Join-Path $appDir 'relay\PadRelay-Next.exe') '--relay'         # 3 desktop relay
     # A PadRelay copy with a window on screen (renamed Windows PowerShell).
     $visibleExe = Join-Path $visibleDir 'PadRelay-Next.exe'
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Destination $visibleExe
@@ -98,6 +109,19 @@ Start-Sleep -Seconds 120
     if ($stand[5].HasExited) { throw "Popup stand-in did not start (exit $($stand[5].ExitCode))." }
     # .NET picks the visible popup as MainWindowHandle; that was the old false positive.
     if ((Get-Process -Id $stand[5].Id).MainWindowHandle -eq [IntPtr]::Zero) { throw 'Popup stand-in window is not visible.' }
+    $stand += Start-StandIn (Join-Path $appDir 'play\PadRelay-Next.exe') '--play'            # 6 sign-in session
+    $stand += Start-StandIn (Join-Path $appDir 'launch\PadRelay-Next.exe') 'launch -- "C:\Games\Some Game\game.exe" -windowed'  # 7 Steam launch option
+    $stand += Start-StandIn (Join-Path $appDir 'conf\PadRelay-Next.exe') 'configure'         # 8 unsaved draft
+    $stand += Start-StandIn (Join-Path $appDir 'term\PadRelay-Next.exe') 'run'               # 9 terminal play
+    Start-Sleep -Seconds 2
+    function Get-Child([int]$ParentId) {
+        $c = Get-CimInstance Win32_Process -Filter "ParentProcessId=$ParentId" | Select-Object -First 1
+        if (-not $c) { throw "Stand-in $ParentId did not start its relay child." }
+        Get-Process -Id $c.ProcessId
+    }
+    $cliRelay = Get-Child $stand[1].Id
+    $termRelay = Get-Child $stand[9].Id
+    $stand += $cliRelay, $termRelay                                                           # 10, 11
     Start-Sleep -Milliseconds 300
 
     Copy-Item -LiteralPath $helperSource -Destination (Join-Path $root 'CloseRunning.iss')
@@ -157,21 +181,26 @@ end;
     #    install folder's processes are closed.
     $text = Invoke-Probe 'force'
     if ($text -notmatch 'quit signalled=no') { throw 'Quit request must report no when no editor listens.' }
-    if (-not $stand[0].WaitForExit(5000)) { Write-Host $text; throw 'PadRelay-Next.exe in the install folder was not closed.' }
+    foreach ($i in 0, 3, 6) {
+        if (-not $stand[$i].WaitForExit(6000)) { Write-Host $text; throw "Desktop stand-in $i in the install folder was not closed." }
+    }
     Start-Sleep -Milliseconds 500
-    if ($stand[1].HasExited) { throw 'Automatic close must leave PadRelay-Next-CLI.exe sessions running.' }
-    if (-not $stand[3].WaitForExit(5000)) { throw 'A leftover --relay child in the install folder was not closed.' }
-    if ($stand[2].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
-    if ($stand[4].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+    $names = @{ 1 = 'CLI session'; 2 = 'other-folder copy'; 4 = 'visible-window copy'; 5 = 'popup copy';
+                7 = 'Steam launch option (launch --)'; 8 = 'configure draft'; 9 = 'terminal run';
+                10 = 'CLI relay'; 11 = 'relay of a terminal run' }
+    foreach ($i in $names.Keys) {
+        if ($stand[$i].HasExited) { throw "Automatic close must leave the $($names[$i]) running." }
+    }
     if ($text -notmatch 'window app=no') { throw 'Background PadRelay processes must not count as an open window.' }
     if ($text -notmatch 'window visible=yes') { throw 'A PadRelay window on screen must be detected.' }
     if ($text -notmatch 'window popup=no') { throw 'A status popup alone must not count as an open window.' }
     if ($text -notmatch 'window missing=no') { throw 'A folder with no PadRelay running must not count as an open window.' }
-    if ($stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
-    # 1b. The player's explicit choice also closes command-line sessions.
+    # 1b. The player's explicit choice closes every PadRelay in the folder.
     $text = Invoke-Probe 'all' '1'
-    if (-not $stand[1].WaitForExit(5000)) { throw 'PadRelay-Next-CLI.exe in the install folder was not closed on explicit request.' }
+    foreach ($i in 1, 7, 8, 9, 10, 11) {
+        if (-not $stand[$i].WaitForExit(6000)) { throw "The $($names[$i]) was not closed on explicit request." }
+    }
     if ($stand[2].HasExited -or $stand[4].HasExited -or $stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
     # 2. A listening editor receives Setup's quit request.

@@ -28,22 +28,48 @@ begin
   CloseHandle(Handle);
 end;
 
-// Only processes whose path is inside Dir are touched: PadRelay-Next.exe (the
-// desktop app, tray, sign-in session and its relay) by default, and also
-// PadRelay-Next-CLI.exe with -All. Command-line sessions can hold an unsaved
-// `configure` draft or a game started through the Steam launch option, so
-// Setup closes them only when the player chooses to. Win32_Process paths work
-// from 32-bit and 64-bit Setup alike.
+// Only processes whose path is inside Dir are touched. By default only the
+// desktop app is closed: PadRelay-Next.exe with no arguments or only its own
+// options (tray, editor, --play sign-in session) and its --relay children.
+// Terminal commands (the Steam launch option `launch`, `configure`, `run`, ...)
+// can hold an unsaved draft or a running game, so they, every
+// PadRelay-Next-CLI.exe, and their relays are closed only with -All, when the
+// player chooses to. Win32_Process works from 32-bit and 64-bit Setup alike.
 function PadRelayCloseScript(): String;
 begin
   Result :=
     'param([string]$Dir, [switch]$CheckWindow, [switch]$All)' + #13#10 +
     '$ErrorActionPreference = ''SilentlyContinue''' + #13#10 +
     '$d = $Dir.TrimEnd(''\'') + ''\''' + #13#10 +
+    '$desktopOptions = ''^--(relay|offline|steam-input|play|edit-profile|review-layout|review-sound)$''' + #13#10 +
+    'function Get-FirstArg([string]$Line) {' + #13#10 +
+    '  if ($Line -match ''^\s*("[^"]*"|\S+)\s*("[^"]*"|\S*)'') { return $Matches[2].Trim(''"'') }' + #13#10 +
+    '  return $null' + #13#10 +
+    '}' + #13#10 +
+    '# The desktop app: PadRelay-Next.exe with no arguments or only its own options' + #13#10 +
+    '# (tray, editor, --play sign-in session, --relay). Terminal commands such as' + #13#10 +
+    '# launch (the Steam launch option), configure or run, every' + #13#10 +
+    '# PadRelay-Next-CLI.exe, and relays started by them are left alone unless -All.' + #13#10 +
+    'function Test-Desktop($p, $byId) {' + #13#10 +
+    '  if ($p.Name -ne ''PadRelay-Next.exe'' -or $null -eq $p.CommandLine) { return $false }' + #13#10 +
+    '  $first = Get-FirstArg $p.CommandLine' + #13#10 +
+    '  if ($null -eq $first) { return $false }' + #13#10 +
+    '  if ($first -eq '''') { return $true }' + #13#10 +
+    '  if ($first -notmatch $desktopOptions) { return $false }' + #13#10 +
+    '  if ($first -eq ''--relay'') {' + #13#10 +
+    '    $parent = $byId[[uint32]$p.ParentProcessId]' + #13#10 +
+    '    if ($parent -and -not (Test-Desktop $parent $byId)) { return $false }' + #13#10 +
+    '  }' + #13#10 +
+    '  return $true' + #13#10 +
+    '}' + #13#10 +
     'function Get-Mine {' + #13#10 +
-    '  @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
-    '    ($_.Name -eq ''PadRelay-Next.exe'' -or (($All -or $CheckWindow) -and $_.Name -eq ''PadRelay-Next-CLI.exe'')) -and' + #13#10 +
+    '  $found = @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
+    '    ($_.Name -eq ''PadRelay-Next.exe'' -or $_.Name -eq ''PadRelay-Next-CLI.exe'') -and' + #13#10 +
     '    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })' + #13#10 +
+    '  if ($All -or $CheckWindow) { return $found }' + #13#10 +
+    '  $byId = @{}' + #13#10 +
+    '  foreach ($p in $found) { $byId[[uint32]$p.ProcessId] = $p }' + #13#10 +
+    '  @($found | Where-Object { Test-Desktop $_ $byId })' + #13#10 +
     '}' + #13#10 +
     'if ($CheckWindow) {' + #13#10 +
     '  # Exit 0 only when sure no PadRelay window is on screen; any error exits 1' + #13#10 +
@@ -88,12 +114,13 @@ begin
     '}' + #13#10 +
     '$mine = Get-Mine' + #13#10 +
     '# Close front ends first: each relay child then sees its input end and' + #13#10 +
-    '# releases its virtual controllers itself. Stop anything left after 4 s.' + #13#10 +
+    '# releases its virtual controllers itself. Stop what is left after 4 s.' + #13#10 +
+    '$ids = @($mine | ForEach-Object { [uint32]$_.ProcessId })' + #13#10 +
     '$mine | Where-Object { $_.CommandLine -notmatch ''(^|\s)--relay(\s|$)'' } |' + #13#10 +
     '  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
     '$deadline = (Get-Date).AddSeconds(4)' + #13#10 +
-    'while ((Get-Mine).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
-    'Get-Mine | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
+    'while ((Get-Process -Id $ids).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
+    '$ids | ForEach-Object { Stop-Process -Id $_ -Force }' + #13#10 +
     'exit 0';
 end;
 
@@ -129,7 +156,7 @@ begin
 end;
 
 // Closes PadRelay processes from Dir, front ends first so relays end cleanly.
-// IncludeCommandLine also closes PadRelay-Next-CLI.exe sessions.
+// IncludeCommandLine also closes terminal and PadRelay-Next-CLI.exe sessions.
 procedure ForceClosePadRelayIn(Dir: String; IncludeCommandLine: Boolean);
 var
   Extra: String;

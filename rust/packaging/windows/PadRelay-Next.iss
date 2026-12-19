@@ -584,19 +584,18 @@ end;
 
 // Close PadRelay without asking. PadRelay 2.0.4 and later exit cleanly on
 // Setup's quit request and keep unsaved editor changes by refusing to quit.
-// Older versions cannot be asked: Setup closes the desktop app directly when
-// it runs only in the tray or background. With CloseOpenWindows false, an
-// older PadRelay with its window on screen is left for the player to decide.
-// Command-line sessions (an unsaved `configure` draft, a game started through
-// the Steam launch option) are never closed without the player's choice.
-function CloseRunningPadRelay(CloseOpenWindows: Boolean): String;
+// Older versions cannot be asked: Setup closes the desktop app directly only
+// when no PadRelay window is on screen (tray or background sign-in only).
+// Terminal sessions (an unsaved `configure` draft, a game started through the
+// Steam launch option) are never closed without the player's choice.
+function CloseRunningPadRelay(): String;
 begin
   Result := WaitForInstallFiles(3000);
   if Result = '' then
     Exit;
   if AskPadRelayToQuit() then
     Result := WaitForInstallFiles(10000)
-  else if CloseOpenWindows or not PadRelayWindowOpenIn(ExpandConstant('{app}')) then
+  else if not PadRelayWindowOpenIn(ExpandConstant('{app}')) then
   begin
     Log('PadRelay does not support a clean quit request; closing the desktop app directly.');
     ForceClosePadRelay(False);
@@ -611,7 +610,7 @@ begin
   Result := True;
   if Problem = '' then
     Exit;
-  Problem := CloseRunningPadRelay(False);
+  Problem := CloseRunningPadRelay();
   SetArrayLength(Labels, 2);
   Labels[0] := 'Try again';
   Labels[1] := 'Close PadRelay and continue';
@@ -619,13 +618,13 @@ begin
   begin
     case TaskDialogMsgBox('PadRelay is still open',
         'Setup closes PadRelay automatically, but PadRelay is still open. It may have changes that are not saved yet, ' +
-        'a PadRelay command-line session may be running, or a game may have been started through PadRelay''s Steam launch option.' + #13#10#13#10 +
+        'a PadRelay command-line session may be running, or a game started through PadRelay''s Steam launch option may still be running.' + #13#10#13#10 +
         'To keep your work, save it (or quit the game), then choose Try again. ' +
         'Choose Close PadRelay and continue to close every PadRelay now and discard unsaved changes. Saved profiles are always kept.' + #13#10#13#10 +
         Problem,
         mbConfirmation, MB_YESNOCANCEL, Labels, 0) of
       IDYES:
-        Problem := CloseRunningPadRelay(False);
+        Problem := CloseRunningPadRelay();
       IDNO:
         begin
           ForceClosePadRelay(True);
@@ -656,7 +655,7 @@ begin
   // A skipped, canceled, or failed driver check or Legacy removal must not abort installation.
   Result := CheckInstallFiles();
   if (Result <> '') and WizardSilent then
-    Result := CloseRunningPadRelay(True)
+    Result := CloseRunningPadRelay()
   else if (Result <> '') and RetryFileCheck(Result) then
     Result := CheckInstallFiles();
   if Result <> '' then
@@ -679,7 +678,7 @@ begin
   if UninstallSilent then
   begin
     if Problem <> '' then
-      Problem := CloseRunningPadRelay(True);
+      Problem := CloseRunningPadRelay();
     Result := (Problem = '');
   end
   else
