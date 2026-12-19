@@ -65,7 +65,11 @@ static class StandIn {
     $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next.exe') ''                       # 0 desktop app
     $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next-CLI.exe') 'run'                # 1 CLI session
     $stand += Start-StandIn (Join-Path $otherDir 'PadRelay-Next.exe') ''                     # 2 other folder
-    $stand += Start-StandIn (Join-Path $appDir 'relay\PadRelay-Next.exe') '--relay'         # 3 desktop relay
+    # 3: a relay with no PadRelay parent, alone in its own folder. It must count
+    #    as desktop (not a terminal session). Keeping it out of the install
+    #    folder leaves exactly one relay there, the case the 4 s grace covers.
+    $orphanDir = Join-Path $root 'Orphan'
+    $stand += Start-StandIn (Join-Path $orphanDir 'PadRelay-Next.exe') '--relay'
     # A PadRelay copy with a window on screen (renamed Windows PowerShell).
     $visibleExe = Join-Path $visibleDir 'PadRelay-Next.exe'
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Destination $visibleExe
@@ -118,7 +122,9 @@ Start-Sleep -Seconds 120
     function Get-Child([int]$ParentId) {
         $c = Get-CimInstance Win32_Process -Filter "ParentProcessId=$ParentId" | Select-Object -First 1
         if (-not $c) { throw "Stand-in $ParentId did not start its relay child." }
-        Get-Process -Id $c.ProcessId
+        $g = Get-Process -Id $c.ProcessId
+        $null = $g.Handle  # keep a handle so ExitTime can be read later
+        $g
     }
     $cliRelay = Get-Child $stand[1].Id
     $termRelay = Get-Child $stand[9].Id
@@ -153,6 +159,7 @@ begin
   Result := 'probe-checked';
   Log('terminal app=' + YesNo(TerminalPadRelayRunningIn(ExpandConstant('{param:APP}'))));
   Log('terminal other=' + YesNo(TerminalPadRelayRunningIn(ExpandConstant('{param:OTHER}'))));
+  Log('terminal orphan=' + YesNo(TerminalPadRelayRunningIn(ExpandConstant('{param:ORPHAN}'))));
   Log('quit signalled=' + YesNo(AskPadRelayToQuit()));
   Log('window app=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:APP}'))));
   Log('window visible=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:VIS}'))));
@@ -168,7 +175,7 @@ end;
 
     function Invoke-Probe([string]$Label, [string]$All = '0') {
         $log = Join-Path $root "$Label.log"
-        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}" /ALL={4} /OTHER="{5}"' -f $log, $appDir, $visibleDir, $popupDir, $All, $otherDir
+        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}" /ALL={4} /OTHER="{5}" /ORPHAN="{6}"' -f $log, $appDir, $visibleDir, $popupDir, $All, $otherDir, $orphanDir
         $process = Start-Process -FilePath $probeExe -ArgumentList $options -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(90000)) {
             try { $process.Kill() } catch { }
@@ -188,17 +195,22 @@ end;
     if ($text -notmatch 'quit signalled=no') { throw 'Quit request must report no when no editor listens.' }
     if ($text -notmatch 'terminal app=yes') { throw 'Terminal sessions in the install folder must be detected.' }
     if ($text -notmatch 'terminal other=no') { throw 'A desktop app and its relay must not count as a terminal session.' }
-    foreach ($i in 0, 3, 6, 12) {
+    if ($text -notmatch 'terminal orphan=no') { throw 'A relay without a PadRelay parent must count as the desktop app.' }
+    foreach ($i in 0, 6, 12) {
         if (-not $stand[$i].WaitForExit(6000)) { Write-Host $text; throw "Desktop stand-in $i in the install folder was not closed." }
     }
     Start-Sleep -Milliseconds 500
-    $names = @{ 1 = 'CLI session'; 2 = 'other-folder copy'; 4 = 'visible-window copy'; 5 = 'popup copy';
+    $names = @{ 1 = 'CLI session'; 2 = 'other-folder copy'; 3 = 'other-folder relay without parent'; 4 = 'visible-window copy'; 5 = 'popup copy';
                 7 = 'Steam launch option (launch --)'; 8 = 'configure draft'; 9 = 'terminal run';
                 10 = 'CLI relay'; 11 = 'relay of a terminal run'; 12 = 'desktop relay'; 13 = 'other-folder relay' }
     foreach ($i in $names.Keys) {
         if ($i -eq 12) { continue }
         if ($stand[$i].HasExited) { throw "Automatic close must leave the $($names[$i]) running." }
     }
+    # One relay left after its front end closed: Setup must give it the full
+    # 4 s to release its virtual controllers before stopping it.
+    $grace = ($stand[12].ExitTime - $stand[0].ExitTime).TotalSeconds
+    if ($grace -lt 3.5) { throw "The relay was stopped $grace s after its front end; it must get about 4 s." }
     if ($text -notmatch 'window app=no') { throw 'Background PadRelay processes must not count as an open window.' }
     if ($text -notmatch 'window visible=yes') { throw 'A PadRelay window on screen must be detected.' }
     if ($text -notmatch 'window popup=no') { throw 'A status popup alone must not count as an open window.' }
@@ -209,7 +221,7 @@ end;
     foreach ($i in 1, 7, 8, 9, 10, 11) {
         if (-not $stand[$i].WaitForExit(6000)) { throw "The $($names[$i]) was not closed on explicit request." }
     }
-    if ($stand[2].HasExited -or $stand[4].HasExited -or $stand[5].HasExited -or $stand[13].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+    if ($stand[2].HasExited -or $stand[3].HasExited -or $stand[4].HasExited -or $stand[5].HasExited -or $stand[13].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
     # 2. A listening editor receives Setup's quit request.
     $name = 'Local\PadRelay.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C.Quit'

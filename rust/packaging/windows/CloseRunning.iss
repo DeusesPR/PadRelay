@@ -132,17 +132,19 @@ begin
     '    exit 1' + #13#10 +
     '  }' + #13#10 +
     '}' + #13#10 +
-    '$mine = Get-Mine' + #13#10 +
+    '$mine = @(Get-Mine)' + #13#10 +
+    '# A process is identified by ID and start time, and re-checked by name and' + #13#10 +
+    '# install path before each stop, so a reused process ID is never touched.' + #13#10 +
+    'function Get-Key($q) { ''{0}|{1}'' -f $q.ProcessId, $q.CreationDate }' + #13#10 +
+    '$keys = @($mine | ForEach-Object { Get-Key $_ })' + #13#10 +
+    'function Get-Left { @(Get-Found | Where-Object { $keys -contains (Get-Key $_) }) }' + #13#10 +
     '# Close front ends first: each relay child then sees its input end and' + #13#10 +
     '# releases its virtual controllers itself. Stop what is left after 4 s.' + #13#10 +
-    '$ids = @($mine | ForEach-Object { [uint32]$_.ProcessId })' + #13#10 +
-    '$mine | Where-Object { $_.CommandLine -notmatch ''(^|\s)--relay(\s|$)'' } |' + #13#10 +
+    '@(Get-Left) | Where-Object { $_.CommandLine -notmatch ''(^|\s)--relay(\s|$)'' } |' + #13#10 +
     '  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
-    '# Re-check name and path each time, so a reused process ID is never touched.' + #13#10 +
-    'function Get-Left { @(Get-Found | Where-Object { $ids -contains [uint32]$_.ProcessId }) }' + #13#10 +
     '$deadline = (Get-Date).AddSeconds(4)' + #13#10 +
-    'while ((Get-Left).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
-    'Get-Left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
+    'while (@(Get-Left).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }' + #13#10 +
+    '@(Get-Left) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }' + #13#10 +
     'exit 0';
 end;
 
