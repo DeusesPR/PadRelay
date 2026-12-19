@@ -187,7 +187,7 @@ actions! {
     ("key-177", "Key Media Previous", 177),
     ("key-178", "Key Media Stop", 178),
     ("key-179", "Key Media Play/Pause", 179),
-    ("toggle-osk", "On-Screen Keyboard", 0),
+    ("toggle-osk", "On-Screen Keyboard (Windows)", 0),
     ("open-big-picture", "Open Steam Big Picture", 0),
 }
 

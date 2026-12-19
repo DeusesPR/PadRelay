@@ -257,7 +257,7 @@ impl Editor {
         };
         match cmd {
             "locator-import" => {
-                self.sounds.pick_audio(Some(settings.level))?;
+                self.sounds.pick_audio(w, Some(settings.level))?;
                 self.refresh_locator(w);
             }
             "locator-listen" if settings.tone.streamed() && !self.shell.offline => {

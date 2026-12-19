@@ -1134,7 +1134,9 @@ impl Editor {
         padrelay::runtime::capture_buttons(&self.book.profile().layout, self.layer, &cal, previous)
     }
     pub fn tick(&mut self, w: &App) {
-        self.version.tick(w, self.can_open_update(w));
+        if let Some(ready) = self.version.tick(w, self.can_open_update(w)) {
+            self.launch_update(w, ready);
+        }
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);

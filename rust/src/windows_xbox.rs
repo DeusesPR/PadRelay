@@ -571,7 +571,9 @@ impl SignInHidCore {
                 self.pending_keys.push_back(report);
                 Ok(())
             }
-            HidConnection::Backoff(_) | HidConnection::Retiring => Ok(()),
+            HidConnection::Backoff(_) | HidConnection::Retiring => {
+                Err("sign-in HID endpoint is unavailable".into())
+            }
             HidConnection::Live(ep) => {
                 if ep.submit_key(report).is_ok() {
                     return Ok(());
@@ -592,7 +594,9 @@ impl SignInHidCore {
                 push_mouse_report(&mut self.pending_mouse, report);
                 Ok(())
             }
-            HidConnection::Backoff(_) | HidConnection::Retiring => Ok(()),
+            HidConnection::Backoff(_) | HidConnection::Retiring => {
+                Err("sign-in HID endpoint is unavailable".into())
+            }
             HidConnection::Live(ep) => {
                 if ep.submit_mouse(report).is_ok() {
                     return Ok(());

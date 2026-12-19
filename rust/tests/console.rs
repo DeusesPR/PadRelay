@@ -456,7 +456,11 @@ fn starter_presets_and_couch_actions_work_from_cli() {
 
     h.cmd(&["preset", "couch-toggle", "--apply"]);
     let shown = h.cmd(&["show"]);
-    for needle in ["Couch Desktop", "open-big-picture", "toggle-osk", "key-175"] {
+    #[cfg(windows)]
+    let expected = ["Couch Desktop", "open-big-picture", "toggle-osk", "key-175"];
+    #[cfg(not(windows))]
+    let expected = ["Couch Desktop", "open-big-picture", "key-176", "key-175"];
+    for needle in expected {
         assert!(shown.contains(needle), "missing {needle} in:\n{shown}");
     }
 
@@ -503,4 +507,25 @@ expect_set Base
         "--profile",
         custom,
     ]);
+
+    // Applying a starter preset or importing a layout preserves existing analog tuning.
+    let prefs_path = h.0.path().join("PadRelay-Next/preferences.json");
+    let mut prefs: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
+    prefs["default"]["tuning"]["deadzone"] = serde_json::json!(27);
+    prefs["default"]["tuning"]["gyro"] = serde_json::json!(155);
+    prefs["default"]["tuning"]["invert_y"] = serde_json::json!(true);
+    prefs["default"]["tuning"]["pads"] = serde_json::json!(true);
+    let expected_tuning = prefs["default"]["tuning"].clone();
+    std::fs::write(&prefs_path, serde_json::to_vec_pretty(&prefs).unwrap()).unwrap();
+
+    h.cmd(&["preset", "couch-hybrid", "--apply"]);
+    let after_preset: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
+    assert_eq!(after_preset["default"]["tuning"], expected_tuning);
+
+    h.cmd(&["import", custom, "--apply"]);
+    let after_import: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
+    assert_eq!(after_import["default"]["tuning"], expected_tuning);
 }

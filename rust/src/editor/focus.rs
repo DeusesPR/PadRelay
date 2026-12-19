@@ -37,6 +37,30 @@ pub(super) fn show(app: &App) {
     });
 }
 
+pub(super) fn pick_file(app: &App, dialog: rfd::FileDialog) -> Option<std::path::PathBuf> {
+    let mut dialog = Some(dialog);
+    if let Some(result) = app
+        .window()
+        .with_winit_window(|window| dialog.take().and_then(|d| d.set_parent(window).pick_file()))
+    {
+        result
+    } else {
+        dialog.and_then(rfd::FileDialog::pick_file)
+    }
+}
+
+pub(super) fn save_file(app: &App, dialog: rfd::FileDialog) -> Option<std::path::PathBuf> {
+    let mut dialog = Some(dialog);
+    if let Some(result) = app
+        .window()
+        .with_winit_window(|window| dialog.take().and_then(|d| d.set_parent(window).save_file()))
+    {
+        result
+    } else {
+        dialog.and_then(rfd::FileDialog::save_file)
+    }
+}
+
 pub(super) fn active(app: &App) -> bool {
     !app.window().is_minimized()
         && app

@@ -34,7 +34,11 @@ export component ShortcutPanel inherits VerticalLayout {
         color: Ink.mint; wrap: word-wrap;
     }
     if !root.choose : Muted {
-        text: root.latch ? "Press the shortcut once to switch buttons. Press again to go back." :
+        text: root.latch ? (root.hold > 0 ?
+            "Hold for " + root.hold + " ms to stay in this set. Hold again to go back." :
+            "Press the shortcut once to switch buttons. Press again to go back.") :
+            root.hold > 0 ?
+            "Active only while held after " + root.hold + " ms. Release to go back." :
             "Hold the shortcut to use this set of controls. Release to go back.";
         wrap: word-wrap;
     }
@@ -82,7 +86,9 @@ export component ShortcutPanel inherits VerticalLayout {
         }
     }
     Muted {
-        text: root.hold > 0 ? "A short tap keeps the usual action." :
+        text: root.hold > 0 ? (root.latch ?
+            "Short tap works; set stays active." :
+            "Short tap works; releasing goes back.") :
             root.second >= 0 ? "Press either button alone for its usual action." :
             "Instant switches replace the usual press. Try 250 ms to keep a short tap.";
         wrap: word-wrap;

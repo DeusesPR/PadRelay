@@ -16,6 +16,7 @@ pub(super) struct Version {
     data_dir: PathBuf,
     preferred: Option<String>,
     saved: Option<Downloaded>,
+    saved_note: Option<String>,
     transfer: Option<Transfer>,
     reviewing: bool,
     auto_open: bool,
@@ -42,6 +43,7 @@ impl Version {
             preferred: None,
             transfer: None,
             saved: None,
+            saved_note: None,
             reviewing: false,
             auto_open: false,
             download_seq: 0,
@@ -147,7 +149,15 @@ impl Version {
             info.name = p.name().into();
             info.digest = p.sha256().into();
             info.size = format!("{:.1} MiB", p.size_bytes() as f64 / 1_048_576.0).into();
-            info.saved = self.saved.as_ref().is_some_and(|f| f.package() == p);
+            info.auto_quit = cfg!(windows);
+            if self.saved.as_ref().is_some_and(|f| f.package() == p) {
+                info.saved = true;
+                info.saved_note = self
+                    .saved_note
+                    .as_deref()
+                    .unwrap_or("Saved and verified.")
+                    .into();
+            }
         }
         w.set_release_info(info);
     }
@@ -165,6 +175,7 @@ impl Version {
             && let Some(package) = self.checker.as_ref().and_then(|u| u.packages().get(n))
         {
             self.preferred = Some(package.name().to_owned());
+            self.saved_note = None;
             self.problem.clear();
             self.refresh(w);
         }
@@ -191,19 +202,34 @@ impl Version {
         } else {
             self.download_seq = self.download_seq.wrapping_add(1);
             let root = updates_root(&self.data_dir);
-            let folder = prepare_update_folder_in(&root, package.sha256(), self.download_seq)?;
+            let preserve = self.saved.as_ref().and_then(|s| s.path().parent());
+            let folder =
+                prepare_update_folder_in(&root, package.sha256(), self.download_seq, preserve)?;
             self.transfer = Some(package.download(&folder)?);
             self.reviewing = false;
+            self.saved_note = None;
             self.auto_open = can_open;
         }
         self.refresh(w);
         Ok(())
     }
 
+    fn fail(&mut self, w: &App, message: impl Into<String>) {
+        self.problem = message.into();
+        self.refresh(w);
+    }
+
+    fn keep_saved(&mut self, w: &App, saved: Downloaded, note: String) {
+        self.saved = Some(saved);
+        self.saved_note = Some(note);
+        self.refresh(w);
+    }
+
     // Consume the request exactly once. A user leaving Review while a check
     // is pending cannot be surprised by a delayed installer or app exit.
-    pub(super) fn tick(&mut self, w: &App, can_open: bool) {
+    pub(super) fn tick(&mut self, w: &App, can_open: bool) -> Option<Downloaded> {
         let mut refresh = false;
+        let mut ready = None;
         if let Some(rx) = &self.signin_task {
             match rx.try_recv() {
                 Ok(Ok(next)) => {
@@ -233,55 +259,52 @@ impl Version {
                 if percent != w.get_release_info().progress {
                     self.refresh(w);
                 }
-                return;
+                return None;
             };
             refresh = true;
             self.transfer = None;
             let opening = std::mem::take(&mut self.reviewing);
             match result {
                 Ok(saved) if !opening => {
+                    self.saved_note = Some(if cfg!(windows) {
+                        "Saved and verified. Ready to open setup.".to_owned()
+                    } else {
+                        format!("Saved and verified: {}", saved.path().display())
+                    });
                     self.saved = Some(saved);
-                    if std::mem::take(&mut self.auto_open)
-                        && can_open
-                        && w.window().is_visible()
-                        && !w.window().is_minimized()
-                        && let Some(saved) = self.saved.as_ref()
-                    {
-                        match saved.recheck() {
-                            Ok(transfer) => {
-                                self.transfer = Some(transfer);
-                                self.reviewing = true;
+                    if std::mem::take(&mut self.auto_open) {
+                        if can_open && w.window().is_visible() && !w.window().is_minimized() {
+                            if let Some(saved) = self.saved.as_ref() {
+                                match saved.recheck() {
+                                    Ok(transfer) => {
+                                        self.transfer = Some(transfer);
+                                        self.reviewing = true;
+                                    }
+                                    Err(e) => self.problem = e,
+                                }
                             }
-                            Err(e) => self.problem = e,
+                        } else {
+                            self.problem = if cfg!(windows) {
+                                "Download verified. Choose Open setup & quit when you are ready."
+                            } else {
+                                "Download verified. Choose Open package when you are ready."
+                            }
+                            .into();
                         }
                     }
                 }
                 Ok(saved) => {
                     if can_open && w.window().is_visible() && !w.window().is_minimized() {
-                        match saved
-                            .checked_path()
-                            .ok_or_else(|| "Verify the package again.".to_owned())
-                            .and_then(|p| {
-                                open_package(p).map_err(|_| {
-                                    format!(
-                                        "Could not open the installer automatically. Run it from: {}",
-                                        p.display()
-                                    )
-                                })
-                            }) {
-                            Ok(()) => {
-                                let _ = slint::quit_event_loop();
-                                return;
-                            }
-                            Err(e) => self.problem = e,
-                        }
+                        ready = Some(saved);
                     } else {
+                        self.saved = Some(saved);
                         self.problem = "Setup was paused. Reopen it when you are ready.".into();
                     }
                 }
                 Err(e) => {
                     if opening {
                         self.saved = None;
+                        self.saved_note = None;
                     }
                     self.problem = e;
                     // Revalidate the badge after a failed download, including
@@ -313,6 +336,7 @@ impl Version {
             }
             self.refresh(w);
         }
+        ready
     }
 }
 
@@ -396,14 +420,98 @@ impl Editor {
                 let page = updates.url().ok_or("Check for updates first.")?;
                 open_link(page)?;
             }
-            "update-download" => return self.version.begin(w, false, can_open),
+            "update-download" => {
+                if !can_open {
+                    return Err("Save or undo your edits before downloading an update.".into());
+                }
+                return self.version.begin(w, false, can_open);
+            }
             "update-open" if can_open => return self.version.begin(w, true, can_open),
             "update-cancel" => self.version.cancel(),
             _ => {}
         }
-        self.version.tick(w, can_open);
+        if let Some(ready) = self.version.tick(w, can_open) {
+            self.launch_update(w, ready);
+        }
         self.version.refresh(w);
         Ok(())
+    }
+
+    pub(super) fn launch_update(&mut self, w: &App, ready: Downloaded) {
+        let Some(path) = ready.checked_path().map(Path::to_path_buf) else {
+            self.version.fail(w, "Verify the package again.");
+            return;
+        };
+        #[cfg(windows)]
+        {
+            // Stop the relay child completely before launching Setup so
+            // PadRelay-Next.exe, SDL3.dll, and virtual Xbox endpoints are free.
+            self.route.cancel_launch();
+            self.route.drain_change();
+            self.client = None;
+            w.set_playing(false);
+            self.opening = false;
+            self.players.matcher = None;
+            self.snapshot = super::Snapshot::default();
+            self.status(w);
+            match open_windows_setup(&path) {
+                Ok(()) => {
+                    let _ = slint::quit_event_loop();
+                }
+                Err(e) => {
+                    self.reconnect_input(w);
+                    let note = format!("Saved and verified: {}", path.display());
+                    self.version.keep_saved(w, ready, note);
+                    self.version.fail(w, e);
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let portable = path.to_string_lossy().ends_with(".tar.gz");
+            let target = if portable {
+                path.parent().unwrap_or(&path)
+            } else {
+                &path
+            };
+            match open_linux_checked(target) {
+                Ok(()) => {
+                    let note = if portable {
+                        format!(
+                            "Saved and verified: {}. Extract it to update.",
+                            path.display()
+                        )
+                    } else {
+                        format!(
+                            "Opened verified package: {}. Restart PadRelay after installing.",
+                            path.display()
+                        )
+                    };
+                    self.version.keep_saved(w, ready, note);
+                }
+                Err(_) => {
+                    let note = format!("Saved and verified: {}", path.display());
+                    let msg = if portable {
+                        format!(
+                            "Could not open folder automatically. Extract it from: {}",
+                            path.display()
+                        )
+                    } else {
+                        format!(
+                            "Could not open package automatically. Install it from: {}",
+                            path.display()
+                        )
+                    };
+                    self.version.keep_saved(w, ready, note);
+                    self.version.fail(w, msg);
+                }
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let note = format!("Saved and verified: {}", path.display());
+            self.version.keep_saved(w, ready, note);
+        }
     }
 
     pub(super) fn can_open_update(&self, w: &App) -> bool {
@@ -441,12 +549,20 @@ fn updates_root(fallback_dir: &Path) -> PathBuf {
     }
 }
 
-fn prepare_update_folder_in(root: &Path, sha256: &str, seq: u64) -> Result<PathBuf, String> {
+fn prepare_update_folder_in(
+    root: &Path,
+    sha256: &str,
+    seq: u64,
+    preserve: Option<&Path>,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(root)
         .map_err(|_| "Could not prepare a local folder for the update.".to_owned())?;
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             let path = entry.path();
+            if preserve.is_some_and(|keep| keep == path) {
+                continue;
+            }
             if entry.file_type().is_ok_and(|t| t.is_dir())
                 && entry
                     .file_name()
@@ -537,11 +653,48 @@ fn open_link(url: &str) -> Result<(), String> {
     Err(format!("Open this release in your browser. {url}"))
 }
 
-fn open_package(path: &Path) -> Result<(), &'static str> {
+#[cfg(windows)]
+fn open_windows_setup(path: &Path) -> Result<(), String> {
     if path.is_absolute() && open_with_system(path.as_os_str()) {
         return Ok(());
     }
-    Err("Your system could not open the package. Open it from the download folder.")
+    Err(format!(
+        "Could not open the installer automatically. Run it from: {}",
+        path.display()
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn open_linux_checked(item: &Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    if !item.is_absolute() {
+        return Err("Invalid update path.".into());
+    }
+    let mut child = Command::new("/usr/bin/xdg-open")
+        .arg(item)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start xdg-open.".to_owned())?;
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err("xdg-open could not open the update.".into()),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = std::thread::Builder::new()
+                    .name("padrelay-update-open".into())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    });
+                return Ok(());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => return Err("Could not check xdg-open status.".into()),
+        }
+    }
 }
 
 fn open_with_system(item: &std::ffi::OsStr) -> bool {
@@ -612,7 +765,7 @@ mod tests {
         std::fs::create_dir(&stale).unwrap();
         std::fs::write(stale.join("old.exe"), b"old").unwrap();
 
-        let first = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 1).unwrap();
+        let first = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 1, None).unwrap();
         assert!(first.starts_with(root.path()));
         assert!(
             first
@@ -626,9 +779,15 @@ mod tests {
         assert!(unrelated_dir.exists());
         assert!(unrelated_file.exists());
 
-        let second = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 2).unwrap();
+        let preserved =
+            prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 2, Some(&first)).unwrap();
+        assert!(first.exists());
+        assert!(preserved.exists());
+
+        let second = prepare_update_folder_in(root.path(), "fd585e62a091f0f8", 3, None).unwrap();
         assert_ne!(first, second);
         assert!(!first.exists());
+        assert!(!preserved.exists());
         assert!(second.exists());
         assert!(unrelated_dir.exists());
         assert!(unrelated_file.exists());

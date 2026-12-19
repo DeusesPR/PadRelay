@@ -4,7 +4,7 @@ use super::*;
 use crate::ui::{ShareData, ShareRow};
 use padrelay::transfer::report::{self, LineKind};
 use padrelay::{
-    profiles::{Library, Profile, Store},
+    profiles::{Library, Store},
     transfer::{self, CopyFile, Proposal},
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -391,11 +391,12 @@ impl Editor {
                 }
             }
             "share-import" => {
-                let Some(path) = rfd::FileDialog::new()
-                    .set_title("Import controls")
-                    .add_filter("Controller layouts", &["json", "vdf", "conf"])
-                    .pick_file()
-                else {
+                let Some(path) = super::focus::pick_file(
+                    w,
+                    rfd::FileDialog::new()
+                        .set_title("Import controls")
+                        .add_filter("Controller layouts", &["json", "vdf", "conf"]),
+                ) else {
                     return Ok(());
                 };
                 self.review_layout(w, path);
@@ -497,10 +498,8 @@ impl Editor {
         {
             return Ok(());
         }
-        let profile = Profile {
-            layout: item.install(&self.book.store, w.get_use_audio())?,
-            ..Profile::default()
-        };
+        let mut profile = self.book.profile().clone();
+        profile.layout = item.install(&self.book.store, w.get_use_audio())?;
         if self.book.profile() != &profile {
             self.record();
             *self.book.profile_mut() = profile;
@@ -602,12 +601,13 @@ fn export(
     {
         return Ok(());
     }
-    let Some(mut dest) = rfd::FileDialog::new()
-        .set_title("Export layout for Windows and Linux")
-        .add_filter("PadRelay layout", &["json"])
-        .set_file_name("PadRelay-layout.json")
-        .save_file()
-    else {
+    let Some(mut dest) = super::focus::save_file(
+        w,
+        rfd::FileDialog::new()
+            .set_title("Export layout for Windows and Linux")
+            .add_filter("PadRelay layout", &["json"])
+            .set_file_name("PadRelay-layout.json"),
+    ) else {
         return Ok(());
     };
     if dest.extension().is_none() {

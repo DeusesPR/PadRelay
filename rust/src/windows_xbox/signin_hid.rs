@@ -970,4 +970,41 @@ mod tests {
         drop(hid);
         registry.cancel_all();
     }
+
+    #[test]
+    fn core_reports_error_in_backoff_after_failed_attach() {
+        use super::super::{AttachBackend, SessionRegistry, SignInHidCore};
+
+        struct FailingAttach;
+        impl AttachBackend for FailingAttach {
+            fn attach(
+                &self,
+                _slot: usize,
+                _port: u16,
+                _bus_id: &str,
+                _cancel: &Arc<CancelToken>,
+            ) -> Result<(), String> {
+                Err("vhci attach failed".into())
+            }
+        }
+
+        let registry = SessionRegistry::new();
+        let mut hid = SignInHidCore::new(Arc::new(FailingAttach), registry.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut saw_key_err = false;
+        let mut saw_mouse_err = false;
+        while Instant::now() < deadline && !(saw_key_err && saw_mouse_err) {
+            if hid.submit_key([0, 0, 0x1E, 0, 0, 0, 0, 0]).is_err() {
+                saw_key_err = true;
+            }
+            if hid.submit_mouse([1, 0, 0, 0, 0]).is_err() {
+                saw_mouse_err = true;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(saw_key_err, "submit_key silently succeeded in Backoff");
+        assert!(saw_mouse_err, "submit_mouse silently succeeded in Backoff");
+        drop(hid);
+        registry.cancel_all();
+    }
 }

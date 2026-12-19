@@ -112,12 +112,13 @@ impl Panel {
         }
     }
 
-    pub(super) fn pick_audio(&mut self, finder: Option<Level>) -> Result<(), String> {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Choose a recording to trim")
-            .add_filter("Audio files", EXTENSIONS)
-            .pick_file()
-        {
+    pub(super) fn pick_audio(&mut self, w: &App, finder: Option<Level>) -> Result<(), String> {
+        if let Some(path) = super::focus::pick_file(
+            w,
+            rfd::FileDialog::new()
+                .set_title("Choose a recording to trim")
+                .add_filter("Audio files", EXTENSIONS),
+        ) {
             self.read_file(path, finder)?;
         }
         Ok(())
@@ -662,7 +663,7 @@ impl Editor {
                 "sound-pad" | "sound-pc" => self.audition(w, cmd == "sound-pad")?,
                 "sound-add" => self.save_trim(w)?,
                 _ if self.sounds.trim.is_some() => return Ok(()),
-                "sound-import" => self.sounds.pick_audio(None)?,
+                "sound-import" => self.sounds.pick_audio(w, None)?,
                 "sound-reset" => {
                     let mut settings = self.sounds.settings.clone();
                     settings.reset_events();

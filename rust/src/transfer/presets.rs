@@ -21,7 +21,10 @@ const SPECS: [Spec; 4] = [
     Spec {
         slug: "couch-hybrid",
         title: "Couch + Xbox (Hybrid)",
+        #[cfg(windows)]
         description: "Xbox 360 + Right Trackpad mouse, scroll, Alt+Tab, Start, volume, OSK & Big Picture",
+        #[cfg(not(windows))]
+        description: "Xbox 360 + Right Trackpad mouse, scroll, Alt+Tab, Super, volume, Play/Pause & Big Picture",
         build: couch_hybrid,
     },
     Spec {
@@ -33,7 +36,10 @@ const SPECS: [Spec; 4] = [
     Spec {
         slug: "desktop",
         title: "Desktop & Media Remote",
+        #[cfg(windows)]
         description: "Trackpad mouse, scroll, arrows, volume, media keys, OSK & Steam Big Picture",
+        #[cfg(not(windows))]
+        description: "Trackpad mouse, scroll, arrows, volume, media keys & Steam Big Picture",
         build: desktop_remote,
     },
     Spec {
@@ -150,7 +156,10 @@ fn apply_desktop_controls(layout: &mut Layout, layer: usize) {
     bind(layout, layer, "l4", "key-174");
     bind(layout, layer, "r4", "key-175");
     bind(layout, layer, "l5", "key-179");
+    #[cfg(windows)]
     bind(layout, layer, "r5", "toggle-osk");
+    #[cfg(not(windows))]
+    bind(layout, layer, "r5", "key-176");
     bind(layout, layer, "guide", "open-big-picture");
 }
 
@@ -164,7 +173,10 @@ fn couch_hybrid() -> Layout {
     bind(&mut layout, 0, "r4", "key-91");
     bind(&mut layout, 0, "l5", "key-174");
     bind(&mut layout, 0, "r5", "key-175");
+    #[cfg(windows)]
     bind(&mut layout, 0, "quick", "toggle-osk");
+    #[cfg(not(windows))]
+    bind(&mut layout, 0, "quick", "key-179");
     bind(&mut layout, 0, "guide", "open-big-picture");
     layout
 }

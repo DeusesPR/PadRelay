@@ -99,6 +99,13 @@ impl Route {
         self.launch = None;
     }
 
+    #[cfg(windows)]
+    pub(super) fn drain_change(&mut self) {
+        if let Some(job) = self.change.take() {
+            let _ = job.join();
+        }
+    }
+
     pub(super) fn game_output(&mut self, ticket: u32, report: &OutputReport) {
         if ticket == self.ticket
             && let Some(start) = &mut self.launch
@@ -198,7 +205,7 @@ impl Editor {
             return Err("Select PadRelay input before launching a game.".into());
         }
         if cmd == "choose-launch" {
-            if let Some(path) = Self::choose_executable()? {
+            if let Some(path) = Self::choose_executable(w)? {
                 game_launch::selected(&path)?;
                 let name = path.file_name().ok_or("Select a game executable.")?;
                 w.set_game_file(name.to_string_lossy().as_ref().into());
@@ -330,6 +337,22 @@ impl Editor {
                 })
                 .ok();
         }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn reconnect_input(&mut self, w: &App) {
+        if self.shell.offline || self.client.is_some() || self.route.change.is_some() {
+            return;
+        }
+        let Some(source) = self.route.source else {
+            return;
+        };
+        self.route.change = thread::Builder::new()
+            .name("padrelay-input".into())
+            .spawn(move || Client::new(source).map(Some))
+            .ok();
+        self.status(w);
+        self.refresh_alerts(w);
     }
 
     pub(super) fn input_tick(&mut self, w: &App) {

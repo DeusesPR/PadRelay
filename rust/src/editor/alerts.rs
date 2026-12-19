@@ -120,12 +120,13 @@ fn sounds(dir: &Path, id: &str) -> (ModelRc<SharedString>, i32) {
     (strings(values), selected)
 }
 
-pub(super) fn import_sound(editor: &Editor) -> Result<Option<String>, String> {
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Choose a WAV sound up to 3 seconds")
-        .add_filter("PCM WAV", &["wav"])
-        .pick_file()
-    else {
+pub(super) fn import_sound(w: &App, editor: &Editor) -> Result<Option<String>, String> {
+    let Some(path) = super::focus::pick_file(
+        w,
+        rfd::FileDialog::new()
+            .set_title("Choose a WAV sound up to 3 seconds")
+            .add_filter("PCM WAV", &["wav"]),
+    ) else {
         return Ok(None);
     };
     let clip = feedback::import_wav(&path)?;
@@ -137,11 +138,11 @@ pub(super) fn import_sound(editor: &Editor) -> Result<Option<String>, String> {
     Ok(Some(clip.id))
 }
 
-fn choose_sound(n: usize, editor: &Editor) -> Result<Option<String>, String> {
+fn choose_sound(n: usize, w: &App, editor: &Editor) -> Result<Option<String>, String> {
     match n {
         0 => Ok(Some(String::new())),
         1 => Ok(Some(feedback::BUILTIN_SOUND.into())),
-        2 => import_sound(editor),
+        2 => import_sound(w, editor),
         _ => Ok(None),
     }
 }
@@ -324,7 +325,7 @@ impl Editor {
                 };
                 let mut cue = initial.clone();
                 if matches!(key, "alert-on" | "alert-off") {
-                    if let Some(id) = choose_sound(n, self)? {
+                    if let Some(id) = choose_sound(n, w, self)? {
                         if key == "alert-on" {
                             cue.on_sound = id;
                         } else {

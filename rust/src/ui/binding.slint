@@ -203,10 +203,10 @@ export component BindingPanel inherits VerticalLayout {
         if root.family==3 : VerticalLayout {
             spacing:8px;
             KeyButton {title:"Open PadRelay editor";selected:root.output==18;hit=>{root.change("output",18);}}
-            KeyButton {title:"On-Screen Keyboard";selected:root.output==148;hit=>{root.change("output",148);}}
+            KeyButton {title:"On-Screen Keyboard (Windows)";selected:root.output==148;hit=>{root.change("output",148);}}
             KeyButton {title:"Open Steam Big Picture";selected:root.output==149;hit=>{root.change("output",149);}}
             Muted {
-                text: root.output==148 ? "Toggles Windows On-Screen Keyboard (Win+Ctrl+O) during Play." :
+                text: root.output==148 ? "Toggles Windows On-Screen Keyboard (Win+Ctrl+O) during Play. Not available on Linux." :
                     root.output==149 ? "Opens Steam Big Picture Mode during Play." :
                     "A press opens your controls. Press again to return to play when your edits are saved.";
                 wrap:word-wrap;

@@ -198,6 +198,13 @@ const fn is_extended_vk(vk: u8) -> bool {
         | 0x90 // VK_NUMLOCK
         | 0xA3 // VK_RCONTROL
         | 0xA5 // VK_RMENU
+        | 0xAD // VK_VOLUME_MUTE
+        | 0xAE // VK_VOLUME_DOWN
+        | 0xAF // VK_VOLUME_UP
+        | 0xB0 // VK_MEDIA_NEXT_TRACK
+        | 0xB1 // VK_MEDIA_PREV_TRACK
+        | 0xB2 // VK_MEDIA_STOP
+        | 0xB3 // VK_MEDIA_PLAY_PAUSE
     )
 }
 
@@ -649,6 +656,26 @@ mod tests {
                     flags: KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY,
                 },
             ]
+        );
+        dev.sender.recorded.clear();
+
+        // Volume / Media keys (0xAD..=0xB3) carry KEYEVENTF_EXTENDEDKEY.
+        dev.submit(state_with_vks(&[0xAF], 0), 0, 0).unwrap();
+        assert_eq!(
+            dev.sender.recorded,
+            vec![RecordedEvent::Key {
+                vk: 0xAF,
+                flags: KEYEVENTF_EXTENDEDKEY,
+            }]
+        );
+        dev.sender.recorded.clear();
+        dev.release().unwrap();
+        assert_eq!(
+            dev.sender.recorded,
+            vec![RecordedEvent::Key {
+                vk: 0xAF,
+                flags: KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY,
+            }]
         );
     }
 

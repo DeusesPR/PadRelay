@@ -206,11 +206,11 @@ impl Editor {
         Ok(())
     }
 
-    pub(super) fn choose_executable() -> Result<Option<std::path::PathBuf>, String> {
+    pub(super) fn choose_executable(w: &App) -> Result<Option<std::path::PathBuf>, String> {
         let dialog = rfd::FileDialog::new().set_title("Choose the game executable");
         #[cfg(windows)]
         let dialog = dialog.add_filter("Game executable", &["exe"]);
-        match dialog.pick_file() {
+        match super::focus::pick_file(w, dialog) {
             Some(p) if !valid_executable(&p) => Err("Select a local game executable.".into()),
             choice => Ok(choice),
         }
@@ -238,7 +238,7 @@ impl Editor {
             }
             "game-accept" => self.accept_game(w)?,
             "manual" => {
-                if let Some(p) = Self::choose_executable()? {
+                if let Some(p) = Self::choose_executable(w)? {
                     self.picker.manual(p);
                     self.review_game(w);
                 }

@@ -17,8 +17,9 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const MAX_CHECKSUM: u64 = 1024;
 const MISMATCH: &str = "The package failed verification. Check again before downloading.";
 const CHANGED: &str = "This release changed or was removed. Check for updates again.";
-const EXISTS: &str = "A file with this name already exists. Choose another folder.";
-const SAVE: &str = "Could not save the update. Choose a writable local folder.";
+const EXISTS: &str =
+    "An update file with this name already exists in the staging folder. Check again to retry.";
+const SAVE: &str = "Could not save the update to a writable local folder.";
 const READ: &str = "The saved package is unavailable. Download a new copy.";
 const FAILED: &str = "Could not finish the update check. Please try again.";
 
@@ -261,7 +262,7 @@ fn destination(folder: &Path) -> Result<PathBuf, String> {
         };
         let root = [letter as u16, 58, 92, 0];
         if unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
-            return Err("Choose a folder on a local fixed drive.".into());
+            return Err("Updates must be saved on a local fixed drive.".into());
         }
         let source = dir.as_os_str().encode_wide().collect::<Vec<_>>();
         if source.starts_with(&[92, 92, 63, 92]) {
@@ -281,7 +282,7 @@ fn mark_download(file: &Path, url: &str) -> Result<(), String> {
         zone,
         format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n"),
     )
-    .map_err(|_| "Choose a local NTFS folder for Windows setup.".into())
+    .map_err(|_| "Updates on Windows require a local NTFS drive.".into())
 }
 
 fn guarded_file(path: &Path) -> Result<File, String> {
@@ -321,6 +322,9 @@ impl Downloaded {
     }
     pub fn checked_path(&self) -> Option<&Path> {
         self.guard.as_ref().map(|_| self.path.as_path())
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 }
 

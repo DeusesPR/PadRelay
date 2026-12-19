@@ -136,7 +136,7 @@ pub fn switch_text(s: Shortcut, name: &str) -> String {
             if s.hold_ms > 0 { "Hold" } else { "Press" }
         )
     } else if s.hold_ms > 0 {
-        format!("Hold {buttons}{delay} to use {name}")
+        format!("Hold {buttons}{delay} to use {name} while held")
     } else {
         format!("Hold {buttons} for {name}")
     }
@@ -163,5 +163,53 @@ pub fn control_name(id: usize) -> &'static str {
         24 => "L2 soft pull",
         25 => "R2 soft pull",
         _ => NAMES.get(id).copied().unwrap_or("Unknown control"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::switch_text;
+    use crate::layout::Shortcut;
+
+    #[test]
+    fn switch_text_clarifies_toggle_vs_while_held_and_delay() {
+        let base = Shortcut {
+            source: 10, // Steam
+            second: None,
+            toggle: false,
+            hold_ms: 0,
+        };
+        assert_eq!(switch_text(base, "Custom"), "Hold Steam for Custom");
+        assert_eq!(
+            switch_text(
+                Shortcut {
+                    hold_ms: 1000,
+                    ..base
+                },
+                "Custom"
+            ),
+            "Hold Steam for 1000 ms to use Custom while held"
+        );
+        assert_eq!(
+            switch_text(
+                Shortcut {
+                    toggle: true,
+                    ..base
+                },
+                "Custom"
+            ),
+            "Press Steam to toggle Custom"
+        );
+        assert_eq!(
+            switch_text(
+                Shortcut {
+                    toggle: true,
+                    hold_ms: 1000,
+                    ..base
+                },
+                "Custom"
+            ),
+            "Hold Steam for 1000 ms to toggle Custom"
+        );
     }
 }

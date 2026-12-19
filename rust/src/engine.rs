@@ -471,10 +471,12 @@ impl Engine {
             return;
         }
         // A held input carried across a layer change is not a fresh press
-        // for toggles, taps, or edge-triggered actions.
+        // for toggles, taps, or edge-triggered / host actions.
         if self.restoring
             && (!matches!(b.mode, Mode::Held | Mode::Rapid)
-                || b.out_mask.contains(crate::actions::EDITOR))
+                || b.out_mask.contains(crate::actions::EDITOR)
+                || b.out_mask.contains(crate::actions::TOGGLE_OSK)
+                || b.out_mask.contains(crate::actions::OPEN_BIG_PICTURE))
         {
             b.inherited = true;
             return;
@@ -1473,5 +1475,101 @@ mod tests {
         assert_eq!(e.update(0, 450), bit(11));
         assert_eq!(e.active_layer(), 0);
         assert_eq!(e.update(0, 495), 0);
+    }
+
+    #[test]
+    fn held_button_carried_across_layer_switch_does_not_trigger_osk_or_big_picture() {
+        let mut base = empty_bindings();
+        base[0] = b_held(1); // A -> Xbox A
+        base[1] = b_held(2); // B -> Xbox B
+        base[4] = b_held(10);
+
+        let mut layer1 = empty_bindings();
+        layer1[0] = b_held(crate::actions::TOGGLE_OSK);
+        layer1[1] = b_held(crate::actions::OPEN_BIG_PICTURE);
+
+        let mut e = Engine::new(
+            base,
+            vec![Layer {
+                shortcut: bit(4),
+                hold_ms: 0,
+                toggle: false,
+                bindings: layer1,
+            }],
+        );
+
+        // Hold A and B on Base, then enter Layer 1: neither host action fires.
+        assert_eq!(e.update(bit(0) | bit(1), 0), bit(1) | bit(2));
+        e.update(bit(0) | bit(1) | bit(4), 10);
+        assert_eq!(e.active_layer(), 1);
+        assert!(!e.outputs().contains(crate::actions::TOGGLE_OSK));
+        assert!(!e.outputs().contains(crate::actions::OPEN_BIG_PICTURE));
+
+        // Release and press fresh on Layer 1: both host actions fire.
+        e.update(bit(4), 20);
+        assert!(!e.outputs().contains(crate::actions::TOGGLE_OSK));
+        assert!(!e.outputs().contains(crate::actions::OPEN_BIG_PICTURE));
+        e.update(bit(0) | bit(1) | bit(4), 30);
+        assert!(e.outputs().contains(crate::actions::TOGGLE_OSK));
+        assert!(e.outputs().contains(crate::actions::OPEN_BIG_PICTURE));
+    }
+
+    #[test]
+    fn hold_delay_toggle_switch_stays_active_after_release_and_keeps_short_tap() {
+        let mut base = empty_bindings();
+        base[10] = b_held(crate::actions::EDITOR); // Steam
+        base[23] = b_held(2); // R2
+
+        let mut layer1 = empty_bindings();
+        layer1[23] = Binding {
+            output: 2,
+            mode: Mode::Rapid,
+            rate: 10,
+            ..Binding::default()
+        };
+
+        let mut e = Engine::new(
+            base,
+            vec![Layer {
+                shortcut: bit(10),
+                hold_ms: 1000,
+                toggle: true,
+                bindings: layer1,
+            }],
+        );
+
+        // Short tap (<1000 ms) stays on Base and emits Base's Steam action.
+        e.update(bit(10), 0);
+        assert_eq!(e.active_layer(), 0);
+        e.update(0, 200);
+        assert_eq!(e.active_layer(), 0);
+        assert!(e.outputs().contains(crate::actions::EDITOR));
+        e.update(0, 260);
+        assert!(!e.outputs().contains(crate::actions::EDITOR));
+
+        // Hold Steam for 1000 ms: latches Layer 1 and stays active after release.
+        e.update(bit(10), 1000);
+        assert_eq!(e.active_layer(), 0);
+        e.update(bit(10), 2000);
+        assert_eq!(e.active_layer(), 1);
+        assert!(!e.outputs().contains(crate::actions::EDITOR));
+        e.update(0, 2050);
+        assert_eq!(e.active_layer(), 1);
+        assert!(!e.outputs().contains(crate::actions::EDITOR));
+
+        // Pressing R2 uses Layer 1's rapid mapping.
+        assert_eq!(e.update(bit(23), 2100), bit(2));
+        assert_eq!(e.rapid_count(), 1);
+        assert_eq!(e.update(0, 2120), 0);
+
+        // Hold Steam for 1000 ms again: returns to Base and stays there after release.
+        e.update(bit(10), 3000);
+        assert_eq!(e.active_layer(), 1);
+        e.update(bit(10), 4000);
+        assert_eq!(e.active_layer(), 0);
+        assert!(!e.outputs().contains(crate::actions::EDITOR));
+        e.update(0, 4050);
+        assert_eq!(e.active_layer(), 0);
+        assert!(!e.outputs().contains(crate::actions::EDITOR));
     }
 }

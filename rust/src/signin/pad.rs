@@ -347,6 +347,10 @@ impl SignInDesktopMerger {
         self.step_mouse(slot, 0, [0, 0])
     }
 
+    pub fn invalidate_sent(&mut self) {
+        self.last_sent_buttons = 0;
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -381,14 +385,19 @@ impl SignInHost {
             }
         }
 
-        if let Some(mouse_report) =
-            self.merge
-                .step_mouse(slot, step.mouse_buttons, step.mouse_motion)
-            && let Some(hid) = self.hid.as_mut()
-            && hid.submit_mouse(mouse_report).is_err()
-        {
-            self.hid = None;
-            self.hid_backoff_until = ms.saturating_add(2000);
+        let pending_mouse = self
+            .merge
+            .step_mouse(slot, step.mouse_buttons, step.mouse_motion);
+        if let Some(hid) = self.hid.as_mut() {
+            if let Some(mouse_report) = pending_mouse
+                && hid.submit_mouse(mouse_report).is_err()
+            {
+                self.hid = None;
+                self.hid_backoff_until = ms.saturating_add(2000);
+                self.merge.invalidate_sent();
+            }
+        } else {
+            self.merge.invalidate_sent();
         }
 
         for &key_report in step.keys.as_slice() {
@@ -412,12 +421,17 @@ impl SignInHost {
 
     pub(crate) fn disconnect_slot(&mut self, slot: usize, ms: u64) {
         self.pads[slot] = None;
-        if let Some(release) = self.merge.disconnect(slot)
-            && let Some(hid) = self.hid.as_mut()
-            && hid.submit_mouse(release).is_err()
-        {
-            self.hid = None;
-            self.hid_backoff_until = ms.saturating_add(2000);
+        let release = self.merge.disconnect(slot);
+        if let Some(hid) = self.hid.as_mut() {
+            if let Some(release) = release
+                && hid.submit_mouse(release).is_err()
+            {
+                self.hid = None;
+                self.hid_backoff_until = ms.saturating_add(2000);
+                self.merge.invalidate_sent();
+            }
+        } else {
+            self.merge.invalidate_sent();
         }
     }
 
@@ -904,6 +918,11 @@ mod tests {
         assert_eq!(merge.disconnect(1), Some([0, 0, 0, 0, 0]));
 
         assert_eq!(merge.step_mouse(0, 1, [0, 0]), Some([1, 0, 0, 0, 0]));
+        // After a failed HID submit, invalidate_sent re-emits the held button
+        // on the next tick without requiring the user to release R2 first.
+        merge.invalidate_sent();
+        assert_eq!(merge.step_mouse(0, 1, [0, 0]), Some([1, 0, 0, 0, 0]));
+        assert_eq!(merge.step_mouse(0, 1, [0, 0]), None);
         merge.reset();
         assert_eq!(merge.step_mouse(0, 1, [0, 0]), Some([1, 0, 0, 0, 0]));
     }

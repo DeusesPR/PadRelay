@@ -102,7 +102,7 @@ impl Editor {
                 ("Renamed the profile.", changed)
             }
             "manage-link" | "manage-relink" => {
-                let Some(path) = Self::choose_executable()? else {
+                let Some(path) = Self::choose_executable(w)? else {
                     return Ok(());
                 };
                 if let Some(file) = value {

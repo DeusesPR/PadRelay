@@ -4,7 +4,7 @@ use super::options::Args;
 use crate::{
     layout::{self, Layout, platform},
     migrate,
-    profiles::{self, Library, Profile, Store},
+    profiles::{self, Library, Store},
     transfer::{self, Proposal},
 };
 use std::{
@@ -219,13 +219,10 @@ impl Document {
 
     pub fn save(&mut self) -> Result<(), String> {
         let Some(file) = self.file.as_mut() else {
-            *self
-                .library
+            self.library
                 .profile_mut(self.index)
-                .ok_or("The selected game is missing.")? = Profile {
-                layout: self.layout.clone(),
-                ..Profile::default()
-            };
+                .ok_or("The selected game is missing.")?
+                .layout = self.layout.clone();
             if let Some(message) = self.store.save(&self.library)? {
                 eprintln!("Note: {message}");
             }
