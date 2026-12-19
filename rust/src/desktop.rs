@@ -30,6 +30,21 @@ pub struct DesktopState {
     pub mouse: u8,
 }
 
+impl DesktopState {
+    /// Sets a Windows Virtual-Key bit in this snapshot without allocating.
+    #[inline]
+    pub const fn with_vk(mut self, vk: u8) -> Self {
+        let idx = vk as usize;
+        self.keys[idx / 64] |= 1u64 << (idx % 64);
+        self
+    }
+}
+
+/// Windows Virtual-Key chord that toggles the built-in On-Screen Keyboard
+/// (`Win + Ctrl + O`).
+#[cfg(any(windows, test))]
+pub const OSK_CHORD_KEYS: [u8; 3] = [0x5B, 0xA2, b'O'];
+
 pub(crate) const MOUSE_HELD_MASK: u8 = 0x1F;
 pub(crate) const MOUSE_WHEEL_UP: u8 = 1 << 5;
 pub(crate) const MOUSE_WHEEL_DOWN: u8 = 1 << 6;
@@ -343,6 +358,67 @@ impl Desktop {
 impl Drop for Desktop {
     fn drop(&mut self) {
         let _ = self.inner.release();
+    }
+}
+
+/// Opens Steam Big Picture Mode via the hardcoded `steam://open/bigpicture` URI.
+/// Never accepts user-supplied paths or arguments.
+pub fn open_steam_big_picture() -> bool {
+    const STEAM_BIG_PICTURE: &str = "steam://open/bigpicture";
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                action: *const u16,
+                path: *const u16,
+                args: *const u16,
+                dir: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        use std::os::windows::ffi::OsStrExt;
+        let uri: Vec<u16> = std::ffi::OsStr::new(STEAM_BIG_PICTURE)
+            .encode_wide()
+            .chain([0])
+            .collect();
+        let open = [111u16, 112, 101, 110, 0];
+        let status = unsafe {
+            ShellExecuteW(
+                0,
+                open.as_ptr(),
+                uri.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        status > 32
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::{Command, Stdio};
+        if let Ok(mut child) = Command::new("/usr/bin/xdg-open")
+            .arg(STEAM_BIG_PICTURE)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = std::thread::Builder::new()
+                .name("padrelay-bigpic".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+            true
+        } else {
+            false
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
     }
 }
 

@@ -47,7 +47,10 @@ const ACTIVE: &[(&str, &[Range<u64>])] = &[
 #[test]
 fn exported_tap_and_hold_match_each_original_action() {
     let mut cases = 0;
-    for (id, &name) in actions::IDS.iter().enumerate() {
+    for (id, &name) in actions::IDS[..actions::LEGACY_END as usize]
+        .iter()
+        .enumerate()
+    {
         for &(mode, active) in ACTIVE {
             if matches!(name, "" | "open-editor") && mode != "held" {
                 continue;
@@ -140,5 +143,47 @@ fn every_button_source_keeps_both_actions_in_a_shared_file() {
                 "{source}"
             );
         }
+    }
+}
+
+#[test]
+fn v2_only_actions_round_trip_in_v2_and_strip_on_legacy_export() {
+    let l4 = INPUTS.iter().position(|&s| s == "l4").unwrap();
+    for id in actions::LEGACY_END as usize..actions::IDS.len() {
+        let name = actions::IDS[id];
+        let mut layout = Layout::default();
+        layout.assign_action(
+            0,
+            l4,
+            padrelay::engine::Binding {
+                output: id as u8,
+                ..Default::default()
+            },
+        );
+        let wire = layout
+            .portable_json("Couch".into(), Default::default())
+            .unwrap();
+        assert!(wire.contains(padrelay::layout::EXTENDED_FORMAT), "{name}");
+        let round = Layout::decode_exchange(wire.as_bytes()).unwrap().layout;
+        assert_eq!(round, layout, "{name}");
+
+        let legacy_envelope = json!({
+            "format": "padrelay-layout-1",
+            "Title": "Legacy",
+            "Profile": {"bindings": {"l4": {"output": name, "mode": "held"}}}
+        });
+        assert!(
+            Layout::decode(&serde_json::to_vec(&legacy_envelope).unwrap()).is_err(),
+            "{name} should be rejected in padrelay-layout-1"
+        );
+
+        assert!(!layout.earlier_changes().is_empty(), "{name}");
+        let downgraded = layout.for_earlier_versions();
+        assert!(!downgraded.has_v2_actions(), "{name}");
+        let legacy_wire = downgraded
+            .portable_json("Legacy".into(), Default::default())
+            .unwrap();
+        assert!(legacy_wire.contains("padrelay-layout-1"), "{name}");
+        assert!(Layout::decode(legacy_wire.as_bytes()).is_ok(), "{name}");
     }
 }

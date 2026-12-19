@@ -14,7 +14,8 @@ const COPIES: usize = 1;
 const PROFILES: usize = 2;
 const STEAM: usize = 3;
 const EARLIER: usize = 4;
-const IMPORT: usize = 5;
+const PRESETS: usize = 5;
+const IMPORT: usize = 6;
 
 enum Load {
     List(Vec<CopyFile>),
@@ -55,6 +56,7 @@ fn instructions(tab: usize) -> &'static str {
         PROFILES => "Reuse controls from another profile without changing the original.",
         STEAM => "Review Steam conversion notes before applying a layout.",
         EARLIER => "Add new games or copy just the controls. Your existing links stay in place.",
+        PRESETS => "Built-in starter layouts. Review changes, try in Test, then customize freely.",
         IMPORT => "Save a copy for later or try these controls in an unsaved draft.",
         _ => "Save a copy here or export a file to share with another player.",
     }
@@ -185,6 +187,10 @@ impl Sharing {
                     .map(Load::Profiles)
                 });
             }
+            PRESETS => {
+                self.profiles = transfer::presets();
+                self.search(w, "");
+            }
             _ => {}
         }
     }
@@ -205,11 +211,15 @@ impl Sharing {
             add(i, &file.title, &file.detail);
         }
         for (i, p) in self.profiles.iter().enumerate() {
-            let sets = p.layout.layer_count() - 1;
-            let detail = match sets {
-                0 => "Base controls".into(),
-                1 => "Base + 1 action set".into(),
-                _ => format!("Base + {sets} action sets"),
+            let detail = if let Some(desc) = p.description.as_deref() {
+                desc.to_owned()
+            } else {
+                let sets = p.layout.layer_count() - 1;
+                match sets {
+                    0 => "Base controls".into(),
+                    1 => "Base + 1 action set".into(),
+                    _ => format!("Base + {sets} action sets"),
+                }
             };
             add(i, &p.title, &detail);
         }
@@ -330,7 +340,7 @@ impl Editor {
             return;
         }
         match key {
-            "share-tab" if n <= EARLIER => self.sharing.tab(w, &self.book, n),
+            "share-tab" if n <= PRESETS => self.sharing.tab(w, &self.book, n),
             "share-pick" if n < self.sharing.visible.len() => self.sharing.pick(w, n),
             "share-view" if self.sharing.tab != SAVE => {
                 self.sharing.report(w, n != 0, w.get_use_audio())
@@ -342,7 +352,10 @@ impl Editor {
         }
     }
     pub(super) fn share_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if matches!(cmd, "sharing" | "share-earlier" | "share-steam") {
+        if matches!(
+            cmd,
+            "sharing" | "share-earlier" | "share-steam" | "share-presets"
+        ) {
             if w.get_creating() {
                 return Err("Finish or cancel the shortcut before opening layouts.".into());
             }
@@ -355,6 +368,7 @@ impl Editor {
                 match cmd {
                     "share-earlier" => EARLIER,
                     "share-steam" => STEAM,
+                    "share-presets" => PRESETS,
                     _ => SAVE,
                 },
             );

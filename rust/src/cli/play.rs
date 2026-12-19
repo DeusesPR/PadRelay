@@ -136,12 +136,38 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
     let mut ready = false;
     let mut pads = [None; SLOTS];
     let mut handoff = None;
+    let mut last_big_picture: Option<Instant> = None;
     while !interrupt::quit() {
         let inbox = client.read();
         for notice in inbox.events {
             match notice {
                 Notice::Error(e) => return Err(e),
                 Notice::Warning(w) => eprintln!("PadRelay: {w}"),
+                Notice::OpenBigPicture => {
+                    let now = Instant::now();
+                    if last_big_picture.is_none_or(|t| {
+                        now.saturating_duration_since(t) >= Duration::from_millis(1500)
+                    }) {
+                        last_big_picture = Some(now);
+                        let opened = crate::desktop::open_steam_big_picture();
+                        if verbose {
+                            eprintln!(
+                                "{}",
+                                if opened {
+                                    "Opening Steam Big Picture Mode."
+                                } else {
+                                    "Could not open Steam Big Picture Mode. Make sure Steam is installed."
+                                }
+                            );
+                        }
+                        if controlled {
+                            status(
+                                controlled,
+                                serde_json::json!({"event":"big-picture","opened":opened}),
+                            )?;
+                        }
+                    }
+                }
                 Notice::Started => {
                     let event = if ready { "reloaded" } else { "started" };
                     if !ready {

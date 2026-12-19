@@ -46,6 +46,7 @@ impl Args {
             "sign-in" => (1, "", ""),
             "export" => (1, "profile game", "sounds earlier"),
             "import" => (1, "game index", "apply sounds accept-warnings changes"),
+            "preset" => (1, "profile game", "apply"),
             _ => {
                 return Err(format!(
                     "Unknown command '{verb}'. Use help to list commands."

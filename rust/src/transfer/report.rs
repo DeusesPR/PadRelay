@@ -113,6 +113,13 @@ fn preface(p: &Proposal) -> Vec<ReviewLine> {
             Note,
         ));
     }
+    if l.uses_big_picture() {
+        rows.push(item(
+            "Steam Big Picture",
+            "Can open Steam Big Picture Mode during play.",
+            Note,
+        ));
+    }
     for note in &p.warnings {
         rows.push(item("Review", note, Note));
     }

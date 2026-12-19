@@ -157,10 +157,10 @@ impl Outputs {
     pub fn desktop(self) -> crate::desktop::DesktopState {
         let mut d = crate::desktop::DesktopState::default();
         for id in self.iter() {
-            if id >= actions::KEYBOARD {
+            if actions::is_keyboard(id) {
                 let vk = usize::from(actions::VKS[id as usize]);
                 d.keys[vk / 64] |= 1 << (vk % 64);
-            } else if id >= actions::MOUSE {
+            } else if actions::is_mouse(id) {
                 d.mouse |= 1 << (id - actions::MOUSE);
             }
         }

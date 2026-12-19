@@ -57,14 +57,13 @@ fn binding(a: &Args) -> Result<Binding, String> {
         name => layout::str_to_mode(name)
             .ok_or("Unknown press behavior. Use help to list the modes.")?,
     };
-    if output_id == 0 || output_id == actions::EDITOR {
+    if output_id == 0 || actions::is_padrelay(output_id) {
         if also != 0 || mode != Mode::Held {
-            return Err("Off and Open PadRelay editor use a single normal press.".into());
+            return Err("Off and PadRelay actions use a single normal press.".into());
         }
-    } else if also == output_id || also == actions::EDITOR {
+    } else if also == output_id || actions::is_padrelay(also) {
         return Err(
-            "Choose a different second output. Open PadRelay editor is a primary action only."
-                .into(),
+            "Choose a different second output. PadRelay actions are primary actions only.".into(),
         );
     }
     let mut result = Binding {

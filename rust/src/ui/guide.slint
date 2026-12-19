@@ -136,12 +136,15 @@ export component Guide inherits HorizontalLayout {
                     detail: "Save & play applies your changes. Switching from Edit to a saved game uses your last save and keeps your draft.";
                 }
                 if !root.playing && !root.creating : HorizontalLayout {
-                    height: 40px; spacing: 12px;
+                    height: 40px; spacing: 8px;
                     KeyButton {
-                        icon: @image-url("icons/import.svg"); title: "Bring over Legacy profiles";
+                        dense: root.slim; icon: @image-url("icons/edit.svg"); title: "Starter presets";
+                        hit => { root.command("share-presets"); }
+                    }
+                    KeyButton {
+                        dense: root.slim; icon: @image-url("icons/import.svg"); title: "Bring over Legacy profiles";
                         hit => { root.command("share-earlier"); }
                     }
-                    Muted { text: "Review a copy before saving."; wrap: word-wrap; }
                 }
             }
             if root.pairing : VerticalLayout {

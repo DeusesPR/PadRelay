@@ -351,3 +351,30 @@ pub(super) fn import(args: &Args) -> Result<(), String> {
     eprintln!("Saved controls for {}.", target.title);
     Ok(())
 }
+
+pub(super) fn preset(args: &Args) -> Result<String, String> {
+    let name = &args.words[0];
+    if name.eq_ignore_ascii_case("list") {
+        let mut out = String::new();
+        for (slug, title, desc) in transfer::preset_catalog() {
+            out.push_str(&format!("{slug}\t{title}\t{desc}\n"));
+        }
+        return Ok(out);
+    }
+    let item = transfer::preset_by_name(name)
+        .ok_or_else(|| format!("Unknown preset '{name}'. Run 'preset list' to see options."))?;
+    if !args.has("apply") {
+        let target = Document::open(args, false)?;
+        eprintln!("Changes to {}", target.title);
+        review(0, &item, true, Some((&target.layout, false)));
+        eprintln!("Nothing saved. Add --apply to save this preset.");
+        return Ok(String::new());
+    }
+    let mut target = Document::open(args, true)?;
+    target.layout = item.install(&target.store, false)?;
+    target.save()?;
+    Ok(format!(
+        "Applied preset '{}' to {}.\n",
+        item.title, target.title
+    ))
+}

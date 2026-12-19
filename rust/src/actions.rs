@@ -4,11 +4,35 @@
 pub const EDITOR: u8 = 18;
 pub const MOUSE: u8 = 19;
 pub const KEYBOARD: u8 = 26;
+pub const LEGACY_END: u8 = 139;
+pub const KEYBOARD_END: u8 = 148;
+pub const TOGGLE_OSK: u8 = 148;
+pub const OPEN_BIG_PICTURE: u8 = 149;
 pub const XBOX_MASK: u64 = (1 << 18) - 2;
+
+pub const fn is_mouse(id: u8) -> bool {
+    id >= MOUSE && id < KEYBOARD
+}
+
+pub const fn is_keyboard(id: u8) -> bool {
+    id >= KEYBOARD && id < KEYBOARD_END
+}
+
+pub const fn is_padrelay(id: u8) -> bool {
+    id == EDITOR || id == TOGGLE_OSK || id == OPEN_BIG_PICTURE
+}
+
+pub const fn is_desktop(id: u8) -> bool {
+    (id >= MOUSE && id < KEYBOARD_END) || id == TOGGLE_OSK
+}
+
+pub const fn is_v2_only(id: u8) -> bool {
+    id >= LEGACY_END
+}
 
 macro_rules! actions {
     ($(($id:literal, $label:literal, $vk:literal)),+ $(,)?) => {
-        pub const IDS: [&str; 139] = [$($id),+];
+        pub const IDS: [&str; 150] = [$($id),+];
         pub const LABELS: [&str; IDS.len()] = [$($label),+];
         pub const VKS: [u8; IDS.len()] = [$($vk),+];
     };
@@ -154,6 +178,17 @@ actions! {
     ("key-220", "Key \\", 220),
     ("key-221", "Key ]", 221),
     ("key-222", "Key '", 222),
+    ("key-91", "Key Left Win", 91),
+    ("key-92", "Key Right Win", 92),
+    ("key-173", "Key Volume Mute", 173),
+    ("key-174", "Key Volume Down", 174),
+    ("key-175", "Key Volume Up", 175),
+    ("key-176", "Key Media Next", 176),
+    ("key-177", "Key Media Previous", 177),
+    ("key-178", "Key Media Stop", 178),
+    ("key-179", "Key Media Play/Pause", 179),
+    ("toggle-osk", "On-Screen Keyboard", 0),
+    ("open-big-picture", "Open Steam Big Picture", 0),
 }
 
 pub fn index(id: &str) -> Option<u8> {
@@ -226,11 +261,15 @@ mod tests {
     fn action_ids_cross_word_boundaries_without_collisions() {
         assert_eq!(&IDS[..18], &crate::layout::OUTPUTS[..18]);
         assert_eq!(IDS[EDITOR as usize], "open-editor");
+        assert_eq!(IDS[TOGGLE_OSK as usize], "toggle-osk");
+        assert_eq!(IDS[OPEN_BIG_PICTURE as usize], "open-big-picture");
         let mut all = Outputs::default();
         for (n, id) in IDS.iter().enumerate().skip(1) {
             assert_eq!(index(id), Some(n as u8));
-            if n >= KEYBOARD as usize {
+            if is_keyboard(n as u8) {
                 assert_eq!(*id, format!("key-{}", VKS[n]));
+            } else {
+                assert_eq!(VKS[n], 0);
             }
             let pair = Outputs::pair(n as u8, (IDS.len() - n) as u8);
             assert!(pair.contains(n as u8));

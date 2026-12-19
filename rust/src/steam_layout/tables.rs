@@ -509,6 +509,15 @@ fn key_name_to_vk(name: &str) -> Option<u8> {
         "numpad -" => Some(109),
         "numpad ." => Some(110),
         "numpad /" => Some(111),
+        "left win" => Some(91),
+        "right win" => Some(92),
+        "volume mute" => Some(173),
+        "volume down" => Some(174),
+        "volume up" => Some(175),
+        "media next" => Some(176),
+        "media previous" => Some(177),
+        "media stop" => Some(178),
+        "media play/pause" => Some(179),
         _ => None,
     }
 }

@@ -191,11 +191,12 @@ impl Exchange {
         // flag its use on an analog source, but still accept old files.
         if file.format == FORMAT
             && (layout.has_radial()
+                || layout.has_v2_actions()
                 || !layout.reduction.is_multiple_of(25)
                 || (0..layout.layer_count())
                     .any(|layer| layout.axis(layer, 6).activation.needs_v2()))
         {
-            return Err("This layout needs the newer format for gyro shortcuts, circular response or fine vibration levels.".into());
+            return Err("This layout needs the newer format for gyro shortcuts, system/media keys, PadRelay actions, circular response or fine vibration levels.".into());
         }
         let sounds = feedback::decode_sounds(file.sounds)?;
         feedback::validate_sounds(&layout.cues(), &sounds)?;
@@ -227,8 +228,18 @@ impl Layout {
     /// player actually selects a control that needs the newer format.
     pub fn needs_v2(&self) -> bool {
         self.has_radial()
+            || self.has_v2_actions()
             || !self.reduction.is_multiple_of(25)
             || (0..self.layer_count()).any(|layer| self.advanced_gyro(layer))
+    }
+
+    pub fn has_v2_actions(&self) -> bool {
+        let is_v2 = |b: Binding| actions::is_v2_only(b.output) || actions::is_v2_only(b.also);
+        self.base.iter().copied().any(is_v2)
+            || self
+                .layers
+                .iter()
+                .any(|l| l.overrides.iter().flatten().copied().any(is_v2))
     }
 
     pub(crate) fn advanced_gyro(&self, layer: usize) -> bool {
@@ -274,6 +285,9 @@ impl Layout {
         }
         if self.has_radial() {
             changes.push("PadRelay Legacy uses separate X and Y deadzones. Diagonals and response curves may feel different.".to_owned());
+        }
+        if self.has_v2_actions() {
+            changes.push("System/media keys, On-Screen Keyboard and Open Steam Big Picture will be cleared. PadRelay Legacy does not support those actions.".to_owned());
         }
         if !self.reduction.is_multiple_of(25) {
             changes.push(format!(
@@ -330,6 +344,22 @@ impl Layout {
                 axis.threshold = 0;
             }
             axis.radial = false;
+        }
+        for binding in &mut copy.base {
+            if actions::is_v2_only(binding.output) {
+                *binding = Binding::default();
+            } else if actions::is_v2_only(binding.also) {
+                binding.also = 0;
+            }
+        }
+        for layer in &mut copy.layers {
+            for slot in layer.overrides.iter_mut().flatten() {
+                if actions::is_v2_only(slot.output) {
+                    *slot = Binding::default();
+                } else if actions::is_v2_only(slot.also) {
+                    slot.also = 0;
+                }
+            }
         }
         copy
     }

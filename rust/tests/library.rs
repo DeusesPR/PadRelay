@@ -26,7 +26,7 @@ fn all_outputs_survive_share_and_gameplay() {
         layout.save(&path).unwrap();
         let imported = Layout::load(&path).unwrap();
         assert_eq!(imported.binding(0, 15), action);
-        assert_eq!(imported.uses_desktop(), n >= actions::MOUSE as usize);
+        assert_eq!(imported.uses_desktop(), actions::is_desktop(n as u8));
         let mut mapper = Mapper::new(&imported, Default::default());
         let s = mapper.update(&Frame::default(), 1 << 15, 1);
         assert!(s.actions.contains(n as u8));

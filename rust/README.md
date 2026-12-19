@@ -63,6 +63,7 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 ## Make it yours
 
 - **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
+- **Keyboard** bindings include **Left/Right Win**, **Volume Mute/Down/Up**, and **Media Next/Previous/Stop/Play/Pause**. Under **PadRelay**, you can also bind **On-Screen Keyboard** (Windows `Win+Ctrl+O` toggle) and **Open Steam Big Picture** (`steam://open/bigpicture`).
 - The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. Game input pauses only when the editor comes to the front. If the game stays in front, keep playing or press **Alt+Tab** to switch to PadRelay.
 - **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
@@ -122,6 +123,8 @@ Open **Tools → Controller sounds**. All three events start off. Choose an even
 Melodies and recordings use the controller’s haptic motors. Playback is experimental. Simple notes work best. Try USB-C first, especially if wireless playback sounds rough. The original file stays intact. Controller sounds, Find preferences and clip names stay on this computer and out of shared layouts. The controller's firmware and factory power sounds stay unchanged. **Vibration & alerts** has separate short WAV cues for action sets.
 
 ## Switch computers or bring over a layout
+
+To start fast on a couch or desktop PC without cluttering the default Xbox layout, open **Guide → Starter presets** or **Layouts & sharing → Presets**. PadRelay includes four editable starter layouts (**Couch + Xbox (Hybrid)**, **Couch Mode (Toggle Set)**, **Desktop & Media Remote**, and **Xbox 360 (Stock)**). Review the controls, test them, or load one into the editor to customize anything you like. From a terminal, use `padrelay-next preset list` or `padrelay-next preset NAME [--apply]`.
 
 Choose **Guide → Bring over Legacy profiles** to review controls from PadRelay Legacy before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
 

@@ -6,7 +6,7 @@ use std::{fmt, str::FromStr};
 
 pub const MOUSE_START: usize = INPUTS.len();
 pub const KEY_START: usize = MOUSE_START + 5;
-pub const COUNT: usize = KEY_START + actions::IDS.len() - actions::KEYBOARD as usize;
+pub const COUNT: usize = KEY_START + (actions::KEYBOARD_END - actions::KEYBOARD) as usize;
 const _: () = assert!(COUNT - MOUSE_START <= 128);
 
 // The wheel is an impulse, not a button that can be held down.
@@ -108,7 +108,7 @@ impl DesktopButtons {
         const KEY_INDEX: [usize; 256] = {
             let mut map = [0; 256];
             let mut i = actions::KEYBOARD as usize;
-            while i < actions::VKS.len() {
+            while i < actions::KEYBOARD_END as usize {
                 map[actions::VKS[i] as usize] = KEY_START + i - actions::KEYBOARD as usize;
                 i += 1;
             }

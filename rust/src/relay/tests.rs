@@ -102,10 +102,11 @@ fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
     }
     assert_eq!(d.buttons, [4; 4]);
     assert_eq!(d.keys.len(), 1);
-    assert!(matches!(
-        play.sample(&mut d, &library, 2, frame(steam), 2).unwrap(),
-        Some(Event::Open)
-    ));
+    assert!(
+        play.sample(&mut d, &library, 2, frame(steam), 2)
+            .unwrap()
+            .open_editor
+    );
     play.pause(&mut d).unwrap();
     assert_eq!(d.keys.last(), Some(&DesktopState::default()));
     assert_eq!(d.buttons, [0; 4]);
@@ -126,10 +127,11 @@ fn editor_pause_neutral_and_resume_without_a_new_endpoint() {
             .is_none()
     );
     play.sample(&mut d, &library, 2, frame(0), 5).unwrap();
-    assert!(matches!(
-        play.sample(&mut d, &library, 2, frame(steam), 6).unwrap(),
-        Some(Event::Open)
-    ));
+    assert!(
+        play.sample(&mut d, &library, 2, frame(steam), 6)
+            .unwrap()
+            .open_editor
+    );
     assert!(d.unplugged.is_empty());
 }
 
@@ -147,22 +149,24 @@ fn editor_request_keeps_live_input_until_the_window_receives_focus() {
         let event = play
             .sample(&mut d, &lib, 0, frame(steam | buttons), i)
             .unwrap();
-        assert_eq!(matches!(event, Some(Event::Open)), i == 2);
+        assert_eq!(event.open_editor, i == 2);
         assert_eq!(d.buttons, [if buttons != 0 { 4 } else { 0 }, 0, 0, 4]);
         assert_eq!(d.keys.last().unwrap().mouse != 0, buttons != 0);
         assert_eq!(d.pauses, 0);
     }
     play.sample(&mut d, &lib, 0, frame(0), 10).unwrap();
-    assert!(matches!(
-        play.sample(&mut d, &lib, 0, frame(steam), 11).unwrap(),
-        Some(Event::Open)
-    ));
+    assert!(
+        play.sample(&mut d, &lib, 0, frame(steam), 11)
+            .unwrap()
+            .open_editor
+    );
     play.disconnect(&mut d, 0).unwrap();
     play.sample(&mut d, &lib, 0, frame(0), 12).unwrap();
-    assert!(matches!(
-        play.sample(&mut d, &lib, 0, frame(steam), 13).unwrap(),
-        Some(Event::Open)
-    ));
+    assert!(
+        play.sample(&mut d, &lib, 0, frame(steam), 13)
+            .unwrap()
+            .open_editor
+    );
     play.pause(&mut d).unwrap();
     assert_eq!(d.buttons, [0; 4]);
     assert_eq!(d.pauses, 1);
@@ -223,18 +227,20 @@ fn mapped_keys_and_mouse_cannot_latch_a_siblings_gyro() {
     let mut second = Mapper::from_layout(&layout);
     let local = owner.update(&frame(1), 0, 1);
     assert!(local.gyro_enabled);
-    merge.send(&mut devices, 0, local.actions, [0; 2]).unwrap();
+    merge
+        .send(&mut devices, 0, local.actions, [0; 2], false)
+        .unwrap();
     assert_eq!(merge.physical(1, raw.union(other), true), other);
     second.set_gyro_buttons(merge.physical(1, raw, true));
     assert!(!second.update(&frame(0), 0, 1).gyro_enabled);
     // A second origin holding the same key keeps the exclusion alive.
-    merge.send(&mut devices, 2, pair, [0; 2]).unwrap();
+    merge.send(&mut devices, 2, pair, [0; 2], false).unwrap();
     merge
-        .send(&mut devices, 0, Outputs::default(), [0; 2])
+        .send(&mut devices, 0, Outputs::default(), [0; 2], false)
         .unwrap();
     assert_eq!(merge.physical(1, raw, true), none);
     merge
-        .send(&mut devices, 2, Outputs::default(), [0; 2])
+        .send(&mut devices, 2, Outputs::default(), [0; 2], false)
         .unwrap();
     // Ignore cached reads older than the key-up, including a quick tap
     // between player 4's samples. Each reader must see its own release.
@@ -252,9 +258,9 @@ fn mapped_keys_and_mouse_cannot_latch_a_siblings_gyro() {
 fn independent_wheel_edges_and_no_event_replay() {
     let (mut merge, mut d) = (DesktopMerge::default(), Mock::default());
     let up = Outputs::pair(index("wheel-up").unwrap(), 0);
-    merge.send(&mut d, 0, up, [0; 2]).unwrap();
-    merge.send(&mut d, 0, up, [0; 2]).unwrap();
-    merge.send(&mut d, 1, up, [0; 2]).unwrap();
+    merge.send(&mut d, 0, up, [0; 2], false).unwrap();
+    merge.send(&mut d, 0, up, [0; 2], false).unwrap();
+    merge.send(&mut d, 1, up, [0; 2], false).unwrap();
     assert_eq!(
         d.keys.iter().map(|k| k.mouse).collect::<Vec<_>>(),
         vec![32, 0, 32, 0]
@@ -483,10 +489,11 @@ fn resume_passes_stick_motion_and_restores_only_momentary_shortcuts() {
     p.sample(&mut d, &lib, 0, frame(1 << 5), 1050).unwrap();
     assert_eq!(p.players[0].layer, 2);
     p.sample(&mut d, &lib, 0, frame(1 << 8), 1070).unwrap();
-    assert!(matches!(
-        p.sample(&mut d, &lib, 0, frame(0), 1080).unwrap(),
-        Some(Event::Open)
-    ));
+    assert!(
+        p.sample(&mut d, &lib, 0, frame(0), 1080)
+            .unwrap()
+            .open_editor
+    );
     p.sample(&mut d, &lib, 1, frame(1 << 8), 1500).unwrap();
     p.sample(&mut d, &lib, 1, frame(1 << 8), 1749).unwrap();
     assert_eq!(p.players[1].layer, 0);
@@ -731,10 +738,7 @@ fn resuming_trigger_and_touch_shortcuts_keeps_old_gestures_out_of_desktop_action
     p.sample(&mut d, &lib, 0, f, 37).unwrap();
     assert_eq!(d.keys[0].keys[0], 1 << 32);
     f.axes[4] = 12000;
-    assert!(matches!(
-        p.sample(&mut d, &lib, 0, f, 46).unwrap(),
-        Some(Event::Set(0))
-    ));
+    assert_eq!(p.sample(&mut d, &lib, 0, f, 46).unwrap().set, Some(0));
     assert_eq!(d.axes[0][4], 0);
     assert_eq!(d.keys.last(), Some(&DesktopState::default()));
     assert!(p.sample(&mut d, &lib, 0, frame(0), 58).unwrap().is_none());
@@ -767,4 +771,83 @@ fn hot_reload_resets_only_the_players_affected_by_a_saved_edit() {
         play.changed_slots(&old, &next, [0, 0, 0, 1]),
         [true, true, true, false]
     );
+}
+
+#[test]
+fn osk_and_big_picture_fire_once_on_rising_edge_and_preserve_held_keys() {
+    let mut lib = Library::default();
+    lib.default.layout.set_binding(
+        0,
+        19,
+        Binding {
+            output: TOGGLE_OSK,
+            ..Default::default()
+        },
+    );
+    lib.default.layout.set_binding(
+        0,
+        10,
+        Binding {
+            output: OPEN_BIG_PICTURE,
+            ..Default::default()
+        },
+    );
+    lib.default.layout.set_binding(
+        0,
+        0,
+        Binding {
+            output: index("key-65").unwrap(),
+            ..Default::default()
+        },
+    );
+    let (mut play, mut d) = (Play::default(), Mock::default());
+    play.select(&mut d, &lib, [0; 4], &[Some(frame(0)); 4], [true; 4])
+        .unwrap();
+
+    // Player 2 holds A -> key 'A' down.
+    play.sample(&mut d, &lib, 1, frame(1), 1).unwrap();
+    let held_a = DesktopState::default().with_vk(b'A');
+    assert_eq!(d.keys.last(), Some(&held_a));
+    let before = d.keys.len();
+
+    // Player 1 presses Quick -> TOGGLE_OSK rising edge emits Win+Ctrl+O pulse on Windows only.
+    let quick = 1 << 19;
+    let steam = 1 << 10;
+    assert!(
+        play.sample(&mut d, &lib, 0, frame(quick), 2)
+            .unwrap()
+            .is_none()
+    );
+    #[cfg(windows)]
+    {
+        let mut chord = held_a;
+        for vk in crate::desktop::OSK_CHORD_KEYS {
+            chord = chord.with_vk(vk);
+        }
+        assert_eq!(&d.keys[before..], &[chord, held_a]);
+    }
+    #[cfg(not(windows))]
+    assert_eq!(d.keys.len(), before);
+
+    // Holding Quick does not repeat the OSK pulse.
+    let after_edge = d.keys.len();
+    play.sample(&mut d, &lib, 0, frame(quick), 3).unwrap();
+    assert_eq!(d.keys.len(), after_edge);
+
+    // Player 1 presses Steam -> OPEN_BIG_PICTURE fires once on rising edge.
+    let first = play.sample(&mut d, &lib, 0, frame(steam), 4).unwrap();
+    assert!(first.open_big_picture && !first.open_editor && first.set.is_none());
+    assert!(
+        play.sample(&mut d, &lib, 0, frame(steam), 5)
+            .unwrap()
+            .is_none()
+    );
+    play.disconnect(&mut d, 0).unwrap();
+    play.sample(&mut d, &lib, 0, frame(0), 6).unwrap();
+    assert!(
+        play.sample(&mut d, &lib, 0, frame(steam), 7)
+            .unwrap()
+            .open_big_picture
+    );
+    assert_eq!(d.keys.last(), Some(&held_a));
 }

@@ -11,7 +11,7 @@ pub use wire::Exchange;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use crate::actions::{EDITOR, MOUSE};
+use crate::actions::{self, EDITOR};
 use crate::engine::{Binding, Engine, Layer, Mode};
 
 pub const FORMAT: &str = "padrelay-layout-1";
@@ -673,8 +673,20 @@ impl Layout {
                         .checked_sub(1)
                         .and_then(|layer| self.layers[layer].overrides[i])
                         .unwrap_or(self.base[i]);
-                    b.output >= MOUSE || b.also >= MOUSE
+                    actions::is_desktop(b.output) || actions::is_desktop(b.also)
                 })
+        })
+    }
+
+    pub fn uses_big_picture(&self) -> bool {
+        (0..=self.layers.len()).any(|n| {
+            (0..INPUTS.len()).any(|i| {
+                let b = n
+                    .checked_sub(1)
+                    .and_then(|layer| self.layers[layer].overrides[i])
+                    .unwrap_or(self.base[i]);
+                b.output == actions::OPEN_BIG_PICTURE
+            })
         })
     }
 
@@ -864,15 +876,15 @@ fn sanitize_binding(mut binding: Binding) -> Binding {
     if binding.output as usize >= OUTPUTS.len() {
         binding.output = 0;
     }
-    if binding.output == EDITOR {
+    if actions::is_padrelay(binding.output) {
         return Binding {
-            output: EDITOR,
+            output: binding.output,
             ..Binding::default()
         };
     }
     if binding.also as usize >= OUTPUTS.len()
         || binding.also == binding.output
-        || binding.also == EDITOR
+        || actions::is_padrelay(binding.also)
     {
         binding.also = 0;
     }
@@ -997,8 +1009,10 @@ fn binding_from_file(source_name: &str, file: BindingFile) -> Result<Binding, St
         )
     })?;
 
-    if also == EDITOR || (output == EDITOR && (mode != Mode::Held || also != 0)) {
-        return Err("Open PadRelay editor needs a normal press with no other action.".into());
+    if actions::is_padrelay(also)
+        || (actions::is_padrelay(output) && (mode != Mode::Held || also != 0))
+    {
+        return Err("PadRelay actions (Open PadRelay editor, On-Screen Keyboard, Open Steam Big Picture) need a normal press with no other action.".into());
     }
     let rate = match mode {
         Mode::Rapid | Mode::RapidToggle => {
@@ -1596,7 +1610,7 @@ mod tests {
         assert_eq!(INPUTS[40], "ls-up");
         assert_eq!(INPUTS[47], "rs-right");
 
-        assert_eq!(OUTPUTS.len(), 139);
+        assert_eq!(OUTPUTS.len(), 150);
         assert_eq!(OUTPUTS[0], "");
         assert_eq!(OUTPUTS[1], "a");
         assert_eq!(OUTPUTS[15], "right");

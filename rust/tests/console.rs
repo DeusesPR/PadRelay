@@ -439,3 +439,68 @@ fn launch_requires_a_child_program_and_an_argument_boundary() {
     );
     assert!(!home.0.path().join("PadRelay-Next").exists());
 }
+
+#[test]
+fn starter_presets_and_couch_actions_work_from_cli() {
+    let h = Home::new();
+    let list = h.cmd(&["preset", "list"]);
+    for slug in ["couch-hybrid", "couch-toggle", "desktop", "xbox"] {
+        assert!(list.contains(slug), "missing {slug} in:\n{list}");
+    }
+    assert!(h.unsaved());
+
+    let preview = h.run(&["preset", "couch-toggle"], "", true);
+    let stderr = String::from_utf8(preview.stderr).unwrap();
+    assert!(stderr.contains("Couch Desktop"), "{stderr}");
+    assert!(h.unsaved());
+
+    h.cmd(&["preset", "couch-toggle", "--apply"]);
+    let shown = h.cmd(&["show"]);
+    for needle in ["Couch Desktop", "open-big-picture", "toggle-osk", "key-175"] {
+        assert!(shown.contains(needle), "missing {needle} in:\n{shown}");
+    }
+
+    h.cmd(&["export", "Couch.json"]);
+    h.simulate(
+        "Couch.json",
+        "press a
+expect_btn a 1
+release a
+press quick
+expect_set Couch Desktop
+press r4
+expect_action key-175 1
+release r4
+press guide
+expect_action open-big-picture 1
+release guide
+release quick
+press quick
+expect_set Base
+",
+    );
+
+    let custom = "custom-couch.json";
+    h.cmd(&["map", "l4", "key-91", "--profile", custom]);
+    h.cmd(&["map", "r4", "key-175", "--profile", custom]);
+    h.cmd(&["map", "l5", "toggle-osk", "--profile", custom]);
+    h.cmd(&["map", "r5", "open-big-picture", "--profile", custom]);
+    h.error(&[
+        "map",
+        "l5",
+        "toggle-osk",
+        "--mode",
+        "toggle",
+        "--profile",
+        custom,
+    ]);
+    h.error(&[
+        "map",
+        "r5",
+        "open-big-picture",
+        "--mode",
+        "rapid",
+        "--profile",
+        custom,
+    ]);
+}

@@ -1,12 +1,14 @@
 //! A player always chooses a source, reviews its controls and applies a draft.
 //! File decoding never writes to either app's saved profiles.
 mod earlier;
+mod presets;
 pub mod report;
 mod shelf;
 mod steam;
 #[cfg(test)]
 mod tests;
 pub use earlier::earlier_profiles;
+pub use presets::{preset_by_name, preset_catalog, presets};
 pub use shelf::{CopyFile, list_copies, save_copy, suggested_name};
 pub use steam::steam_files;
 
@@ -27,6 +29,7 @@ const MIB: u64 = 1024 * 1024;
 
 pub struct Proposal {
     pub title: String,
+    pub description: Option<String>,
     pub layout: Layout,
     pub warnings: Vec<String>,
     pub(crate) sounds: BTreeMap<String, Vec<u8>>,
@@ -39,6 +42,7 @@ impl Proposal {
     pub fn copy(title: &str, layout: &Layout) -> Self {
         Self {
             title: title.into(),
+            description: None,
             layout: layout.clone(),
             warnings: vec![],
             sounds: BTreeMap::new(),
@@ -54,6 +58,7 @@ impl Proposal {
         };
         Self {
             title,
+            description: None,
             layout: exchange.layout,
             sounds: exchange.sounds,
             warnings: exchange.warnings,

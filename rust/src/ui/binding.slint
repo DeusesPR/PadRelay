@@ -145,7 +145,7 @@ export component BindingPanel inherits VerticalLayout {
         HorizontalLayout {
             spacing:root.compact ? 4px : 0px;
             Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;min-width:60px;}
-            if root.low && root.output!=0 && root.output!=18 : KeyButton {
+            if root.low && root.output!=0 && root.output!=18 && root.output!=148 && root.output!=149 : KeyButton {
                 dense:true; height:32px; title:"More…"; selected:root.mode>2 || root.also!=0;
                 hit=>{root.advanced=true;}
             }
@@ -176,7 +176,7 @@ export component BindingPanel inherits VerticalLayout {
             spacing:6px;
             Choice {
                 field-label: "Keyboard output"; model:root.key-list;
-                selection:root.output>=26 ? root.output - 25 : 0;
+                selection:root.output>=26 && root.output<148 ? root.output - 25 : 0;
                 chosen(index)=>{if index>0 {root.change("output",index+25);}}
             }
             KeyButton {
@@ -203,9 +203,16 @@ export component BindingPanel inherits VerticalLayout {
         if root.family==3 : VerticalLayout {
             spacing:8px;
             KeyButton {title:"Open PadRelay editor";selected:root.output==18;hit=>{root.change("output",18);}}
-            Muted {text:"A press opens your controls. Press again to return to play when your edits are saved.";wrap:word-wrap;}
+            KeyButton {title:"On-Screen Keyboard";selected:root.output==148;hit=>{root.change("output",148);}}
+            KeyButton {title:"Open Steam Big Picture";selected:root.output==149;hit=>{root.change("output",149);}}
+            Muted {
+                text: root.output==148 ? "Toggles Windows On-Screen Keyboard (Win+Ctrl+O) during Play." :
+                    root.output==149 ? "Opens Steam Big Picture Mode during Play." :
+                    "A press opens your controls. Press again to return to play when your edits are saved.";
+                wrap:word-wrap;
+            }
         }
-        if root.output!=0 && root.output!=18 : VerticalLayout {
+        if root.output!=0 && root.output!=18 && root.output!=148 && root.output!=149 : VerticalLayout {
             spacing:8px;
             Divider {}
             HorizontalLayout {

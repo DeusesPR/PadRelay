@@ -11,7 +11,7 @@ pub use sounds::Audition;
 pub use use_notice::InputStatus;
 mod timing;
 use crate::{
-    actions::{EDITOR, Outputs},
+    actions::{EDITOR, OPEN_BIG_PICTURE, Outputs, TOGGLE_OSK},
     axis::{Axis, Target, activation::DesktopButtons},
     calibration::DiagSnapshot,
     desktop::{Desktop, DesktopState},
@@ -97,6 +97,7 @@ pub struct EditorShortcut {
 pub enum Notice {
     Protection([Protection; SLOTS]),
     OpenEditor(EditorShortcut),
+    OpenBigPicture,
     FirstUse(u32, InputStatus),
     SoundPreview(u32, FindStatus),
     Speaker(crate::sounds::Event),
@@ -253,6 +254,7 @@ impl DesktopMerge {
         slot: usize,
         actions: Outputs,
         motion: [i32; 2],
+        toggle_osk: bool,
     ) -> Result<(), String> {
         let merged = self.update(slot, actions);
         if merged != self.last || motion != [0; 2] {
@@ -266,6 +268,17 @@ impl DesktopMerge {
             self.last.mouse &= 31;
             desktop.keys(self.last, [0; 2])?;
         }
+        #[cfg(windows)]
+        if toggle_osk {
+            let mut chord = self.last;
+            for vk in crate::desktop::OSK_CHORD_KEYS {
+                chord = chord.with_vk(vk);
+            }
+            desktop.keys(chord, [0; 2])?;
+            desktop.keys(self.last, [0; 2])?;
+        }
+        #[cfg(not(windows))]
+        let _ = toggle_osk;
         Ok(())
     }
 }
@@ -281,6 +294,8 @@ trait Devices {
 struct Player {
     block_goodbye: bool,
     editor_down: bool,
+    osk_down: bool,
+    big_picture_down: bool,
     mapper: Option<Mapper>,
     gyro_keys: GyroKeys,
     profile: usize,
@@ -295,9 +310,18 @@ struct Play {
     players: [Player; SLOTS],
     merge: DesktopMerge,
 }
-enum Event {
-    Open,
-    Set(usize),
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct SampleEvents {
+    open_editor: bool,
+    open_big_picture: bool,
+    set: Option<usize>,
+}
+
+impl SampleEvents {
+    #[cfg(test)]
+    const fn is_none(self) -> bool {
+        !self.open_editor && !self.open_big_picture && self.set.is_none()
+    }
 }
 
 impl Play {
@@ -330,7 +354,8 @@ impl Play {
                 continue;
             }
             if self.running {
-                self.merge.send(devices, slot, Outputs::default(), [0; 2])?;
+                self.merge
+                    .send(devices, slot, Outputs::default(), [0; 2], false)?;
                 if frames[slot].is_some() {
                     devices.send(slot, 0, [0; 6])?;
                 }
@@ -340,6 +365,8 @@ impl Play {
             *p = Player {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
                 editor_down: false,
+                osk_down: false,
+                big_picture_down: false,
                 mapper: Some(Mapper::new(&data.layout, data.tuning.clone())),
                 gyro_keys: GyroKeys::default(),
                 profile,
@@ -358,7 +385,10 @@ impl Play {
         self.players[slot].gyro_keys = GyroKeys::default();
         self.players[slot].layer = 0;
         self.players[slot].editor_down = false;
-        self.merge.send(devices, slot, Outputs::default(), [0; 2])
+        self.players[slot].osk_down = false;
+        self.players[slot].big_picture_down = false;
+        self.merge
+            .send(devices, slot, Outputs::default(), [0; 2], false)
     }
     fn sample(
         &mut self,
@@ -367,9 +397,9 @@ impl Play {
         slot: usize,
         f: Frame,
         now: u64,
-    ) -> Result<Option<Event>, String> {
+    ) -> Result<SampleEvents, String> {
         if !self.running {
-            return Ok(None);
+            return Ok(SampleEvents::default());
         }
         let p = &mut self.players[slot];
         let f = lib.calibration[slot].for_mapping(&f);
@@ -397,23 +427,41 @@ impl Play {
         let editor = actions.contains(EDITOR);
         let request = editor && !p.editor_down;
         p.editor_down = editor;
+        let osk = actions.contains(TOGGLE_OSK);
+        let osk_edge = osk && !p.osk_down;
+        p.osk_down = osk;
+        let big_picture = actions.contains(OPEN_BIG_PICTURE);
+        let big_picture_edge = big_picture && !p.big_picture_down;
+        p.big_picture_down = big_picture;
         if request && !self.editor_attached {
             p.layer = layer;
-            return Ok(Some(Event::Open));
+            return Ok(SampleEvents {
+                open_editor: true,
+                ..Default::default()
+            });
         }
-        self.merge.send(devices, slot, actions, motion)?;
+        self.merge.send(devices, slot, actions, motion, osk_edge)?;
         devices.send(slot, buttons, axes)?;
+        let set = if layer != p.layer {
+            p.layer = layer;
+            Some(layer)
+        } else {
+            None
+        };
         if request {
             // Showing a window can be delayed or denied by the desktop.
             // Keep every output live until the editor confirms activation.
-            p.layer = layer;
-            return Ok(Some(Event::Open));
+            return Ok(SampleEvents {
+                open_editor: true,
+                open_big_picture: big_picture_edge,
+                set,
+            });
         }
-        if layer != p.layer {
-            p.layer = layer;
-            return Ok(Some(Event::Set(layer)));
-        }
-        Ok(None)
+        Ok(SampleEvents {
+            open_editor: false,
+            open_big_picture: big_picture_edge,
+            set,
+        })
     }
     fn pause(&mut self, devices: &mut impl Devices) -> Result<(), String> {
         *self = Self::default();
@@ -424,6 +472,8 @@ impl Play {
         for (slot, p) in self.players.iter_mut().enumerate() {
             self.merge.settling[slot] = DesktopButtons::default();
             p.editor_down = false;
+            p.osk_down = false;
+            p.big_picture_down = false;
             p.layer = 0;
             p.gyro_keys = GyroKeys::default();
             if let Some(data) = lib.profile(p.profile)
@@ -1017,50 +1067,53 @@ impl Session {
         input: &mut Input,
     ) -> Result<(), String> {
         let previous = self.play.players[slot].layer;
-        let event = self
+        let events = self
             .play
             .sample(&mut self.devices, &self.library, slot, frame, ms)?;
         if let Some(warning) = self.play.players[slot].gyro_keys.take_warning() {
             notify(Notice::Warning(format!("Pad {} · {warning}", slot + 1)))?;
         }
-        match event {
-            Some(Event::Open) if self.play.editor_attached => {
-                let Some(id) = self.current.ids[slot] else {
-                    return Ok(());
-                };
-                let pad = &self.play.players[slot];
-                notify(Notice::OpenEditor(EditorShortcut {
-                    player: slot,
-                    id,
-                    profile: pad.profile,
-                    layer: pad.layer,
-                }))
-            }
-            Some(Event::Open) => self.pause(Some(slot), input),
-            Some(Event::Set(layer)) => {
-                let profile = self.play.players[slot].profile;
-                // Apply the pulse here so it begins on the same sample as the
-                // new mapping. Audio and pop-ups stay on the UI side.
-                if let Some(cue) = self
-                    .library
-                    .profile(profile)
-                    .unwrap()
-                    .layout
-                    .cue(if layer == 0 { previous } else { layer })
-                {
-                    let (low, high, duration) = cue.motors(layer != 0);
-                    self.haptics[slot].cue = (low, high);
-                    self.haptics[slot].until = ms + u64::from(duration);
+        if events.open_editor {
+            if self.play.editor_attached {
+                if let Some(id) = self.current.ids[slot] {
+                    let pad = &self.play.players[slot];
+                    notify(Notice::OpenEditor(EditorShortcut {
+                        player: slot,
+                        id,
+                        profile: pad.profile,
+                        layer: pad.layer,
+                    }))?;
                 }
-                notify(Notice::Set {
-                    player: slot,
-                    profile,
-                    previous,
-                    layer,
-                })
+            } else {
+                return self.pause(Some(slot), input);
             }
-            None => Ok(()),
         }
+        if events.open_big_picture {
+            notify(Notice::OpenBigPicture)?;
+        }
+        if let Some(layer) = events.set {
+            let profile = self.play.players[slot].profile;
+            // Apply the pulse here so it begins on the same sample as the
+            // new mapping. Audio and pop-ups stay on the UI side.
+            if let Some(cue) = self
+                .library
+                .profile(profile)
+                .unwrap()
+                .layout
+                .cue(if layer == 0 { previous } else { layer })
+            {
+                let (low, high, duration) = cue.motors(layer != 0);
+                self.haptics[slot].cue = (low, high);
+                self.haptics[slot].until = ms + u64::from(duration);
+            }
+            notify(Notice::Set {
+                player: slot,
+                profile,
+                previous,
+                layer,
+            })?;
+        }
+        Ok(())
     }
     fn poll(&mut self, input: &mut Input, edges: &mut Vec<Edge>, ms: u64) -> Result<(), String> {
         self.devices.now = ms;

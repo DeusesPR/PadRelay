@@ -125,15 +125,16 @@ pub struct Editor {
     game_window: focus::GameWindow,
     opening: bool,
     after_pause: AfterPause,
+    last_big_picture: Option<Instant>,
     message: Option<String>,
 }
 
 fn family(id: u8) -> i32 {
-    if id >= actions::KEYBOARD {
+    if actions::is_keyboard(id) {
         1
-    } else if id >= actions::MOUSE {
+    } else if actions::is_mouse(id) {
         2
-    } else if id == EDITOR {
+    } else if actions::is_padrelay(id) {
         3
     } else {
         0
@@ -156,12 +157,12 @@ impl Editor {
             OUTPUT
                 .into_iter()
                 .enumerate()
-                .filter(|&(i, _)| i != EDITOR as usize)
+                .filter(|&(i, _)| !actions::is_padrelay(i as u8))
                 .map(|(_, s)| s),
         ));
         w.set_key_list(strings(
             std::iter::once("Choose a key").chain(
-                OUTPUT[actions::KEYBOARD as usize..]
+                OUTPUT[actions::KEYBOARD as usize..actions::KEYBOARD_END as usize]
                     .iter()
                     .map(|n| n.strip_prefix("Key ").unwrap_or(n)),
             ),
@@ -203,6 +204,7 @@ impl Editor {
             game_window: Default::default(),
             opening: false,
             after_pause: AfterPause::Edit,
+            last_big_picture: None,
             message,
         };
         state.refresh(w);
@@ -556,7 +558,7 @@ impl Editor {
         match key {
             "output" if n < OUTPUT.len() => {
                 b.output = n as u8;
-                if n == 0 || b.output == EDITOR {
+                if n == 0 || actions::is_padrelay(b.output) {
                     b = Binding {
                         output: n as u8,
                         ..Default::default()
@@ -566,7 +568,7 @@ impl Editor {
                     b.also = 0;
                 }
             }
-            "also" if n < OUTPUT.len() && n != EDITOR as usize => {
+            "also" if n < OUTPUT.len() && !actions::is_padrelay(n as u8) => {
                 if n > 0 && n == b.output as usize {
                     return Err("Choose a different second action.".into());
                 }
@@ -642,7 +644,9 @@ impl Editor {
             _ => 0,
         };
         if code != 0
-            && let Some(n) = actions::VKS.iter().position(|v| *v == code)
+            && let Some(n) = actions::VKS[..actions::KEYBOARD_END as usize]
+                .iter()
+                .position(|v| *v == code)
         {
             if w.get_gyro_setup() {
                 self.change(w, "gyro-key", n - actions::KEYBOARD as usize);
@@ -900,6 +904,25 @@ impl Editor {
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
             Notice::OpenEditor(shortcut) => self.open_from_controller(w, shortcut),
+            Notice::OpenBigPicture => {
+                let now = Instant::now();
+                if !self.shell.offline
+                    && self.last_big_picture.is_none_or(|t| {
+                        now.saturating_duration_since(t) >= std::time::Duration::from_millis(1500)
+                    })
+                {
+                    self.last_big_picture = Some(now);
+                    if !padrelay::desktop::open_steam_big_picture() {
+                        self.notify(
+                            "Steam Big Picture",
+                            "Open Steam to use Big Picture Mode",
+                            0,
+                            3000,
+                            false,
+                        );
+                    }
+                }
+            }
             Notice::Protection(status) => self.route.protection(w, status),
             Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
             Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),

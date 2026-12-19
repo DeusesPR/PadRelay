@@ -38,6 +38,7 @@ const HELP: &str = r#"PadRelay · controller tools
                 [--soft %] [--threshold %]
   padrelay-next rumble PERCENT
   padrelay-next validate FILE
+  padrelay-next preset list | NAME [--apply]
   padrelay-next export NEW.json [--sounds] [--earlier]
   padrelay-next import FILE [--changes|--apply] [--index N] [--sounds] [--accept-warnings]
 
@@ -111,6 +112,7 @@ fn execute(args: Args) -> Result<String, String> {
             document::import(&args)?;
             Ok(String::new())
         }
+        "preset" => document::preset(&args),
         "sign-in" => crate::signin::cli_command(&args.words[0]),
         "export" => {
             let doc = Document::open(&args, false)?;

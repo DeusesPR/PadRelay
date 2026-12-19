@@ -71,7 +71,10 @@ fn every_supported_input_can_be_added_removed_and_shared() {
         assert_eq!(one.needs_v2(), index >= activation::MOUSE_START);
         all.set(index, true).unwrap();
     }
-    assert_eq!(all.members().count(), 48 + 113 + 5);
+    assert_eq!(
+        all.members().count(),
+        48 + (actions::KEYBOARD_END - actions::KEYBOARD) as usize + 5
+    );
     assert_eq!(all.to_string().parse::<Activation>().unwrap(), all);
     assert!(all.set(activation::COUNT, true).is_err());
     all.set_any(true);

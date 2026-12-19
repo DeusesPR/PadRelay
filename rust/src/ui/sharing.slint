@@ -141,13 +141,13 @@ export component Sharing inherits VerticalLayout {
     spacing:short?7px:tight?12px:18px;
     HorizontalLayout {
         height:38px;spacing:6px;
-        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy"] : KeyButton {dense:root.slim;
+        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets"] : KeyButton {dense:root.slim;
             title:tabtitle;
             selected:root.data.tab==i;
             quiet:!self.selected;
             hit=>{root.change("share-tab",i);}
         }
-        if root.data.tab==5 : KeyButton {dense:root.slim;title:"Imported";selected:true;}
+        if root.data.tab==6 : KeyButton {dense:root.slim;title:"Imported";selected:true;}
         Rectangle {horizontal-stretch:1;}
         if root.data.tab>0 && root.data.tab<5 : KeyButton {dense:root.slim;
             title:"Refresh"; icon:@image-url("icons/update.svg"); quiet:true;
