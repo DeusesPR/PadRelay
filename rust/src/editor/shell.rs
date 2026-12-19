@@ -392,10 +392,10 @@ impl Editor {
         if instance.quit_requested() {
             // Setup is replacing PadRelay's files. Never discard edits for it:
             // show them instead and let the player choose Try again in Setup.
-            if self.book.dirty() || w.get_creating() {
+            if self.book.dirty() || w.get_creating() || w.get_cal_running() {
                 super::focus::show(w);
                 w.set_hint(
-                    "Setup is waiting to update PadRelay. Save or undo your changes, then choose Try again in Setup."
+                    "Setup is waiting to update PadRelay. Finish or cancel what you are doing, save or undo your changes, then choose Try again in Setup."
                         .into(),
                 );
             } else {

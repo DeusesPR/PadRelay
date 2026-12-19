@@ -234,6 +234,13 @@ pub(super) fn run(a: &Args) -> Result<String, String> {
                 serde_json::json!({"event":"players","connected":pads.map(|p|p.is_some())}),
             )?;
         }
+        if owner.quit_requested() {
+            // Setup is replacing PadRelay's files. Stop like Ctrl+C: shut the
+            // devices down below and never reopen the editor.
+            eprintln!("PadRelay Setup asked PadRelay to quit for an update.");
+            handoff = None;
+            break;
+        }
         if owner.requested() {
             handoff = Some(settings.players.resolve()[0]);
         }

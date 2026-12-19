@@ -34,7 +34,8 @@ $root = Join-Path $env:TEMP ('padrelay-close-running-' + [guid]::NewGuid().ToStr
 # An apostrophe in the install folder must not break the PowerShell command.
 $appDir = Join-Path $root "Pad'Relay App"
 $otherDir = Join-Path $root 'OtherCopy'
-New-Item -ItemType Directory -Path $appDir, $otherDir | Out-Null
+$visibleDir = Join-Path $root 'Visible'
+New-Item -ItemType Directory -Path $appDir, $otherDir, $visibleDir | Out-Null
 $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
 $stand = @()
 $quit = $null
@@ -45,6 +46,22 @@ try {
     Copy-Item -LiteralPath $ping -Destination (Join-Path $appDir 'PadRelay-Next-CLI.exe')
     foreach ($exe in @((Join-Path $appDir 'PadRelay-Next.exe'), (Join-Path $appDir 'PadRelay-Next-CLI.exe'), (Join-Path $otherDir 'PadRelay-Next.exe'))) {
         $stand += Start-Process -FilePath $exe -ArgumentList '-n 120 127.0.0.1' -WindowStyle Hidden -PassThru
+    }
+    # A stand-in relay child: a renamed cmd.exe looping on built-ins only,
+    # whose command line ends with --relay like PadRelay's real relay.
+    $relayExe = Join-Path $appDir 'relay\PadRelay-Next.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $relayExe) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $relayExe
+    $stand += Start-Process -FilePath $relayExe -ArgumentList '/d /c for /l %i in (1,0,2) do @rem --relay' -WindowStyle Hidden -PassThru
+    # A PadRelay copy with a window on screen (renamed Windows PowerShell).
+    $visibleExe = Join-Path $visibleDir 'PadRelay-Next.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Destination $visibleExe
+    $stand += Start-Process -FilePath $visibleExe -ArgumentList '-NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = ''PadRelay probe''; [void]$f.ShowDialog()"' -PassThru
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+        $g = Get-Process -Id $stand[4].Id -ErrorAction SilentlyContinue
+        if ($g -and $g.MainWindowHandle -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 200
     }
     Start-Sleep -Milliseconds 300
 
@@ -73,6 +90,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := 'probe-checked';
   Log('quit signalled=' + YesNo(AskPadRelayToQuit()));
+  Log('window app=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:APP}'))));
+  Log('window visible=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:VIS}'))));
   ForceClosePadRelayIn(ExpandConstant('{param:APP}'));
   Log('Probe completed safely');
 end;
@@ -83,7 +102,7 @@ end;
 
     function Invoke-Probe([string]$Label) {
         $log = Join-Path $root "$Label.log"
-        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}"' -f $log, $appDir
+        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}"' -f $log, $appDir, $visibleDir
         $process = Start-Process -FilePath $probeExe -ArgumentList $options -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(90000)) {
             try { $process.Kill() } catch { }
@@ -103,7 +122,11 @@ end;
     if ($text -notmatch 'quit signalled=no') { throw 'Quit request must report no when no editor listens.' }
     if (-not $stand[0].WaitForExit(5000)) { Write-Host $text; throw 'PadRelay-Next.exe in the install folder was not closed.' }
     if (-not $stand[1].WaitForExit(5000)) { throw 'PadRelay-Next-CLI.exe in the install folder was not closed.' }
+    if (-not $stand[3].WaitForExit(5000)) { throw 'A leftover --relay child in the install folder was not closed.' }
     if ($stand[2].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+    if ($stand[4].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+    if ($text -notmatch 'window app=no') { throw 'Background PadRelay processes must not count as an open window.' }
+    if ($text -notmatch 'window visible=yes') { throw 'A PadRelay window on screen must be detected.' }
 
     # 2. A listening editor receives Setup's quit request.
     $name = 'Local\PadRelay.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C.Quit'

@@ -582,18 +582,19 @@ begin
   ForceClosePadRelayIn(ExpandConstant('{app}'));
 end;
 
-// Close PadRelay without user input. A version that supports Setup's quit
-// request exits cleanly and keeps unsaved editor changes by refusing to quit.
-// Older versions (2.0.3 and earlier) cannot be asked, so they are closed
-// directly; their in-app updater already refuses to run with unsaved changes.
-function CloseRunningPadRelay(): String;
+// Close PadRelay without asking. PadRelay 2.0.4 and later exit cleanly on
+// Setup's quit request and keep unsaved editor changes by refusing to quit.
+// Older versions cannot be asked: Setup closes them directly when they run
+// only in the tray or background. With CloseOpenWindows false, an older
+// PadRelay with its window on screen is left for the player to decide.
+function CloseRunningPadRelay(CloseOpenWindows: Boolean): String;
 begin
   Result := WaitForInstallFiles(3000);
   if Result = '' then
     Exit;
   if AskPadRelayToQuit() then
     Result := WaitForInstallFiles(10000)
-  else
+  else if CloseOpenWindows or not PadRelayWindowOpenIn(ExpandConstant('{app}')) then
   begin
     Log('PadRelay does not support a clean quit request; closing it directly.');
     ForceClosePadRelay();
@@ -608,25 +609,25 @@ begin
   Result := True;
   if Problem = '' then
     Exit;
-  Problem := CloseRunningPadRelay();
+  Problem := CloseRunningPadRelay(False);
   SetArrayLength(Labels, 2);
-  Labels[0] := 'Close PadRelay and continue';
-  Labels[1] := 'Try again';
+  Labels[0] := 'Try again';
+  Labels[1] := 'Close PadRelay and continue';
   while Problem <> '' do
   begin
     case TaskDialogMsgBox('PadRelay is still open',
-        'Setup closes PadRelay automatically, but PadRelay stayed open, usually because it has changes that are not saved yet.' + #13#10#13#10 +
+        'Setup closes PadRelay automatically, but PadRelay is open and may have changes that are not saved yet.' + #13#10#13#10 +
         'To keep them, save them in PadRelay, then choose Try again. ' +
         'Choose Close PadRelay and continue to discard them and update now. Saved profiles are always kept.' + #13#10#13#10 +
         Problem,
         mbConfirmation, MB_YESNOCANCEL, Labels, 0) of
       IDYES:
+        Problem := CloseRunningPadRelay(False);
+      IDNO:
         begin
           ForceClosePadRelay();
           Problem := WaitForInstallFiles(5000);
         end;
-      IDNO:
-        Problem := CloseRunningPadRelay();
     else
       begin
         Result := False;
@@ -652,7 +653,7 @@ begin
   // A skipped, canceled, or failed driver check or Legacy removal must not abort installation.
   Result := CheckInstallFiles();
   if (Result <> '') and WizardSilent then
-    Result := CloseRunningPadRelay()
+    Result := CloseRunningPadRelay(True)
   else if (Result <> '') and RetryFileCheck(Result) then
     Result := CheckInstallFiles();
   if Result <> '' then
@@ -675,7 +676,7 @@ begin
   if UninstallSilent then
   begin
     if Problem <> '' then
-      Problem := CloseRunningPadRelay();
+      Problem := CloseRunningPadRelay(True);
     Result := (Problem = '');
   end
   else
