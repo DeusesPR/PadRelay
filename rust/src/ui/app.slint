@@ -100,6 +100,10 @@ export component App inherits Window {
     in property <bool> checking-version;
     in property <string> version;
     in property <string> update-status;
+    // The result of the last in-app update, shown once after it ran.
+    in property <string> update-note;
+    in property <bool> update-note-failed;
+    in property <bool> update-log-ready;
     in property <string> schedule;
     in property <image> front-photo;
     in property <image> rear-photo;
@@ -614,7 +618,9 @@ export component App inherits Window {
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
                         root.page=="double-input" ? (root.low ? 214px : 350px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
-                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) :
+                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) + (root.update-note!="" ? 30px : 0px) :
+                        root.page=="updates" ? 444px + (root.update-note!="" ? 30px : 0px) :
+                        root.page=="release" && root.release-info.notes!="" ? (root.small ? 540px : 600px) :
                         444px;
                     if root.page=="input" : ControllerInput {
                         protection-status: root.protect-input ? root.protection-status : "";
@@ -680,7 +686,9 @@ export component App inherits Window {
                                 spacing:5px;horizontal-stretch:1;
                                 Heading {text:"PadRelay  ·  " + root.version;font-size:18px;}
                                 Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
+                                if root.update-note!="" : Label {text:root.update-note;color:root.update-note-failed?Ink.coral:Ink.mint;wrap:word-wrap;}
                             }
+                            if root.update-log-ready : KeyButton {width:180px; height:38px;title:"Open setup log";hit=>{root.command("update-log");}}
                             if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
                             KeyButton {width:180px; height:38px;
                                 icon:@image-url("icons/update.svg");

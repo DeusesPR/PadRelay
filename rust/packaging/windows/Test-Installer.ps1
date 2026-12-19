@@ -140,10 +140,13 @@ Assert-NotMatch $guide 'NEVER downloads' 'First-use guide must not claim Setup n
 Assert-NotMatch $notices 'does NOT bundle, download, install, or start' 'Notices must describe the explicit install choice.'
 
 $runFiles = @([regex]::Matches($iss, '(?m)^Filename:.*$') | ForEach-Object { $_.Value })
-Assert-True ($runFiles.Count -eq 2) 'Setup may launch only PadRelay: the optional post-install launch and the reopen after an in-app update.'
+Assert-True ($runFiles.Count -eq 3) 'Setup may launch only PadRelay: the optional post-install launch and the reopen after an in-app update.'
 Assert-Match $runFiles[0] 'PadRelay-Next\.exe' 'The post-install launch must be PadRelay.'
-Assert-Match $runFiles[0] 'skipifsilent' 'The post-install launch must be skipped for silent setup.'
-Assert-Match $runFiles[1] '^Filename: "\{app\}\\PadRelay-Next\.exe"; Parameters: "--after-update"; WorkingDir: "\{app\}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate$' 'The only other launch must reopen PadRelay after an in-app update.'
+Assert-Match $runFiles[0] 'skipifsilent; Check: not ReopenForOldUpdater$' 'The post-install launch must be skipped for silent setup and when Setup reopens PadRelay itself.'
+Assert-Match $runFiles[1] '^Filename: "\{app\}\\PadRelay-Next\.exe"; Parameters: "--after-update"; WorkingDir: "\{app\}"; Flags: nowait skipifsilent; Check: ReopenForOldUpdater$' 'An update opened by an older in-app updater must reopen PadRelay.'
+Assert-Match $runFiles[2] '^Filename: "\{app\}\\PadRelay-Next\.exe"; Parameters: "--after-update"; WorkingDir: "\{app\}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate$' 'The only other launch must reopen PadRelay after an in-app update.'
+Assert-Match $iss "(?s)OldUpdater := UpgradeAtStart and \(not UpdateMode\) and \(not WizardSilent\) and\s+\(Pos\(Lowercase\(AddBackslash\(ExpandConstant\('\{localappdata\}'\)\) \+ 'PadRelay-Next\\updates\\v-'\)," 'Only Setup started from PadRelay''s own update folder counts as an older in-app update.'
+Assert-Match $iss 'if OldUpdater and \(PageID = wpFinished\) and \(not RestartRequired\) then' 'The Finished page may be skipped only when no restart is needed.'
 foreach ($run in $runFiles) { Assert-NotMatch $run 'USBip|usbip|runas' 'A post-install launch must not be the driver installer.' }
 $filesSection = [regex]::Match($iss, '(?s)\[Files\](.*?)(\r?\n\[)').Groups[1].Value
 Assert-NotMatch $filesSection 'PadRelayBridge' 'The native transport needs no Go bridge.'

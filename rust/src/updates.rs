@@ -80,6 +80,7 @@ struct Offer {
     version: String,
     page: String,
     tag: String,
+    notes: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -239,6 +240,15 @@ impl Updates {
             return &[];
         }
         self.notice.as_ref().map_or(&[], |n| n.packages.as_slice())
+    }
+
+    /// What changed, from the "New in" section of the checked release's
+    /// notes, as plain text. Empty until a live check, like the packages.
+    pub fn notes(&self) -> &str {
+        if self.packages().is_empty() {
+            return "";
+        }
+        self.notice.as_ref().map_or("", |n| n.notes.as_str())
     }
 
     pub fn summary(&self) -> String {
@@ -443,6 +453,7 @@ fn notice_from_tag(tag: &str) -> Option<Offer> {
         version: version.to_string(),
         page: page_url(tag),
         tag: tag.to_string(),
+        notes: String::new(),
     })
 }
 
@@ -507,6 +518,11 @@ fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Optio
         version: version.to_string(),
         page: page_url(tag),
         tag: tag.to_string(),
+        notes: item
+            .get("body")
+            .and_then(|value| value.as_str())
+            .map(release_notes)
+            .unwrap_or_default(),
     };
     Some((version, offer))
 }
@@ -537,6 +553,74 @@ fn asset_ok(asset: &serde_json::Value, tag: &str, name: &str) -> bool {
         .and_then(|value| value.as_str())
         .unwrap_or("");
     url == download_url(tag, name)
+}
+
+const MAX_NOTES: usize = 1_500;
+
+/// The "## New in …" section of a release body as plain text: headings and
+/// bullets kept, Markdown emphasis, code marks, tables and link targets
+/// dropped. Other sections (downloads, guides) stay on the release page.
+fn release_notes(body: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in body.lines() {
+        let line = line.trim_end();
+        if let Some(heading) = line.strip_prefix("## ") {
+            if inside {
+                break;
+            }
+            inside = heading.trim_start().starts_with("New in");
+            continue;
+        }
+        if !inside || line.trim_start().starts_with('|') {
+            continue;
+        }
+        let text = line.trim_start_matches('#').trim();
+        let bullet = text.strip_prefix("- ").or_else(|| text.strip_prefix("* "));
+        let mut plain = String::new();
+        if bullet.is_some() {
+            plain.push_str("•  ");
+        }
+        plain_inline(bullet.unwrap_or(text), &mut plain);
+        if plain.is_empty() && out.ends_with("\n\n") {
+            continue;
+        }
+        out.push_str(&plain);
+        out.push('\n');
+        if out.chars().count() > MAX_NOTES {
+            let mut cut: String = out.chars().take(MAX_NOTES).collect();
+            if let Some(space) = cut.rfind(' ') {
+                cut.truncate(space);
+            }
+            cut.push_str(" …");
+            return cut;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Drop `**`, `__` and backticks, keep link text without its target, and
+/// leave out control characters.
+fn plain_inline(text: &str, out: &mut String) {
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("**") || rest.starts_with("__") {
+            rest = &rest[2..];
+        } else if c == '`' {
+            rest = &rest[1..];
+        } else if c == '['
+            && let Some(close) = rest.find("](")
+            && let Some(end) = rest[close..].find(')')
+        {
+            plain_inline(&rest[1..close], out);
+            rest = &rest[close + end + 1..];
+        } else {
+            if !c.is_control() {
+                out.push(c);
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+    }
 }
 
 fn page_url(tag: &str) -> String {

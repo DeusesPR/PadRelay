@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Choice, Heading, Ink, KeyButton, Label, Muted } from "common.slint";
 
 export struct ReleaseInfo {
@@ -13,6 +14,10 @@ export struct ReleaseInfo {
     progress: int,
     reviewing: bool,
     problem: string,
+    // What changed in the offered release, as plain text.
+    notes: string,
+    // Installing closes PadRelay and its virtual controller: never mid-game.
+    playing: bool,
 }
 
 export component ReleasePanel inherits VerticalLayout {
@@ -108,7 +113,23 @@ export component ReleasePanel inherits VerticalLayout {
         wrap: word-wrap;
     }
     if root.info.problem!="" : Label { text: root.info.problem; color: Ink.coral; wrap:word-wrap; }
-    Rectangle { vertical-stretch: 1; }
+    if root.info.notes!="" : Rectangle {
+        vertical-stretch: 1; min-height: 72px;
+        border-radius: 12px; border-color: Ink.hairline; border-width: 1px;
+        background: Ink.panel;
+        notes := ScrollView {
+            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+            horizontal-scrollbar-policy: always-off;
+            content-height: text.preferred-height;
+            text := VerticalLayout {
+                width: notes.visible-width; height: self.preferred-height;
+                padding: root.small ? 14px : 18px; spacing: 6px;
+                Label { text: "What’s new in " + root.info.available; font-weight: 700; }
+                Muted { text: root.info.notes; wrap: word-wrap; }
+            }
+        }
+    }
+    if root.info.notes=="" : Rectangle { vertical-stretch: 1; }
     HorizontalLayout {
         spacing: 14px;
         Muted {
@@ -116,6 +137,7 @@ export component ReleasePanel inherits VerticalLayout {
             wrap: word-wrap;
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
                 root.unsaved ? "Save or undo your edits before downloading an update." :
+                root.info.playing && root.info.auto-quit ? "Stop playing to install: updating closes PadRelay and its virtual controller. You can download now." :
                 root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens; your profiles are kept. Setup asks first if a game is running." :
                     "Verified and ready. Install the package, then restart PadRelay.") :
                 root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies, then PadRelay closes, updates and reopens. Setup asks first if a game is running." :
@@ -133,7 +155,7 @@ export component ReleasePanel inherits VerticalLayout {
             width: 208px; height: 40px; primary: true;
             title: root.info.saved ? (root.info.auto-quit ? "Install & restart" : "Open package") :
                 (root.info.auto-quit ? "Update & restart" : "Download & open");
-            enabled: !root.checking && !root.unsaved;
+            enabled: !root.checking && !root.unsaved && !(root.info.saved && root.info.playing && root.info.auto-quit);
             hit => {root.command(root.info.saved ? "update-open" : "update-download");}
         }
     }

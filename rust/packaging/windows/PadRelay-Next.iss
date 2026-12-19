@@ -102,7 +102,10 @@ Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; Worki
 
 [Run]
 ; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
-Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent; Check: not ReopenForOldUpdater
+; PadRelay 2.0.4 and earlier open the downloaded Setup without arguments.
+; That Setup reopens PadRelay itself and skips the Finished page.
+Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait skipifsilent; Check: ReopenForOldUpdater
 ; PadRelay's in-app updater runs Setup with /SILENT /UPDATE=1: reopen PadRelay when done.
 ; A visible wizard has the Launch PadRelay checkbox instead, so never both.
 ; Quiet updates keep the player's earlier driver and Legacy answers: silent
@@ -134,6 +137,9 @@ var
   // Started by PadRelay's in-app updater (/SILENT /UPDATE=1).
   UpdateMode: Boolean;
   InstallFinished: Boolean;
+  // Opened by the in-app updater of PadRelay 2.0.4 or earlier, which starts
+  // the verified download from its update folder without arguments.
+  OldUpdater: Boolean;
 
 #include "DriverOffer.iss"
 #include "LegacyUpgrade.iss"
@@ -300,7 +306,16 @@ begin
     UpgradeDir := RemoveBackslashUnlessRoot(Dir);
   UpgradeAtStart := UpgradeDir <> '';
   InstallFinished := False;
-  Log('Upgrade: ' + IntToStr(Ord(UpgradeAtStart)) + ' ' + UpgradeDir + '; in-app update: ' + IntToStr(Ord(UpdateMode)));
+  OldUpdater := UpgradeAtStart and (not UpdateMode) and (not WizardSilent) and
+    (Pos(Lowercase(AddBackslash(ExpandConstant('{localappdata}')) + 'PadRelay-Next\updates\v-'),
+         Lowercase(ExpandConstant('{srcexe}'))) = 1);
+  Log('Upgrade: ' + IntToStr(Ord(UpgradeAtStart)) + ' ' + UpgradeDir + '; in-app update: ' + IntToStr(Ord(UpdateMode)) +
+    '; older updater: ' + IntToStr(Ord(OldUpdater)));
+end;
+
+function ReopenForOldUpdater(): Boolean;
+begin
+  Result := OldUpdater;
 end;
 
 function RelaunchAfterUpdate(): Boolean;
@@ -333,7 +348,10 @@ begin
   // (licence, folder, shortcuts, the driver-already-installed note). A missing
   // driver or a PadRelay Legacy copy still asks. Inno still shows Ready when
   // it would be the first page, so an upgrade with nothing to ask is one click.
-  if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
+  // PadRelay reopens by itself after an update from an older updater.
+  if OldUpdater and (PageID = wpFinished) and (not RestartRequired) then
+    Result := True
+  else if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
      (PageID = wpSelectTasks) or (PageID = wpReady) or
      ((DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID))) then
     Result := True
@@ -379,6 +397,9 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpFinished then
     WizardForm.FinishedLabel.Caption := FinishedDriverText();
+  if (CurPageID = wpReady) and OldUpdater then
+    WizardForm.ReadyLabel.Caption := 'Setup updates PadRelay to {#AppVersion} and reopens it when done. ' +
+      'A running PadRelay closes automatically. Your profiles and settings stay.';
 end;
 
 procedure InitializeWizard();

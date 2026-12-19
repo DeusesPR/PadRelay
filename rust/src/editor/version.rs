@@ -25,6 +25,8 @@ pub(super) struct Version {
     offline: bool,
     signin: signin::Status,
     signin_task: Option<Receiver<Result<signin::Status, String>>>,
+    /// What happened to the last in-app update, read once at startup.
+    outcome: Option<Outcome>,
 }
 
 impl Version {
@@ -51,7 +53,13 @@ impl Version {
             offline,
             signin: initial_signin,
             signin_task: None,
+            outcome: (cfg!(windows) && !offline)
+                .then(|| take_attempt(&attempt_file(directory)))
+                .flatten(),
         };
+        if let Some(outcome) = &state.outcome {
+            w.set_hint(outcome.note.as_str().into());
+        }
         state.refresh(w);
         state
     }
@@ -107,6 +115,12 @@ impl Version {
 
     fn refresh(&self, w: &App) {
         self.apply_signin(w);
+        let outcome = self.outcome.as_ref();
+        w.set_update_note(outcome.map_or("", |o| o.note.as_str()).into());
+        w.set_update_note_failed(outcome.is_some_and(|o| o.failed));
+        w.set_update_log_ready(
+            outcome.is_some_and(|o| o.log.as_ref().is_some_and(|l| l.is_file())),
+        );
         if let Some(updates) = &self.checker {
             w.set_update_ready(updates.available().is_some());
             w.set_checking_version(updates.busy());
@@ -143,6 +157,8 @@ impl Version {
             progress: self.transfer.as_ref().map_or(-1, |t| t.percent() as i32),
             reviewing: self.reviewing,
             problem: self.problem.as_str().into(),
+            notes: updates.notes().into(),
+            playing: w.get_playing(),
             ..Default::default()
         };
         if let Some(p) = self.current(updates) {
@@ -181,7 +197,7 @@ impl Version {
         }
     }
 
-    fn begin(&mut self, w: &App, open: bool, can_open: bool) -> Result<(), String> {
+    fn begin(&mut self, w: &App, open: bool) -> Result<(), String> {
         if w.get_page() != "release" || self.transfer.is_some() {
             return Ok(());
         }
@@ -208,7 +224,9 @@ impl Version {
             self.transfer = Some(package.download(&folder)?);
             self.reviewing = false;
             self.saved_note = None;
-            self.auto_open = can_open;
+            // Install as soon as it is verified, unless the player is busy
+            // by then (playing, editing, minimized): then they choose.
+            self.auto_open = true;
         }
         self.refresh(w);
         Ok(())
@@ -284,7 +302,9 @@ impl Version {
                                 }
                             }
                         } else {
-                            self.problem = if cfg!(windows) {
+                            self.problem = if cfg!(windows) && w.get_playing() {
+                                "Download verified. Stop playing, then choose Install & restart."
+                            } else if cfg!(windows) {
                                 "Download verified. Choose Install & restart when you are ready."
                             } else {
                                 "Download verified. Choose Open package when you are ready."
@@ -389,6 +409,18 @@ impl Editor {
                 .version
                 .start_signin_change(w, cmd == "update-signin-disable");
         }
+        if cmd == "update-log" {
+            let log = self
+                .version
+                .outcome
+                .as_ref()
+                .and_then(|o| o.log.clone())
+                .ok_or("No setup log was saved.")?;
+            if !open_with_system(log.as_os_str()) {
+                return Err(format!("Open the setup log at {}", log.display()));
+            }
+            return Ok(());
+        }
         if cmd == "update-steam" {
             if self.shell.offline {
                 return Err(
@@ -421,12 +453,13 @@ impl Editor {
                 open_link(page)?;
             }
             "update-download" => {
-                if !can_open {
+                // Downloading while playing is fine; installing waits.
+                if !can_open && !self.can_download_update(w) {
                     return Err("Save or undo your edits before downloading an update.".into());
                 }
-                return self.version.begin(w, false, can_open);
+                return self.version.begin(w, false);
             }
-            "update-open" if can_open => return self.version.begin(w, true, can_open),
+            "update-open" if can_open => return self.version.begin(w, true),
             "update-cancel" => self.version.cancel(),
             _ => {}
         }
@@ -454,11 +487,18 @@ impl Editor {
             self.players.matcher = None;
             self.snapshot = super::Snapshot::default();
             self.status(w);
-            match open_windows_setup(&path) {
+            let log = setup_log(&path);
+            let attempt = attempt_file(&self.version.data_dir);
+            let target = self.version.checker.as_ref().and_then(Updates::available);
+            if let Some(to) = target {
+                record_attempt(&attempt, to, log.as_deref());
+            }
+            match open_windows_setup(&path, log.as_deref()) {
                 Ok(()) => {
                     let _ = slint::quit_event_loop();
                 }
                 Err(e) => {
+                    let _ = std::fs::remove_file(&attempt);
                     self.reconnect_input(w);
                     let note = format!("Saved and verified: {}", path.display());
                     self.version.keep_saved(w, ready, note);
@@ -514,13 +554,88 @@ impl Editor {
         }
     }
 
+    /// Installing on Windows closes PadRelay and its virtual controller, so it
+    /// also waits until the player stops playing. Downloading does not.
     pub(super) fn can_open_update(&self, w: &App) -> bool {
+        self.can_download_update(w) && !(cfg!(windows) && w.get_playing())
+    }
+
+    fn can_download_update(&self, w: &App) -> bool {
         !self.shell.offline
             && !self.opening
             && !self.book.dirty()
             && !w.get_creating()
             && !w.get_ask_resume()
             && w.get_page() == "release"
+    }
+}
+
+/// The result of the last in-app update, shown once on the next start.
+struct Outcome {
+    note: String,
+    failed: bool,
+    log: Option<PathBuf>,
+}
+
+/// Written just before Setup starts; read and removed on the next start.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Attempt {
+    from: String,
+    to: String,
+    #[serde(default)]
+    log: Option<PathBuf>,
+}
+
+fn attempt_file(data_dir: &Path) -> PathBuf {
+    updates_root(data_dir).join("last-update.json")
+}
+
+#[cfg(windows)]
+fn record_attempt(file: &Path, to: &str, log: Option<&Path>) {
+    let attempt = Attempt {
+        from: env!("CARGO_PKG_VERSION").to_owned(),
+        to: to.to_owned(),
+        log: log.map(Path::to_path_buf),
+    };
+    if let Ok(json) = serde_json::to_vec(&attempt) {
+        let _ = std::fs::write(file, json);
+    }
+}
+
+fn take_attempt(file: &Path) -> Option<Outcome> {
+    let bytes = std::fs::read(file).ok()?;
+    let _ = std::fs::remove_file(file);
+    if bytes.len() > 8192 {
+        return None;
+    }
+    let attempt: Attempt = serde_json::from_slice(&bytes).ok()?;
+    Some(outcome(&attempt, env!("CARGO_PKG_VERSION")))
+}
+
+fn outcome(attempt: &Attempt, running: &str) -> Outcome {
+    let done = match (
+        semver::Version::parse(running),
+        semver::Version::parse(&attempt.to),
+    ) {
+        (Ok(now), Ok(to)) => now >= to,
+        _ => running == attempt.to,
+    };
+    let to = &attempt.to;
+    if done {
+        Outcome {
+            note: format!("PadRelay was updated to {to}."),
+            failed: false,
+            log: None,
+        }
+    } else {
+        Outcome {
+            note: format!(
+                "The update to {to} was canceled or did not finish. PadRelay {} was not changed.",
+                attempt.from
+            ),
+            failed: true,
+            log: attempt.log.clone(),
+        }
     }
 }
 
@@ -668,11 +783,16 @@ fn setup_update_args(log: Option<&Path>) -> String {
     format!("/SP- /SILENT /NORESTART /UPDATE=1 {log}")
 }
 
+/// `setup.log` beside the verified download, if PadRelay can create it.
 #[cfg(windows)]
-fn open_windows_setup(path: &Path) -> Result<(), String> {
+fn setup_log(setup: &Path) -> Option<PathBuf> {
+    let log = setup.with_file_name("setup.log");
+    std::fs::File::create(&log).is_ok().then_some(log)
+}
+
+#[cfg(windows)]
+fn open_windows_setup(path: &Path, log: Option<&Path>) -> Result<(), String> {
     if path.is_absolute() {
-        let log = path.with_file_name("setup.log");
-        let log = std::fs::File::create(&log).is_ok().then_some(log.as_path());
         let args = std::ffi::OsString::from(setup_update_args(log));
         if shell_open(path.as_os_str(), Some(&args)) {
             return Ok(());
@@ -779,7 +899,10 @@ fn open_with_system(item: &std::ffi::OsStr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Community, prepare_update_folder_in, setup_update_args, valid_page};
+    use super::{
+        Attempt, Community, outcome, prepare_update_folder_in, setup_update_args, take_attempt,
+        valid_page,
+    };
     use std::path::Path;
 
     #[test]
@@ -872,5 +995,36 @@ mod tests {
         );
         let setup = include_str!("../../packaging/windows/PadRelay-Next.iss");
         assert!(setup.contains("UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';"));
+    }
+
+    #[test]
+    fn the_next_start_reports_how_the_last_update_ended() {
+        let attempt = |to: &str| Attempt {
+            from: "2.0.5".into(),
+            to: to.into(),
+            log: Some("C:/updates/v-1/setup.log".into()),
+        };
+        let done = outcome(&attempt("2.0.6"), "2.0.6");
+        assert!(!done.failed && done.log.is_none());
+        assert_eq!(done.note, "PadRelay was updated to 2.0.6.");
+        let failed = outcome(&attempt("2.0.6"), "2.0.5");
+        assert!(failed.failed);
+        assert_eq!(
+            failed.note,
+            "The update to 2.0.6 was canceled or did not finish. PadRelay 2.0.5 was not changed."
+        );
+        assert_eq!(
+            failed.log.as_deref(),
+            Some(Path::new("C:/updates/v-1/setup.log"))
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("last-update.json");
+        std::fs::write(&file, serde_json::to_vec(&attempt("99.0.0")).unwrap()).unwrap();
+        assert!(take_attempt(&file).unwrap().failed);
+        assert!(!file.exists(), "the note is shown once");
+        assert!(take_attempt(&file).is_none());
+        std::fs::write(&file, b"not json").unwrap();
+        assert!(take_attempt(&file).is_none() && !file.exists());
     }
 }

@@ -724,3 +724,21 @@ fn upgrade_feed_offers_2_0_4_to_earlier_2_0_releases() {
         assert!(offer(&body, "2.0.4", files).is_none());
     }
 }
+
+#[test]
+fn release_notes_show_only_what_is_new_as_plain_text() {
+    let body = "Intro **bold**.\r\n\r\n## Download PadRelay 9.0.0\r\n\r\n| System | Download |\r\n| --- | --- |\r\n\r\n## New in 9.0.0\r\n\r\n### Quiet updates\r\n\r\nSetup **closes** PadRelay and `reopens` it. See [the guide](https://example.invalid/x).\r\n\r\n- **First** point\r\n* Second\u{7} point\r\n\r\n\r\n## Start playing\r\n\r\n1. Install.";
+    assert_eq!(
+        release_notes(body),
+        "Quiet updates\n\nSetup closes PadRelay and reopens it. See the guide.\n\n•  First point\n•  Second point"
+    );
+    assert_eq!(release_notes("No sections at all."), "");
+    let long = format!("## New in 9.0.0\n{}", "word ".repeat(1_000));
+    let notes = release_notes(&long);
+    assert!(notes.ends_with(" …") && notes.chars().count() <= MAX_NOTES + 2);
+
+    let mut item = published("padrelay-next-v9.0.0", EXE);
+    item["body"] = serde_json::Value::String(body.to_owned());
+    let found = offer(&list(vec![item]), "2.0.4", WINDOWS_FILES).unwrap();
+    assert!(found.notes.starts_with("Quiet updates"));
+}

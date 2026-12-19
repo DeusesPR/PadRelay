@@ -100,6 +100,7 @@ mod tests {
         let setup = include_str!("../packaging/windows/PadRelay-Next.iss");
         assert!(setup.contains("Parameters: \"--after-update\"; WorkingDir: \"{app}\"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate"));
         assert!(setup.contains("'PadRelay-Next.exe', '--after-update', UpgradeDir"));
+        assert!(setup.contains("Parameters: \"--after-update\"; WorkingDir: \"{app}\"; Flags: nowait skipifsilent; Check: ReopenForOldUpdater"));
     }
 
     #[test]
