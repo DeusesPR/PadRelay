@@ -131,6 +131,7 @@ Start-Sleep -Seconds 120
     $desktopRelay = Get-Child $stand[0].Id
     $otherRelay = Get-Child $stand[2].Id
     $stand += $cliRelay, $termRelay, $desktopRelay, $otherRelay                               # 10, 11, 12, 13
+    $stand += Start-StandIn (Join-Path $appDir 'reopen\PadRelay-Next.exe') '--after-update'  # 14 reopened by Setup
     Start-Sleep -Milliseconds 300
 
     Copy-Item -LiteralPath $helperSource -Destination (Join-Path $root 'CloseRunning.iss')
@@ -196,7 +197,7 @@ end;
     if ($text -notmatch 'terminal app=yes') { throw 'Terminal sessions in the install folder must be detected.' }
     if ($text -notmatch 'terminal other=no') { throw 'A desktop app and its relay must not count as a terminal session.' }
     if ($text -notmatch 'terminal orphan=no') { throw 'A relay without a PadRelay parent must count as the desktop app.' }
-    foreach ($i in 0, 6, 12) {
+    foreach ($i in 0, 6, 12, 14) {
         if (-not $stand[$i].WaitForExit(6000)) { Write-Host $text; throw "Desktop stand-in $i in the install folder was not closed." }
     }
     Start-Sleep -Milliseconds 500

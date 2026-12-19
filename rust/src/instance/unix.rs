@@ -84,7 +84,9 @@ impl Drop for Wake {
     }
 }
 
-pub fn acquire(offline: bool, activate: bool) -> io::Result<Option<Instance>> {
+/// Linux updates through packages, never by Setup reopening PadRelay, so
+/// `_after_update` changes nothing here.
+pub fn acquire(offline: bool, activate: bool, _after_update: bool) -> io::Result<Option<Instance>> {
     let dir = crate::profiles::root().map_err(io::Error::other)?;
     claim(&dir, offline, activate)
 }

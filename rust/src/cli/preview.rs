@@ -29,7 +29,7 @@ pub(super) fn source(a: &Args) -> Source {
     }
 }
 pub(super) fn claim() -> Result<instance::Instance, String> {
-    instance::acquire(false, false)
+    instance::acquire(false, false, false)
         .map_err(|e| e.to_string())?
         .ok_or(
             "Another PadRelay session owns the controllers. Quit it or use preview --offline."

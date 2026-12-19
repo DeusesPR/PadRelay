@@ -14,7 +14,11 @@ use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let Launch { target, access } = launch::parse(std::env::args_os().skip(1))?;
+    let Launch {
+        target,
+        access,
+        after_update,
+    } = launch::parse(std::env::args_os().skip(1))?;
     match target {
         Target::Relay => {
             padrelay::relay::serve_args();
@@ -30,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Access::Steam => Source::Steam,
         Access::Detect => Source::launch(),
     };
-    let owner = match instance::acquire(offline, !login) {
+    let owner = match instance::acquire(offline, !login, after_update) {
         Ok(Some(lock)) => Rc::new(lock),
         Ok(None) => return Ok(()),
         Err(e) => {

@@ -25,6 +25,9 @@ pub enum Access {
 pub struct Launch {
     pub target: Target,
     pub access: Access,
+    /// Setup reopened PadRelay after an update. The editor it replaced may
+    /// still be shutting down, so this launch waits to take over.
+    pub after_update: bool,
 }
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Launch, &'static str> {
@@ -42,6 +45,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Launch, &'stati
                 launch.access = Access::Steam
             }
             Some("--play") if start => launch.target = Target::Play,
+            Some("--after-update") if first => launch.after_update = true,
             Some("--edit-profile") if start => {
                 let number = args
                     .next()
@@ -82,6 +86,23 @@ mod tests {
     }
 
     #[test]
+    fn only_setup_reopening_the_editor_waits_for_the_old_one() {
+        let reopened = options("--after-update").unwrap();
+        assert!(reopened.after_update);
+        assert_eq!(reopened.target, Target::Editor);
+        assert!(!options("").unwrap().after_update);
+        assert!(!options("--play").unwrap().after_update);
+        // Never a terminal flag: a command keeps its own arguments.
+        assert_eq!(
+            options("run --after-update").unwrap().target,
+            Target::Terminal
+        );
+        let setup = include_str!("../packaging/windows/PadRelay-Next.iss");
+        assert!(setup.contains("Parameters: \"--after-update\"; WorkingDir: \"{app}\"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate"));
+        assert!(setup.contains("'PadRelay-Next.exe', '--after-update', UpgradeDir"));
+    }
+
+    #[test]
     fn steam_shortcuts_can_play_immediately_in_either_order() {
         assert_eq!(options(""), Ok(Launch::default()));
         assert_eq!(options("--play").unwrap().access, Access::Detect);
@@ -90,7 +111,8 @@ mod tests {
                 options(line),
                 Ok(Launch {
                     target: Target::Play,
-                    access: Access::Steam
+                    access: Access::Steam,
+                    ..Launch::default()
                 })
             );
         }
@@ -107,6 +129,7 @@ mod tests {
             Ok(Launch {
                 target: Target::Sound("a sound.mp3".into()),
                 access: Access::Offline,
+                ..Launch::default()
             })
         );
         let layout = parse(
@@ -118,7 +141,8 @@ mod tests {
             layout,
             Ok(Launch {
                 target: Target::Review("Travel copy.json".into()),
-                access: Access::Offline
+                access: Access::Offline,
+                ..Launch::default()
             })
         );
         assert_eq!(

@@ -107,7 +107,8 @@ Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir:
 ; A visible wizard has the Launch PadRelay checkbox instead, so never both.
 ; Quiet updates keep the player's earlier driver and Legacy answers: silent
 ; Setup never downloads the driver or removes Legacy (see DriverOffer.iss).
-Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate
+; --after-update lets it wait for the old editor to finish shutting down.
+Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate
 
 ; Setup leaves sign-in entries unchanged during installation.
 ; Intentionally no [UninstallDelete] or [UninstallRun] section: uninstall keeps
@@ -321,7 +322,7 @@ var
   Code: Integer;
 begin
   if UpdateMode and UpgradeAtStart and (not InstallFinished) then
-    if not Exec(AddBackslash(UpgradeDir) + 'PadRelay-Next.exe', '', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code) then
+    if not Exec(AddBackslash(UpgradeDir) + 'PadRelay-Next.exe', '--after-update', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code) then
       Log('Could not reopen PadRelay after an unfinished update. Code=' + IntToStr(Code));
 end;
 

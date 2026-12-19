@@ -40,24 +40,31 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-// A launch that finds another owner keeps checking this long for that owner
-// to finish exiting. Setup reopens PadRelay right after asking it to quit (and
-// after a canceled update), so the old editor may still hold the lock while it
-// shuts down; it would never answer the show request.
-const SETTLE: Duration = Duration::from_secs(5);
+// Setup reopens PadRelay (`--after-update`) right after it asked the old
+// editor to quit, and after a canceled update. That editor may still hold the
+// lock while it shuts down and never answer the show request, so the reopened
+// copy keeps checking this long to take over. It must outlast the slowest
+// shutdown: the relay client alone waits up to 5 s before killing its child.
+// Ordinary second launches ask once and exit as before.
+const AFTER_UPDATE: Duration = Duration::from_secs(20);
 // The other process may have taken the lock but not yet opened its event.
 const STARTING: Duration = Duration::from_millis(180);
 
-pub fn acquire(offline: bool, activate: bool) -> io::Result<Option<Instance>> {
+pub fn acquire(offline: bool, activate: bool, after_update: bool) -> io::Result<Option<Instance>> {
+    let settle = if after_update {
+        AFTER_UPDATE
+    } else {
+        Duration::ZERO
+    };
     if !offline {
-        return claim_within(LIVE, activate, SETTLE);
+        return claim_within(LIVE, activate, settle);
     }
     // Previews never open hardware. A sandbox with its own profile directory
     // should neither block nor raise an offline editor on another desktop.
     use sha2::{Digest, Sha256};
     let root = crate::profiles::root().map_err(io::Error::other)?;
     let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    claim_within(&format!("{OFFLINE}.{hash:x}"), activate, SETTLE)
+    claim_within(&format!("{OFFLINE}.{hash:x}"), activate, settle)
 }
 
 #[cfg(test)]
@@ -72,6 +79,9 @@ fn claim_within(key: &str, activate: bool, settle: Duration) -> io::Result<Optio
     let start = Instant::now();
     let mut asked = false;
     loop {
+        // Measured before the lock check, so the last check always comes
+        // after the deadline: an owner leaving at the last moment is not missed.
+        let waited = start.elapsed();
         let (lock, existed) = open_lock(key)?;
         if !existed {
             return own(key, lock).map(Some);
@@ -84,7 +94,6 @@ fn claim_within(key: &str, activate: bool, settle: Duration) -> io::Result<Optio
         if !asked {
             asked = ask_to_show(key);
         }
-        let waited = start.elapsed();
         if asked && waited >= settle {
             return Ok(None);
         }

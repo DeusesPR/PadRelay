@@ -41,7 +41,7 @@ begin
     'param([string]$Dir, [switch]$CheckWindow, [switch]$CheckTerminal, [switch]$All)' + #13#10 +
     '$ErrorActionPreference = ''SilentlyContinue''' + #13#10 +
     '$d = $Dir.TrimEnd(''\'') + ''\''' + #13#10 +
-    '$desktopOptions = ''^--(relay|offline|steam-input|play|edit-profile|review-layout|review-sound)$''' + #13#10 +
+    '$desktopOptions = ''^--(relay|offline|steam-input|play|edit-profile|review-layout|review-sound|after-update)$''' + #13#10 +
     'function Get-FirstArg([string]$Line) {' + #13#10 +
     '  if ($Line -match ''^\s*("[^"]*"|\S+)\s*("[^"]*"|\S*)'') { return $Matches[2].Trim(''"'') }' + #13#10 +
     '  return $null' + #13#10 +
