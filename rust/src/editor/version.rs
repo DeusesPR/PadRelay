@@ -87,6 +87,7 @@ impl Version {
     }
 
     /// Where the next start finds what the Setup about to open was for.
+    #[cfg(windows)]
     pub(super) fn attempt(&self) -> PathBuf {
         attempt_file(&self.data_dir)
     }
@@ -819,10 +820,10 @@ impl Community {
 
     pub fn open(self, offline: bool) {
         if !offline && !open_with_system(std::ffi::OsStr::new(self.url())) {
-            rfd::MessageDialog::new()
-                .set_title("Open GitHub")
-                .set_description(format!("Open this address in a browser.\n\n{}", self.url()))
-                .show();
+            super::dialog::notice(
+                "Open GitHub",
+                &format!("Open this address in a browser.\n\n{}", self.url()),
+            );
         }
     }
 }

@@ -437,6 +437,15 @@ end;
 // reopens the PadRelay that is still installed, so the player is never left
 // without it. A Check setup change always reopens PadRelay, finished or not,
 // unless Windows restarts now. A running copy just comes to the front.
+// A change from Check setup leaves PadRelay installed as it was, so Cancel
+// before installing closes Setup without the warning about an unfinished
+// installation. PadRelay then reopens.
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if (ChangeMode <> '') and (CurPageID <> wpInstalling) then
+    Confirm := False;
+end;
+
 procedure DeinitializeSetup();
 begin
   if Reopened then

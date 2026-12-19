@@ -376,12 +376,7 @@ impl Workspace {
 }
 
 pub fn confirm(title: &str, text: &str) -> bool {
-    rfd::MessageDialog::new()
-        .set_title(title)
-        .set_description(text)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show()
-        == rfd::MessageDialogResult::Yes
+    super::dialog::confirm(title, text)
 }
 
 #[cfg(test)]

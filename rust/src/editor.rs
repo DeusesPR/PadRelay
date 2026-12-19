@@ -1,6 +1,7 @@
 mod alerts;
 mod background;
 mod diagnostics;
+mod dialog;
 mod find;
 mod focus;
 mod input;
@@ -240,7 +241,8 @@ impl Editor {
     }
 
     pub fn welcome(&self, w: &App) {
-        if !self.book.recovery && self.book.store.needs_welcome() {
+        // Back from a Setup change, Check setup shows its result first.
+        if !self.book.recovery && !self.version.outcome_check() && self.book.store.needs_welcome() {
             w.set_welcome(true);
             w.set_page("guide".into());
         }
@@ -1156,6 +1158,7 @@ impl Editor {
         padrelay::runtime::capture_buttons(&self.book.profile().layout, self.layer, &cal, previous)
     }
     pub fn tick(&mut self, w: &App) {
+        dialog::follow(w);
         if let Some(ready) = self.version.tick(w, self.can_open_update(w)) {
             self.launch_update(w, ready);
         }
