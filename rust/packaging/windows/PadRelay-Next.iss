@@ -103,6 +103,8 @@ Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; Worki
 [Run]
 ; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
 Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+; PadRelay's in-app updater runs Setup with /SILENT /UPDATE=1: reopen PadRelay when done.
+Filename: "{app}\PadRelay-Next.exe"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchAfterUpdate
 
 ; Setup leaves sign-in entries unchanged during installation.
 ; Intentionally no [UninstallDelete] or [UninstallRun] section: uninstall keeps
@@ -122,6 +124,12 @@ var
   LegacyDirAtStart: String;
   LegacyOutcome: String;
   RestartRequired: Boolean;
+  // An existing PadRelay 2 install: Setup skips the pages already answered.
+  UpgradeAtStart: Boolean;
+  UpgradeDir: String;
+  // Started by PadRelay's in-app updater (/SILENT /UPDATE=1).
+  UpdateMode: Boolean;
+  InstallFinished: Boolean;
 
 #include "DriverOffer.iss"
 #include "LegacyUpgrade.iss"
@@ -273,10 +281,58 @@ begin
     Banner.Top + (Banner.Height - Size) div 2, Size, Size);
 end;
 
+const
+  PadRelayUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905}_is1';
+
+function InitializeSetup(): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';
+  UpgradeDir := '';
+  if RegQueryStringValue(HKCU, PadRelayUninstallKey, 'InstallLocation', Dir) and
+     (Dir <> '') and FileExists(AddBackslash(Dir) + 'PadRelay-Next.exe') then
+    UpgradeDir := RemoveBackslashUnlessRoot(Dir);
+  UpgradeAtStart := UpgradeDir <> '';
+  InstallFinished := False;
+  Log('Upgrade: ' + IntToStr(Ord(UpgradeAtStart)) + ' ' + UpgradeDir + '; in-app update: ' + IntToStr(Ord(UpdateMode)));
+end;
+
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := UpdateMode;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    InstallFinished := True;
+end;
+
+// An in-app update that did not finish (canceled, or PadRelay stayed open)
+// reopens the PadRelay that is still installed, so the player is never left
+// without it. A running copy just comes to the front.
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+begin
+  if UpdateMode and UpgradeAtStart and (not InstallFinished) then
+    if not Exec(AddBackslash(UpgradeDir) + 'PadRelay-Next.exe', '', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code) then
+      Log('Could not reopen PadRelay after an unfinished update. Code=' + IntToStr(Code));
+end;
+
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if (DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID) then
+  // Updating: skip what the player already answered on the first install
+  // (licence, folder, shortcuts, the driver-already-installed note, Ready).
+  // A missing driver or a PadRelay Legacy copy still asks.
+  if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
+     (PageID = wpSelectTasks) or (PageID = wpReady) or
+     ((DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID))) then
+    Result := True
+  else if (DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID) then
     Result := not DriverPresentAtStart
   else if (DriverChoicePage <> nil) and (PageID = DriverChoicePage.ID) then
     Result := DriverPresentAtStart
@@ -657,13 +713,26 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // A skipped, canceled, or failed driver check or Legacy removal must not abort installation.
+  // An in-app update runs with only a progress window but may still ask the
+  // player (unsaved changes, a game or terminal session), so it uses the
+  // interactive path. Other silent installs never prompt.
   Result := CheckInstallFiles();
-  if (Result <> '') and WizardSilent then
+  if (Result <> '') and WizardSilent and (not UpdateMode) then
     Result := CloseRunningPadRelay()
-  else if (Result <> '') and RetryFileCheck(Result) then
-    Result := CheckInstallFiles();
+  else if Result <> '' then
+  begin
+    if RetryFileCheck(Result) then
+      Result := CheckInstallFiles()
+    else
+      // The player chose Cancel: say so instead of repeating a file check
+      // that may be out of date by now.
+      Result := 'Setup was canceled. PadRelay was not changed.';
+  end;
   if Result <> '' then
     Exit;
+  // The Ready page, which normally runs this check, is skipped when updating.
+  if UpgradeAtStart and (not WizardSilent) then
+    RetryLegacyClosed();
   RemoveLegacyIfChosen();
   OfferDriverInstall();
   NeedsRestart := RestartRequired;

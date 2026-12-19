@@ -285,7 +285,7 @@ impl Version {
                             }
                         } else {
                             self.problem = if cfg!(windows) {
-                                "Download verified. Choose Open setup & quit when you are ready."
+                                "Download verified. Choose Install & restart when you are ready."
                             } else {
                                 "Download verified. Choose Open package when you are ready."
                             }
@@ -653,10 +653,26 @@ fn open_link(url: &str) -> Result<(), String> {
     Err(format!("Open this release in your browser. {url}"))
 }
 
+/// Arguments for PadRelay's own Setup when the in-app updater starts it:
+/// a progress window only (no wizard pages), no restart, PadRelay reopened
+/// when done, and a log beside the verified download for support.
+/// Setup still asks if PadRelay keeps unsaved changes or a game is running.
+#[cfg(any(windows, test))]
+fn setup_update_args(log: &Path) -> String {
+    format!(
+        "/SP- /SILENT /NORESTART /UPDATE=1 /LOG=\"{}\"",
+        log.display()
+    )
+}
+
 #[cfg(windows)]
 fn open_windows_setup(path: &Path) -> Result<(), String> {
-    if path.is_absolute() && open_with_system(path.as_os_str()) {
-        return Ok(());
+    if path.is_absolute() {
+        let log = path.with_file_name("setup.log");
+        let args = std::ffi::OsString::from(setup_update_args(&log));
+        if shell_open(path.as_os_str(), Some(&args)) {
+            return Ok(());
+        }
     }
     Err(format!(
         "Could not open the installer automatically. Run it from: {}",
@@ -697,62 +713,70 @@ fn open_linux_checked(item: &Path) -> Result<(), String> {
     }
 }
 
+/// Opens a file or page through the Windows shell, with optional arguments.
+#[cfg(windows)]
+fn shell_open(item: &std::ffi::OsStr, args: Option<&std::ffi::OsStr>) -> bool {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            action: *const u16,
+            path: *const u16,
+            args: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    use std::os::windows::ffi::OsStrExt;
+    let page: Vec<u16> = item.encode_wide().chain([0]).collect();
+    let args: Option<Vec<u16>> = args.map(|a| a.encode_wide().chain([0]).collect());
+    let open = [111u16, 112, 101, 110, 0];
+    let status = unsafe {
+        ShellExecuteW(
+            0,
+            open.as_ptr(),
+            page.as_ptr(),
+            args.as_ref().map_or(std::ptr::null(), |a| a.as_ptr()),
+            std::ptr::null(),
+            1,
+        )
+    };
+    status > 32
+}
+
 fn open_with_system(item: &std::ffi::OsStr) -> bool {
     #[cfg(windows)]
     {
-        #[link(name = "shell32")]
-        unsafe extern "system" {
-            fn ShellExecuteW(
-                hwnd: isize,
-                action: *const u16,
-                path: *const u16,
-                args: *const u16,
-                dir: *const u16,
-                show: i32,
-            ) -> isize;
-        }
-        use std::os::windows::ffi::OsStrExt;
-        let page: Vec<u16> = item.encode_wide().chain([0]).collect();
-        let open = [111u16, 112, 101, 110, 0];
-        let status = unsafe {
-            ShellExecuteW(
-                0,
-                open.as_ptr(),
-                page.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            )
-        };
-        if status > 32 {
-            return true;
-        }
+        shell_open(item, None)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     {
-        use std::process::{Command, Stdio};
-        if let Ok(mut child) = Command::new("/usr/bin/xdg-open")
-            .arg(item)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        #[cfg(target_os = "linux")]
         {
-            let _ = std::thread::Builder::new()
-                .name("padrelay-browser".into())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
-            return true;
+            use std::process::{Command, Stdio};
+            if let Ok(mut child) = Command::new("/usr/bin/xdg-open")
+                .arg(item)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                let _ = std::thread::Builder::new()
+                    .name("padrelay-browser".into())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    });
+                return true;
+            }
         }
+        false
     }
-
-    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Community, prepare_update_folder_in, valid_page};
+    use super::{Community, prepare_update_folder_in, setup_update_args, valid_page};
+    use std::path::Path;
 
     #[test]
     fn update_staging_creates_unique_dirs_prunes_stale_and_keeps_unrelated_entries() {
@@ -827,5 +851,18 @@ mod tests {
             assert!(!valid_page(&format!("{repo}{tag}")));
         }
         assert!(!valid_page("file:///settings"));
+    }
+
+    #[test]
+    fn in_app_updates_run_setup_quietly_and_reopen_padrelay() {
+        let log = Path::new(r"C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log");
+        let args = setup_update_args(log);
+        assert_eq!(
+            args,
+            r#"/SP- /SILENT /NORESTART /UPDATE=1 /LOG="C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log""#
+        );
+        assert!(!args.contains("/VERYSILENT") && !args.contains("/SUPPRESSMSGBOXES"));
+        let setup = include_str!("../../packaging/windows/PadRelay-Next.iss");
+        assert!(setup.contains("UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';"));
     }
 }

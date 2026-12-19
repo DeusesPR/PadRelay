@@ -88,7 +88,7 @@ export component ReleasePanel inherits VerticalLayout {
             }
             if root.active : HorizontalLayout {
                 spacing: 15px;
-                Label { text: root.info.reviewing ? (root.info.auto-quit ? "Verifying and starting setup" : "Verifying and opening package") : root.info.progress>0 ? "Downloading" : "Checking release"; }
+                Label { text: root.info.reviewing ? (root.info.auto-quit ? "Verifying and starting the update" : "Verifying and opening package") : root.info.progress>0 ? "Downloading" : "Checking release"; }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
@@ -116,9 +116,9 @@ export component ReleasePanel inherits VerticalLayout {
             wrap: word-wrap;
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
                 root.unsaved ? "Save or undo your edits before downloading an update." :
-                root.info.saved ? (root.info.auto-quit ? "Verified and ready. Starting setup closes PadRelay; your saved profiles stay on this computer." :
+                root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens by itself; your saved profiles stay on this computer." :
                     "Verified and ready. Install the package, then restart PadRelay.") :
-                root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies automatically, then closes PadRelay to start Setup." :
+                root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies, then PadRelay closes, updates and reopens by itself." :
                     "Downloads and verifies automatically, then opens the package or its folder.") : "";
         }
         if root.active : KeyButton {
@@ -131,8 +131,8 @@ export component ReleasePanel inherits VerticalLayout {
         }
         if !root.active && root.info.formats.length > 0 : KeyButton {
             width: 208px; height: 40px; primary: true;
-            title: root.info.saved ? (root.info.auto-quit ? "Open setup & quit" : "Open package") :
-                (root.info.auto-quit ? "Download & install" : "Download & open");
+            title: root.info.saved ? (root.info.auto-quit ? "Install & restart" : "Open package") :
+                (root.info.auto-quit ? "Update & restart" : "Download & open");
             enabled: !root.checking && !root.unsaved;
             hit => {root.command(root.info.saved ? "update-open" : "update-download");}
         }

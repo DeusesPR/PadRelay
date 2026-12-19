@@ -79,7 +79,8 @@ Assert-NotMatch $iss 'ParamStr|urldownloadtofile|Invoke-WebRequest|bitsadmin|pow
 Assert-NotMatch $iss '\{userappdata\}\\PadRelay[^-]' 'Installer must not write PadRelay Legacy config.'
 Assert-NotMatch $iss '\{localappdata\}\\PadRelay[^-]' 'Installer must not install over PadRelay Legacy.'
 Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the PadRelay Legacy setup key directly.'
-Assert-True (([regex]::Matches($iss, '\bExec\s*\(')).Count -eq 1) 'Only the validated Legacy uninstaller may be started with Exec.'
+Assert-True (([regex]::Matches($iss, '\bExec\s*\(')).Count -eq 2) 'Exec may start only the validated Legacy uninstaller and the installed PadRelay after an unfinished update.'
+Assert-True (([regex]::Matches($iss, "Exec\(AddBackslash\(UpgradeDir\) \+ 'PadRelay-Next\.exe', '', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code\)")).Count -eq 1) 'After an unfinished update, Exec may only reopen the installed PadRelay-Next.exe.'
 Assert-True (([regex]::Matches($iss, "Exec\(UninsNow, LegacyUninstallOptions, '', SW_HIDE, ewWaitUntilTerminated, Status\)")).Count -eq 1) 'Exec must launch only the validated Legacy uninstaller per-user.'
 Assert-True (([regex]::Matches($iss, 'ShellExec\s*\(')).Count -eq 1) 'Only the verified driver installer may be started.'
 Assert-True (([regex]::Matches($iss, "ShellExec\('runas', DriverTempPath\(\), DriverOptions,")).Count -eq 1) 'The only launch must be the verified driver installer with runas.'
@@ -90,7 +91,7 @@ Assert-Match $iss "(?s)PrepareDriverChange\(WizardSilent, DriverPresentAtStart, 
 Assert-Match $iss 'SelectedValueIndex := 1' 'Skip must be the default so Install is an explicit choice.'
 Assert-Match $iss 'Skip the driver\. I can still edit and test' 'The choice page must offer skip and still allow editing and testing.'
 Assert-Match $iss 'procedure OfferDriverInstall\(\);' 'Driver setup must be a procedure so it cannot abort PrepareToInstall by returning an error.'
-Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if \(Result <> ''''\) and WizardSilent then\s+Result := CloseRunningPadRelay\(\)\s+else if \(Result <> ''''\) and RetryFileCheck\(Result\) then\s+Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
+Assert-Match $iss '(?s)Result := CheckInstallFiles\(\);\s+if \(Result <> ''''\) and WizardSilent and \(not UpdateMode\) then\s+Result := CloseRunningPadRelay\(\)\s+else if Result <> '''' then\s+begin\s+if RetryFileCheck\(Result\) then\s+Result := CheckInstallFiles\(\)\s+else\s+(?://[^\r\n]*\s+)*Result := ''Setup was canceled\. PadRelay was not changed\.'';\s+end;\s+if Result <> '''' then\s+Exit;.*?RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
 $closeRunning = Get-Content -LiteralPath (Join-Path $packagingDir 'CloseRunning.iss') -Raw
 $instanceRs = Get-Content -LiteralPath (Join-Path $repoRoot 'rust\src\instance\windows.rs') -Raw
 Assert-Match $iss '#include "CloseRunning\.iss"' 'Installer must include CloseRunning.iss.'
@@ -98,6 +99,10 @@ Assert-Match $instanceRs 'const LIVE: &str = r"Local\\PadRelay\.9D3AF7D3-1AC5-49
 Assert-Match $closeRunning "PadRelayQuitEvent = 'Local\\PadRelay\.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C\.Quit'" 'Setup must signal the editor''s clean-quit event before replacing files.'
 Assert-Match $iss '(?s)function RetryFileCheck.*?Problem := CloseRunningPadRelay\(\);.*?TaskDialogMsgBox' 'Setup must close PadRelay automatically before asking the player anything.'
 Assert-Match $iss "(?s)function CloseRunningPadRelay\(\): String;.*?if TerminalPadRelayRunningIn\(ExpandConstant\('\{app\}'\)\) then\s+Exit;\s+if AskPadRelayToQuit\(\) then" 'Setup must never signal quit or close anything while a terminal PadRelay session (game launch, configure, run) is running.'
+Assert-Match $iss 'Flags: nowait; Check: RelaunchAfterUpdate' 'An in-app update must reopen PadRelay when it finishes.'
+Assert-Match $iss "(?s)function ShouldSkipPage.*?if UpgradeAtStart and \(\(PageID = wpLicense\)" 'Updates must skip the pages already answered.'
+$upgradeSkip = [regex]::Match($iss, '(?s)if UpgradeAtStart and \(\(PageID = wpLicense\).*?\bthen\b').Value
+Assert-True ($upgradeSkip -and $upgradeSkip -notmatch 'LegacyChoicePage|DriverChoicePage') 'Updates must still ask about PadRelay Legacy and a missing driver.'
 Assert-Match $closeRunning 'StartsWith\(\$d, \[StringComparison\]::OrdinalIgnoreCase\)' 'Setup may only close PadRelay processes started from its own install folder.'
 
 $offerPath = Join-Path $packagingDir 'DriverOffer.iss'
@@ -135,10 +140,11 @@ Assert-NotMatch $guide 'NEVER downloads' 'First-use guide must not claim Setup n
 Assert-NotMatch $notices 'does NOT bundle, download, install, or start' 'Notices must describe the explicit install choice.'
 
 $runFiles = @([regex]::Matches($iss, '(?m)^Filename:.*$') | ForEach-Object { $_.Value })
-Assert-True ($runFiles.Count -eq 1) 'Setup may offer only one post-install launch.'
+Assert-True ($runFiles.Count -eq 2) 'Setup may launch only PadRelay: the optional post-install launch and the reopen after an in-app update.'
 Assert-Match $runFiles[0] 'PadRelay-Next\.exe' 'The post-install launch must be PadRelay.'
 Assert-Match $runFiles[0] 'skipifsilent' 'The post-install launch must be skipped for silent setup.'
-Assert-NotMatch $runFiles[0] 'USBip|usbip|runas' 'The post-install launch must not be the driver installer.'
+Assert-Match $runFiles[1] '^Filename: "\{app\}\\PadRelay-Next\.exe"; WorkingDir: "\{app\}"; Flags: nowait; Check: RelaunchAfterUpdate$' 'The only other launch must reopen PadRelay after an in-app update.'
+foreach ($run in $runFiles) { Assert-NotMatch $run 'USBip|usbip|runas' 'A post-install launch must not be the driver installer.' }
 $filesSection = [regex]::Match($iss, '(?s)\[Files\](.*?)(\r?\n\[)').Groups[1].Value
 Assert-NotMatch $filesSection 'PadRelayBridge' 'The native transport needs no Go bridge.'
 Assert-NotMatch $filesSection 'USBip-' 'The driver installer must not be bundled.'
