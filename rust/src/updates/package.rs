@@ -1,6 +1,8 @@
 //! Explicit user downloads. A persisted notice, URL, or file path can never
 //! authorize a download. Check the live release before every download and
 //! again before offering the saved file to the system package handler.
+#[cfg(any(windows, test))]
+use super::own_release;
 use super::transport::{Fetch, Progress, feed};
 use super::{asset_ok, download_url, host_files, select};
 use serde_json::Value;
@@ -91,6 +93,8 @@ pub struct Package {
     tag: String,
     installer: Asset,
     checksum: Asset,
+    /// The running version's own Setup (see `own_setup`), not an update.
+    own: bool,
 }
 
 impl Package {
@@ -105,7 +109,12 @@ impl Package {
             tag: tag.to_owned(),
             installer: Asset::parse(assets, tag, name, MAX_PACKAGE)?,
             checksum,
+            own: false,
         })
+    }
+    #[cfg(any(windows, test))]
+    pub(super) fn own(self) -> Self {
+        Self { own: true, ..self }
     }
     pub fn name(&self) -> &str {
         &self.installer.name
@@ -133,12 +142,16 @@ impl Package {
 
     fn refresh(&self, network: &dyn Fetch) -> Result<(), String> {
         let list = feed(network)?;
-        let current = select(
-            &list,
-            env!("CARGO_PKG_VERSION"),
-            host_files().ok_or(FAILED)?,
-        )?;
-        if !current.is_some_and(|o| o.packages.contains(self)) {
+        let version = env!("CARGO_PKG_VERSION");
+        #[cfg(any(windows, test))]
+        if self.own {
+            return match own_release(&list, version, self.name())? {
+                Some(own) if own == *self => Ok(()),
+                _ => Err(CHANGED.into()),
+            };
+        }
+        let current = select(&list, version, host_files().ok_or(FAILED)?)?;
+        if self.own || !current.is_some_and(|o| o.packages.contains(self)) {
             return Err(CHANGED.into());
         }
         Ok(())

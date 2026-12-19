@@ -1,4 +1,4 @@
-use super::super::{RELEASES, notice_from_tag};
+use super::super::{RELEASES, notice_from_tag, own_release};
 use super::*;
 use crate::updates::transport::Fetch;
 use serde_json::{Value, json};
@@ -269,4 +269,51 @@ fn cancel_during_streaming_removes_the_partial_file() {
     let result = p.save(&Halt(&f, &progress), dir.path(), &progress);
     assert!(matches!(result,Err(s) if s.contains("canceled")));
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn the_running_version_downloads_its_own_setup_and_checks_it_again() {
+    let version = env!("CARGO_PKG_VERSION");
+    let tag = format!("padrelay-next-v{version}");
+    let data: Vec<u8> = (0..90_000).map(|i| (i % 241) as u8).collect();
+    let sum = format!("{:x}  {}\n", Sha256::digest(&data), name()).into_bytes();
+    let file = |name: &str, bytes: &[u8]| {
+        json!({"name":name,"size":bytes.len(),"digest":format!("sha256:{:x}",Sha256::digest(bytes)),
+               "state":"uploaded","browser_download_url":download_url(&tag,name)})
+    };
+    let mut f = Fixture::new(data.clone(), Some(sum.clone()));
+    f.release = json!([{"tag_name":tag,"draft":false,"prerelease":false,
+        "assets":[file(name(),&data),file(&format!("{}.sha256",name()),&sum)]}]);
+    let list = serde_json::to_vec(&f.release).unwrap();
+    let Some(package) = own_release(&list, version, name()).unwrap() else {
+        assert!(
+            !env!("CARGO_PKG_VERSION_PRE").is_empty(),
+            "a stable build has its own release"
+        );
+        return;
+    };
+    // The fixture only serves its fixed tag, so serve this one through it.
+    struct Own<'a>(&'a Fixture, String);
+    impl Fetch for Own<'_> {
+        fn fetch(
+            &self,
+            url: &str,
+            limit: u64,
+            consume: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>,
+        ) -> Result<(), String> {
+            self.0.fetch(&url.replace(&self.1, TAG), limit, consume)
+        }
+    }
+    let net = Own(&f, tag.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let progress = Progress::default();
+    let saved = package.save(&net, dir.path(), &progress).unwrap();
+    assert_eq!(fs::read(saved.path()).unwrap(), data);
+    let checked = package.review(&net, saved.path.clone(), &progress).unwrap();
+    assert!(checked.checked_path().is_some());
+    drop(checked);
+    // Once a newer release is the only one listed, the old Setup is withdrawn.
+    f.release[0]["tag_name"] = json!("padrelay-next-v99.0.0");
+    let net = Own(&f, tag);
+    assert!(package.review(&net, saved.path, &progress).is_err());
 }

@@ -13,6 +13,7 @@ mod photo;
 pub(crate) use photo::{bind_highlights, locate_live as locate};
 mod picker;
 mod preview;
+mod repair;
 mod sharing;
 mod shell;
 mod sounds;
@@ -118,6 +119,7 @@ pub struct Editor {
     shell: shell::Shell,
     background: background::Background,
     version: version::Version,
+    repair: repair::Repair,
     picker: Picker,
     sharing: sharing::Sharing,
     backups: Vec<Backup>,
@@ -203,6 +205,7 @@ impl Editor {
             finder: Default::default(),
             shell: shell::Shell::new(offline),
             background: Default::default(),
+            repair: Default::default(),
             picker: Picker::default(),
             sharing: sharing::Sharing::default(),
             backups: vec![],
@@ -226,6 +229,12 @@ impl Editor {
         );
         if let Some(note) = state.version.outcome_note() {
             w.set_hint(note.into());
+        }
+        // Setup just added the driver or removed Legacy: show the result.
+        if state.version.outcome_check()
+            && let Err(e) = state.setup(w)
+        {
+            w.set_hint(e.into());
         }
         state
     }
@@ -741,6 +750,8 @@ impl Editor {
                     | "tools"
                     | "input"
                     | "health"
+                    | "fix-driver"
+                    | "fix-legacy"
                     | "players"
                     | "quit"
                     | "updates"
@@ -896,6 +907,8 @@ impl Editor {
                 w.set_hint("In Steam, choose Games → Add a Non-Steam Game.".into());
             }
             "health" => self.setup(w)?,
+            "fix-driver" => self.fix_command(w, padrelay::health::Fix::Driver)?,
+            "fix-legacy" => self.fix_command(w, padrelay::health::Fix::Legacy)?,
             "startup" => self.shell.toggle_startup(w)?,
             "quit" => self.quit(w)?,
             _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
@@ -1146,6 +1159,7 @@ impl Editor {
         if let Some(ready) = self.version.tick(w, self.can_open_update(w)) {
             self.launch_update(w, ready);
         }
+        self.repair_tick(w);
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);

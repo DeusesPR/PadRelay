@@ -493,7 +493,55 @@ fn select(bytes: &[u8], current: &str, files: &[&str]) -> Result<Option<Offer>, 
     Ok(best.map(|(_, offer)| offer))
 }
 
-fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Option<(Semver, Offer)> {
+/// The running version's own Windows Setup, to run it again without
+/// updating: to add the USB/IP driver or remove PadRelay Legacy, which a
+/// quiet update leaves alone. Blocking (one release-list request): call it
+/// off the UI thread. The download is checked like an update.
+#[cfg(windows)]
+pub fn own_setup() -> Result<Package, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let list = transport::feed(&transport::Progress::default())?;
+    own_release(&list, current, WINDOWS_FILES[0])?.ok_or_else(|| {
+        format!(
+            "PadRelay {current} Setup is not published on GitHub. Download PadRelay Setup from the website and run it."
+        )
+    })
+}
+
+/// The published package `file` of exactly the running stable version.
+/// A preview or local build has no release of its own.
+#[cfg(any(windows, test))]
+fn own_release(bytes: &[u8], current: &str, file: &str) -> Result<Option<Package>, String> {
+    if bytes.len() > MAX_BODY {
+        return Err(ERR_CHECK.to_string());
+    }
+    let Some(current) = parse_stable(current.trim()) else {
+        return Ok(None);
+    };
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| ERR_LIST.to_string())?;
+    let list = value.as_array().ok_or(ERR_LIST)?;
+    for item in list {
+        let Some(tag) = published_tag(item) else {
+            continue;
+        };
+        if !parse_next_tag(tag).is_some_and(|v| v.cmp_precedence(&current).is_eq()) {
+            continue;
+        }
+        let Some(assets) = item.get("assets").and_then(|a| a.as_array()) else {
+            continue;
+        };
+        if packaged(assets, tag, &[file])
+            && let Some(package) = Package::parse(assets, tag, file)
+        {
+            return Ok(Some(package.own()));
+        }
+    }
+    Ok(None)
+}
+
+/// The tag of a published (non-draft, non-prerelease) release.
+fn published_tag(item: &serde_json::Value) -> Option<&str> {
     // Missing or non-false flags are not a published release.
     if item.get("draft").and_then(|value| value.as_bool()) != Some(false) {
         return None;
@@ -501,7 +549,11 @@ fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Optio
     if item.get("prerelease").and_then(|value| value.as_bool()) != Some(false) {
         return None;
     }
-    let tag = item.get("tag_name")?.as_str()?;
+    item.get("tag_name")?.as_str()
+}
+
+fn consider(item: &serde_json::Value, current: &Semver, files: &[&str]) -> Option<(Semver, Offer)> {
+    let tag = published_tag(item)?;
     let version = parse_next_tag(tag)?;
     if !version.cmp_precedence(current).is_gt() {
         return None;

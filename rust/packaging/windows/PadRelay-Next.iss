@@ -104,7 +104,8 @@ Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; Worki
 
 [Run]
 ; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
-Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent; Check: not ReopenForOldUpdater
+; Setup started by Check setup (/CHANGE=) reopens PadRelay itself when it closes.
+Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent; Check: OfferLaunch
 ; PadRelay 2.0.4 and earlier open the downloaded Setup without arguments.
 ; That Setup reopens PadRelay itself and skips the Finished page.
 Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait skipifsilent; Check: ReopenForOldUpdater
@@ -112,6 +113,8 @@ Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "
 ; A visible wizard has the Launch PadRelay checkbox instead, so never both.
 ; Quiet updates keep the player's earlier driver and Legacy answers: silent
 ; Setup never downloads the driver or removes Legacy (see DriverOffer.iss).
+; PadRelay's Check setup starts this Setup with /CHANGE=driver or
+; /CHANGE=legacy for that one question instead.
 ; --after-update lets it wait for the old editor to finish shutting down.
 Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate
 
@@ -142,6 +145,15 @@ var
   // Opened by the in-app updater of PadRelay 2.0.4 or earlier, which starts
   // the verified download from its update folder without arguments.
   OldUpdater: Boolean;
+  // Started by Check setup in PadRelay (/CHANGE=driver or /CHANGE=legacy) to
+  // add the USB/IP driver or remove PadRelay Legacy: Setup asks only that
+  // question, shows what happened, and reopens PadRelay when it closes.
+  ChangeMode: String;
+  // Windows restarts as Setup closes, or PadRelay was already reopened.
+  RestartNow: Boolean;
+  Reopened: Boolean;
+  // The player chose Keep on the Legacy page: PadRelay will not ask again.
+  LegacyKeptByChoice: Boolean;
 
 #include "DriverOffer.iss"
 #include "LegacyUpgrade.iss"
@@ -221,7 +233,7 @@ end;
 
 function UserChoseDriverInstall(): Boolean;
 begin
-  if WizardSilent or (DriverChoicePage = nil) then
+  if WizardSilent or (DriverChoicePage = nil) or (ChangeMode = 'legacy') then
     Result := False
   else
     Result := DriverChoicePage.SelectedValueIndex = 0;
@@ -229,7 +241,7 @@ end;
 
 function UserChoseLegacyRemove(): Boolean;
 begin
-  if WizardSilent or (not LegacyPresentAtStart) or (LegacyChoicePage = nil) then
+  if WizardSilent or (not LegacyPresentAtStart) or (LegacyChoicePage = nil) or (ChangeMode = 'driver') then
     Result := False
   else
     Result := LegacyChoicePage.SelectedValueIndex = 0;
@@ -271,6 +283,36 @@ begin
       'PadRelay Legacy was not removed. You can uninstall PadRelay version 1.x manually from Installed apps (decline any prompt to remove USBip so usbip-win2 stays installed).';
 end;
 
+// The Finished page after a Check setup change: what changed, nothing else.
+function FinishedChangeText(): String;
+begin
+  if ChangeMode = 'driver' then
+  begin
+    if DriverOutcome = 'success' then
+      Result := 'usbip-win2 ' + USBIPVersion + ' is installed. Games can now see your controller as an Xbox gamepad.'
+    else if DriverOutcome = 'unchanged' then
+      Result := 'usbip-win2 is already installed. Setup left it unchanged.'
+    else if DriverOutcome = 'skip-choice' then
+      Result := 'The USB/IP driver was not installed. You can install it later from Tools -> Check setup in PadRelay.'
+    else if DriverOutcome = 'canceled' then
+      Result := 'The USB/IP driver was not installed: the download was canceled or Windows was not given permission. You can try again from Tools -> Check setup in PadRelay.'
+    else
+      Result := 'The USB/IP driver setup did not finish. You can try again from Tools -> Check setup in PadRelay.';
+  end
+  else if LegacyOutcome = 'removed' then
+    Result := 'PadRelay Legacy was removed. Your Legacy profiles stay in %APPDATA%\PadRelay, and usbip-win2 stays installed.'
+  else if LegacyOutcome = 'keep' then
+    Result := 'PadRelay Legacy stays installed.'
+  else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
+    Result := 'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Tools -> Check setup again.'
+  else
+    Result := 'PadRelay Legacy is no longer installed.';
+  if RestartRequired then
+    Result := Result + #13#10#13#10 + 'Windows needs to restart before games can use the driver. If you restart later, PadRelay reopens when you choose Finish.'
+  else
+    Result := Result + #13#10#13#10 + 'PadRelay reopens when you choose Finish.';
+end;
+
 procedure BrandWizard();
 var
   Header, Banner, Mark: TBitmapImage;
@@ -296,23 +338,64 @@ end;
 const
   PadRelayUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905}_is1';
 
+procedure ReopenPadRelay();
+var
+  Code: Integer;
+begin
+  Reopened := True;
+  if not Exec(AddBackslash(UpgradeDir) + 'PadRelay-Next.exe', '--after-update', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code) then
+    Log('Could not reopen PadRelay. Code=' + IntToStr(Code));
+end;
+
+// A Check setup change with nothing left to do (the driver arrived or Legacy
+// went away since PadRelay checked): say so and reopen PadRelay, no wizard.
+function NothingToChange(): String;
+var
+  Version, Unins, Dir: String;
+begin
+  Result := '';
+  if (ChangeMode = 'driver') and UsbipDriverPresent(Version) then
+    Result := 'usbip-win2 is already installed, so Setup has nothing to add. PadRelay reopens now.'
+  else if (ChangeMode = 'legacy') and not DetectLegacyInstall(Version, Unins, Dir) then
+    Result := 'PadRelay Legacy is no longer installed, so Setup has nothing to remove. PadRelay reopens now.';
+end;
+
 function InitializeSetup(): Boolean;
 var
-  Dir: String;
+  Dir, Nothing: String;
 begin
   Result := True;
   UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';
+  ChangeMode := Lowercase(ExpandConstant('{param:CHANGE|}'));
   UpgradeDir := '';
   if RegQueryStringValue(HKCU, PadRelayUninstallKey, 'InstallLocation', Dir) and
      (Dir <> '') and FileExists(AddBackslash(Dir) + 'PadRelay-Next.exe') then
     UpgradeDir := RemoveBackslashUnlessRoot(Dir);
   UpgradeAtStart := UpgradeDir <> '';
   InstallFinished := False;
-  OldUpdater := UpgradeAtStart and (not UpdateMode) and (not WizardSilent) and
+  RestartNow := False;
+  Reopened := False;
+  LegacyKeptByChoice := False;
+  // Only an installed PadRelay asks for a change, and only with a wizard.
+  if ((ChangeMode <> 'driver') and (ChangeMode <> 'legacy')) or UpdateMode or
+     (not UpgradeAtStart) or WizardSilent then
+    ChangeMode := '';
+  OldUpdater := UpgradeAtStart and (not UpdateMode) and (not WizardSilent) and (ChangeMode = '') and
     (Pos(Lowercase(AddBackslash(ExpandConstant('{localappdata}')) + 'PadRelay-Next\updates\v-'),
          Lowercase(ExpandConstant('{srcexe}'))) = 1);
   Log('Upgrade: ' + IntToStr(Ord(UpgradeAtStart)) + ' ' + UpgradeDir + '; in-app update: ' + IntToStr(Ord(UpdateMode)) +
-    '; older updater: ' + IntToStr(Ord(OldUpdater)));
+    '; older updater: ' + IntToStr(Ord(OldUpdater)) + '; change: ' + ChangeMode);
+  if ChangeMode <> '' then
+  begin
+    Nothing := NothingToChange();
+    if Nothing <> '' then
+    begin
+      Log(Nothing);
+      SuppressibleMsgBox(Nothing, mbInformation, MB_OK, IDOK);
+      ReopenPadRelay();
+      Result := False;
+    end;
+  end;
 end;
 
 function ReopenForOldUpdater(): Boolean;
@@ -320,27 +403,47 @@ begin
   Result := OldUpdater;
 end;
 
+function OfferLaunch(): Boolean;
+begin
+  Result := (not OldUpdater) and (ChangeMode = '');
+end;
+
 function RelaunchAfterUpdate(): Boolean;
 begin
   Result := UpdateMode;
 end;
 
+// Remembered beside the profiles, so PadRelay does not ask about Legacy again.
+procedure RememberLegacyKept();
+var
+  Marker: String;
+begin
+  Marker := ExpandConstant('{userappdata}\PadRelay-Next\legacy-question.seen');
+  if not (ForceDirectories(ExtractFileDir(Marker)) and SaveStringToFile(Marker, '', False)) then
+    Log('Could not remember that PadRelay Legacy was kept.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     InstallFinished := True;
+    if LegacyKeptByChoice and (LegacyOutcome = 'keep') then
+      RememberLegacyKept();
+  end;
 end;
 
 // An in-app update that did not finish (canceled, or PadRelay stayed open)
 // reopens the PadRelay that is still installed, so the player is never left
-// without it. A running copy just comes to the front.
+// without it. A Check setup change always reopens PadRelay, finished or not,
+// unless Windows restarts now. A running copy just comes to the front.
 procedure DeinitializeSetup();
-var
-  Code: Integer;
 begin
-  if UpdateMode and UpgradeAtStart and (not InstallFinished) then
-    if not Exec(AddBackslash(UpgradeDir) + 'PadRelay-Next.exe', '--after-update', UpgradeDir, SW_SHOWNORMAL, ewNoWait, Code) then
-      Log('Could not reopen PadRelay after an unfinished update. Code=' + IntToStr(Code));
+  if Reopened then
+    Exit;
+  if (UpdateMode and UpgradeAtStart and (not InstallFinished)) or
+     ((ChangeMode <> '') and (not RestartNow)) then
+    ReopenPadRelay();
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -353,6 +456,12 @@ begin
   // PadRelay reopens by itself after an update from an older updater.
   if OldUpdater and (PageID = wpFinished) and (not RestartRequired) then
     Result := True
+  // A Check setup change asks only its own question; the Finished page says
+  // what happened.
+  else if (ChangeMode <> '') and (DriverChoicePage <> nil) and (PageID = DriverChoicePage.ID) then
+    Result := (ChangeMode <> 'driver') or DriverPresentAtStart
+  else if (ChangeMode <> '') and (LegacyChoicePage <> nil) and (PageID = LegacyChoicePage.ID) then
+    Result := (ChangeMode <> 'legacy') or (not LegacyPresentAtStart)
   else if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
      (PageID = wpSelectTasks) or (PageID = wpReady) or
      ((DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID))) then
@@ -397,8 +506,18 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpFinished then
+  if (CurPageID = wpFinished) and (ChangeMode <> '') then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'Setup is done';
+    WizardForm.FinishedLabel.Caption := FinishedChangeText();
+  end
+  else if CurPageID = wpFinished then
     WizardForm.FinishedLabel.Caption := FinishedDriverText();
+  // The question is the last page of a Check setup change: Next installs.
+  if (ChangeMode <> '') and
+     (((DriverChoicePage <> nil) and (CurPageID = DriverChoicePage.ID)) or
+      ((LegacyChoicePage <> nil) and (CurPageID = LegacyChoicePage.ID))) then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
   if (CurPageID = wpReady) and OldUpdater then
     WizardForm.ReadyLabel.Caption := 'Setup updates PadRelay to {#AppVersion} and reopens it when done. ' +
       'A running PadRelay closes automatically. Your profiles and settings stay.';
@@ -430,6 +549,9 @@ begin
   DriverChoicePage.Add('Install usbip-win2 ' + USBIPVersion + ' for gameplay');
   DriverChoicePage.Add('Skip the driver. I can still edit and test');
   DriverChoicePage.SelectedValueIndex := 1;
+  // Install driver in Check setup was the explicit choice.
+  if ChangeMode = 'driver' then
+    DriverChoicePage.SelectedValueIndex := 0;
   LegacyChoicePage := CreateInputOptionPage(DriverChoicePage.ID,
     'PadRelay Legacy detected',
     'Remove PadRelay Legacy so only one copy of PadRelay is installed.',
@@ -730,6 +852,10 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
+  if (LegacyChoicePage <> nil) and (CurPageID = LegacyChoicePage.ID) then
+    LegacyKeptByChoice := LegacyChoicePage.SelectedValueIndex = 1;
+  if CurPageID = wpFinished then
+    RestartNow := RestartRequired and WizardForm.YesRadio.Checked;
   if (CurPageID = wpReady) and not WizardSilent then
   begin
     Result := RetryFileCheck(CheckInstallFiles());

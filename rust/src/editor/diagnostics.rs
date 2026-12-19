@@ -263,6 +263,7 @@ impl Editor {
                 Ok(Some(health)) => {
                     w.set_setup_summary(health.summary().into());
                     w.set_setup_lines(model(health.lines.into_iter().map(|line| ReportLine {
+                        fix: line.fix().map_or("", super::repair::key).into(),
                         title: line.title.into(),
                         detail: line.detail.into(),
                         severity: match line.state {

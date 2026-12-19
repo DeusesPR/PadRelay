@@ -69,6 +69,28 @@ impl Version {
         self.outcome.as_ref().map(|o| o.note.as_str())
     }
 
+    /// Setup just added the driver or removed Legacy: show the new state.
+    pub fn outcome_check(&self) -> bool {
+        self.outcome.as_ref().is_some_and(|o| o.check)
+    }
+
+    /// A fresh folder for a verified download, keeping a saved update.
+    pub(super) fn new_folder(&mut self, sha256: &str) -> Result<PathBuf, String> {
+        self.download_seq = self.download_seq.wrapping_add(1);
+        let preserve = self.saved.as_ref().and_then(|s| s.path().parent());
+        prepare_update_folder_in(
+            &updates_root(&self.data_dir),
+            sha256,
+            self.download_seq,
+            preserve,
+        )
+    }
+
+    /// Where the next start finds what the Setup about to open was for.
+    pub(super) fn attempt(&self) -> PathBuf {
+        attempt_file(&self.data_dir)
+    }
+
     fn apply_signin(&self, w: &App) {
         w.set_show_signin(cfg!(windows));
         w.set_signin_busy(self.signin_task.is_some());
@@ -120,7 +142,7 @@ impl Version {
 
     fn refresh(&self, w: &App) {
         self.apply_signin(w);
-        let outcome = self.outcome.as_ref();
+        let outcome = self.outcome.as_ref().filter(|o| !o.check);
         w.set_update_note(outcome.map_or("", |o| o.note.as_str()).into());
         w.set_update_note_failed(outcome.is_some_and(|o| o.failed));
         w.set_update_log_ready(
@@ -221,11 +243,11 @@ impl Version {
             self.reviewing = true;
             self.auto_open = false;
         } else {
-            self.download_seq = self.download_seq.wrapping_add(1);
-            let root = updates_root(&self.data_dir);
-            let preserve = self.saved.as_ref().and_then(|s| s.path().parent());
-            let folder =
-                prepare_update_folder_in(&root, package.sha256(), self.download_seq, preserve)?;
+            let sha256 = package.sha256().to_owned();
+            let folder = self.new_folder(&sha256)?;
+            let package = self
+                .current(self.checker.as_ref().ok_or(UNAVAILABLE)?)
+                .ok_or("Check again for a verified package.")?;
             self.transfer = Some(package.download(&folder)?);
             self.reviewing = false;
             self.saved_note = None;
@@ -487,23 +509,14 @@ impl Editor {
         };
         #[cfg(windows)]
         {
-            // Stop the relay child completely before launching Setup so
-            // PadRelay-Next.exe, SDL3.dll, and virtual Xbox endpoints are free.
-            self.route.cancel_launch();
-            self.route.drain_change();
-            self.client = None;
-            w.set_playing(false);
-            self.opening = false;
-            self.players.matcher = None;
-            self.snapshot = super::Snapshot::default();
-            self.status(w);
+            self.release_for_setup(w);
             let log = setup_log(&path);
             let attempt = attempt_file(&self.version.data_dir);
             let target = self.version.checker.as_ref().and_then(Updates::available);
             if let Some(to) = target {
-                record_attempt(&attempt, to, log.as_deref());
+                record_attempt(&attempt, to, log.as_deref(), None);
             }
-            match open_windows_setup(&path, log.as_deref()) {
+            match open_windows_setup(&path, &setup_update_args(log.as_deref())) {
                 Ok(()) => {
                     let _ = slint::quit_event_loop();
                 }
@@ -564,6 +577,20 @@ impl Editor {
         }
     }
 
+    /// Stop the relay child completely before launching Setup so
+    /// PadRelay-Next.exe, SDL3.dll, and virtual Xbox endpoints are free.
+    #[cfg(windows)]
+    pub(super) fn release_for_setup(&mut self, w: &App) {
+        self.route.cancel_launch();
+        self.route.drain_change();
+        self.client = None;
+        w.set_playing(false);
+        self.opening = false;
+        self.players.matcher = None;
+        self.snapshot = super::Snapshot::default();
+        self.status(w);
+    }
+
     /// Installing on Windows closes PadRelay and its virtual controller, so it
     /// also waits until the player stops playing. Downloading does not.
     pub(super) fn can_open_update(&self, w: &App) -> bool {
@@ -585,6 +612,9 @@ struct Outcome {
     note: String,
     failed: bool,
     log: Option<PathBuf>,
+    /// Setup ran to add the driver or remove Legacy, not to update: the
+    /// next start opens Check setup, which shows what changed.
+    check: bool,
 }
 
 /// Written just before Setup starts; read and removed on the next start.
@@ -594,6 +624,9 @@ struct Attempt {
     to: String,
     #[serde(default)]
     log: Option<PathBuf>,
+    /// `driver` or `legacy`: Setup's `/CHANGE=` for this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change: Option<String>,
 }
 
 fn attempt_file(data_dir: &Path) -> PathBuf {
@@ -601,11 +634,12 @@ fn attempt_file(data_dir: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-fn record_attempt(file: &Path, to: &str, log: Option<&Path>) {
+pub(super) fn record_attempt(file: &Path, to: &str, log: Option<&Path>, change: Option<&str>) {
     let attempt = Attempt {
         from: env!("CARGO_PKG_VERSION").to_owned(),
         to: to.to_owned(),
         log: log.map(Path::to_path_buf),
+        change: change.map(str::to_owned),
     };
     if let Ok(json) = serde_json::to_vec(&attempt) {
         let _ = std::fs::write(file, json);
@@ -647,6 +681,14 @@ fn take_attempt(file: &Path) -> Option<Outcome> {
 }
 
 fn outcome(attempt: &Attempt, running: &str) -> Outcome {
+    if attempt.change.is_some() {
+        return Outcome {
+            note: "Setup is done. Check setup shows the result.".into(),
+            failed: false,
+            log: None,
+            check: true,
+        };
+    }
     let done = match (
         semver::Version::parse(running),
         semver::Version::parse(&attempt.to),
@@ -660,6 +702,7 @@ fn outcome(attempt: &Attempt, running: &str) -> Outcome {
             note: format!("PadRelay was updated to {to}."),
             failed: false,
             log: None,
+            check: false,
         }
     } else {
         Outcome {
@@ -669,6 +712,7 @@ fn outcome(attempt: &Attempt, running: &str) -> Outcome {
             ),
             failed: true,
             log: attempt.log.clone(),
+            check: false,
         }
     }
 }
@@ -817,17 +861,31 @@ fn setup_update_args(log: Option<&Path>) -> String {
     format!("/SP- /SILENT /NORESTART /UPDATE=1 {log}")
 }
 
+/// Arguments for PadRelay's own Setup when Check setup starts it to add the
+/// USB/IP driver (`driver`) or remove PadRelay Legacy (`legacy`): the wizard
+/// shows only that question, already answered Install or Remove. Windows
+/// asks for permission before the driver installs, and Setup offers a
+/// restart if the driver needs one. PadRelay reopens when Setup closes.
+#[cfg(any(windows, test))]
+pub(super) fn setup_change_args(change: &str, log: Option<&Path>) -> String {
+    let log = log.map_or_else(
+        || "/LOG".to_owned(),
+        |l| format!("/LOG=\"{}\"", l.display()),
+    );
+    format!("/SP- /CHANGE={change} {log}")
+}
+
 /// `setup.log` beside the verified download, if PadRelay can create it.
 #[cfg(windows)]
-fn setup_log(setup: &Path) -> Option<PathBuf> {
+pub(super) fn setup_log(setup: &Path) -> Option<PathBuf> {
     let log = setup.with_file_name("setup.log");
     std::fs::File::create(&log).is_ok().then_some(log)
 }
 
 #[cfg(windows)]
-fn open_windows_setup(path: &Path, log: Option<&Path>) -> Result<(), String> {
+pub(super) fn open_windows_setup(path: &Path, args: &str) -> Result<(), String> {
     if path.is_absolute() {
-        let args = std::ffi::OsString::from(setup_update_args(log));
+        let args = std::ffi::OsString::from(args);
         if shell_open(path.as_os_str(), Some(&args)) {
             return Ok(());
         }
@@ -934,8 +992,8 @@ fn open_with_system(item: &std::ffi::OsStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attempt, Community, outcome, prepare_update_folder_in, setup_update_args, take_attempt,
-        valid_page,
+        Attempt, Community, outcome, prepare_update_folder_in, setup_change_args,
+        setup_update_args, take_attempt, valid_page,
     };
     use std::path::Path;
 
@@ -1041,9 +1099,10 @@ mod tests {
             from: "2.0.5".into(),
             to: to.into(),
             log: Some("C:/updates/v-1/setup.log".into()),
+            change: None,
         };
         let done = outcome(&attempt("2.0.6"), "2.0.6");
-        assert!(!done.failed && done.log.is_none());
+        assert!(!done.failed && done.log.is_none() && !done.check);
         assert_eq!(done.note, "PadRelay was updated to 2.0.6.");
         let failed = outcome(&attempt("2.0.6"), "2.0.5");
         assert!(failed.failed);
@@ -1064,5 +1123,40 @@ mod tests {
         assert!(take_attempt(&file).is_none());
         std::fs::write(&file, b"not json").unwrap();
         assert!(take_attempt(&file).is_none() && !file.exists());
+    }
+
+    #[test]
+    fn check_setup_reruns_its_own_setup_for_one_question() {
+        let log = Path::new(r"C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log");
+        assert_eq!(
+            setup_change_args("driver", Some(log)),
+            r#"/SP- /CHANGE=driver /LOG="C:\Users\Someone\AppData\Local\PadRelay-Next\updates\setup.log""#
+        );
+        let legacy = setup_change_args("legacy", None);
+        assert_eq!(legacy, "/SP- /CHANGE=legacy /LOG");
+        // A visible wizard: Setup asks, and offers a restart the driver needs.
+        assert!(
+            !legacy.contains("SILENT")
+                && !legacy.contains("NORESTART")
+                && !legacy.contains("UPDATE")
+        );
+
+        // The next start opens Check setup instead of reporting an update.
+        let change = Attempt {
+            from: "2.0.6".into(),
+            to: "2.0.6".into(),
+            log: None,
+            change: Some("driver".into()),
+        };
+        let shown = outcome(&change, "2.0.6");
+        assert!(shown.check && !shown.failed && shown.log.is_none());
+        assert!(!shown.note.contains("updated"));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("last-update.json");
+        std::fs::write(&file, serde_json::to_vec(&change).unwrap()).unwrap();
+        assert!(take_attempt(&file).unwrap().check);
+        // A 2.0.5 marker has no change and still reads as an update.
+        std::fs::write(&file, br#"{"from":"2.0.5","to":"2.0.6"}"#).unwrap();
+        assert!(!take_attempt(&file).unwrap().check);
     }
 }

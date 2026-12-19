@@ -87,6 +87,8 @@ Your profiles, game library and backups stay in %APPDATA%\PadRelay-Next.
 
 Interactive Setup detects an older PadRelay Legacy install and can remove it
 for you while keeping its profiles in %APPDATA%\PadRelay and keeping usbip-win2.
+If you keep it, PadRelay asks once whether to remove it later. You can also
+choose Tools, then Check setup, then Remove Legacy.
 Choose Guide > Bring over Legacy profiles to copy older controls.
 PadRelay keeps your PadRelay Next and RC settings.
 
@@ -119,6 +121,12 @@ A canceled download, a failed check, or a declined permission prompt does
 not stop the PadRelay install.
 
 Silent Setup does not download the driver and does not start it.
+
+Skipped the driver, or installed silently? Choose Tools, then Check setup,
+then Install driver. PadRelay downloads the Setup of its own version from
+GitHub, checks it like an update, and opens it with only this question,
+Install already selected. PadRelay closes while Setup runs and reopens when
+Setup is done.
 
 For an offline check, put the original USBip-0.9.8.1-x64.exe in the same
 folder as PadRelay-Next-Setup-x64.exe before you choose Install.

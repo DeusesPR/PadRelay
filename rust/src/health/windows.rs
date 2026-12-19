@@ -112,7 +112,7 @@ pub(crate) fn evaluate_driver(status: &DriverStatus) -> Line {
 
     if !status.installed {
         return Line {
-            title: "Virtual controller driver missing".to_string(),
+            title: crate::health::DRIVER_MISSING.to_string(),
             detail: "The usbip-win2 driver isn't installed, so games won't see a virtual Xbox controller. Run PadRelay Setup and choose Install for the driver. Restart Windows if prompted.".to_string(),
             state: State::Warning,
         };
@@ -182,29 +182,26 @@ pub(crate) fn scan_windows(_exe_dir: Option<&Path>) -> Vec<Line> {
     if let Some(signin_line) = evaluate_signin(crate::signin::status()) {
         lines.push(signin_line);
     }
+    lines.extend(evaluate_legacy(legacy_installed()));
     lines
 }
 
+/// Read-only registry access (`KEY_QUERY_VALUE`) for the checks below.
 #[cfg(windows)]
-fn probe_usbip_driver() -> DriverStatus {
+mod reg {
     use std::ffi::c_void;
     use std::ptr;
 
     type Hkey = *mut c_void;
 
-    const HKEY_LOCAL_MACHINE: Hkey = (-2147483646isize) as Hkey; // sign-extended 0x80000002
+    pub(super) const HKEY_CURRENT_USER: Hkey = (-2147483647isize) as Hkey; // sign-extended 0x80000001
+    pub(super) const HKEY_LOCAL_MACHINE: Hkey = (-2147483646isize) as Hkey; // sign-extended 0x80000002
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const KEY_WOW64_64KEY: u32 = 0x0100;
     const REG_SZ: u32 = 1;
     const REG_EXPAND_SZ: u32 = 2;
     const REG_DWORD: u32 = 4;
     const ERROR_SUCCESS: i32 = 0;
-    const SERVICE_DISABLED: u32 = 4;
-
-    const USBIP_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1";
-    const USBIP_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude";
-    #[cfg(feature = "legacy-bridge")]
-    const USBIP_SERVICE_ENUM_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude\Enum";
 
     #[link(name = "advapi32")]
     unsafe extern "system" {
@@ -226,7 +223,7 @@ fn probe_usbip_driver() -> DriverStatus {
         fn RegCloseKey(hkey: Hkey) -> i32;
     }
 
-    struct RegKey(Hkey);
+    pub(super) struct RegKey(Hkey);
     impl Drop for RegKey {
         fn drop(&mut self) {
             if !self.0.is_null() {
@@ -241,12 +238,12 @@ fn probe_usbip_driver() -> DriverStatus {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn open_hklm_readonly(sub_key: &str) -> Option<RegKey> {
+    pub(super) fn open_readonly(root: Hkey, sub_key: &str) -> Option<RegKey> {
         let wide = to_wide_nul(sub_key);
         let mut hkey: Hkey = ptr::null_mut();
         let rc = unsafe {
             RegOpenKeyExW(
-                HKEY_LOCAL_MACHINE,
+                root,
                 wide.as_ptr(),
                 0,
                 KEY_QUERY_VALUE | KEY_WOW64_64KEY,
@@ -260,10 +257,10 @@ fn probe_usbip_driver() -> DriverStatus {
         }
     }
 
-    fn read_reg_string(key: &RegKey, name: &str) -> Option<String> {
+    pub(super) fn read_string(key: &RegKey, name: &str) -> Option<String> {
         let wide_name = to_wide_nul(name);
         let mut ty: u32 = 0;
-        let mut buf = [0u16; 128];
+        let mut buf = [0u16; 520];
         let mut byte_len = (buf.len() * 2) as u32;
         let rc = unsafe {
             RegQueryValueExW(
@@ -284,7 +281,7 @@ fn probe_usbip_driver() -> DriverStatus {
         Some(String::from_utf16_lossy(&slice[..end]))
     }
 
-    fn read_reg_dword(key: &RegKey, name: &str) -> Option<u32> {
+    pub(super) fn read_dword(key: &RegKey, name: &str) -> Option<u32> {
         let wide_name = to_wide_nul(name);
         let mut ty: u32 = 0;
         let mut val: u32 = 0;
@@ -305,19 +302,31 @@ fn probe_usbip_driver() -> DriverStatus {
             None
         }
     }
+}
+
+#[cfg(windows)]
+fn probe_usbip_driver() -> DriverStatus {
+    use reg::{HKEY_LOCAL_MACHINE, open_readonly, read_dword, read_string};
+
+    const SERVICE_DISABLED: u32 = 4;
+
+    const USBIP_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1";
+    const USBIP_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude";
+    #[cfg(feature = "legacy-bridge")]
+    const USBIP_SERVICE_ENUM_KEY: &str = r"SYSTEM\CurrentControlSet\Services\usbip2_ude\Enum";
 
     let mut status = DriverStatus::default();
 
-    if let Some(key) = open_hklm_readonly(USBIP_UNINSTALL_KEY) {
+    if let Some(key) = open_readonly(HKEY_LOCAL_MACHINE, USBIP_UNINSTALL_KEY) {
         status.installed = true;
-        if let Some(raw_ver) = read_reg_string(&key, "DisplayVersion") {
+        if let Some(raw_ver) = read_string(&key, "DisplayVersion") {
             status.version = sanitize_version(&raw_ver);
         }
     }
 
-    if let Some(key) = open_hklm_readonly(USBIP_SERVICE_KEY) {
+    if let Some(key) = open_readonly(HKEY_LOCAL_MACHINE, USBIP_SERVICE_KEY) {
         status.installed = true;
-        if let Some(start) = read_reg_dword(&key, "Start") {
+        if let Some(start) = read_dword(&key, "Start") {
             status.disabled = start == SERVICE_DISABLED;
         }
     }
@@ -328,8 +337,8 @@ fn probe_usbip_driver() -> DriverStatus {
         status.installed |= status.interface_present;
     }
     #[cfg(feature = "legacy-bridge")]
-    if let Some(key) = open_hklm_readonly(USBIP_SERVICE_ENUM_KEY)
-        && let Some(count) = read_reg_dword(&key, "Count")
+    if let Some(key) = open_readonly(HKEY_LOCAL_MACHINE, USBIP_SERVICE_ENUM_KEY)
+        && let Some(count) = read_dword(&key, "Count")
         && count > 0
     {
         status.installed = true;
@@ -337,4 +346,52 @@ fn probe_usbip_driver() -> DriverStatus {
     }
 
     status
+}
+
+/// PadRelay Legacy's per-user uninstall entry, the one PadRelay Setup reads.
+#[cfg(windows)]
+const LEGACY_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{9D3AF7D3-1AC5-4942-81B8-57FB06A5772C}_is1";
+
+/// Whether PadRelay Legacy is installed for this user, found the way Setup
+/// finds it: its uninstaller and `PadRelay.exe` beside it still exist.
+#[cfg(windows)]
+pub(crate) fn legacy_installed() -> bool {
+    let Some(key) = reg::open_readonly(reg::HKEY_CURRENT_USER, LEGACY_UNINSTALL_KEY) else {
+        return false;
+    };
+    reg::read_string(&key, "UninstallString")
+        .and_then(|raw| legacy_uninstaller(&raw))
+        .is_some_and(|unins| unins.is_file() && unins.with_file_name("PadRelay.exe").is_file())
+}
+
+/// The uninstaller in an `UninstallString`: `"C:\...\unins000.exe" /args`
+/// or an unquoted path ending in `.exe`. Only an absolute local path.
+pub(crate) fn legacy_uninstaller(raw: &str) -> Option<std::path::PathBuf> {
+    let raw = raw.trim();
+    let path = if let Some(rest) = raw.strip_prefix('"') {
+        &rest[..rest.find('"')?]
+    } else {
+        let end = raw.to_ascii_lowercase().find(".exe")? + 4;
+        &raw[..end]
+    };
+    let bytes = path.as_bytes();
+    let local = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\'
+        && !path.contains("..");
+    let name = path.rsplit('\\').next()?.to_ascii_lowercase();
+    let unins = name.len() == 12
+        && name.starts_with("unins")
+        && name.ends_with(".exe")
+        && name.as_bytes()[5..8].iter().all(u8::is_ascii_digit);
+    (local && unins).then(|| std::path::PathBuf::from(path))
+}
+
+pub(crate) fn evaluate_legacy(installed: bool) -> Option<Line> {
+    installed.then(|| Line {
+        title: crate::health::LEGACY_INSTALLED.to_string(),
+        detail: "PadRelay Legacy can start at sign-in and compete with PadRelay for the controller. PadRelay Setup can remove it and keep your Legacy profiles and the usbip-win2 driver.".to_string(),
+        state: State::Info,
+    })
 }

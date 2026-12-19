@@ -743,3 +743,61 @@ fn release_notes_show_only_what_is_new_as_plain_text() {
     let found = offer(&list(vec![item]), "2.0.4", WINDOWS_FILES).unwrap();
     assert!(found.notes.starts_with("Quiet updates"));
 }
+
+/// Assets that also carry the size and digest a download needs.
+fn sized(tag: &str, name: &str) -> Vec<serde_json::Value> {
+    let mut assets = files(tag, name);
+    for (asset, size) in assets.iter_mut().zip([4096, 90]) {
+        asset["size"] = serde_json::json!(size);
+        asset["digest"] = serde_json::json!(format!("sha256:{}", "a".repeat(64)));
+    }
+    assets
+}
+
+#[test]
+fn only_the_running_release_offers_its_own_setup_again() {
+    let mine = |tag: &str| release(tag, false, false, sized(tag, EXE));
+    let own = |tag: &str| Package::parse(&sized(tag, EXE), tag, EXE).unwrap().own();
+    let body = list(vec![
+        mine("padrelay-next-v9.0.0"),
+        mine("padrelay-next-v2.0.6"),
+        mine("padrelay-next-v2.0.5"),
+    ]);
+    let found = own_release(&body, "2.0.6", EXE).unwrap().unwrap();
+    assert_eq!(found, own("padrelay-next-v2.0.6"));
+    assert_ne!(
+        found,
+        Package::parse(
+            &sized("padrelay-next-v2.0.6", EXE),
+            "padrelay-next-v2.0.6",
+            EXE
+        )
+        .unwrap(),
+        "an update is never mistaken for the running version's own Setup"
+    );
+    assert_eq!(
+        own_release(&list(vec![mine("padrelay-next-2.0.6")]), "2.0.6", EXE).unwrap(),
+        Some(own("padrelay-next-2.0.6"))
+    );
+    let tag = "padrelay-next-v2.0.6";
+    let mut checksumless = sized(tag, EXE);
+    checksumless.pop();
+    for (item, current) in [
+        (release(tag, true, false, sized(tag, EXE)), "2.0.6"),
+        (release(tag, false, true, sized(tag, EXE)), "2.0.6"),
+        (release(tag, false, false, checksumless), "2.0.6"),
+        (release(tag, false, false, sized(tag, LEGACY)), "2.0.6"),
+        (mine("padrelay-v2.0.6"), "2.0.6"),
+        (mine(tag), "2.0.6-rc.1"),
+        (mine(tag), "2.0.5"),
+        (mine(tag), "not a version"),
+    ] {
+        assert!(
+            own_release(&list(vec![item]), current, EXE)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(own_release(b"{}", "2.0.6", EXE).is_err());
+    assert!(own_release(&vec![b' '; MAX_BODY + 1], "2.0.6", EXE).is_err());
+}

@@ -50,6 +50,41 @@ pub struct Line {
     pub state: State,
 }
 
+pub(crate) const DRIVER_MISSING: &str = "Virtual controller driver missing";
+pub(crate) const LEGACY_INSTALLED: &str = "PadRelay Legacy is still installed";
+
+/// A change PadRelay's own Setup can make for a check: what a quiet update
+/// leaves alone. The check itself never makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fix {
+    /// Install the usbip-win2 driver.
+    Driver,
+    /// Remove PadRelay Legacy, keeping its profiles and the driver.
+    Legacy,
+}
+
+impl Line {
+    pub fn fix(&self) -> Option<Fix> {
+        match self.title.as_str() {
+            DRIVER_MISSING => Some(Fix::Driver),
+            LEGACY_INSTALLED => Some(Fix::Legacy),
+            _ => None,
+        }
+    }
+}
+
+/// Whether PadRelay Legacy is installed for this user (Windows only).
+pub fn legacy_installed() -> bool {
+    #[cfg(windows)]
+    {
+        windows::legacy_installed()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Results of an on-demand local setup and access check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Health {

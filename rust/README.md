@@ -155,7 +155,7 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 | Platform | Live Xbox output | Terminal tools |
 | --- | --- | --- |
-| Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
+| Windows x64 | Native Rust output uses usbip-win2. Interactive Setup offers the pinned driver if missing, and **Tools → Check setup → Install driver** adds it later. [First-use guide](packaging/windows/FIRST-USE-GUIDE.txt) | `PadRelay-Next-CLI.exe help` |
 | Linux x86-64 | The .deb and .rpm include the controller and uinput access rules. Run PadRelay as your desktop user. [Player guide](packaging/linux/PLAYER-GUIDE.md) | `padrelay-next help` |
 
 ### Windows sign-in and lock screen (Experimental)
@@ -169,7 +169,7 @@ To unlock a couch or console PC with your controller without a mouse or keyboard
 
 Once you unlock Windows, the sign-in service and sign-in HID device detach immediately and hand control back to your regular PadRelay session with your saved `All games` profile (Stock Xbox 360 by default, where trackpads are off and **Steam** sends Xbox Guide). To keep trackpad mouse active automatically after sign-in and have **Steam** open Steam Big Picture instead of Xbox Game Bar, apply **Couch + Xbox (Hybrid)** or **Couch Mode (Toggle Set)** from **Guide → Starter presets**. If you lock the screen (`Win+L`) while PadRelay is running, PadRelay automatically uses these same sign-in controls until you unlock. You can manage the service from a terminal with `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
 
-On Windows, PadRelay 2's installer automatically detects an older **PadRelay Legacy** installation and offers to remove it cleanly (keeping your Legacy profiles in `%APPDATA%\PadRelay` and keeping `usbip-win2` installed) so only one copy of PadRelay is installed.
+On Windows, PadRelay 2's installer automatically detects an older **PadRelay Legacy** installation and offers to remove it cleanly (keeping your Legacy profiles in `%APPDATA%\PadRelay` and keeping `usbip-win2` installed) so only one copy of PadRelay is installed. If you keep it, PadRelay asks once whether to remove it, and **Tools → Check setup → Remove Legacy** does it later.
 
 ## Build from source
 

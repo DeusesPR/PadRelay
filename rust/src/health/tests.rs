@@ -11,10 +11,10 @@ use super::linux::{
     inspect_uinput_with, parse_triton_uevent,
 };
 use super::windows::{
-    BRIDGE_DLL_NAME, BridgeStatus, DriverStatus, evaluate_bridge, evaluate_driver, evaluate_signin,
-    inspect_bridge_in_dir, sanitize_version,
+    BRIDGE_DLL_NAME, BridgeStatus, DriverStatus, evaluate_bridge, evaluate_driver, evaluate_legacy,
+    evaluate_signin, inspect_bridge_in_dir, legacy_uninstaller, sanitize_version,
 };
-use super::{Health, Line, SdlStatus, State, evaluate_sdl, inspect_sdl_in_dir};
+use super::{Fix, Health, Line, SdlStatus, State, evaluate_sdl, inspect_sdl_in_dir};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -136,6 +136,7 @@ fn windows_driver_evaluation_and_version_sanitization() {
     assert_eq!(missing.state, State::Warning);
     assert!(missing.detail.contains("usbip-win2"));
     assert!(missing.detail.contains("PadRelay Setup"));
+    assert_eq!(missing.fix(), Some(Fix::Driver));
 
     let disabled = evaluate_driver(&DriverStatus {
         installed: true,
@@ -441,4 +442,67 @@ fn windows_signin_health_reports_only_when_installed() {
     let stale = evaluate_signin(crate::signin::Status::NeedsUpdate).unwrap();
     assert_eq!(stale.state, State::Warning);
     assert!(stale.detail.contains("does not match"));
+}
+
+#[test]
+fn only_a_missing_driver_or_installed_legacy_offers_a_setup_fix() {
+    // Setup never repairs an installed driver, so only "missing" offers it.
+    for status in [
+        DriverStatus {
+            installed: true,
+            disabled: true,
+            ..Default::default()
+        },
+        DriverStatus {
+            installed: true,
+            ..Default::default()
+        },
+        DriverStatus {
+            installed: true,
+            interface_present: true,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(evaluate_driver(&status).fix(), None);
+    }
+    assert!(evaluate_legacy(false).is_none());
+    let legacy = evaluate_legacy(true).unwrap();
+    assert_eq!(
+        (legacy.state, legacy.fix()),
+        (State::Info, Some(Fix::Legacy))
+    );
+    assert!(legacy.detail.contains("profiles") && legacy.detail.contains("usbip-win2"));
+    assert!(!legacy.detail.contains(":\\"), "no personal paths");
+    let sdl = evaluate_sdl(SdlStatus::Missing, "SDL3.dll");
+    assert_eq!(sdl.fix(), None);
+}
+
+#[test]
+fn legacy_uninstall_entries_are_read_like_setup_reads_them() {
+    let unins = r"C:\Users\Alex\AppData\Local\Programs\PadRelay\unins000.exe";
+    for raw in [
+        format!("\"{unins}\""),
+        format!("\"{unins}\" /SILENT"),
+        format!("  {unins}  "),
+        format!("{unins} /LOG"),
+        format!("\"{}\"", unins.to_uppercase()),
+    ] {
+        let found = legacy_uninstaller(&raw).unwrap_or_else(|| panic!("{raw}"));
+        assert!(found.to_string_lossy().eq_ignore_ascii_case(unins), "{raw}");
+    }
+    for raw in [
+        "",
+        "\"",
+        "\"C:\\PadRelay\\unins000.exe",
+        r"\\server\share\unins000.exe",
+        r"C:\PadRelay\..\Other\unins000.exe",
+        r"PadRelay\unins000.exe",
+        r"C:\PadRelay\uninstall.exe",
+        r"C:\PadRelay\unins00a.exe",
+        r"C:\PadRelay\unins0000.exe",
+        r"C:\PadRelay\unins€.exe",
+        r"C:\PadRelay\PadRelay.exe",
+    ] {
+        assert_eq!(legacy_uninstaller(raw), None, "{raw}");
+    }
 }

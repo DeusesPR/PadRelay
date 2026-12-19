@@ -154,6 +154,8 @@ export component App inherits Window {
     in property <string> hint;
     in property <[ReportLine]> setup-lines;
     in property <string> setup-summary;
+    in property <string> fixing;
+    in-out property <int> fix-progress: -1;
     in property <bool> checking;
     in property <int> cal-tab;
     in property <string> cal-pad;
@@ -762,7 +764,9 @@ export component App inherits Window {
                     }
                     if root.page=="health" : Setup {
                         results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
+                        fixing:root.fixing; fix-progress:root.fix-progress;
                         again=>{root.command("health");}
+                        fix(key)=>{root.command("fix-" + key);}
                     }
                     if root.page=="cal" : Calibrate {
                         physical:root.input-mode!=1;tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;

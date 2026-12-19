@@ -58,12 +58,17 @@ export component MenuItem inherits Rectangle {
     accessible-action-default=>{if enabled {open();}}
 }
 
-export struct ReportLine { title:string, detail:string, severity:int, }
+// fix: "driver" or "legacy" when PadRelay Setup can make the change.
+export struct ReportLine { title:string, detail:string, severity:int, fix:string, }
 export component Setup inherits VerticalLayout {
     in property <[ReportLine]> results;
     in property <string> summary;
     in property <bool> checking;
+    // The fix whose Setup is being downloaded, and its percent (-1: finding it).
+    in property <string> fixing;
+    in property <int> fix-progress: -1;
     callback again();
+    callback fix(string);
     spacing:14px;
     HorizontalLayout {
         spacing:10px; height:38px;
@@ -91,6 +96,17 @@ export component Setup inherits VerticalLayout {
                         }
                     }
                     Muted {text:row.detail;wrap:word-wrap;}
+                    if row.fix != "" : HorizontalLayout {
+                        alignment:start;
+                        KeyButton {
+                            icon:row.fix=="driver" ? @image-url("icons/import.svg") : @image-url("icons/close.svg");
+                            primary:row.fix=="driver";
+                            title:root.fixing==row.fix ? (root.fix-progress < 0 ? "Finding Setup…" : root.fix-progress >= 100 ? "Checking Setup…" : "Downloading Setup… " + root.fix-progress + "%")
+                                : row.fix=="driver" ? "Install driver…" : "Remove Legacy…";
+                            enabled:root.fixing=="" && !root.checking;
+                            hit=>{root.fix(row.fix);}
+                        }
+                    }
                 }
             }
         }
