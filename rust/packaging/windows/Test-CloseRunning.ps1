@@ -129,7 +129,7 @@ begin
   Log('window visible=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:VIS}'))));
   Log('window popup=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:POP}'))));
   Log('window missing=' + YesNo(PadRelayWindowOpenIn(ExpandConstant('{param:POP}') + '\NoSuchFolder')));
-  ForceClosePadRelayIn(ExpandConstant('{param:APP}'));
+  ForceClosePadRelayIn(ExpandConstant('{param:APP}'), ExpandConstant('{param:ALL|0}') = '1');
   Log('Probe completed safely');
 end;
 '@
@@ -137,9 +137,9 @@ end;
     if ($LASTEXITCODE) { throw "Could not compile close-running probe (ISCC $LASTEXITCODE)." }
     $probeExe = Join-Path $root 'CloseRunningProbe.exe'
 
-    function Invoke-Probe([string]$Label) {
+    function Invoke-Probe([string]$Label, [string]$All = '0') {
         $log = Join-Path $root "$Label.log"
-        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}"' -f $log, $appDir, $visibleDir, $popupDir
+        $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}" /APP="{1}" /VIS="{2}" /POP="{3}" /ALL={4}' -f $log, $appDir, $visibleDir, $popupDir, $All
         $process = Start-Process -FilePath $probeExe -ArgumentList $options -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(90000)) {
             try { $process.Kill() } catch { }
@@ -158,7 +158,8 @@ end;
     $text = Invoke-Probe 'force'
     if ($text -notmatch 'quit signalled=no') { throw 'Quit request must report no when no editor listens.' }
     if (-not $stand[0].WaitForExit(5000)) { Write-Host $text; throw 'PadRelay-Next.exe in the install folder was not closed.' }
-    if (-not $stand[1].WaitForExit(5000)) { throw 'PadRelay-Next-CLI.exe in the install folder was not closed.' }
+    Start-Sleep -Milliseconds 500
+    if ($stand[1].HasExited) { throw 'Automatic close must leave PadRelay-Next-CLI.exe sessions running.' }
     if (-not $stand[3].WaitForExit(5000)) { throw 'A leftover --relay child in the install folder was not closed.' }
     if ($stand[2].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
     if ($stand[4].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
@@ -167,6 +168,11 @@ end;
     if ($text -notmatch 'window popup=no') { throw 'A status popup alone must not count as an open window.' }
     if ($text -notmatch 'window missing=no') { throw 'A folder with no PadRelay running must not count as an open window.' }
     if ($stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
+
+    # 1b. The player's explicit choice also closes command-line sessions.
+    $text = Invoke-Probe 'all' '1'
+    if (-not $stand[1].WaitForExit(5000)) { throw 'PadRelay-Next-CLI.exe in the install folder was not closed on explicit request.' }
+    if ($stand[2].HasExited -or $stand[4].HasExited -or $stand[5].HasExited) { throw 'A PadRelay copy outside the install folder was closed.' }
 
     # 2. A listening editor receives Setup's quit request.
     $name = 'Local\PadRelay.9D3AF7D3-1AC5-4942-81B8-57FB06A5772C.Quit'

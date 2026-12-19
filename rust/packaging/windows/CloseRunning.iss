@@ -28,17 +28,21 @@ begin
   CloseHandle(Handle);
 end;
 
-// Only PadRelay-Next.exe / PadRelay-Next-CLI.exe whose path is inside Dir are
-// touched. Win32_Process paths work from 32-bit and 64-bit Setup alike.
+// Only processes whose path is inside Dir are touched: PadRelay-Next.exe (the
+// desktop app, tray, sign-in session and its relay) by default, and also
+// PadRelay-Next-CLI.exe with -All. Command-line sessions can hold an unsaved
+// `configure` draft or a game started through the Steam launch option, so
+// Setup closes them only when the player chooses to. Win32_Process paths work
+// from 32-bit and 64-bit Setup alike.
 function PadRelayCloseScript(): String;
 begin
   Result :=
-    'param([string]$Dir, [switch]$CheckWindow)' + #13#10 +
+    'param([string]$Dir, [switch]$CheckWindow, [switch]$All)' + #13#10 +
     '$ErrorActionPreference = ''SilentlyContinue''' + #13#10 +
     '$d = $Dir.TrimEnd(''\'') + ''\''' + #13#10 +
     'function Get-Mine {' + #13#10 +
     '  @(Get-CimInstance -ErrorAction Stop Win32_Process | Where-Object {' + #13#10 +
-    '    ($_.Name -eq ''PadRelay-Next.exe'' -or $_.Name -eq ''PadRelay-Next-CLI.exe'') -and' + #13#10 +
+    '    ($_.Name -eq ''PadRelay-Next.exe'' -or (($All -or $CheckWindow) -and $_.Name -eq ''PadRelay-Next-CLI.exe'')) -and' + #13#10 +
     '    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })' + #13#10 +
     '}' + #13#10 +
     'if ($CheckWindow) {' + #13#10 +
@@ -125,7 +129,13 @@ begin
 end;
 
 // Closes PadRelay processes from Dir, front ends first so relays end cleanly.
-procedure ForceClosePadRelayIn(Dir: String);
+// IncludeCommandLine also closes PadRelay-Next-CLI.exe sessions.
+procedure ForceClosePadRelayIn(Dir: String; IncludeCommandLine: Boolean);
+var
+  Extra: String;
 begin
-  Log('Closing PadRelay processes in ' + Dir + ' (exit ' + IntToStr(RunCloseScript(Dir, '')) + ').');
+  Extra := '';
+  if IncludeCommandLine then
+    Extra := ' -All';
+  Log('Closing PadRelay processes in ' + Dir + Extra + ' (exit ' + IntToStr(RunCloseScript(Dir, Extra)) + ').');
 end;
