@@ -92,7 +92,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Login can run for an entire session without opening the editor. Keep
     // the two preview images and drawing worker lazy on that path.
     let mut art = (!login).then(|| artwork::Art::new(&w));
-    let state = Rc::new(RefCell::new(Editor::new(&w, draft, offline, source)));
+    let state = Rc::new(RefCell::new(Editor::new(
+        &w,
+        draft,
+        offline,
+        source,
+        after_update,
+    )));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
             let weak=w.as_weak();

@@ -59,6 +59,8 @@ SetupIconFile={#RepoRoot}\assets\logo\padrelay.ico
 UninstallDisplayIcon={app}\PadRelay-Next.exe
 ; Check only the installed PadRelay 2 binaries before replacing or removing files.
 CloseApplications=no
+; PadRelay reads the result of an in-app update only once this is gone.
+SetupMutex=PadRelayNextSetup
 
 [Messages]
 WizardSelectDir=Install folder

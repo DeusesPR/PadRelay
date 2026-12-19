@@ -30,7 +30,7 @@ pub(super) struct Version {
 }
 
 impl Version {
-    pub fn new(w: &App, directory: &Path, offline: bool) -> Self {
+    pub fn new(w: &App, directory: &Path, offline: bool, after_update: bool) -> Self {
         let supported = cfg!(any(windows, target_os = "linux"));
         w.set_version(padrelay::build_label().into());
         w.set_can_check(!offline && supported);
@@ -53,15 +53,20 @@ impl Version {
             offline,
             signin: initial_signin,
             signin_task: None,
-            outcome: (cfg!(windows) && !offline)
+            // Setup reopens PadRelay with --after-update once it is done or
+            // canceled. Any other start leaves the note while Setup still
+            // runs (waiting on a dialog), so the result is never guessed.
+            outcome: (cfg!(windows) && !offline && (after_update || !setup_running()))
                 .then(|| take_attempt(&attempt_file(directory)))
                 .flatten(),
         };
-        if let Some(outcome) = &state.outcome {
-            w.set_hint(outcome.note.as_str().into());
-        }
         state.refresh(w);
         state
+    }
+
+    /// The result of the last in-app update, for the startup hint.
+    pub fn outcome_note(&self) -> Option<&str> {
+        self.outcome.as_ref().map(|o| o.note.as_str())
     }
 
     fn apply_signin(&self, w: &App) {
@@ -318,7 +323,12 @@ impl Version {
                         ready = Some(saved);
                     } else {
                         self.saved = Some(saved);
-                        self.problem = "Setup was paused. Reopen it when you are ready.".into();
+                        self.problem = if cfg!(windows) && w.get_playing() {
+                            "Download verified. Stop playing, then choose Install & restart."
+                        } else {
+                            "Setup was paused. Reopen it when you are ready."
+                        }
+                        .into();
                     }
                 }
                 Err(e) => {
@@ -601,6 +611,30 @@ fn record_attempt(file: &Path, to: &str, log: Option<&Path>) {
         let _ = std::fs::write(file, json);
     }
 }
+
+/// PadRelay's Setup holds this mutex (`SetupMutex`) while it runs.
+fn setup_running() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
+            fn CloseHandle(handle: isize) -> i32;
+        }
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        let name: Vec<u16> = SETUP_MUTEX.encode_utf16().chain([0]).collect();
+        // SAFETY: the name is terminated; a returned handle is closed at once.
+        let h = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
+        if h != 0 {
+            unsafe { CloseHandle(h) };
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(any(windows, test))]
+const SETUP_MUTEX: &str = "PadRelayNextSetup";
 
 fn take_attempt(file: &Path) -> Option<Outcome> {
     let bytes = std::fs::read(file).ok()?;
@@ -995,6 +1029,10 @@ mod tests {
         );
         let setup = include_str!("../../packaging/windows/PadRelay-Next.iss");
         assert!(setup.contains("UpdateMode := ExpandConstant('{param:UPDATE|0}') = '1';"));
+        assert!(
+            setup.contains(&format!("SetupMutex={}\n", super::SETUP_MUTEX))
+                || setup.contains(&format!("SetupMutex={}\r\n", super::SETUP_MUTEX))
+        );
     }
 
     #[test]

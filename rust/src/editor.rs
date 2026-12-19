@@ -141,7 +141,13 @@ fn family(id: u8) -> i32 {
     }
 }
 impl Editor {
-    pub fn new(w: &App, book: Workspace, offline: bool, input: padrelay::input::Source) -> Self {
+    pub fn new(
+        w: &App,
+        book: Workspace,
+        offline: bool,
+        input: padrelay::input::Source,
+        after_update: bool,
+    ) -> Self {
         live::Live::initialize(w);
         w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
         let gyro_inputs = (0..NAMES.len()).map(padrelay::axis::activation::label);
@@ -180,7 +186,7 @@ impl Editor {
         let preview = preview::Preview::new(book.profile());
         let mut state = Self {
             sounds: sounds::Panel::new(&book.store),
-            version: version::Version::new(w, book.store.directory(), offline),
+            version: version::Version::new(w, book.store.directory(), offline, after_update),
             book,
             layer: 0,
             source: 0,
@@ -218,6 +224,9 @@ impl Editor {
             }
             .into(),
         );
+        if let Some(note) = state.version.outcome_note() {
+            w.set_hint(note.into());
+        }
         state
     }
 
