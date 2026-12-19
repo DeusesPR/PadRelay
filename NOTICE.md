@@ -26,7 +26,7 @@ Download [PadRelay-v2.0.1-source.zip](https://github.com/DeusesPR/PadRelay/relea
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See the [build instructions](rust/README.md#build-from-source), `rust/Cargo.lock` and `dependency-sources/SHA256SUMS.txt` in the source ZIP. The release packages include the GPL text and third-party notices under `licenses`.
 
-PadRelay Legacy has separate source downloads for [Windows 1.2.1](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-v1.2.1-source.zip) and [Linux 0.3.0](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.0/PadRelay-linux-0.3.0-source.tar.gz).
+PadRelay Legacy has separate source downloads for [Windows 1.2.2](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.2/PadRelay-v1.2.2-source.zip) and [Linux 0.3.1](https://github.com/DeusesPR/PadRelay/releases/download/linux-v0.3.1/PadRelay-linux-0.3.1-source.tar.gz).
 
 ## Windows components
 

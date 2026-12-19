@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"fyne.io/systray"
+	"golang.org/x/sys/windows"
 	"padrelay.local/padrelay/update"
 )
 
@@ -36,6 +38,7 @@ const (
 	noCheck checkMode = iota
 	automaticCheck
 	manualCheck
+	postUpdateCheck
 )
 
 // updater holds the update state of the tray. The function fields are seams so
@@ -44,16 +47,18 @@ type updater struct {
 	client *update.Client
 
 	// A manual click can join an automatic check while its HTTP request
-	// is in progress. The mutex protects active and pending.
-	mtx     sync.Mutex
-	active  checkMode
-	pending *update.Info
+	// is in progress. The mutex protects active, pending and pendingNext.
+	mtx         sync.Mutex
+	active      checkMode
+	pending     *update.Info
+	pendingNext *update.NextRelease
 
 	now        func() time.Time
 	msgBox     func(text string, yesNo bool) bool
 	balloon    func(title, text string)
 	setTitle   func(string)
 	startProc  func(path string, args string) error
+	openURL    func(url string) error
 	tempDir    string
 	checkItem  *systray.MenuItem
 	autoItem   *systray.MenuItem
@@ -94,15 +99,51 @@ func (t *tray) setCheckTitle(s string) {
 	}
 }
 
-func (t *tray) notifyAvailable(version string) {
-	if t.UpdateAvailable != nil {
-		t.UpdateAvailable(version)
+func (t *tray) openPage(target string) error {
+	if t.openURL != nil {
+		return t.openURL(target)
 	}
-	if version == "" {
+	return openExternalURL(target)
+}
+
+func openExternalURL(target string) error {
+	if !strings.HasPrefix(target, "https://github.com/") {
+		return fmt.Errorf("refusing unexpected update URL %q", target)
+	}
+	p, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, p, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+func (t *tray) notifyAvailable(legacyVersion, nextVersion string) {
+	switch {
+	case legacyVersion != "":
+		if t.UpdateAvailable != nil {
+			t.UpdateAvailable(legacyVersion)
+		}
+		if t.NextAvailable != nil {
+			t.NextAvailable("")
+		}
+		t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", legacyVersion))
+	case nextVersion != "":
+		if t.UpdateAvailable != nil {
+			t.UpdateAvailable("")
+		}
+		if t.NextAvailable != nil {
+			t.NextAvailable(nextVersion)
+		}
+		t.setCheckTitle(fmt.Sprintf("Get PadRelay %s (new Rust edition)…", nextVersion))
+	default:
+		if t.UpdateAvailable != nil {
+			t.UpdateAvailable("")
+		}
+		if t.NextAvailable != nil {
+			t.NextAvailable("")
+		}
 		t.setCheckTitle(checkTitle)
-		return
 	}
-	t.setCheckTitle(fmt.Sprintf("Update PadRelay to v%s…", version))
 }
 
 // The tray waits for one deadline, even if PadRelay runs for weeks.
@@ -160,39 +201,79 @@ func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
 
 	// Always revalidate against the release feed so a withdrawn release is
 	// never offered or installed from stale state.
-	info, err := t.client.Check(ctx)
+	res, err := t.client.CheckAll(ctx)
+	var info *update.Info
+	var next *update.NextRelease
+	if res != nil {
+		info, next = res.Legacy, res.Next
+	}
 
 	// Publish a result and release a silent check in the same lock. A late
 	// click either receives this result or starts its own interactive check.
 	t.mtx.Lock()
-	first := err == nil && info != nil && (t.pending == nil || t.pending.Version != info.Version)
-	cleared := false
+	firstLegacy := err == nil && info != nil && (t.pending == nil || t.pending.Version != info.Version)
+	clearedLegacy := err == nil && info == nil && t.pending != nil
+	firstNext := err == nil && next != nil && (t.pendingNext == nil || t.pendingNext.Version != next.Version)
+	clearedNext := err == nil && next == nil && t.pendingNext != nil
 	if err == nil {
-		if info != nil {
-			t.pending = info
-		} else if t.pending != nil {
-			t.pending = nil
-			cleared = true
-		}
+		t.pending = info
+		t.pendingNext = next
 	}
 	mode = t.active
 	if mode == automaticCheck {
 		t.active = noCheck
 	}
 	t.mtx.Unlock()
-	if ctx.Err() == nil {
-		if first {
-			t.notifyAvailable(info.Version)
-		} else if cleared {
-			t.notifyAvailable("")
+	if ctx.Err() == nil && err == nil {
+		switch {
+		case info != nil && firstLegacy:
+			t.notifyAvailable(info.Version, "")
+		case info == nil && next != nil && (firstNext || clearedLegacy):
+			t.notifyAvailable("", next.Version)
+		case info == nil && next == nil && (clearedLegacy || clearedNext):
+			t.notifyAvailable("", "")
 		}
 	}
 	if mode == automaticCheck {
 		if err != nil {
 			slog.Info("Automatic PadRelay update check failed", "error", err)
-		} else if first && ctx.Err() == nil {
+		} else if info != nil && firstLegacy && ctx.Err() == nil {
 			t.notify("PadRelay", fmt.Sprintf("PadRelay v%s is available", info.Version))
+		} else if info == nil && next != nil && firstNext && ctx.Err() == nil {
+			t.notify("PadRelay 2 is available", fmt.Sprintf("PadRelay %s (rewritten in Rust) is now available. Open the tray menu or Updates to get it.", next.Version))
 		}
+		return
+	}
+
+	if mode == postUpdateCheck {
+		switch {
+		case ctx.Err() != nil || !t.client.Enabled():
+		case err == nil && info != nil:
+			if t.ask(fmt.Sprintf("PadRelay v%s is available. Update now?", info.Version), true) {
+				if ctx.Err() == nil && t.installUpdate(ctx, info) {
+					return
+				}
+			}
+		case err == nil && next != nil:
+			msg := fmt.Sprintf("PadRelay Legacy has been updated to v%s.\n\nPadRelay %s is now available — a full rewrite in Rust.\n\nPadRelay 2 installs side-by-side and can import your profiles from Guide → Bring over Legacy profiles. (Keep Legacy if you use Steam Input mode.)\n\nOpen the PadRelay %s download page?", trimV(t.client.Current), next.Version, next.Version)
+			if t.ask(msg, true) {
+				if err := t.openPage(next.PageURL); err != nil {
+					slog.Warn("Could not open PadRelay 2 download page", "error", err)
+					t.say("Couldn’t open the PadRelay download page. Visit github.com/DeusesPR/PadRelay/releases.")
+				}
+			}
+		default:
+			msg := fmt.Sprintf("PadRelay Legacy has been updated to v%s.\n\nPadRelay 2 (a full rewrite in Rust) is now available. PadRelay 2 installs side-by-side and can import your profiles from Guide → Bring over Legacy profiles. (Keep Legacy if you use Steam Input mode.)\n\nOpen the PadRelay releases page?", trimV(t.client.Current))
+			if t.ask(msg, true) {
+				if err := t.openPage(t.client.ReleasesPageURL()); err != nil {
+					slog.Warn("Could not open PadRelay releases page", "error", err)
+					t.say("Couldn’t open the PadRelay download page. Visit github.com/DeusesPR/PadRelay/releases.")
+				}
+			}
+		}
+		t.mtx.Lock()
+		t.active = noCheck
+		t.mtx.Unlock()
 		return
 	}
 
@@ -204,12 +285,22 @@ func (t *tray) checkUpdates(ctx context.Context, mode checkMode) {
 	case err != nil:
 		slog.Warn("Manual PadRelay update check failed", "error", err)
 		t.say(failureText)
-	case info == nil:
-		t.say(fmt.Sprintf("PadRelay v%s is up to date.", trimV(t.client.Current)))
-	case t.ask(fmt.Sprintf("PadRelay v%s is available. Update now?", info.Version), true):
-		if ctx.Err() == nil && t.installUpdate(ctx, info) {
-			return // Keep the installer exclusive until the app exits.
+	case info != nil:
+		if t.ask(fmt.Sprintf("PadRelay v%s is available. Update now?", info.Version), true) {
+			if ctx.Err() == nil && t.installUpdate(ctx, info) {
+				return // Keep the installer exclusive until the app exits.
+			}
 		}
+	case next != nil:
+		msg := fmt.Sprintf("PadRelay %s is now available — a full rewrite in Rust.\n\nPadRelay Legacy v%s is up to date. PadRelay 2 installs side-by-side and can import your profiles from Guide → Bring over Legacy profiles. (Keep Legacy if you use Steam Input mode.)\n\nOpen the PadRelay %s download page?", next.Version, trimV(t.client.Current), next.Version)
+		if t.ask(msg, true) {
+			if err := t.openPage(next.PageURL); err != nil {
+				slog.Warn("Could not open PadRelay 2 download page", "error", err)
+				t.say("Couldn’t open the PadRelay download page. Visit github.com/DeusesPR/PadRelay/releases.")
+			}
+		}
+	default:
+		t.say(fmt.Sprintf("PadRelay v%s is up to date.", trimV(t.client.Current)))
 	}
 	t.mtx.Lock()
 	t.active = noCheck
@@ -239,10 +330,11 @@ func (t *tray) installUpdate(ctx context.Context, info *update.Info) bool {
 		// Clear the cached release and badge so the next click rechecks cleanly.
 		t.mtx.Lock()
 		t.pending = nil
+		t.pendingNext = nil
 		t.mtx.Unlock()
 		slog.Error("Update download failed", "version", info.Version, "error", err)
 		if ctx.Err() == nil {
-			t.notifyAvailable("")
+			t.notifyAvailable("", "")
 			t.say("Couldn’t download the PadRelay update. Try again later.")
 		}
 		return false

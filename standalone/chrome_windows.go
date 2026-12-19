@@ -134,7 +134,7 @@ func (s *editorStyle) paintButton(item *editorItem) {
 		}
 	case id == deleteSet || id == removeGameButton:
 		fg = p.accent
-	case id == updatesButton && availableVersion.Load() != nil:
+	case id == updatesButton && hasAvailableUpdate():
 		bg, border, fg = p.tab, p.accent, p.accent
 	case id == openSteamButton || id == pickButton || id == layoutBrowse || id == layoutExport || id == layoutCopy || id == doneButton || id == returnToEdit || id == updatesButton || id == playButton || id == feedbackButton || id == feedbackTryOn || id == feedbackTryOff || id == feedbackTryGame || id == feedbackTryBattery:
 		bg, border, fg = p.field, p.line, p.text

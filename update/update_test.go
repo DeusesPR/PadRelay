@@ -436,3 +436,118 @@ func TestCheckHonoursContext(t *testing.T) {
 		t.Fatal("expected timeout")
 	}
 }
+
+func (f *fakeFeed) nextRel(tag string, draft, pre bool, name, digest string) release {
+	return release{
+		TagName: tag, Draft: draft, Prerelease: pre,
+		Assets: []asset{{Name: name, State: "uploaded", URL: f.srv.URL + "/dl/" + name, Digest: digest, Size: int64(len(f.body))}},
+	}
+}
+
+func TestStableNextTag(t *testing.T) {
+	for _, tc := range []struct {
+		tag  string
+		want string
+		ok   bool
+	}{
+		{"padrelay-next-v2.0.1", "2.0.1", true},
+		{"padrelay-next-2.0.2", "2.0.2", true},
+		{"padrelay-next-vv2.0.0", "", false},
+		{"padrelay-next-v2.0.0-rc.1", "", false},
+		{"padrelay-next-v2.0.0+meta", "", false},
+		{"padrelay-next-v", "", false},
+		{"padrelay-v2.0.1", "", false},
+		{"linux-v2.0.1", "", false},
+	} {
+		v, ok := stableNextTag(tc.tag)
+		if ok != tc.ok || (ok && v.String() != tc.want) {
+			t.Errorf("stableNextTag(%q) = (%v, %t), want (%q, %t)", tc.tag, v, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestCheckAllFindsLegacyAndNext(t *testing.T) {
+	f := newFeed(t)
+	goodDigest := sum(f.body)
+	badOrigin := f.nextRel("padrelay-next-v9.9.9", false, false, NextAssetName, goodDigest)
+	badOrigin.Assets[0].URL = "https://example.org/evil.exe"
+	badDigest := f.nextRel("padrelay-next-v8.0.0", false, false, NextAssetName, "sha256:bad")
+	badSize := f.nextRel("padrelay-next-v7.0.0", false, false, NextAssetName, goodDigest)
+	badSize.Assets[0].Size = 0
+	notUploaded := f.nextRel("padrelay-next-v6.0.0", false, false, NextAssetName, goodDigest)
+	notUploaded.Assets[0].State = "starter"
+	f.releases = []release{
+		f.nextRel("padrelay-next-v3.0.0", true, false, NextAssetName, goodDigest),
+		f.nextRel("padrelay-next-v2.1.0-rc.1", false, true, NextAssetName, goodDigest),
+		f.nextRel("padrelay-next-vv2.5.0", false, false, NextAssetName, goodDigest),
+		f.nextRel("padrelay-next-v2.4.0", false, false, AssetName, goodDigest),
+		badOrigin,
+		badDigest,
+		badSize,
+		notUploaded,
+		f.nextRel("padrelay-next-v2.0.0", false, false, NextAssetName, goodDigest),
+		f.nextRel("padrelay-next-2.0.2", false, false, NextAssetName, goodDigest),
+		f.rel("padrelay-v1.2.2", false, goodDigest),
+	}
+
+	// Older Legacy client sees both Legacy 1.2.2 and PadRelay 2.0.2 in one request.
+	res, err := f.client("v1.2.1").CheckAll(t.Context())
+	if err != nil {
+		t.Fatalf("CheckAll returned error: %v", err)
+	}
+	if res.Legacy == nil || res.Legacy.Version != "1.2.2" {
+		t.Fatalf("legacy = %+v, want 1.2.2", res.Legacy)
+	}
+	if res.Next == nil || res.Next.Version != "2.0.2" || res.Next.Tag != "padrelay-next-2.0.2" ||
+		res.Next.PageURL != "https://github.com/o/r/releases/tag/padrelay-next-2.0.2" {
+		t.Fatalf("next = %+v", res.Next)
+	}
+
+	// Current Legacy client sees Legacy=nil and Next=2.0.2.
+	res, err = f.client("v1.2.2").CheckAll(t.Context())
+	if err != nil || res.Legacy != nil || res.Next == nil || res.Next.Version != "2.0.2" {
+		t.Fatalf("current legacy CheckAll: %+v, err=%v", res, err)
+	}
+}
+
+func TestCheckAllCanonicalGitHubNextURL(t *testing.T) {
+	t.Setenv(EnvRepo, "")
+	t.Setenv(EnvAPI, "")
+	c := New("v1.2.2")
+	const (
+		repo = "DeusesPR/PadRelay"
+		tag  = "padrelay-next-v2.0.1"
+		link = "https://github.com/" + repo + "/releases/download/" + tag + "/" + NextAssetName
+		body = "next installer"
+	)
+	validAsset := asset{Name: NextAssetName, URL: link, Digest: sum([]byte(body)), Size: int64(len(body)), State: "uploaded"}
+	badAsset := validAsset
+	badAsset.URL = "https://github.com/other/repo/releases/download/" + tag + "/" + NextAssetName
+	c.HTTP = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		doc, err := json.Marshal([]release{
+			{TagName: "padrelay-next-v9.0.0", Assets: []asset{badAsset}},
+			{TagName: tag, Assets: []asset{validAsset}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        make(http.Header),
+			Body:          io.NopCloser(strings.NewReader(string(doc))),
+			ContentLength: int64(len(doc)),
+			Request:       r,
+		}, nil
+	})}
+	res, err := c.CheckAll(t.Context())
+	if err != nil {
+		t.Fatalf("CheckAll error: %v", err)
+	}
+	if res.Legacy != nil {
+		t.Fatalf("unexpected legacy update: %+v", res.Legacy)
+	}
+	if res.Next == nil || res.Next.Version != "2.0.1" || res.Next.Tag != tag ||
+		res.Next.PageURL != "https://github.com/"+repo+"/releases/tag/"+tag {
+		t.Fatalf("unexpected next release: %+v", res.Next)
+	}
+}

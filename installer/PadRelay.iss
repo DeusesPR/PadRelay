@@ -5,8 +5,8 @@
 [Setup]
 AppId={{9D3AF7D3-1AC5-4942-81B8-57FB06A5772C}
 AppName=PadRelay
-AppVersion=1.2.1
-VersionInfoVersion=1.2.1.0
+AppVersion=1.2.2
+VersionInfoVersion=1.2.2.0
 AppPublisher=PadRelay contributors
 AppPublisherURL=https://deusespr.github.io/PadRelay/
 AppSupportURL=https://github.com/DeusesPR/PadRelay/issues
@@ -93,7 +93,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\PadRelay.exe"; Parameters: "--steam.wait-for-login --open-editor"; Description: "Open PadRelay"; WorkingDir: "{app}"; Check: IsFirstConfiguration; Flags: postinstall nowait skipifsilent
 Filename: "{app}\PadRelay.exe"; Parameters: "--steam.wait-for-login --open-editor"; Description: "Open PadRelay"; WorkingDir: "{app}"; Check: not IsFirstConfiguration and not IsUpdate; Flags: postinstall nowait skipifsilent unchecked
 ; The in-app updater passes /UPDATE. Relaunch even though the install is silent.
-Filename: "{app}\PadRelay.exe"; Parameters: "--steam.wait-for-login"; WorkingDir: "{app}"; Check: IsUpdate; Flags: nowait runasoriginaluser
+Filename: "{app}\PadRelay.exe"; Parameters: "--steam.wait-for-login --after-update"; WorkingDir: "{app}"; Check: IsUpdate; Flags: nowait runasoriginaluser
 
 [UninstallDelete]
 Type: files; Name: "{userappdata}\PadRelay\data\PadRelay.log"

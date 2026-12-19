@@ -12,8 +12,13 @@ from gi.repository import Gtk, GLib, Gio
 from widgets import put, box, label, button, question
 from profile_model import atomic
 
-VERSION = (0, 3, 0)
+VERSION = (0, 3, 1)
 PROJECT = "https://github.com/DeusesPR/PadRelay"
+LINUX_NEXT_FILES = (
+    "PadRelay-Next-linux-x86_64.deb",
+    "PadRelay-Next-linux-x86_64.rpm",
+    "PadRelay-Next-linux-x86_64.tar.gz",
+)
 
 
 def output_ready():
@@ -26,16 +31,51 @@ def newer(tags):
     return max([VERSION, *versions])
 
 
+def newer_next(releases):
+    best = None
+    for r in releases:
+        if not isinstance(r, dict) or r.get("draft") or r.get("prerelease"):
+            continue
+        tag = r.get("tag_name")
+        if not isinstance(tag, str):
+            continue
+        m = re.fullmatch(r"padrelay-next-v?(\d+)\.(\d+)\.(\d+)", tag)
+        if not m:
+            continue
+        ver = tuple(map(int, m.groups()))
+        assets = r.get("assets")
+        if not isinstance(assets, list):
+            continue
+        ok = False
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            name = a.get("name")
+            if name not in LINUX_NEXT_FILES:
+                continue
+            state = a.get("state", "")
+            if state and state != "uploaded":
+                continue
+            if a.get("browser_download_url") == f"{PROJECT}/releases/download/{tag}/{name}":
+                ok = True
+                break
+        if ok and (best is None or ver > best[0]):
+            best = (ver, tag)
+    return best
+
+
 def check_updates(callback):
     def run():
         try:
             with urllib.request.urlopen("https://api.github.com/repos/DeusesPR/PadRelay/releases?per_page=100",
                                         timeout=8) as response:
                 items = json.loads(response.read(5_000_000))
-            latest = newer([r["tag_name"] for r in items if not r["draft"]])
+            legacy = newer([r["tag_name"] for r in items if not r.get("draft") and not r.get("prerelease")])
+            next_rel = newer_next(items)
+            result = (legacy, next_rel)
         except (OSError, ValueError, TypeError, KeyError):
-            latest = None
-        GLib.idle_add(callback, latest)
+            result = None
+        GLib.idle_add(callback, result)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -63,8 +103,8 @@ def settings(parent, root):
                 start.unlink(missing_ok=True)
         login.connect("toggled", toggle)
     put(content, Gtk.Separator())
-    put(content, label("PadRelay for Linux 0.3.0", "title"))
-    status = put(content, label("Checks GitHub for Linux releases. Downloads open in your browser.", "dim-label", True))
+    put(content, label("PadRelay Legacy for Linux 0.3.1", "title"))
+    status = put(content, label("Checks GitHub for Legacy and PadRelay 2 (Rust) updates. Downloads open in your browser.", "dim-label", True))
     auto = put(content, Gtk.CheckButton.new_with_label("Check GitHub automatically every 24 hours"))
     auto.set_active(parent.desktop.enabled())
     schedule = put(content, label(parent.desktop.schedule(), "small dim-label", True))
@@ -75,13 +115,27 @@ def settings(parent, root):
     def checked(result):
         if dialog.get_visible():
             check.set_sensitive(True)
-            if result and result > VERSION:
-                tag = "linux-v" + ".".join(map(str, result))
-                status.set_text("An update is available.")
+            if result is None:
+                status.set_text("Could not reach GitHub. Try again later.")
+                download.hide()
+                return
+            legacy, next_rel = result
+            if legacy > VERSION:
+                tag = "linux-v" + ".".join(map(str, legacy))
+                status.set_text("A PadRelay Legacy update is available.")
+                download.set_label("View update")
                 download.set_uri(PROJECT + "/releases/tag/" + tag)
                 download.show()
+            elif next_rel:
+                ver, tag = next_rel
+                ver_text = ".".join(map(str, ver))
+                status.set_text(f"PadRelay {ver_text} (new Rust rewrite) is available. Legacy 0.3.1 is up to date — import profiles via Guide → Bring over Legacy profiles.")
+                download.set_label(f"Download PadRelay {ver_text}")
+                download.set_uri(f"{PROJECT}/releases/tag/{tag}")
+                download.show()
             else:
-                status.set_text("You're up to date." if result else "Could not reach GitHub. Try again later.")
+                status.set_text("You're up to date.")
+                download.hide()
     def check_now():
         check.set_sensitive(False)
         status.set_text("Checking GitHub…")
@@ -104,6 +158,7 @@ class Desktop:
         self.icon.set_tooltip_text("PadRelay")
         self.icon.connect("activate", lambda *_: self.open())
         self.icon.connect("popup-menu", self.menu)
+        self.announced_next = None
         self.timer = 0
         self.arm()
 
@@ -166,10 +221,19 @@ class Desktop:
             self.arm()
             check_updates(self.notify)
 
-    def notify(self, version):
-        if not self.closed and self.enabled() and version and version > VERSION:
+    def notify(self, result):
+        if self.closed or not self.enabled() or result is None:
+            return
+        legacy, next_rel = result
+        if legacy > VERSION:
             message = Gio.Notification.new("A PadRelay update is available")
-            message.set_body("Open Settings to download Linux " + ".".join(map(str, version)))
+            message.set_body("Open Settings to download Linux " + ".".join(map(str, legacy)))
+            self.window.get_application().send_notification("linux-update", message)
+        elif next_rel and next_rel[0] != self.announced_next:
+            self.announced_next = next_rel[0]
+            ver_text = ".".join(map(str, next_rel[0]))
+            message = Gio.Notification.new(f"PadRelay {ver_text} is available")
+            message.set_body("A new Rust rewrite of PadRelay is out. Open Settings to download it.")
             self.window.get_application().send_notification("linux-update", message)
 
     def close(self):

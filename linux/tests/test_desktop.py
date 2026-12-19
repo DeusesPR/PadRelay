@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gui"))
 import main
 from main import Gtk, Gdk
-from tools_dialog import newer
+from tools_dialog import PROJECT, newer, newer_next
 
 
 def wait(ready=lambda: True):
@@ -37,7 +37,35 @@ def click(parent, title):
 
 class Desktop(unittest.TestCase):
     def test_release_channel(self):
-        self.assertEqual(newer(["padrelay-v1.2.0", "linux-v0.3.1", "linux-v0.3.0-beta"]), (0, 3, 1))
+        self.assertEqual(newer(["padrelay-v1.2.0", "linux-v0.3.2", "linux-v0.3.1-beta"]), (0, 3, 2))
+
+    def test_next_release_channel(self):
+        def asset(name, tag, url=None, state="uploaded"):
+            return {
+                "name": name,
+                "state": state,
+                "browser_download_url": url or f"{PROJECT}/releases/download/{tag}/{name}",
+            }
+
+        releases = [
+            {"tag_name": "padrelay-next-v9.0.0", "draft": True, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.deb", "padrelay-next-v9.0.0")]},
+            {"tag_name": "padrelay-next-v8.0.0", "draft": False, "prerelease": True,
+             "assets": [asset("PadRelay-Next-linux-x86_64.deb", "padrelay-next-v8.0.0")]},
+            {"tag_name": "padrelay-next-vv7.0.0", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.deb", "padrelay-next-vv7.0.0")]},
+            {"tag_name": "padrelay-next-v6.0.0", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.rpm", "padrelay-next-v6.0.0", url="https://evil.example/a.rpm")]},
+            {"tag_name": "padrelay-next-v5.0.0", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-Setup-x64.exe", "padrelay-next-v5.0.0")]},
+            {"tag_name": "padrelay-next-v4.0.0", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.tar.gz", "padrelay-next-v4.0.0", state="starter")]},
+            {"tag_name": "padrelay-next-v2.0.1", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.deb", "padrelay-next-v2.0.1")]},
+            {"tag_name": "padrelay-next-2.0.0", "draft": False, "prerelease": False,
+             "assets": [asset("PadRelay-Next-linux-x86_64.tar.gz", "padrelay-next-2.0.0")]},
+        ]
+        self.assertEqual(newer_next(releases), ((2, 0, 1), "padrelay-next-v2.0.1"))
 
     def test_edit_test_save(self):
         temp = tempfile.TemporaryDirectory()

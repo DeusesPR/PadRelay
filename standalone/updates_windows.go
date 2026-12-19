@@ -37,7 +37,14 @@ var (
 	updateClock        = time.Now
 )
 
-var availableVersion atomic.Pointer[string]
+var (
+	availableVersion     atomic.Pointer[string]
+	availableNextVersion atomic.Pointer[string]
+)
+
+func hasAvailableUpdate() bool {
+	return availableVersion.Load() != nil || availableNextVersion.Load() != nil
+}
 
 // NotifyUpdate runs on the tray's check worker. The UI owns its controls.
 func NotifyUpdate(version string) {
@@ -45,6 +52,18 @@ func NotifyUpdate(version string) {
 		availableVersion.Store(nil)
 	} else {
 		availableVersion.Store(&version)
+	}
+	if hwnd := liveEditor.Load(); hwnd != 0 {
+		postMessage.Call(hwnd, wmUpdateAvailable, 0, 0)
+	}
+}
+
+// NotifyNext runs on the tray's check worker when PadRelay 2 (Rust) is available.
+func NotifyNext(version string) {
+	if version == "" {
+		availableNextVersion.Store(nil)
+	} else {
+		availableNextVersion.Store(&version)
 	}
 	if hwnd := liveEditor.Load(); hwnd != 0 {
 		postMessage.Call(hwnd, wmUpdateAvailable, 0, 0)
@@ -86,8 +105,8 @@ func updatesLayout(version string) dialogLayout {
 	return dialogLayout{"PadRelay  •  Updates", 394, 218, 394, 37, 140, []dialogControl{
 		{brandLabel, 0x82, 0x280, 48, 0, 190, 36, "Updates"},
 		{windowClose, 0x80, 0xb, 361, 4, 27, 27, "Close"},
-		{updateAppTitle, 0x82, 0x280, 18, 51, 212, 18, "PadRelay " + version},
-		{updateAppHint, 0x82, 0x80, 18, 74, 212, 28, "Check GitHub for a new version of the app."},
+		{updateAppTitle, 0x82, 0x280, 18, 51, 212, 18, "PadRelay Legacy " + version},
+		{updateAppHint, 0x82, 0x80, 18, 74, 212, 28, "Check GitHub for Legacy or PadRelay 2 updates."},
 		{updateScheduleLabel, 0x82, 0x80, 18, 105, 358, 28, ""},
 		{checkAppButton, 0x80, push, 244, 59, 132, 25, "Check for updates"},
 		{updateDeviceTitle, 0x82, 0x280, 18, 155, 214, 18, "Controller and puck"},
@@ -144,6 +163,9 @@ func updatesDialog(hwnd, msg, w, l uintptr) uintptr {
 		d.style = newEditorStyle(hwnd, updatesLayout(meta.Version))
 		if v := availableVersion.Load(); v != nil && *v != "" {
 			d.text(updateAppHint, "PadRelay v"+*v+" is available.")
+			d.text(checkAppButton, "Review update")
+		} else if v := availableNextVersion.Load(); v != nil && *v != "" {
+			d.text(updateAppHint, "PadRelay "+*v+" (Rust rewrite) is available.")
 			d.text(checkAppButton, "Review update")
 		}
 		d.text(updateScheduleLabel, autoUpdateStatusText(updateClock()))

@@ -6,7 +6,7 @@ For PadRelay 2.0, follow the [Windows and Linux build guide](../rust/README.md#b
 
 For the Linux desktop preview, see [Build from source](../linux/README.md) and the [Ubuntu workflow](../.github/workflows/linux.yml).
 
-For the Windows editor, use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.2.1 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
+For the Windows editor, use Windows x64, Git, Windows PowerShell, Go 1.27.2 or newer, LLVM-MinGW UCRT x64, CMake, Ninja and Windows tar. Add the LLVM-MinGW `bin` directory, CMake and Ninja to PATH. The local 1.2.2 build uses Go 1.27.4, LLVM-MinGW 20261202, CMake 3.31.6 and Ninja 1.12.1. From the repository root, run
 
 ```powershell
 Get-Command git, go, x86_64-w64-mingw32-clang, x86_64-w64-mingw32-windres, llvm-readobj, cmake, ninja, tar.exe
@@ -175,7 +175,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Source.ps1
 2. Build from a clean release commit with the exact pinned SDL tree. Run the developer build, race tests and installer probes. Check upgrades and real hardware on a suitable Windows PC. Disclose checks that are still pending.
 3. To sign, use a trusted code-signing certificate with a private key in the Windows certificate store and the Windows SDK. Supply its thumbprint to `Build.ps1 -CertificateThumbprint`. The script timestamps and checks signatures. Keep private keys and credentials out of the repository. Without a certificate, disclose that binaries are unsigned.
 4. Use `padrelay-vX.Y.Z` for Windows and `linux-vX.Y.Z` for Linux. Label both **PadRelay Legacy** and leave Latest on the main desktop edition. Include the installer or packages, matching Legacy source, checksums and any accompanying media. Review all staged files for private data.
-5. Verify anonymous downloads and SHA-256 against local files. Confirm that Legacy clients see only their own release series. For example, the [Legacy 1.2.1 installer](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.1/PadRelay-Setup-x64.exe) always points to that version.
+5. Verify anonymous downloads and SHA-256 against local files. Confirm that Legacy clients see only their own release series. For example, the [Legacy 1.2.2 installer](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-v1.2.2/PadRelay-Setup-x64.exe) always points to that version.
 
 The updater reads stable release metadata from `DeusesPR/PadRelay`. Forks distributing their own binaries should change `update.DefaultRepo`, publisher URLs and site links. The test API override accepts loopback addresses only. The app checks the release URL, digest and size and asks before installing. A digest protects integrity relative to the release. It does not establish the publisher’s identity.
 

@@ -37,6 +37,7 @@ type PadRelay struct {
 	config.Window              `embed:"" prefix:"window."`
 	config.Steam               `embed:"" prefix:"steam."`
 	OpenEditor                 bool `help:"Open or bring forward the Standalone controller editor"`
+	AfterUpdate                bool `help:"Show major release notice after an automatic update"`
 
 	lastRenderTime      time.Time
 	targetFrameDuration time.Duration
@@ -134,6 +135,8 @@ func (s *PadRelay) runStandalone(ctx context.Context, st settings.Settings, app 
 			Settings: st, SettingsPath: mustSettingsPath(), LogDir: logDir, OpenProfiles: edit, PlayerProfiles: standalone.ShowPlayerProfiles,
 			UpdateRequests:  updates,
 			UpdateAvailable: standalone.NotifyUpdate,
+			NextAvailable:   standalone.NotifyNext,
+			AnnounceNext:    s.AfterUpdate,
 			SetupQuit:       app.instance.setupQuit,
 			TrayClosed:      trayClosed,
 			ReleaseEditor: func(changeMode bool) bool {
@@ -188,6 +191,7 @@ func (s *PadRelay) runSteamInput(ctx context.Context, st settings.Settings, app 
 		Context:      cmdCtx,
 		Settings:     st,
 		SettingsPath: mustSettingsPath(),
+		AnnounceNext: s.AfterUpdate,
 		SetupQuit:    app.instance.setupQuit,
 		OpenStandalone: func() {
 			app.openStandalone.Store(true)
@@ -410,6 +414,9 @@ func (s *PadRelay) launchArgs(args []string, steamLaunch, setupRestart bool) (ac
 			activate = s.OpenEditor && !steamLaunch && !setupRestart
 			continue
 		}
+		if key, _, _ := strings.Cut(arg, "="); key == "--after-update" {
+			continue
+		}
 		restart = append(restart, arg)
 	}
 	if len(restart) == 0 {
@@ -441,7 +448,7 @@ func standaloneArgs(args []string) []string {
 		if arg == "--" {
 			return append(append(kept, "--open-editor"), args[i:]...)
 		}
-		if key, _, _ := strings.Cut(arg, "="); key != "--open-editor" && key != "--marker" {
+		if key, _, _ := strings.Cut(arg, "="); key != "--open-editor" && key != "--marker" && key != "--after-update" {
 			kept = append(kept, arg)
 		}
 	}

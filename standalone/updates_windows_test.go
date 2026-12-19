@@ -79,7 +79,11 @@ func TestUpdateActionsStaySeparate(t *testing.T) {
 func TestUpdateVisibleAfterMissedNotification(t *testing.T) {
 	stubUpdateSettings(t, nil, time.Date(2026, 12, 13, 21, 15, 0, 0, time.UTC))
 	old := availableVersion.Swap(nil)
-	t.Cleanup(func() { availableVersion.Store(old) })
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
 	NotifyUpdate("2.0.1")
 	e := offlineEditor(t, newProfile(""))
 	if got := windowText(e.style.control(updatesButton)); got != "Update" {
@@ -96,7 +100,11 @@ func TestUpdateVisibleAfterMissedNotification(t *testing.T) {
 func TestNotifyUpdateClearResetsDialogAndBadge(t *testing.T) {
 	stubUpdateSettings(t, nil, time.Date(2026, 12, 13, 21, 15, 0, 0, time.UTC))
 	old := availableVersion.Swap(nil)
-	t.Cleanup(func() { availableVersion.Store(old) })
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
 
 	NotifyUpdate("2.0.1")
 	if availableVersion.Load() == nil {
@@ -113,7 +121,7 @@ func TestNotifyUpdateClearResetsDialogAndBadge(t *testing.T) {
 	}
 	d := &editor{ctx: t.Context()}
 	hiddenDialog(t, d, updatesLayout("v2.0.0").template(), updatesProc)
-	if got := windowText(d.style.control(updateAppHint)); got != "Check GitHub for a new version of the app." {
+	if got := windowText(d.style.control(updateAppHint)); got != "Check GitHub for Legacy or PadRelay 2 updates." {
 		t.Fatalf("hint after clear: %q", got)
 	}
 	if got := windowText(d.style.control(checkAppButton)); got != "Check for updates" {
@@ -121,9 +129,43 @@ func TestNotifyUpdateClearResetsDialogAndBadge(t *testing.T) {
 	}
 }
 
+func TestNotifyNextUpdatesDialogAndBadge(t *testing.T) {
+	stubUpdateSettings(t, nil, time.Date(2026, 12, 13, 21, 15, 0, 0, time.UTC))
+	old := availableVersion.Swap(nil)
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
+
+	NotifyNext("2.0.1")
+	e := offlineEditor(t, newProfile(""))
+	if got := windowText(e.style.control(updatesButton)); got != "Update" {
+		t.Fatalf("editor action for next: %q", got)
+	}
+	d := &editor{ctx: t.Context()}
+	hiddenDialog(t, d, updatesLayout("v1.2.2").template(), updatesProc)
+	if got := windowText(d.style.control(updateAppHint)); got != "PadRelay 2.0.1 (Rust rewrite) is available." {
+		t.Fatalf("next hint = %q", got)
+	}
+	if got := windowText(d.style.control(checkAppButton)); got != "Review update" {
+		t.Fatalf("next button = %q", got)
+	}
+
+	NotifyNext("")
+	e2 := offlineEditor(t, newProfile(""))
+	if got := windowText(e2.style.control(updatesButton)); got != "Updates" {
+		t.Fatalf("editor action after next clear: %q", got)
+	}
+}
+
 func TestUpdatesDialogLoadsAutoCheckStatus(t *testing.T) {
 	old := availableVersion.Swap(nil)
-	t.Cleanup(func() { availableVersion.Store(old) })
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
 	now := time.Date(2026, 12, 13, 21, 15, 0, 0, time.UTC)
 
 	for _, tc := range []struct {
@@ -236,13 +278,18 @@ func TestUpdatesDialogLoadsAutoCheckStatus(t *testing.T) {
 
 func TestUpdatesAtDisplayScales(t *testing.T) {
 	old := availableVersion.Swap(nil)
-	t.Cleanup(func() { availableVersion.Store(old) })
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
 	now := time.Date(2026, 9, 28, 13, 59, 0, 0, time.UTC)
 
 	for _, tc := range []struct {
-		name      string
-		available string
-		st        *settings.Settings
+		name          string
+		available     string
+		availableNext string
+		st            *settings.Settings
 	}{
 		{
 			name: "scheduled timestamps",
@@ -263,11 +310,22 @@ func TestUpdatesAtDisplayScales(t *testing.T) {
 				LastUpdateCheck: time.Date(2026, 9, 28, 12, 59, 0, 0, time.UTC).Unix(),
 			},
 		},
+		{
+			name:          "PadRelay 2 available",
+			availableNext: "2.0.1",
+			st: &settings.Settings{
+				ControllerType:  "xbox360",
+				Standalone:      true,
+				AutoUpdate:      true,
+				LastUpdateCheck: time.Date(2026, 9, 28, 12, 59, 0, 0, time.UTC).Unix(),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubUpdateSettings(t, tc.st, now)
 			NotifyUpdate(tc.available)
-			layout := updatesLayout("v1.0.0")
+			NotifyNext(tc.availableNext)
+			layout := updatesLayout("v1.2.2")
 			d := &editor{ctx: t.Context()}
 			hiddenDialog(t, d, layout.template(), updatesProc)
 			s := d.style
@@ -337,9 +395,13 @@ func TestUpdatesPreview(t *testing.T) {
 	st.LastUpdateCheck = now.Add(-2 * time.Hour).Unix()
 	stubUpdateSettings(t, &st, now)
 	old := availableVersion.Swap(nil)
-	t.Cleanup(func() { availableVersion.Store(old) })
+	oldNext := availableNextVersion.Swap(nil)
+	t.Cleanup(func() {
+		availableVersion.Store(old)
+		availableNextVersion.Store(oldNext)
+	})
 	d := &editor{ctx: t.Context()}
-	hiddenDialog(t, d, updatesLayout("v1.2.0").template(), updatesProc)
+	hiddenDialog(t, d, updatesLayout("v1.2.2").template(), updatesProc)
 	if windowText(d.style.control(checkAppButton)) != "Check for updates" || windowText(d.style.control(openSteamButton)) != "Open Steam Settings" || windowText(d.style.control(updateAboutButton)) != "About PadRelay" {
 		t.Fatal("ambiguous update actions")
 	}

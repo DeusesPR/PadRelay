@@ -25,16 +25,19 @@ type harness struct {
 	tr         *tray
 	srv        *httptest.Server
 	hits       atomic.Int32
-	status     int
-	releaseTag string
-	dlStatus   int
-	dlBody     []byte
-	boxes      []string
-	answer     bool
-	balloons   []string
-	titles     []string
-	available  []string
-	started    []string
+	status        int
+	releaseTag    string
+	extraReleases []map[string]any
+	dlStatus      int
+	dlBody        []byte
+	boxes         []string
+	answer        bool
+	balloons      []string
+	titles        []string
+	available     []string
+	nextAvailable []string
+	openedURLs    []string
+	started       []string
 	quits      int
 	asked      []bool
 	allow      bool
@@ -74,14 +77,18 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 			http.Error(w, "x", h.status)
 			return
 		}
-		if h.releaseTag == "" {
-			json.NewEncoder(w).Encode([]map[string]any{})
-			return
+		var list []map[string]any
+		if h.releaseTag != "" {
+			list = append(list, map[string]any{
+				"tag_name": h.releaseTag, "prerelease": false,
+				"assets": []map[string]any{{"name": update.AssetName, "browser_download_url": h.srv.URL + "/dl/x", "digest": digest, "size": len(body)}},
+			})
 		}
-		json.NewEncoder(w).Encode([]map[string]any{{
-			"tag_name": h.releaseTag, "prerelease": false,
-			"assets": []map[string]any{{"name": update.AssetName, "browser_download_url": h.srv.URL + "/dl/x", "digest": digest, "size": len(body)}},
-		}})
+		list = append(list, h.extraReleases...)
+		if list == nil {
+			list = []map[string]any{}
+		}
+		json.NewEncoder(w).Encode(list)
 	}))
 	t.Cleanup(h.srv.Close)
 	h.path = filepath.Join(t.TempDir(), "padrelay.json")
@@ -89,6 +96,7 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 		Settings: settings.Default(), SettingsPath: h.path,
 		Context:         &cmd.Context{QuitFn: func() { h.quits++ }},
 		UpdateAvailable: func(v string) { h.available = append(h.available, v) },
+		NextAvailable:   func(v string) { h.nextAvailable = append(h.nextAvailable, v) },
 		ReleaseEditor:   func(sw bool) bool { h.asked = append(h.asked, sw); return h.allow },
 	}}
 	h.tr.client = &update.Client{Current: current, Repo: "o/r", API: h.srv.URL, AllowHTTP: true}
@@ -98,6 +106,7 @@ func newHarness(t *testing.T, current string, withDigest bool) *harness {
 	h.tr.balloon = func(title, text string) { h.balloons = append(h.balloons, text) }
 	h.tr.setTitle = func(s string) { h.titles = append(h.titles, s) }
 	h.tr.startProc = func(path, args string) error { h.started = append(h.started, path+"|"+args); return nil }
+	h.tr.openURL = func(url string) error { h.openedURLs = append(h.openedURLs, url); return nil }
 	return h
 }
 
@@ -584,5 +593,112 @@ func TestManualJoinWithdrawnInFlightAutoCheck(t *testing.T) {
 		len(h.boxes) != 1 || h.boxes[0] != "PadRelay v0.3.0 is up to date." {
 		t.Fatalf("pending=%v active=%v available=%v titles=%v boxes=%v",
 			h.tr.pending, h.tr.active, h.available, h.titles, h.boxes)
+	}
+}
+
+func nextReleaseEntry(srvURL, tag string) map[string]any {
+	body := []byte("next")
+	sum := sha256.Sum256(body)
+	return map[string]any{
+		"tag_name": tag, "draft": false, "prerelease": false,
+		"assets": []map[string]any{{
+			"name": update.NextAssetName, "state": "uploaded",
+			"browser_download_url": srvURL + "/dl/" + update.NextAssetName,
+			"digest":               "sha256:" + hex.EncodeToString(sum[:]),
+			"size":                 len(body),
+		}},
+	}
+}
+
+func TestAutoCheckAnnouncesNextOnceAndClears(t *testing.T) {
+	h := newHarness(t, "v1.2.2", true)
+	h.releaseTag = ""
+	h.extraReleases = []map[string]any{nextReleaseEntry(h.srv.URL, "padrelay-next-v2.0.1")}
+	h.autoCheck(t.Context())
+	if len(h.balloons) != 1 || !strings.Contains(h.balloons[0], "PadRelay 2.0.1 (rewritten in Rust)") {
+		t.Fatalf("balloons = %v", h.balloons)
+	}
+	if len(h.titles) != 1 || h.titles[0] != "Get PadRelay 2.0.1 (new Rust edition)…" {
+		t.Fatalf("titles = %v", h.titles)
+	}
+	if len(h.nextAvailable) != 1 || h.nextAvailable[0] != "2.0.1" || len(h.boxes) != 0 {
+		t.Fatalf("nextAvailable=%v boxes=%v", h.nextAvailable, h.boxes)
+	}
+	// Repeat after 25h does not re-announce the same PadRelay 2 version.
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if len(h.balloons) != 1 {
+		t.Fatalf("next balloon repeated: %v", h.balloons)
+	}
+	// Withdrawing clears the notice and menu title.
+	h.extraReleases = nil
+	h.now = h.now.Add(25 * time.Hour)
+	h.autoCheck(t.Context())
+	if len(h.nextAvailable) != 2 || h.nextAvailable[1] != "" || h.titles[len(h.titles)-1] != checkTitle {
+		t.Fatalf("clear failed: nextAvailable=%v titles=%v", h.nextAvailable, h.titles)
+	}
+}
+
+func TestManualCheckOpensNextRelease(t *testing.T) {
+	h := newHarness(t, "v1.2.2", true)
+	h.releaseTag = ""
+	h.extraReleases = []map[string]any{nextReleaseEntry(h.srv.URL, "padrelay-next-v2.0.1")}
+	h.answer = false
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.boxes) != 1 || !strings.Contains(h.boxes[0], "full rewrite in Rust") ||
+		!strings.Contains(h.boxes[0], "Bring over Legacy profiles") || !strings.Contains(h.boxes[0], "Steam Input") {
+		t.Fatalf("boxes = %v", h.boxes)
+	}
+	if len(h.openedURLs) != 0 || len(h.started) != 0 || h.quits != 0 {
+		t.Fatalf("declined prompt acted: urls=%v started=%v quits=%d", h.openedURLs, h.started, h.quits)
+	}
+	h.answer = true
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.openedURLs) != 1 || h.openedURLs[0] != "https://github.com/o/r/releases/tag/padrelay-next-v2.0.1" {
+		t.Fatalf("openedURLs = %v", h.openedURLs)
+	}
+	if len(h.started) != 0 || h.quits != 0 {
+		t.Fatalf("should not download or quit for PadRelay 2: started=%v quits=%d", h.started, h.quits)
+	}
+}
+
+func TestPostUpdateCheckOnlineAndOfflineFallback(t *testing.T) {
+	// Online with PadRelay 2.0.1 published.
+	h := newHarness(t, "v1.2.2", true)
+	h.releaseTag = ""
+	h.extraReleases = []map[string]any{nextReleaseEntry(h.srv.URL, "padrelay-next-v2.0.1")}
+	h.answer = true
+	h.tr.checkUpdates(t.Context(), postUpdateCheck)
+	if len(h.boxes) != 1 || !strings.Contains(h.boxes[0], "updated to v1.2.2") || !strings.Contains(h.boxes[0], "PadRelay 2.0.1") {
+		t.Fatalf("online post-update boxes = %v", h.boxes)
+	}
+	if len(h.openedURLs) != 1 || h.openedURLs[0] != "https://github.com/o/r/releases/tag/padrelay-next-v2.0.1" {
+		t.Fatalf("online openedURLs = %v", h.openedURLs)
+	}
+
+	// Offline / HTTP 503 still notifies the user about PadRelay 2 and links to /releases.
+	h2 := newHarness(t, "v1.2.2", true)
+	h2.status = http.StatusServiceUnavailable
+	h2.answer = true
+	h2.tr.checkUpdates(t.Context(), postUpdateCheck)
+	if len(h2.boxes) != 1 || !strings.Contains(h2.boxes[0], "updated to v1.2.2") || !strings.Contains(h2.boxes[0], "full rewrite in Rust") {
+		t.Fatalf("offline post-update boxes = %v", h2.boxes)
+	}
+	if len(h2.openedURLs) != 1 || h2.openedURLs[0] != "https://github.com/o/r/releases" {
+		t.Fatalf("offline openedURLs = %v", h2.openedURLs)
+	}
+}
+
+func TestLegacyUpdateTakesPrecedenceOverNext(t *testing.T) {
+	h := newHarness(t, "v1.2.1", true)
+	h.releaseTag = "padrelay-v1.2.2"
+	h.extraReleases = []map[string]any{nextReleaseEntry(h.srv.URL, "padrelay-next-v2.0.1")}
+	h.answer = true
+	h.tr.checkUpdates(t.Context(), manualCheck)
+	if len(h.boxes) != 1 || h.boxes[0] != "PadRelay v1.2.2 is available. Update now?" {
+		t.Fatalf("boxes = %v", h.boxes)
+	}
+	if len(h.started) != 1 || h.quits != 1 || len(h.openedURLs) != 0 {
+		t.Fatalf("expected legacy installer launch: started=%v quits=%d urls=%v", h.started, h.quits, h.openedURLs)
 	}
 }

@@ -24,6 +24,7 @@ func TestEditorLaunchArgs(t *testing.T) {
 		{name: "plain Steam launch", steam: true, restart: quiet},
 		{name: "setup restart", args: []string{"--open-editor"}, setup: true, restart: quiet},
 		{name: "sign-in with configuration", args: []string{wait}, restart: []string{wait}, config: true},
+		{name: "post-update launch", args: []string{wait, "--after-update"}, restart: []string{wait}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parse := func(args []string) PadRelay {

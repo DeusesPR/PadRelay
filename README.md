@@ -44,7 +44,7 @@ Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download
 
 The earlier Windows and Linux editions remain available. They install separately and may still be called **PadRelay** on your computer. Quit Legacy before using PadRelay 2. Choose **Guide → Bring over Legacy profiles** in PadRelay to copy your controls while keeping the originals.
 
-[Windows 1.2.1](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.1) · [Linux 0.3.0](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.0) · [Legacy Windows guide](docs/guide.md) · [Legacy Linux guide](linux/README.md) · [Legacy editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Legacy builds](docs/development.md)
+[Windows 1.2.2](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.2) · [Linux 0.3.1](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.1) · [Legacy Windows guide](docs/guide.md) · [Legacy Linux guide](linux/README.md) · [Legacy editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Legacy builds](docs/development.md)
 
 ## License
 

@@ -36,6 +36,10 @@ type Options struct {
 	UpdateRequests <-chan struct{}
 	// UpdateAvailable keeps the editor informed even when Windows silences a balloon.
 	UpdateAvailable func(version string)
+	// NextAvailable notifies the editor when a newer PadRelay 2 (Rust) release is published.
+	NextAvailable func(version string)
+	// AnnounceNext runs the post-update PadRelay 2 notice once when launched with --after-update.
+	AnnounceNext bool
 	// SetupQuit requests a normal Quit after the user accepts in Setup.
 	SetupQuit <-chan struct{}
 	// ReleaseEditor asks the open editor, if any, whether PadRelay may quit or
@@ -293,6 +297,9 @@ func (t *tray) run(ctx context.Context) {
 	requests := t.UpdateRequests
 	firstCheck := t.clock().Add(autoCheckDelay)
 	auto := t.autoCheckTimer(firstCheck)
+	if t.AnnounceNext && t.client.Enabled() {
+		go t.checkUpdates(ctx, postUpdateCheck)
+	}
 	typeClicks := make(chan string, 4)
 	for ct, item := range t.typeItems {
 		go func() {

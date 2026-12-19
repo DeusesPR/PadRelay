@@ -39,7 +39,7 @@ GUI_SRC_DIR="${PADRELAY_GUI_DIR:-${LINUX_DIR}/gui}"
 ART_SRC_DIR="${PADRELAY_ART_DIR:-${REPO_ROOT}/standalone/art}"
 LOGO_SRC_DIR="${PADRELAY_LOGO_DIR:-${REPO_ROOT}/assets/logo}"
 
-VERSION="${PADRELAY_LINUX_VERSION:-0.3.0}"
+VERSION="${PADRELAY_LINUX_VERSION:-0.3.1}"
 RPM_RELEASE_BASE="${PADRELAY_RPM_RELEASE:-1}"
 
 # Derive Debian- and RPM-safe version strings while keeping 0.3.0 clean.

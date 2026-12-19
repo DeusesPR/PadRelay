@@ -34,6 +34,10 @@ const (
 	TagPrefix = "padrelay-v"
 	// AssetName is the installer asset attached to each release.
 	AssetName = "PadRelay-Setup-x64.exe"
+	// NextTagPrefix precedes the version in PadRelay 2 (Rust) release tags.
+	NextTagPrefix = "padrelay-next-"
+	// NextAssetName is the Windows installer asset attached to PadRelay 2 releases.
+	NextAssetName = "PadRelay-Next-Setup-x64.exe"
 	// MaxInstallerSize caps downloads.
 	MaxInstallerSize = 100 << 20
 	// CheckInterval is the minimum time between automatic checks.
@@ -53,6 +57,19 @@ type Info struct {
 	URL     string // installer download URL
 	Digest  string // lowercase hex SHA-256 from the release
 	Size    int64
+}
+
+// NextRelease describes a published PadRelay 2 (Rust) Windows release.
+type NextRelease struct {
+	Version string // without prefix, e.g. "2.0.1"
+	Tag     string
+	PageURL string // canonical GitHub release page URL
+}
+
+// Result contains the newest applicable Legacy update and newest PadRelay 2 release.
+type Result struct {
+	Legacy *Info
+	Next   *NextRelease
 }
 
 // Client checks for and downloads updates.
@@ -134,12 +151,31 @@ func (c *Client) validateFeed() error {
 	return nil
 }
 
+// ReleasesPageURL returns the canonical GitHub releases page for the client's repository.
+func (c *Client) ReleasesPageURL() string {
+	repo := DefaultRepo
+	if c.Repo != "" && c.validateFeed() == nil {
+		repo = c.Repo
+	}
+	return "https://github.com/" + repo + "/releases"
+}
+
 // Check returns the newest release newer than the running version, or nil
 // when PadRelay is up to date (or is a development build).
 func (c *Client) Check(ctx context.Context) (*Info, error) {
+	res, err := c.CheckAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return res.Legacy, nil
+}
+
+// CheckAll inspects the release feed once for both a newer PadRelay Legacy
+// installer and the newest published PadRelay 2 (Rust) release.
+func (c *Client) CheckAll(ctx context.Context) (*Result, error) {
 	cur, ok := ParseVersion(c.Current)
 	if !ok {
-		return nil, nil
+		return &Result{}, nil
 	}
 	if err := c.validateFeed(); err != nil {
 		return nil, err
@@ -185,7 +221,7 @@ func (c *Client) Check(ctx context.Context) (*Info, error) {
 			return nil, err
 		}
 	}
-	return info, nil
+	return &Result{Legacy: info, Next: c.selectNextRelease(releases)}, nil
 }
 
 // Stable tags are exactly padrelay-vX.Y.Z. ParseVersion also accepts development
@@ -197,6 +233,61 @@ func stableTag(tag string) (Version, bool) {
 	}
 	v, ok := ParseVersion(s)
 	return v, ok && len(v.Pre) == 0 && v.String() == s
+}
+
+// stableNextTag accepts padrelay-next-X.Y.Z and padrelay-next-vX.Y.Z (no prerelease or build metadata).
+func stableNextTag(tag string) (Version, bool) {
+	s, ok := strings.CutPrefix(tag, NextTagPrefix)
+	if !ok {
+		return Version{}, false
+	}
+	if strings.HasPrefix(s, "v") {
+		if len(s) < 2 || s[1] < '0' || s[1] > '9' {
+			return Version{}, false
+		}
+		s = s[1:]
+	}
+	v, ok := ParseVersion(s)
+	return v, ok && len(v.Pre) == 0 && v.String() == s
+}
+
+// selectNextRelease picks the newest valid published PadRelay 2 release.
+// Invalid or unverified PadRelay 2 entries are skipped so they never fail a Legacy check.
+func (c *Client) selectNextRelease(releases []release) *NextRelease {
+	var best *NextRelease
+	var bestV Version
+	for _, r := range releases {
+		if r.Draft || r.Prerelease {
+			continue
+		}
+		v, ok := stableNextTag(r.TagName)
+		if !ok || (best != nil && v.Compare(bestV) <= 0) {
+			continue
+		}
+		for _, a := range r.Assets {
+			if a.Name != NextAssetName || (a.State != "" && a.State != "uploaded") {
+				continue
+			}
+			if a.Size <= 0 || a.Size > MaxInstallerSize || parseDigest(a.Digest) == "" {
+				continue
+			}
+			if c.API == defaultAPI {
+				base, ok := strings.CutSuffix(a.URL, "/releases/download/"+r.TagName+"/"+NextAssetName)
+				if !ok || !strings.EqualFold(base, "https://github.com/"+c.Repo) {
+					continue
+				}
+			} else if u, err := url.Parse(a.URL); err != nil || !c.sameAPIOrigin(u) {
+				continue
+			}
+			best, bestV = &NextRelease{
+				Version: v.String(),
+				Tag:     r.TagName,
+				PageURL: "https://github.com/" + c.Repo + "/releases/tag/" + r.TagName,
+			}, v
+			break
+		}
+	}
+	return best
 }
 
 // selectRelease picks the newest stable installer newer than cur.

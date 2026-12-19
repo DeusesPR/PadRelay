@@ -339,7 +339,7 @@ func profileDialog(hwnd, msg, wParam, lParam uintptr) uintptr {
 		e.returnToPlay(hwnd)
 		return 1
 	case wmUpdateAvailable:
-		if availableVersion.Load() != nil {
+		if hasAvailableUpdate() {
 			e.text(updatesButton, "Update")
 		} else {
 			e.text(updatesButton, "Updates")
@@ -434,7 +434,7 @@ func (e *editor) init() {
 	e.initViews()
 	livePending.Store(false)
 	liveEditor.Store(hwnd)
-	if availableVersion.Load() != nil {
+	if hasAvailableUpdate() {
 		e.text(updatesButton, "Update")
 	}
 	e.loadProfiles()
