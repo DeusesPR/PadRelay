@@ -85,9 +85,10 @@ look for the PadRelay shortcut inside the PadRelay Start menu folder.
 
 Your profiles, game library and backups stay in %APPDATA%\PadRelay-Next.
 
-PadRelay installs alongside PadRelay Legacy and leaves its profiles in place.
-PadRelay keeps your PadRelay Next and RC settings. Choose
-Guide > Bring over Legacy profiles to copy older controls.
+Interactive Setup detects an older PadRelay Legacy install and can remove it
+for you while keeping its profiles in %APPDATA%\PadRelay and keeping usbip-win2.
+Choose Guide > Bring over Legacy profiles to copy older controls.
+PadRelay keeps your PadRelay Next and RC settings.
 
 Virtual Controller Driver (usbip-win2)
 --------------------------------------
@@ -127,10 +128,11 @@ Sign-In Auto-Start
 - This installer does not create or overwrite Windows startup (Run) entries.
 - Optional sign-in auto-start is managed exclusively inside PadRelay.
 - Optional Tools > Updates & startup > Use controller at Windows sign-in
-  (Experimental) lets you use stock Xbox controls, Right Trackpad mouse,
-  Quick (...) On-Screen Keyboard, or Left Trackpad click 0-9 PIN mode before
-  signing in. It requires usbip-win2 and one-time administrator permission. Turn
-  it off in PadRelay or with "PadRelay-Next-CLI.exe sign-in disable" before
+  (Experimental) lets D-pad/Left Stick highlight the PIN (A picks), Right
+  Trackpad move the pointer (R2/click left-clicks), Quick (...) toggle the
+  On-Screen Keyboard, and Left Trackpad click enter 0-9 PIN mode before signing
+  in. It requires usbip-win2 and one-time administrator permission. Turn it off
+  in PadRelay or with "PadRelay-Next-CLI.exe sign-in disable" before
   uninstalling.
 
 Uninstalling and Your Personal Data

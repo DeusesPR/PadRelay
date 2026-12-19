@@ -50,7 +50,8 @@ $iss = Get-Content -LiteralPath $issPath -Raw
 
 # Distinct identity from PadRelay Legacy
 Assert-NotMatch $iss '9D3AF7D3-1AC5-4942-81B8-57FB06A5772C' 'AppId must be distinct from PadRelay Legacy.'
-Assert-Match $iss '(?m)^AppId=\{\{[0-9A-F-]+\}\r?$' 'AppId must be a valid escaped GUID.'
+Assert-Match $iss '(?m)^AppId=\{\{5A7E9C4B-2D8F-4E31-B6A4-8C1F3E72D905\}\r?$' 'AppId must be a valid escaped GUID.'
+Assert-Match $iss '#include "LegacyUpgrade\.iss"' 'Installer must include LegacyUpgrade.iss.'
 Assert-Match $iss '(?m)^AppName=PadRelay\r?$' 'AppName must be PadRelay.'
 Assert-Match $iss '(?m)^DefaultDirName=\{localappdata\}\\PadRelay-Next\r?$' 'Install path must be {localappdata}\PadRelay-Next.'
 Assert-Match $iss '(?m)^DefaultGroupName=PadRelay\r?$' 'Start menu name must be PadRelay.'
@@ -70,23 +71,26 @@ Assert-NotMatch $iss '(?m)^\[UninstallDelete\]' 'Installer must not have an [Uni
 Assert-NotMatch $iss '(?m)^\[UninstallRun\]' 'Installer must not have an [UninstallRun] section (must not remove the driver).'
 Assert-Match $iss 'if Step <> usPostUninstall' 'Sign-in cleanup is limited to uninstall.'
 Assert-Match $iss 'CompareText\(Command, Expected\) = 0\) then\s+RegDeleteValue\(HKCU, Key, ''PadRelay Next''\)' 'Uninstall must check this exact command.'
-Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 1) 'Only the command for this installation may be removed.'
-Assert-NotMatch $iss 'SetupSettings\.ps1|RemoveOwnedDriver|UninstallString|RegWrite|RegDeleteKey' 'Installer must not write settings or remove a driver.'
+Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 4) 'Only PadRelay Next cleanup and Legacy usbip-win2 preservation may delete registry values.'
+Assert-Match $iss '(?s)procedure PreserveUsbipBeforeLegacyUninstall\(\);\s*begin\s*(?://[^\n]*\n\s*)*RegDeleteValue\(HKCU, LegacyAppKey, ''DriverVersion''\);\s*RegDeleteValue\(HKCU, LegacyAppKey, ''DriverUninstaller''\);\s*RegDeleteKeyIfEmpty\(HKCU, LegacyAppKey\);\s*end;' 'PreserveUsbipBeforeLegacyUninstall must only clear Legacy driver ownership.'
+Assert-NotMatch $iss 'SetupSettings\.ps1|RemoveOwnedDriver|UninstallString|RegWrite' 'Installer must not write settings or remove a driver.'
 Assert-NotMatch $iss 'PrivilegesRequiredOverridesAllowed|PrivilegesRequired=admin' 'PadRelay Setup must stay per-user.'
 Assert-NotMatch $iss 'ParamStr|urldownloadtofile|Invoke-WebRequest|bitsadmin|powershell' 'Installer must not take a hidden driver switch or download outside the wizard page.'
 Assert-NotMatch $iss '\{userappdata\}\\PadRelay[^-]' 'Installer must not write PadRelay Legacy config.'
 Assert-NotMatch $iss '\{localappdata\}\\PadRelay[^-]' 'Installer must not install over PadRelay Legacy.'
-Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the PadRelay Legacy setup key.'
-Assert-NotMatch $iss '\bExec\s*\(' 'Installer must not Exec an external program.'
+Assert-NotMatch $iss 'Software\\PadRelay\\' 'Installer must not write the PadRelay Legacy setup key directly.'
+Assert-True (([regex]::Matches($iss, '\bExec\s*\(')).Count -eq 1) 'Only the validated Legacy uninstaller may be started with Exec.'
+Assert-True (([regex]::Matches($iss, "Exec\(UninsNow, LegacyUninstallOptions, '', SW_HIDE, ewWaitUntilTerminated, Status\)")).Count -eq 1) 'Exec must launch only the validated Legacy uninstaller per-user.'
 Assert-True (([regex]::Matches($iss, 'ShellExec\s*\(')).Count -eq 1) 'Only the verified driver installer may be started.'
 Assert-True (([regex]::Matches($iss, "ShellExec\('runas', DriverTempPath\(\), DriverOptions,")).Count -eq 1) 'The only launch must be the verified driver installer with runas.'
 Assert-True (([regex]::Matches($iss, 'DeleteFile\s*\(')).Count -eq 1) 'Setup may delete only its temporary driver copy.'
 Assert-Match $iss 'DeleteFile\(DriverTempPath\(\)\)' 'Temporary driver cleanup must use DriverTempPath().'
+Assert-Match $iss "(?s)PrepareLegacyAction\(WizardSilent, LegacyPresentAtStart, UserChoseLegacyRemove\(\)\);.*?if Action <> 'remove' then.*?DetectLegacyInstall\(VersionNow, UninsNow, DirNow\).*?CanOpenPathForWrite\(AddBackslash\(DirNow\) \+ 'PadRelay\.exe', Reason\).*?PreserveUsbipBeforeLegacyUninstall\(\);.*?Exec\(UninsNow, LegacyUninstallOptions, '', SW_HIDE, ewWaitUntilTerminated, Status\)" 'Legacy removal must be guarded by policy, path validation, busy check, and driver preservation.'
 Assert-Match $iss "(?s)PrepareDriverChange\(WizardSilent, DriverPresentAtStart, UserChoseDriverInstall\(\)\);.*?if Action <> 'install' then.*?AcquireDriver\(Verified\).*?UsbipDriverPresent\(VersionNow\).*?ShellExec\('runas', DriverTempPath\(\), DriverOptions," 'Driver install must follow a silent/existing-driver guard, verification, and a second presence check.'
 Assert-Match $iss 'SelectedValueIndex := 1' 'Skip must be the default so Install is an explicit choice.'
 Assert-Match $iss 'Skip the driver\. I can still edit and test' 'The choice page must offer skip and still allow editing and testing.'
 Assert-Match $iss 'procedure OfferDriverInstall\(\);' 'Driver setup must be a procedure so it cannot abort PrepareToInstall by returning an error.'
-Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver.'
+Assert-Match $iss 'Result := CheckInstallFiles\(\);\s+if Result <> '''' then\s+Exit;\s+RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
 
 $offerPath = Join-Path $packagingDir 'DriverOffer.iss'
 $offer = Get-Content -LiteralPath $offerPath -Raw
@@ -158,6 +162,14 @@ if ($Iscc) {
     & $probeScript -Iscc $Iscc
 } else {
     & $probeScript
+}
+
+# 2b. Probe Legacy upgrade detection, path validation, and policy.
+$legacyProbeScript = Join-Path $packagingDir 'Test-LegacyUpgrade.ps1'
+if ($Iscc) {
+    & $legacyProbeScript -Iscc $Iscc
+} else {
+    & $legacyProbeScript
 }
 
 # 3. Optional build + metadata verification (never executes installer)

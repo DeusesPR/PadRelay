@@ -112,12 +112,19 @@ Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir:
 var
   DriverChoicePage: TInputOptionWizardPage;
   DriverInfoPage: TOutputMsgWizardPage;
+  LegacyChoicePage: TInputOptionWizardPage;
   DriverPresentAtStart: Boolean;
   DriverVersionAtStart: String;
   DriverOutcome: String;
+  LegacyPresentAtStart: Boolean;
+  LegacyVersionAtStart: String;
+  LegacyUninsAtStart: String;
+  LegacyDirAtStart: String;
+  LegacyOutcome: String;
   RestartRequired: Boolean;
 
 #include "DriverOffer.iss"
+#include "LegacyUpgrade.iss"
 
 // Read the existing link through the Windows shell, without resolving or
 // launching it. The unused methods preserve the COM vtable positions.
@@ -199,6 +206,14 @@ begin
     Result := DriverChoicePage.SelectedValueIndex = 0;
 end;
 
+function UserChoseLegacyRemove(): Boolean;
+begin
+  if WizardSilent or (not LegacyPresentAtStart) or (LegacyChoicePage = nil) then
+    Result := False
+  else
+    Result := LegacyChoicePage.SelectedValueIndex = 0;
+end;
+
 function DriverInfoText(): String;
 begin
   if DriverVersionAtStart <> '' then
@@ -227,6 +242,12 @@ begin
     Result := 'PadRelay is installed. The USB/IP driver setup did not finish. You can still edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
   else
     Result := 'PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.';
+  if LegacyOutcome = 'removed' then
+    Result := Result + #13#10#13#10 +
+      'PadRelay Legacy was removed; your Legacy profiles remain in %APPDATA%\PadRelay.'
+  else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
+    Result := Result + #13#10#13#10 +
+      'PadRelay Legacy was not removed. You can uninstall PadRelay version 1.x manually from Installed apps (decline any prompt to remove USBip so usbip-win2 stays installed).';
 end;
 
 procedure BrandWizard();
@@ -257,13 +278,15 @@ begin
   if (DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID) then
     Result := not DriverPresentAtStart
   else if (DriverChoicePage <> nil) and (PageID = DriverChoicePage.ID) then
-    Result := DriverPresentAtStart;
+    Result := DriverPresentAtStart
+  else if (LegacyChoicePage <> nil) and (PageID = LegacyChoicePage.ID) then
+    Result := not LegacyPresentAtStart;
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 var
-  DriverNote: String;
+  DriverNote, LegacyNote: String;
 begin
   if DriverPresentAtStart then
     DriverNote := 'USB/IP driver: the installed usbip-win2 driver will be left unchanged.'
@@ -275,6 +298,19 @@ begin
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo;
   Result := Result + NewLine + NewLine + DriverNote;
+  if LegacyPresentAtStart then
+  begin
+    if UserChoseLegacyRemove() then
+    begin
+      if LegacyVersionAtStart <> '' then
+        LegacyNote := 'PadRelay Legacy: remove version ' + LegacyVersionAtStart + ' (keeps %APPDATA%\PadRelay profiles and usbip-win2).'
+      else
+        LegacyNote := 'PadRelay Legacy: remove (keeps %APPDATA%\PadRelay profiles and usbip-win2).';
+    end
+    else
+      LegacyNote := 'PadRelay Legacy: keep installed side-by-side.';
+    Result := Result + NewLine + LegacyNote;
+  end;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -288,6 +324,11 @@ begin
   DriverVersionAtStart := '';
   DriverPresentAtStart := UsbipDriverPresent(DriverVersionAtStart);
   DriverOutcome := '';
+  LegacyVersionAtStart := '';
+  LegacyUninsAtStart := '';
+  LegacyDirAtStart := '';
+  LegacyOutcome := '';
+  LegacyPresentAtStart := DetectLegacyInstall(LegacyVersionAtStart, LegacyUninsAtStart, LegacyDirAtStart);
   RestartRequired := False;
   BrandWizard();
   InitializeDriverPages();
@@ -304,6 +345,15 @@ begin
   DriverChoicePage.Add('Install usbip-win2 ' + USBIPVersion + ' for gameplay');
   DriverChoicePage.Add('Skip the driver. I can still edit and test');
   DriverChoicePage.SelectedValueIndex := 1;
+  LegacyChoicePage := CreateInputOptionPage(DriverChoicePage.ID,
+    'PadRelay Legacy detected',
+    'Remove PadRelay Legacy so only one copy of PadRelay is installed.',
+    'Keeping both copies creates duplicate "PadRelay" Start menu entries and can make both apps compete for the controller at sign-in.' + #13#10#13#10 +
+    'Removing PadRelay Legacy keeps your profiles and sounds in %APPDATA%\PadRelay (use Guide -> Bring over Legacy profiles) and keeps the usbip-win2 driver installed.',
+    True, False);
+  LegacyChoicePage.Add('Remove PadRelay Legacy (recommended)');
+  LegacyChoicePage.Add('Keep PadRelay Legacy installed side-by-side');
+  LegacyChoicePage.SelectedValueIndex := 0;
   WizardForm.TasksList.Offset := ScaleX(10);
   WizardForm.RunList.Offset := ScaleX(10);
   WizardForm.TasksList.MinItemHeight := ScaleY(24);
@@ -403,12 +453,10 @@ begin
   end;
 end;
 
-function CanReplaceFile(const Name: String; var Reason: String): Boolean;
+function CanOpenPathForWrite(const Path: String; var Reason: String): Boolean;
 var
-  Path: String;
   Stream: TFileStream;
 begin
-  Path := ExpandConstant('{app}\') + Name;
   Result := True;
   if not FileExists(Path) then
     Exit;
@@ -419,6 +467,76 @@ begin
   except
     Reason := GetExceptionMessage();
     Result := False;
+  end;
+end;
+
+function CanReplaceFile(const Name: String; var Reason: String): Boolean;
+begin
+  Result := CanOpenPathForWrite(ExpandConstant('{app}\') + Name, Reason);
+end;
+
+procedure RetryLegacyClosed();
+var
+  VersionNow, UninsNow, DirNow, Reason: String;
+begin
+  while UserChoseLegacyRemove() and DetectLegacyInstall(VersionNow, UninsNow, DirNow) do
+  begin
+    Reason := '';
+    if CanOpenPathForWrite(AddBackslash(DirNow) + 'PadRelay.exe', Reason) then
+      Exit;
+    if SuppressibleMsgBox(
+        'PadRelay Legacy is currently running.' + #13#10#13#10 +
+        'Quit PadRelay Legacy from the tray icon near the clock, then choose Retry. Choose Cancel to keep PadRelay Legacy for now and continue installing PadRelay.',
+        mbInformation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      LegacyChoicePage.SelectedValueIndex := 1;
+      Exit;
+    end;
+  end;
+end;
+
+procedure PreserveUsbipBeforeLegacyUninstall();
+begin
+  // Prevent Legacy's driver cleanup from prompting UAC or uninstalling usbip-win2.
+  RegDeleteValue(HKCU, LegacyAppKey, 'DriverVersion');
+  RegDeleteValue(HKCU, LegacyAppKey, 'DriverUninstaller');
+  RegDeleteKeyIfEmpty(HKCU, LegacyAppKey);
+end;
+
+procedure RemoveLegacyIfChosen();
+var
+  Action, VersionNow, UninsNow, DirNow, Reason: String;
+  ExecOk: Boolean;
+  Status: Integer;
+begin
+  Action := PrepareLegacyAction(WizardSilent, LegacyPresentAtStart, UserChoseLegacyRemove());
+  Log('Legacy action: ' + Action);
+  if Action <> 'remove' then
+  begin
+    LegacyOutcome := Action;
+    Exit;
+  end;
+  if not DetectLegacyInstall(VersionNow, UninsNow, DirNow) then
+  begin
+    LegacyOutcome := 'absent';
+    Exit;
+  end;
+  Reason := '';
+  if not CanOpenPathForWrite(AddBackslash(DirNow) + 'PadRelay.exe', Reason) then
+  begin
+    Log('Skipping Legacy removal because PadRelay.exe is in use: ' + Reason);
+    LegacyOutcome := 'busy';
+    Exit;
+  end;
+  PreserveUsbipBeforeLegacyUninstall();
+  Status := 0;
+  ExecOk := Exec(UninsNow, LegacyUninstallOptions, '', SW_HIDE, ewWaitUntilTerminated, Status);
+  if ExecOk and (Status = 0) and (not RegKeyExists(HKCU, LegacyUninstallKey)) then
+    LegacyOutcome := 'removed'
+  else
+  begin
+    Log('Legacy uninstall did not complete cleanly. Status=' + IntToStr(Status));
+    LegacyOutcome := 'failed';
   end;
 end;
 
@@ -462,15 +580,20 @@ function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
   if (CurPageID = wpReady) and not WizardSilent then
+  begin
     Result := RetryFileCheck(CheckInstallFiles());
+    if Result then
+      RetryLegacyClosed();
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  // A skipped, canceled, or failed driver check must not abort installation.
+  // A skipped, canceled, or failed driver check or Legacy removal must not abort installation.
   Result := CheckInstallFiles();
   if Result <> '' then
     Exit;
+  RemoveLegacyIfChosen();
   OfferDriverInstall();
   NeedsRestart := RestartRequired;
 end;

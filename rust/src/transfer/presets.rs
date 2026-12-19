@@ -21,7 +21,7 @@ const SPECS: [Spec; 4] = [
     Spec {
         slug: "couch-hybrid",
         title: "Couch + Xbox (Hybrid)",
-        description: "Xbox 360 controls + Right Trackpad mouse, scroll, Alt+Tab, Start, volume & OSK",
+        description: "Xbox 360 + Right Trackpad mouse, scroll, Alt+Tab, Start, volume, OSK & Big Picture",
         build: couch_hybrid,
     },
     Spec {
@@ -165,6 +165,7 @@ fn couch_hybrid() -> Layout {
     bind(&mut layout, 0, "l5", "key-174");
     bind(&mut layout, 0, "r5", "key-175");
     bind(&mut layout, 0, "quick", "toggle-osk");
+    bind(&mut layout, 0, "guide", "open-big-picture");
     layout
 }
 
@@ -265,12 +266,13 @@ mod tests {
                 spec.slug
             );
         }
-        assert!(
-            preset_by_name("couch-hybrid")
-                .unwrap()
-                .layout
-                .uses_desktop()
-        );
+        let hybrid = preset_by_name("couch-hybrid").unwrap().layout;
+        assert!(hybrid.uses_desktop());
+        assert!(hybrid.uses_big_picture());
+        let mut mapper = Mapper::from_layout(&hybrid);
+        let big_pic = mapper.update(&Frame::default(), 1 << input("guide"), 10);
+        assert!(big_pic.actions.contains(actions::OPEN_BIG_PICTURE));
+        assert_eq!(big_pic.buttons, 0);
         assert!(
             preset_by_name("couch-toggle")
                 .unwrap()

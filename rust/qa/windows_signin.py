@@ -232,6 +232,20 @@ def write_state(path: Path, value: str) -> None:
     tmp.replace(path)
 
 
+def expect_xbox_state(pad, buttons=0, lt=0, rt=0, lx=0, ly=0):
+    deadline = time.monotonic() + 4
+    while True:
+        report = pad.transfer()
+        assert len(report) == 20 and report[:2] == b"\x00\x14"
+        fields = struct.unpack_from("<HBBhhhh", report, 2)
+        if fields == (buttons, lt, rt, lx, ly, 0, 0):
+            return report
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"Expected ({buttons:#x}, lt={lt}, rt={rt}, lx={lx}, ly={ly}). Last report {fields}"
+            )
+
+
 def verify() -> None:
     with tempfile.TemporaryDirectory(prefix="padrelay-signin-qa-") as tmp:
         root = Path(tmp)
@@ -249,7 +263,13 @@ def verify() -> None:
                 ["add 11 0x28de 0x1302"],
                 ["button 11 0 1"],  # step 1: stock Xbox A down
                 ["button 11 0 0"],  # step 2: stock Xbox A up
-                [  # step 3: Right Trackpad swipe right + Right Trackpad Click (button 21)
+                ["button 11 11 1"],  # step 3: D-pad Up -> Left Stick up (no Xbox D-pad bit)
+                ["button 11 11 0", "button 11 14 1"],  # step 4: D-pad Right -> Left Stick right
+                ["button 11 14 0", "button 11 5 1"],  # step 5: Steam/Guide suppressed at sign-in
+                ["button 11 5 0"],  # step 6: Steam/Guide up
+                ["axis 11 5 24000"],  # step 7: R2 -> HID left click (no Xbox RT)
+                ["axis 11 5 0"],  # step 8: R2 release -> HID mouse up
+                [  # step 9: Right Trackpad swipe right + Right Trackpad Click (button 21)
                     "touch 11 1 0 1 0.2 0.5",
                     "touch 11 1 0 1 0.5 0.5",
                     "touch 11 1 0 1 0.8 0.5",
@@ -257,9 +277,9 @@ def verify() -> None:
                     "button 11 21 0",
                     "touch 11 1 0 0 0.8 0.5",
                 ],
-                ["button 11 15 1", "button 11 15 0"],  # step 4: Quick (...) -> Win+Ctrl+O
-                ["button 11 20 1", "button 11 20 0"],  # step 5: Left Trackpad Click (20) -> PIN mode
-                [  # step 6: Direct PIN digits & edit keys
+                ["button 11 15 1", "button 11 15 0"],  # step 10: Quick (...) -> Win+Ctrl+O
+                ["button 11 20 1", "button 11 20 0"],  # step 11: Left Trackpad Click (20) -> PIN mode
+                [  # step 12: Direct PIN digits & edit keys
                     "button 11 11 1", "button 11 11 0",  # D-pad Up -> '1'
                     "button 11 3 1",  "button 11 3 0",   # Y -> '5'
                     "button 11 9 1",  "button 11 9 0",   # LB -> '9'
@@ -267,8 +287,8 @@ def verify() -> None:
                     "button 11 17 1", "button 11 17 0",  # L4 -> Backspace
                     "button 11 6 1",  "button 11 6 0",   # Start -> Enter
                 ],
-                ["button 11 4 1", "button 11 4 0"],   # step 7: Back -> exit PIN mode cleanly
-                ["button 11 0 1", "button 11 0 0"],   # step 8: fresh Xbox A tap after exit
+                ["button 11 4 1", "button 11 4 0"],   # step 13: Back -> exit PIN mode cleanly
+                ["button 11 0 1", "button 11 0 0"],   # step 14: fresh Xbox A tap after exit
             ],
         )
         (svc_dir / "cursor").write_text("0", encoding="ascii")
@@ -352,7 +372,7 @@ def verify() -> None:
                 ),
             )
 
-            # 1. Pre-login: service attaches virtual Xbox 360 and relays stock A (0x1000).
+            # 1a. Pre-login: service attaches virtual Xbox 360 and relays stock A (0x1000).
             svc_pad = ws.Xbox(stack, svc_dir, 1, attempt=0)
             svc_pad.expect(0x0000)
             ws.advance_cursor(svc_dir, 1)
@@ -365,9 +385,32 @@ def verify() -> None:
             assert not (svc_dir / "desktop").exists(), "Pre-login service injected desktop keys"
             print("1a. Pre-login stock Xbox A verified without eager 2-1 attach or desktop injection.")
 
-            # 1b. Right Trackpad swipe + click attaches 2-1 and emits mouse motion + left click.
+            # 1b. D-pad navigates Xbox Left Stick highlight (no Xbox D-pad bits), and Guide is suppressed.
             ws.advance_cursor(svc_dir, 3)
+            expect_xbox_state(svc_pad, buttons=0x0000, ly=32766)
+            ws.advance_cursor(svc_dir, 4)
+            expect_xbox_state(svc_pad, buttons=0x0000, lx=32767)
+            ws.advance_cursor(svc_dir, 5)
+            expect_xbox_state(svc_pad, buttons=0x0000)
+            ws.advance_cursor(svc_dir, 6)
+            expect_xbox_state(svc_pad, buttons=0x0000)
+            assert [name for _, name in ws.rows(svc_dir / "attached")] == [b"1-1"], (
+                "D-pad/Guide attached sign-in HID unexpectedly"
+            )
+            print("1b. D-pad -> Left Stick highlight navigation and Guide suppression verified.")
+
+            # 1c. R2 left-clicks on HID bus 2-1 without emitting Xbox RT.
+            ws.advance_cursor(svc_dir, 7)
             svc_hid = SignInHid(stack, svc_dir, attempt=0)
+            assert svc_hid.read_ep2() == (1, 0, 0)
+            expect_xbox_state(svc_pad, buttons=0x0000, rt=0)
+            ws.advance_cursor(svc_dir, 8)
+            assert svc_hid.read_ep2() == (0, 0, 0)
+            expect_xbox_state(svc_pad, buttons=0x0000, rt=0)
+            print("1c. R2 left-click verified on HID bus 2-1 with Xbox RT suppressed.")
+
+            # 1d. Right Trackpad swipe + click emits mouse motion + left click.
+            ws.advance_cursor(svc_dir, 9)
             seen_dx = 0
             seen_click = False
             last_buttons = 0
@@ -379,31 +422,33 @@ def verify() -> None:
                 last_buttons = buttons
                 if seen_dx > 0 and seen_click and last_buttons == 0:
                     break
-            print(f"1b. Right Trackpad swipe (dx={seen_dx}) + click verified on HID bus 2-1.")
+            print(f"1d. Right Trackpad swipe (dx={seen_dx}) + click verified on HID bus 2-1.")
 
-            # 1c. Quick (...) toggles Windows On-Screen Keyboard (Win+Ctrl+O).
-            ws.advance_cursor(svc_dir, 4)
+            # 1e. Quick (...) toggles Windows On-Screen Keyboard (Win+Ctrl+O).
+            ws.advance_cursor(svc_dir, 10)
+            assert svc_hid.read_ep1() == bytes([0x09, 0, 0x00, 0, 0, 0, 0, 0])
             assert svc_hid.read_ep1() == bytes([0x09, 0, 0x12, 0, 0, 0, 0, 0])
+            assert svc_hid.read_ep1() == bytes([0x09, 0, 0x00, 0, 0, 0, 0, 0])
             assert svc_hid.read_ep1() == bytes(8)
-            print("1c. Quick (...) emitted Win+Ctrl+O On-Screen Keyboard toggle.")
+            print("1e. Quick (...) emitted modifier-ordered Win+Ctrl+O On-Screen Keyboard toggle.")
 
-            # 1d. Left Trackpad Click (20) enters Direct 0-9 PIN Mode with haptic confirmation.
-            ws.advance_cursor(svc_dir, 5)
+            # 1f. Left Trackpad Click (20) enters Direct 0-9 PIN Mode with haptic confirmation.
+            ws.advance_cursor(svc_dir, 11)
             ws.until("PIN mode rumble cue", lambda: len(ws.rows(svc_dir / "motors")) > 0)
-            ws.advance_cursor(svc_dir, 6)
+            ws.advance_cursor(svc_dir, 12)
             for usage in (0x1E, 0x22, 0x26, 0x27, 0x2A, 0x28):
                 assert svc_hid.read_ep1() == bytes([0, 0, usage, 0, 0, 0, 0, 0])
                 assert svc_hid.read_ep1() == bytes(8)
             svc_pad.expect(0x0000)
 
             # Exit via Back (never leaks Xbox Back), then fresh A resumes Xbox 0x1000 -> 0x0000.
-            ws.advance_cursor(svc_dir, 7)
+            ws.advance_cursor(svc_dir, 13)
             svc_pad.expect(0x0000)
-            ws.advance_cursor(svc_dir, 8)
+            ws.advance_cursor(svc_dir, 14)
             svc_pad.expect(0x1000)
             svc_pad.expect(0x0000)
             assert not (svc_dir / "desktop").exists(), "Pre-login service injected Win32 SendInput"
-            print("1d. Direct 0-9 PIN Mode, rumble cue, and clean Xbox resumption verified.")
+            print("1f. Direct 0-9 PIN Mode, rumble cue, and clean Xbox resumption verified.")
 
             # 2. User signs in and starts relay -> service yields & detaches both 1-1 and 2-1.
             write_state(svc_dir / "console_state", "unlocked")
