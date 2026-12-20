@@ -3,7 +3,7 @@
 //! Uses a single lazy background thread blocked in `GetMessageW` (zero idle
 //! CPU), `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED
 //! | WS_EX_TOOLWINDOW`, and `UpdateLayeredWindow` with a premultiplied 32-bit
-//! top-down BGRA DIB.
+//! top-down BGRA DIB. Only the Test reminder drops WS_EX_TRANSPARENT.
 
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
@@ -44,6 +44,10 @@ const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const POPUP_EX_STYLE: u32 =
     WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
 
+const GWL_EXSTYLE: i32 = -20;
+const WM_SETCURSOR: u32 = 0x0020;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
 const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_MOUSEACTIVATE: u32 = 0x0021;
@@ -256,6 +260,14 @@ unsafe extern "system" {
     fn PostMessageW(h_wnd: Hwnd, msg: u32, w_param: WParam, l_param: LParam) -> i32;
     fn PostQuitMessage(n_exit_code: i32);
     fn ShowWindow(h_wnd: Hwnd, n_cmd_show: i32) -> i32;
+    fn IsWindowVisible(window: Hwnd) -> i32;
+    fn GetWindowLongW(hwnd: Hwnd, index: i32) -> u32;
+    fn SetWindowLongW(hwnd: Hwnd, index: i32, value: u32) -> u32;
+    fn SetCapture(hwnd: Hwnd) -> Hwnd;
+    fn GetCapture() -> Hwnd;
+    fn ReleaseCapture() -> i32;
+    fn LoadCursorW(instance: HInstance, name: *const u16) -> HCursor;
+    fn SetCursor(cursor: HCursor) -> HCursor;
     fn SetWindowPos(
         h_wnd: Hwnd,
         h_wnd_insert_after: Hwnd,
@@ -711,8 +723,13 @@ fn present_layered(hwnd: Hwnd, dib: &DibSurface, bounds: Rect, duration_ms: u32)
     }
 }
 
+fn release_press(hwnd: Hwnd) -> bool {
+    unsafe { GetCapture() == hwnd && ReleaseCapture() != 0 }
+}
+
 fn hide_hwnd(hwnd: Hwnd) {
     if hwnd != 0 {
+        release_press(hwnd);
         unsafe {
             KillTimer(hwnd, TIMER_HIDE_ID);
             ShowWindow(hwnd, SW_HIDE);
@@ -727,7 +744,13 @@ unsafe extern "system" fn popup_wnd_proc(
     l_param: LParam,
 ) -> LResult {
     match msg {
-        WM_NCHITTEST => HTTRANSPARENT,
+        WM_NCHITTEST if unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } & WS_EX_TRANSPARENT != 0 => {
+            HTTRANSPARENT
+        }
+        WM_SETCURSOR => {
+            unsafe { SetCursor(LoadCursorW(0, 32649 as *const u16)) }; // IDC_HAND
+            1
+        }
         WM_MOUSEACTIVATE => MA_NOACTIVATE,
         WM_TIMER | WM_CLOSE | WM_DISPLAYCHANGE => {
             hide_hwnd(hwnd);
@@ -883,6 +906,8 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
     let _ = ready_tx.send(Some(action_hwnd));
 
     let mut battery_hwnd: Hwnd = 0;
+    let mut resume: Option<mpsc::Sender<()>> = None;
+    let mut target = Rect::default();
     let mut msg: Msg = unsafe { zeroed() };
 
     while unsafe { GetMessageW(&mut msg, 0, 0, 0) } > 0 {
@@ -897,6 +922,8 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
             };
 
             if let Some(op) = action_op {
+                release_press(action_hwnd);
+                resume = None;
                 match op {
                     SlotOp::Hide => hide_hwnd(action_hwnd),
                     SlotOp::Show(req) => {
@@ -904,6 +931,14 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
                         if let Some(dib) = render_popup_dib(&req, dpi) {
                             let bounds =
                                 compute_bounds(work, dib.width, dib.height, dpi, req.corner);
+                            resume = req.resume;
+                            target = bounds;
+                            let style = if resume.is_some() {
+                                POPUP_EX_STYLE & !WS_EX_TRANSPARENT
+                            } else {
+                                POPUP_EX_STYLE
+                            };
+                            unsafe { SetWindowLongW(action_hwnd, GWL_EXSTYLE, style) };
                             present_layered(action_hwnd, &dib, bounds, req.duration_ms);
                         } else {
                             hide_hwnd(action_hwnd);
@@ -938,6 +973,33 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
             continue;
         }
 
+        // Capture only a press that started on this reminder. Wait for the
+        // release so a stray mouse-up cannot trigger Play or reach the game.
+        if msg.hwnd == action_hwnd
+            && resume.is_some()
+            && unsafe { IsWindowVisible(action_hwnd) } != 0
+        {
+            match msg.message {
+                WM_LBUTTONDOWN => {
+                    unsafe { SetCapture(action_hwnd) };
+                    continue;
+                }
+                WM_LBUTTONUP => {
+                    let x = msg.l_param as i16 as i32;
+                    let y = (msg.l_param >> 16) as i16 as i32;
+                    if release_press(action_hwnd)
+                        && (0..target.width()).contains(&x)
+                        && (0..target.height()).contains(&y)
+                        && let Some(tx) = resume.take()
+                    {
+                        hide_hwnd(action_hwnd);
+                        let _ = tx.send(());
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -1045,6 +1107,7 @@ mod tests {
                 corner: Corner::TopRight,
                 duration_ms: 2000,
                 battery,
+                resume: None,
             };
             let mut dib = render_popup_dib(&req, dpi).expect("offscreen DIB");
             let min_w = scale_px(BASE_MIN_WIDTH, dpi);

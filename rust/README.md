@@ -58,7 +58,7 @@ When you minimize or use the controller shortcut with unsaved edits, choose what
 - **Discard & play…** asks for confirmation. Once Play starts, the editor clears unsaved edits and undo history across all profiles. Your saved controls stay the same.
 - **Cancel** returns to editing. For a reversible reset, choose **Tools → Undo all**.
 
-If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. In Test, another press after the message clears can bring it back. Holding a button won't repeat it.
+If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. On Windows and X11, click the **Test mode** reminder to resume with saved controls and keep your draft. Press a controller button again to bring back a missed reminder. Holding a button won't repeat it.
 
 ## Make it yours
 

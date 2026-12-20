@@ -8,8 +8,7 @@
 //!   and runs a lazy `poll()`-based worker thread (zero idle CPU when hidden).
 //!   Windows are `override_redirect = True`, `WM_HINTS.input = False`,
 //!   `_NET_WM_WINDOW_TYPE_NOTIFICATION`, and click-through via XFixes
-//!   `ShapeInput` empty region so fullscreen games and clicks are never
-//!   interrupted.
+//!   `ShapeInput` empty region except when offering to resume from Test.
 
 use std::ffi::{
     CString, c_char, c_double, c_int, c_long, c_uchar, c_uint, c_ulong, c_ushort, c_void,
@@ -43,6 +42,10 @@ const CW_SAVE_UNDER: c_ulong = 1 << 10;
 const CW_EVENT_MASK: c_ulong = 1 << 11;
 const CW_COLORMAP: c_ulong = 1 << 13;
 
+const BUTTON_PRESS_MASK: c_long = 1 << 2;
+const BUTTON_RELEASE_MASK: c_long = 1 << 3;
+const BUTTON_PRESS: c_int = 4;
+const BUTTON_RELEASE: c_int = 5;
 const EXPOSURE_MASK: c_long = 1 << 15;
 const INPUT_OUTPUT: c_uint = 1;
 const TRUE_COLOR: c_int = 4;
@@ -132,8 +135,29 @@ struct XExposeEvent {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone)]
+struct XButtonEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut Display,
+    window: Window,
+    root: Window,
+    subwindow: Window,
+    time: c_ulong,
+    x: c_int,
+    y: c_int,
+    x_root: c_int,
+    y_root: c_int,
+    state: c_uint,
+    button: c_uint,
+    same_screen: c_int,
+}
+
+#[repr(C)]
 union XEvent {
     type_: c_int,
+    button: XButtonEvent,
     expose: XExposeEvent,
     pad: [c_long; 24],
 }
@@ -895,6 +919,8 @@ struct X11Backend {
     owns_colormap: bool,
     argb_alpha: bool,
     action: X11SlotWindow,
+    resume: Option<mpsc::Sender<()>>,
+    pressed: bool,
     battery: Option<X11SlotWindow>,
 }
 
@@ -942,6 +968,8 @@ impl X11Backend {
             owns_colormap,
             argb_alpha,
             action,
+            resume: None,
+            pressed: false,
             battery: None,
         })
     }
@@ -1203,6 +1231,16 @@ impl X11Backend {
                 None => return,
             }
         } else {
+            if self.resume.is_some() != req.resume.is_some() {
+                set_input_shape(
+                    self.xfixes.as_ref(),
+                    self.dpy,
+                    self.action.win,
+                    req.resume.is_some(),
+                );
+            }
+            self.resume = req.resume.clone();
+            self.pressed = false;
             &mut self.action
         };
 
@@ -1293,7 +1331,27 @@ impl X11Backend {
             unsafe {
                 (self.x11.next_event)(self.dpy, &mut ev);
             }
-            if unsafe { ev.type_ } == EXPOSE_EVENT {
+            let kind = unsafe { ev.type_ };
+            if matches!(kind, BUTTON_PRESS | BUTTON_RELEASE) {
+                let button = unsafe { ev.button };
+                if button.window != self.action.win || button.button != 1 || !self.action.mapped {
+                    continue;
+                }
+                // X11 grabs the pointer until release, even after a drag off the card.
+                let inside = self.action.card.as_ref().is_some_and(|card| {
+                    (0..card.width).contains(&button.x) && (0..card.height).contains(&button.y)
+                });
+                if kind == BUTTON_PRESS {
+                    self.pressed = inside;
+                } else if std::mem::take(&mut self.pressed)
+                    && inside
+                    && let Some(tx) = &self.resume
+                    && self.action.expires_at.is_some_and(|at| Instant::now() < at)
+                {
+                    let _ = tx.send(());
+                    self.hide_slot(false);
+                }
+            } else if kind == EXPOSE_EVENT {
                 let expose = unsafe { ev.expose };
                 if expose.count == 0 {
                     if expose.window == self.action.win {
@@ -1367,7 +1425,7 @@ fn create_slot_window(
     attrs.border_pixel = 0;
     attrs.override_redirect = 1;
     attrs.save_under = 1;
-    attrs.event_mask = EXPOSURE_MASK;
+    attrs.event_mask = EXPOSURE_MASK | BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK;
     attrs.colormap = colormap;
 
     let mask = CW_BACK_PIXEL
@@ -1444,16 +1502,7 @@ fn create_slot_window(
         }
     }
 
-    // Make window 100% click-through via empty ShapeInput region.
-    if let Some(xf) = xfixes {
-        unsafe {
-            let region = (xf.create_region)(dpy, ptr::null(), 0);
-            if region != 0 {
-                (xf.set_window_shape_region)(dpy, win, SHAPE_INPUT, 0, 0, region);
-                (xf.destroy_region)(dpy, region);
-            }
-        }
-    }
+    set_input_shape(xfixes, dpy, win, false);
 
     let gc = unsafe { (x11.create_gc)(dpy, win, 0, ptr::null_mut()) };
     if gc.is_null() {
@@ -1470,6 +1519,22 @@ fn create_slot_window(
         expires_at: None,
         card: None,
     })
+}
+
+fn set_input_shape(xfixes: Option<&XfixesApi>, dpy: *mut Display, win: Window, clickable: bool) {
+    let Some(xf) = xfixes else { return };
+    unsafe {
+        if clickable {
+            // None restores the normal window input region, including after a resize.
+            (xf.set_window_shape_region)(dpy, win, SHAPE_INPUT, 0, 0, 0);
+        } else {
+            let empty = (xf.create_region)(dpy, ptr::null(), 0);
+            if empty != 0 {
+                (xf.set_window_shape_region)(dpy, win, SHAPE_INPUT, 0, 0, empty);
+                (xf.destroy_region)(dpy, empty);
+            }
+        }
+    }
 }
 
 fn unmap_slot(x11: &X11Api, dpy: *mut Display, slot: &mut X11SlotWindow) {
@@ -1868,6 +1933,7 @@ mod tests {
             corner: Corner::TopRight,
             duration_ms: 2000,
             battery: false,
+            resume: None,
         };
         let req_bat = PopupRequest {
             caption: "Low battery".to_string(),
@@ -1875,6 +1941,7 @@ mod tests {
             corner: Corner::BottomLeft,
             duration_ms: 4000,
             battery: true,
+            resume: None,
         };
 
         // Fallback bitmap font path (zero Cairo).

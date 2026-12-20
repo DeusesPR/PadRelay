@@ -30,7 +30,7 @@ impl Activation {
 pub(super) struct Shell {
     pub offline: bool,
     pub tray: Option<Tray>,
-    popup: Option<crate::popup::Popup>,
+    pub(super) popup: crate::popup::Popup,
     initializing: Option<Receiver<(Option<Tray>, bool)>>,
     panel_deadline: Instant,
     deferred: Option<Command>,
@@ -60,7 +60,7 @@ impl Shell {
         Self {
             offline,
             tray: None,
-            popup: None,
+            popup: crate::popup::Popup::new(),
             initializing,
             panel_deadline: Instant::now() + Duration::from_secs(4),
             deferred: None,
@@ -202,11 +202,7 @@ impl Editor {
         if self.shell.offline {
             return;
         }
-        if !self
-            .shell
-            .popup
-            .get_or_insert_with(crate::popup::Popup::new)
-            .show(title, body, corner, ms, battery)
+        if !self.shell.popup.show(title, body, corner, ms, battery)
             && let Some(tray) = &mut self.shell.tray
         {
             tray.notify(title, body);

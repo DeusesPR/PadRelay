@@ -2,7 +2,8 @@
 //!
 //! Displays compact dark action-set and low-battery overlays in a chosen screen
 //! corner inside the active monitor's work area without stealing focus,
-//! grabbing input, or interrupting fullscreen games or clicks.
+//! with clicks passing through to the game. Only a Test reminder explicitly
+//! offering to resume accepts a click.
 //!
 //! - **Windows**: Native Win32 layered `WS_POPUP` window (`WS_EX_NOACTIVATE |
 //!   WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW`)
@@ -118,13 +119,14 @@ impl Rect {
 }
 
 /// Sanitized popup request sent to the platform backend.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct PopupRequest {
     pub caption: String,
     pub primary: String,
     pub corner: Corner,
     pub duration_ms: u32,
     pub battery: bool,
+    resume: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// Scales a 96-DPI logical pixel count to physical pixels for `dpi`.
@@ -203,6 +205,7 @@ pub(crate) fn build_request(
         corner,
         duration_ms: normalize_duration_ms(duration_ms, battery),
         battery,
+        resume: None,
     })
 }
 
@@ -421,6 +424,9 @@ fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 /// Dropping `Popup` cleanly hides any visible overlay and joins its lazy
 /// background worker thread (if one was started).
 pub struct Popup {
+    // Each reminder owns a separate one-shot reply. Dropping this end on
+    // replacement or return to Edit also invalidates queued mouse events.
+    resume: Option<std::sync::mpsc::Receiver<()>>,
     #[cfg(windows)]
     inner: windows::WindowsPopup,
     #[cfg(target_os = "linux")]
@@ -442,23 +448,38 @@ impl Popup {
     /// Creates a new popup controller without spawning any OS threads or
     /// windows until the first non-disabled [`Popup::show`] call.
     pub fn new() -> Self {
-        #[cfg(windows)]
-        {
-            Self {
-                inner: windows::WindowsPopup::new(),
+        Self {
+            resume: None,
+            #[cfg(windows)]
+            inner: windows::WindowsPopup::new(),
+            #[cfg(target_os = "linux")]
+            inner: linux::LinuxPopup::new(),
+            #[cfg(not(any(windows, target_os = "linux")))]
+            inner: UnsupportedPopup,
+        }
+    }
+
+    pub fn show_resume(&mut self, title: &str, body: &str, duration_ms: u32) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(mut req) = build_request(title, body, Corner::TopRight, duration_ms, false) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            req.resume = Some(tx);
+            if self.inner.show(req) {
+                self.resume = Some(rx);
+                return true;
             }
         }
-        #[cfg(target_os = "linux")]
-        {
-            Self {
-                inner: linux::LinuxPopup::new(),
-            }
-        }
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            Self {
-                inner: UnsupportedPopup,
-            }
+        false
+    }
+
+    pub fn resume_clicked(&self) -> bool {
+        self.resume.as_ref().is_some_and(|rx| rx.try_recv().is_ok())
+    }
+
+    pub fn cancel_resume(&mut self) {
+        if self.resume.take().is_some() {
+            #[cfg(any(windows, target_os = "linux"))]
+            self.inner.hide_slot(false);
         }
     }
 
@@ -488,6 +509,9 @@ impl Popup {
         battery: bool,
     ) -> bool {
         let corner = Corner::from_u8(corner);
+        if !battery || corner == Corner::Disabled {
+            self.resume = None;
+        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             if corner == Corner::Disabled {

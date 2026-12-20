@@ -28,7 +28,7 @@ A corner message such as **Pad 1 connected** identifies a controller that joins 
 
 If asked to save, **Cancel** returns to editing. **Keep draft & play** uses saved controls and keeps your edits until you quit. **Discard & play…** asks before clearing unsaved edits and undo history across all profiles. **Save & play** applies your edits.
 
-**Test** stays paused when you switch apps. On supported desktops a fresh press can repeat the reminder after it clears.
+**Test** stays paused when you switch apps. On X11, click the Test mode reminder to resume with saved controls and keep your draft. Press a controller button again to bring back a missed reminder. On Wayland, choose **Play** in PadRelay.
 
 ## Device permissions
 

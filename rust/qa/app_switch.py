@@ -21,9 +21,10 @@ def delay_pause_reply(crate):
     # its return value in this private build, leaving validation and launch real.
     library = crate / "src/editor/library.rs"
     data = library.read_text(encoding="utf8")
-    chooser = "match dialog.pick_file() {"
+    chooser = "match super::focus::pick_file(w, dialog) {"
     assert data.count(chooser) == 1
     library.write_text(data.replace(chooser, """
+        let _ = w;
         drop(dialog);
         let home = std::path::PathBuf::from(std::env::var_os("PADRELAY_QA_DIR").unwrap());
         match std::fs::read_to_string(home.join("selection")).ok().map(std::path::PathBuf::from) {
@@ -87,10 +88,10 @@ def delay_pause_reply(crate):
         }
     }
     if hwnd.is_null() {
-        unsafe extern "system" { fn IsWindowVisible(handle: Hwnd) -> i32; }
+        unsafe extern "system" { fn IsWindowVisible(handle: isize) -> i32; }
         if let Some(id) = std::env::var("PADRELAY_QA_GAME").ok()
             .and_then(|s| s.parse::<usize>().ok())
-            .filter(|&id| unsafe { IsWindowVisible(id as Hwnd) } != 0) {
+            .filter(|&id| unsafe { IsWindowVisible(id as isize) } != 0) {
             hwnd = id as Hwnd;
         } else {
             // The player picker and the editor belong to this process.
@@ -197,8 +198,9 @@ class LinuxSwitch:
         self.other.raise_window()
         self.desktop.sync()
 
-    def popup(self):
+    def popup(self, *, resume=False):
         from Xlib import X
+        from Xlib.ext import shape
 
         assert self.desktop.get_input_focus().focus.id == self.other.id, "Focus stolen"
         for window in self.app.root.query_tree().children:
@@ -206,8 +208,18 @@ class LinuxSwitch:
             if attrs.map_state == X.IsViewable and attrs.override_redirect:
                 box = window.get_geometry()
                 if 100 < box.width < 700 and 25 < box.height < 240:
-                    return True
-        return False
+                    region = shape.get_rectangles(window, shape.SK.Input)
+                    assert bool(region.rectangles) == resume, "Wrong popup input region"
+                    return window
+        return None
+
+    def click_resume(self):
+        window = self.popup(resume=True)
+        box = window.get_geometry()
+        self.app.drag(box.x + 20, box.y + 20, "press")
+        self.app.drag(box.x - 10, box.y - 10, "release")
+        assert self.popup(resume=True), "Dragging outside activated the reminder"
+        self.app.click(box.x + box.width // 2, box.y + box.height // 2)
 
     def stays_open(self):
         assert not self.messages(self.change), "A protected panel started Play"
@@ -294,7 +306,7 @@ class WindowsSwitch:
         self.show(self.app.h, 4)  # SW_SHOWNOACTIVATE
         until("editor restored behind game", lambda: not self.iconic(self.app.h))
 
-    def popup(self):
+    def popup(self, *, resume=False):
         w = self.w
         windows = []
         assert self.fg() in (None, self.other), "Focus stolen"
@@ -312,9 +324,31 @@ class WindowsSwitch:
 
         w.enum(self.app.desktop, examine, 0)
         for popup in windows:
-            required = 0x08000000 | 0x00000020  # NOACTIVATE and TRANSPARENT
-            assert self.ex_style(popup, -20) & required == required
-        return bool(windows)
+            style = self.ex_style(popup, -20)
+            assert style & 0x08000000, "Popup could steal focus"
+            if resume:
+                assert not style & 0x20, "Test reminder still passes clicks to the game"
+            else:
+                assert style & 0x20, "Passive notification blocked game input"
+        return windows[0] if windows else None
+
+    def click_resume(self):
+        w = self.w
+        popup = self.popup(resume=True)
+        rect = w.RECT()
+        w.require(w.outer_rect(popup, w.c.byref(rect)))
+        send = w.func(w.u, "SendMessageW", w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        point = ((rect.left + 20) & 0xffff) | ((rect.top + 20) << 16)
+        assert send(popup, 0x84, 0, point) == 1, "Reminder is not a hit target"
+        assert send(popup, 0x21, popup, 1 | (0x201 << 16)) == 3, "Popup activated"
+        local = 20 | (20 << 16)
+        w.require(w.post(popup, 0x202, 0, local))  # A stray release is not a click.
+        w.require(w.post(popup, 0x201, 1, local))
+        w.require(w.post(popup, 0x202, 0, 0xffff))  # Release at x = -1.
+        time.sleep(0.15)
+        assert self.popup(resume=True), "A stray release or drag activated the reminder"
+        w.require(w.post(popup, 0x201, 1, local))
+        w.require(w.post(popup, 0x202, 0, local))
 
     def stays_open(self):
         assert not self.iconic(self.app.h) and self.fg() in (None, self.other)
@@ -728,7 +762,7 @@ def run(exe, home, output):
     file.write_bytes(saved)
     commands = ["add 11 0x28de 0x1302\nstate 11 path first"]
     # B, Steam (open/return), prompt choices, a second return and Test.
-    for button in (1, 1, 1, 5, 5, 5, 5, 1, 5, 5, 1, 1, 1, 1):
+    for button in (1, 1, 1, 5, 5, 5, 5, 1, 5, 5, 1, 1, 1, 1, 1):
         commands.extend(f"button 11 {button} {value}" for value in (1, 0))
     script = ""
     for index, command in enumerate(commands):
@@ -933,20 +967,26 @@ def run(exe, home, output):
         until("first Test watch", ready.exists)
         ready.unlink()
         step(21)
-        until("paused Test corner hint", switch.popup)
+        until("paused Test corner hint", lambda: switch.popup(resume=True))
         expect(0)
-        until("Test hint to expire", lambda: not switch.popup())
+        until("Test hint to expire", lambda: not switch.popup(resume=True))
         until("next Test watch", ready.exists)
         time.sleep(0.4)
         assert not switch.popup(), "A held button repeated the Test reminder"
         step(22)
         assert not switch.popup(), "A release repeated the Test reminder"
         step(23)
-        until("Test reminder after a new press", switch.popup)
+        until("Test reminder after a new press", lambda: switch.popup(resume=True))
         expect(0)
         step(24)
-        print("Test reminded on a fresh press, with no repeat from a hold or release.")
-        switch.stays_open()
+        switch.click_resume()
+        switch.minimize()
+        assert not switch.popup(), "Reminder stayed visible after Play"
+        step(25)
+        expect(1 << 4)  # The foreground game uses Y.
+        step(26)
+        expect(0)
+        print("Test resumed on a popup click without stealing focus or repeating on hold.")
         switch.restore("taskbar")
         time.sleep(0.3)
         editor.click(245, 36)  # Edit
@@ -959,9 +999,9 @@ def run(exe, home, output):
         page = editor.frame("input")
         switch.leave()
         switch.minimize()
-        step(25)
+        step(27)
         expect(1 << 4)  # The saved game still uses Y, even after saving X in Default.
-        step(26)
+        step(28)
         expect(0)
         switch.restore("taskbar")
         time.sleep(0.5)
@@ -1019,10 +1059,10 @@ def run(exe, home, output):
         time.sleep(0.4)
         switch.stays_open()
         until("previous hint to clear", lambda: not switch.popup())
-        step(27)
+        step(29)
         until("manual play hint", switch.popup)
         expect(0)
-        step(28)
+        step(30)
         switch.stays_open()
         switch.restore("taskbar")
         time.sleep(0.35)
@@ -1060,7 +1100,7 @@ def run(exe, home, output):
             "Saved Xbox Y reached Play. Taskbar, controller, and second launch preserved draft X."
         )
         print(
-            "Test and manual mode stayed paused. Switched from Steam Input back to PadRelay input."
+            "Test waited for a click. Manual mode stayed paused. Switched back from Steam Input."
         )
         return input_description(editor, page)
 

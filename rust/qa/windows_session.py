@@ -55,12 +55,12 @@ def build(directory, prepare=None):
     # Share the lock across re-launches in just this temporary profile.
     replace(
         "instance/windows.rs",
-        "claim(LIVE, activate)",
+        "claim_within(LIVE, activate, settle)",
         """{
             use sha2::{Digest, Sha256};
             let path = crate::profiles::root().map_err(io::Error::other)?;
             let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
-            claim(&format!("{LIVE}.QA.{hash:x}"), activate)
+            claim_within(&format!("{LIVE}.QA.{hash:x}"), activate, settle)
         }""",
     )
     replace(

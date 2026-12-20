@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 const SETTLE: Duration = Duration::from_millis(90);
 const HINT_MS: u32 = 2400;
+const RESUME_MS: u32 = 4000;
 
 #[derive(Default)]
 struct Focus {
@@ -97,6 +98,7 @@ impl Editor {
     }
 
     fn stop_watching(&mut self) {
+        self.shell.popup.cancel_resume();
         self.background.games = None;
         self.background.next_test_press = None;
         if self.background.watch.take().is_some() {
@@ -112,16 +114,24 @@ impl Editor {
         self.stop_watching();
     }
 
-    fn can_auto_play(&self, w: &App) -> bool {
-        w.get_play_on_switch()
-            && !self.book.recovery
+    fn can_leave_editor(&self, w: &App) -> bool {
+        !self.book.recovery
             && !w.get_ask_resume()
             && !w.get_creating()
-            && !w.get_testing()
             && !w.get_cal_running()
             && !w.get_listening()
             && !w.get_capturing()
             && !w.get_input_busy()
+    }
+
+    fn can_resume_test(&self, w: &App) -> bool {
+        w.get_testing() && w.get_page().is_empty() && w.get_can_play() && self.can_leave_editor(w)
+    }
+
+    fn can_auto_play(&self, w: &App) -> bool {
+        w.get_play_on_switch()
+            && !w.get_testing()
+            && self.can_leave_editor(w)
             && matches!(w.get_page().as_str(), "" | "tools" | "input" | "alerts")
     }
 
@@ -228,6 +238,23 @@ impl Editor {
         if active != Some(false) || !self.background.focus.away || w.get_playing() {
             return;
         }
+        if self.background.next_test_press.is_some() && self.shell.popup.resume_clicked() {
+            self.stop_watching();
+            if self.can_resume_test(w) {
+                // The game is already in front. Never reactivate an older
+                // game or implicitly save the controls under test.
+                self.game_window = Default::default();
+                let result = if self.book.dirty() {
+                    self.resume_choice(w, "resume-saved")
+                } else {
+                    self.start_play(w)
+                };
+                if let Err(e) = result {
+                    self.input_issue(w, e);
+                }
+            }
+            return;
+        }
         if let Some(game) = self.background.games.as_ref().and_then(Matching::latest)
             && game != 0
             && self.can_auto_play(w)
@@ -238,6 +265,7 @@ impl Editor {
                 Err(e) => self.input_issue(w, e),
             }
         } else if self.background.next_test_press.is_some_and(|at| now >= at) {
+            self.shell.popup.cancel_resume();
             self.background.next_test_press = None;
             if w.get_testing() && w.get_page().is_empty() {
                 // Take a fresh snapshot of held inputs. A timer by itself,
@@ -290,17 +318,19 @@ impl Editor {
             InputStatus::Paused if w.get_page() == "input-advanced" => {
                 ("PadRelay · Advanced input open", "Choose Play in PadRelay")
             }
-            InputStatus::Paused if w.get_testing() && w.get_page().is_empty() => {
+            InputStatus::Paused if self.can_resume_test(w) => {
+                let title = "PadRelay · Test mode";
+                let text = if self.book.dirty() {
+                    "Click to play saved controls"
+                } else {
+                    "Click to resume game input"
+                };
+                if !self.shell.popup.show_resume(title, text, RESUME_MS) {
+                    self.notify(title, "Choose Play in PadRelay", 0, RESUME_MS, false);
+                }
                 self.background.next_test_press =
-                    Some(Instant::now() + Duration::from_millis(HINT_MS.into()));
-                (
-                    "PadRelay · Test mode",
-                    if self.book.dirty() {
-                        "Click Save & play to resume"
-                    } else {
-                        "Click Play to resume game input"
-                    },
-                )
+                    Some(Instant::now() + Duration::from_millis(RESUME_MS.into()));
+                return;
             }
             InputStatus::Paused if self.book.recovery => {
                 ("PadRelay · Input paused", "Review and save your controls")
