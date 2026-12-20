@@ -2,7 +2,11 @@
 
 **Play with your 2026 Steam Controller on Windows or Linux without running Steam.** PadRelay presents an Xbox 360 controller to your game. You can remap buttons, use the trackpads and gyro for aiming, and share the same layouts between systems.
 
-## Download PadRelay 2.0.7
+## Experimental Windows build
+
+[PadRelay 2.0.8-experimental.1](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.8-experimental.1) is an opt-in test of [Windows sign-in and desktop controls](rust/README.md#windows-sign-in-and-lock-screen-experimental). If you use controller sign-in, choose **Tools → Check setup → Update service** after installing this build or returning to stable.
+
+## Download PadRelay 2.0.7 (stable)
 
 | System | Download |
 | --- | --- |
@@ -30,7 +34,7 @@
 - **[Set up gyro](rust/README.md#choose-when-gyro-is-active)** with a button, touch, trigger or combination. Hold to aim, toggle on a press or pause while held. You can also use physical keys and mouse buttons on Windows and local X11.
 - **[Share a layout](rust/README.md#switch-computers-or-bring-over-a-layout)** with another player or between Windows and Linux. Check a new mapping in **Test** before saving it.
 - **[Find a controller](rust/README.md#find-a-controller-and-try-sounds)** or choose a sound for connecting and disconnecting. PadRelay leaves the controller firmware alone.
-- **[Unlock Windows from the couch (Experimental)](rust/README.md#windows-sign-in-and-lock-screen-experimental)** with editable Couch Pack [starter presets](rust/README.md#switch-computers-or-bring-over-a-layout), D-pad PIN highlight navigation, Right Trackpad + R2 mouse clicks, an On-Screen Keyboard toggle, and optional 0–9 controller PIN mode before signing in.
+- **[Unlock Windows from the couch (Experimental)](rust/README.md#windows-sign-in-and-lock-screen-experimental)** with a pointer, a first-click keyboard shortcut or direct PIN entry. Keep using the trackpads on the desktop after sign-in. Check [Steam button wake support](rust/README.md#wake-a-windows-pc-from-sleep) for your connection.
 
 [Get help with a control](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose) · [Build from source](rust/README.md#build-from-source) · [Test and package](rust/qa/README.md) · [Contribute](CONTRIBUTING.md)
 

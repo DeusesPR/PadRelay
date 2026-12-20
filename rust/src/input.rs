@@ -487,7 +487,7 @@ impl Input {
     }
 }
 
-fn is_steam_controller(vendor: u16, product: u16) -> bool {
+pub(crate) fn is_steam_controller(vendor: u16, product: u16) -> bool {
     vendor == VALVE_VENDOR_ID
         && matches!(
             product,

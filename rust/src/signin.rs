@@ -1,11 +1,5 @@
-//! Opt-in pre-login and lock-screen Xbox 360 controller support on Windows.
-//!
-//! When enabled by an administrator, PadRelay registers a hardened Windows
-//! service (`PadRelaySignIn`) running from `%ProgramFiles%\PadRelay-Next\service`
-//! with a stock 1:1 Xbox 360 layout (`Layout::default()`) so users can enter
-//! their Windows PIN with a controller at sign-in or lock screens. Once an
-//! interactive user session unlocks and claims gameplay, the service detaches
-//! its virtual Xbox endpoints and sleeps until needed again.
+//! Opt-in Windows sign-in and lock-screen pointer and keyboard controls.
+//! The service reads no user profile and detaches on unlock.
 
 #[cfg(windows)]
 mod manage;
@@ -78,7 +72,7 @@ impl Status {
                 "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
             }
             Self::Disabled => {
-                "Experimental. D-pad/Left Stick highlights PIN (A picks), Right Trackpad moves pointer (R2/click left-clicks), Quick (…) toggles On-Screen Keyboard, and Left Trackpad click enters 0–9 PIN mode."
+                "Experimental. Point with the right pad, left stick or D-pad. Click with A, R2, R4 or the pad to request the keyboard. Quick toggles it. Also turn on Start at sign-in for desktop control."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."
@@ -87,7 +81,7 @@ impl Status {
                 "Installed sign-in service does not match this PadRelay copy. Update it to match your version."
             }
             Self::Enabled => {
-                "Enabled (Experimental). D-pad/Left Stick highlights PIN (A picks), Right Trackpad + R2 is mouse, Quick (…) toggles OSK, Left Trackpad click is 0–9 PIN mode. Use Guide → Starter presets for desktop mouse after sign-in."
+                "Right pad, left stick or D-pad moves the pointer. A, R2, R4 or pad click requests the keyboard once. Quick toggles it. Left pad click switches to direct PIN entry."
             }
         }
     }

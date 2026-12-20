@@ -1143,7 +1143,7 @@ fn enable_elevated() -> Result<Status, ManageError> {
     };
 
     let mut desc_w = wide(
-        "Provides stock Xbox 360 controller input for PadRelay on Windows sign-in and lock screens.",
+        "Provides fixed mouse and keyboard controls from a Steam Controller at Windows sign-in and lock screens.",
     );
     let desc = ServiceDescriptionW {
         description: desc_w.as_mut_ptr(),

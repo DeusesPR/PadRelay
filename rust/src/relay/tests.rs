@@ -851,3 +851,15 @@ fn osk_and_big_picture_fire_once_on_rising_edge_and_preserve_held_keys() {
     );
     assert_eq!(d.keys.last(), Some(&held_a));
 }
+
+#[cfg(windows)]
+#[test]
+fn locked_profile_switch_cannot_create_a_gamepad() {
+    let mut devices = Native {
+        private_endpoints: true,
+        game_suspended: true,
+        ..Default::default()
+    };
+    devices.send(0, 0, [0; 6]).unwrap();
+    assert!(devices.pads.iter().all(Option::is_none));
+}

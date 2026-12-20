@@ -236,6 +236,17 @@ pub fn handle_control_transfer(setup: [u8; 8]) -> Vec<u8> {
     data
 }
 
+// Keep a complete tap (including the final release) together. Never trim
+// half a shortcut from a stalled endpoint and deliver its remaining keys.
+fn push_key_tap(queue: &mut VecDeque<[u8; KBD_REPORT_LEN]>, tap: &[[u8; KBD_REPORT_LEN]]) {
+    if queue.len() + tap.len() > HID_QUEUE_CAP {
+        queue.clear();
+        queue.push_back([0; KBD_REPORT_LEN]);
+        return;
+    }
+    queue.extend(tap.iter().copied());
+}
+
 pub(super) fn push_mouse_report(queue: &mut VecDeque<[u8; MOUSE_REPORT_LEN]>, next: [u8; 5]) {
     if let Some(back) = queue.back_mut()
         && back[0] == next[0]
@@ -253,7 +264,9 @@ pub(super) fn push_mouse_report(queue: &mut VecDeque<[u8; MOUSE_REPORT_LEN]>, ne
         return;
     }
     if queue.len() >= HID_QUEUE_CAP {
-        queue.pop_front();
+        queue.clear();
+        queue.push_back([0; MOUSE_REPORT_LEN]);
+        return;
     }
     queue.push_back(next);
 }
@@ -486,16 +499,11 @@ impl HidEndpoint {
         self.state.link.is_disconnected()
     }
 
-    pub fn submit_key(&self, report: [u8; KBD_REPORT_LEN]) -> Result<(), String> {
+    pub fn submit_keys(&self, tap: &[[u8; KBD_REPORT_LEN]]) -> Result<(), String> {
         if self.is_disconnected() {
             return Err("virtual sign-in HID disconnected".to_string());
         }
-        if !self.state.kbd.enqueue_with(|q| {
-            if q.len() >= HID_QUEUE_CAP {
-                q.pop_front();
-            }
-            q.push_back(report);
-        }) {
+        if !self.state.kbd.enqueue_with(|q| push_key_tap(q, tap)) {
             return Err("virtual sign-in HID disconnected".to_string());
         }
         Ok(())
@@ -868,7 +876,7 @@ mod tests {
         assert_eq!(read_ret_submit(&mut stream), (4, vec![1, 0, 0, 0, 0]));
 
         // Keyboard queue preserves make/break cleanly.
-        ep.submit_key([0, 0, 0x1E, 0, 0, 0, 0, 0]).unwrap();
+        ep.submit_keys(&[[0, 0, 0x1E, 0, 0, 0, 0, 0]]).unwrap();
         send_submit(&mut stream, 5, 1, DIR_IN, [0; 8], &[], 8);
         assert_eq!(
             read_ret_submit(&mut stream),
@@ -908,6 +916,13 @@ mod tests {
     }
 
     #[test]
+    fn stalled_keyboard_resets_instead_of_splitting_shortcuts() {
+        let mut queue = VecDeque::from([[1; 8]; HID_QUEUE_CAP - 2]);
+        push_key_tap(&mut queue, &[[9; 8], [1; 8], [9; 8], [0; 8]]);
+        assert_eq!(queue, [[0; 8]]);
+    }
+
+    #[test]
     fn core_buffers_events_while_attaching_and_flushes_when_live() {
         use super::super::{AttachBackend, SessionRegistry, SignInHidCore};
 
@@ -936,9 +951,14 @@ mod tests {
         let mut hid = SignInHidCore::new(backend.clone(), registry.clone()).unwrap();
         assert!(!hid.ready());
 
-        // Queued during Attaching before import finishes.
-        hid.submit_key([0, 0, 0x1E, 0, 0, 0, 0, 0]).unwrap();
-        hid.submit_key([0; 8]).unwrap();
+        // Discard an old tap and movement as a unit if an attach stalls.
+        hid.submit_keys(&[[0, 0, 0x28, 0, 0, 0, 0, 0], [0; 8]])
+            .unwrap();
+        hid.submit_mouse([1, 90, 0, 0, 0]).unwrap();
+        hid.pending_since = Some(Instant::now() - Duration::from_secs(1));
+        // Fresh input during Attaching must still be delivered in order.
+        hid.submit_keys(&[[0, 0, 0x1E, 0, 0, 0, 0, 0], [0; 8]])
+            .unwrap();
         hid.submit_mouse([0, 12, 0, 0, 0]).unwrap();
         hid.submit_mouse([0, 8, 0, -4i16 as u8, 0xFF]).unwrap();
 
@@ -994,7 +1014,10 @@ mod tests {
         let mut saw_key_err = false;
         let mut saw_mouse_err = false;
         while Instant::now() < deadline && !(saw_key_err && saw_mouse_err) {
-            if hid.submit_key([0, 0, 0x1E, 0, 0, 0, 0, 0]).is_err() {
+            if hid
+                .submit_keys(&[[0, 0, 0x1E, 0, 0, 0, 0, 0], [0; 8]])
+                .is_err()
+            {
                 saw_key_err = true;
             }
             if hid.submit_mouse([1, 0, 0, 0, 0]).is_err() {

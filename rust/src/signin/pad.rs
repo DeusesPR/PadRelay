@@ -1,10 +1,6 @@
-//! Pre-login and lock-screen controller state machine for PIN-highlight navigation,
-//! Right Trackpad mouse + R2/click, On-Screen Keyboard toggle, and Direct 0-9 PIN entry.
-//!
-//! Strictly hardcoded controls only: never reads user profiles and can only emit
-//! digits `0-9`, `Backspace`, `Enter`, `Escape`, `Win+Ctrl+O` (Windows On-Screen
-//! Keyboard), and relative mouse movement + left click.
-
+//! Fixed mouse and keyboard controls for Windows sign-in. Never load user
+//! profiles or send gamepad reports on the secure desktop. Windows interprets
+//! those reports as requests for its controller-specific PIN keypad.
 use crate::{
     axis::{Axis, Target},
     input::{Frame, Sampling},
@@ -35,17 +31,8 @@ const BIT_RPAD_CLICK: u32 = 20;
 const BIT_LPAD_CLICK: u32 = 21;
 const BIT_LT: u32 = 22;
 const BIT_RT: u32 = 23;
+#[cfg(test)]
 const BIT_RPAD_TOUCH: u32 = 31;
-
-// PadRelay output button bit positions matching `windows_xbox::xbox360` and `actions::IDS`.
-const BIT_XBOX_GUIDE: u64 = 1 << 11;
-const BIT_XBOX_UP: u64 = 1 << 12;
-const BIT_XBOX_DOWN: u64 = 1 << 13;
-const BIT_XBOX_LEFT: u64 = 1 << 14;
-const BIT_XBOX_RIGHT: u64 = 1 << 15;
-const BIT_XBOX_RT: u64 = 1 << 17;
-const XBOX_SUPPRESSED_SIGNIN: u64 =
-    BIT_XBOX_GUIDE | BIT_XBOX_UP | BIT_XBOX_DOWN | BIT_XBOX_LEFT | BIT_XBOX_RIGHT | BIT_XBOX_RT;
 
 const TRIGGER_PRESS_THRESHOLD: i16 = 16_384;
 const TRIGGER_RELEASE_THRESHOLD: i16 = 12_288;
@@ -126,24 +113,27 @@ impl KeyEvents {
 /// Output produced by one poll tick of a single controller at sign-in/lock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignInStep {
-    pub xbox_buttons: u64,
-    pub xbox_axes: [i16; 6],
     pub mouse_motion: [i16; 2],
     pub mouse_buttons: u8,
     pub keys: KeyEvents,
     pub rumble: Option<(u16, u16, u32)>,
-    pub warm_hid: bool,
+    pub pin_mode: bool,
 }
 
 fn signin_layout() -> Layout {
     let mut layout = Layout::default();
-    let mut right_pad = Axis::stock(5);
-    right_pad.target = Target::Mouse;
-    let _ = layout.set_axis(0, 5, right_pad);
+    for (index, deadzone) in [(0, 18), (5, 4)] {
+        let axis = Axis {
+            target: Target::Mouse,
+            deadzone,
+            ..Axis::stock(index)
+        };
+        layout.set_axis(0, index, axis).expect("valid pointer axis");
+    }
     layout
 }
 
-fn next_key_press(rising: u64, pin_mode: bool) -> Option<(u32, SignInKey)> {
+fn next_key_press(rising: u64, pin_mode: bool) -> Option<SignInKey> {
     const ALWAYS_KEYS: [(u32, SignInKey); 4] = [
         (BIT_QUICK, SignInKey::ToggleOsk),
         (BIT_L4, SignInKey::Backspace),
@@ -152,11 +142,17 @@ fn next_key_press(rising: u64, pin_mode: bool) -> Option<(u32, SignInKey)> {
     ];
     for &(bit, key) in &ALWAYS_KEYS {
         if (rising & (1u64 << bit)) != 0 {
-            return Some((bit, key));
+            return Some(key);
         }
     }
     if !pin_mode {
-        return None;
+        return if rising & (1 << BIT_B | 1 << BIT_BACK) != 0 {
+            Some(SignInKey::Escape)
+        } else if rising & (1 << BIT_START) != 0 {
+            Some(SignInKey::Enter)
+        } else {
+            None
+        };
     }
     const PIN_KEYS: [(u32, SignInKey); 13] = [
         (BIT_UP, SignInKey::Digit(1)),
@@ -175,21 +171,19 @@ fn next_key_press(rising: u64, pin_mode: bool) -> Option<(u32, SignInKey)> {
     ];
     for &(bit, key) in &PIN_KEYS {
         if (rising & (1u64 << bit)) != 0 {
-            return Some((bit, key));
+            return Some(key);
         }
     }
     None
 }
 
-/// Per-slot sign-in controller state combining stock Xbox 360 output, Right
-/// Trackpad mouse motion/click, `Quick` OSK toggle, and toggleable Direct PIN Mode.
+/// Held inputs are gated on entry and when leaving Direct PIN mode.
 pub struct SignInPad {
     mapper: Mapper,
     gate: Gate,
     pin_mode: bool,
     trigger_down: [bool; 2],
     prev_digital: u64,
-    held_key: Option<(u32, SignInKey)>,
 }
 
 impl SignInPad {
@@ -200,25 +194,24 @@ impl SignInPad {
             pin_mode: false,
             trigger_down: [false; 2],
             prev_digital: 0,
-            held_key: None,
         }
     }
 
     pub const fn sampling() -> Sampling {
         Sampling {
-            sticks: [false, false],
+            sticks: [true, false],
             pads: [false, true],
             gyro: false,
         }
     }
 
+    #[cfg(test)]
     pub fn is_pin_mode(&self) -> bool {
         self.pin_mode
     }
 
     pub fn step(&mut self, frame: Frame, ms: u64) -> SignInStep {
-        let (filtered, modifiers) = self.gate.filter(&mut self.mapper, frame, ms);
-        let sample = self.mapper.update(&filtered, modifiers, ms);
+        let (mut filtered, modifiers) = self.gate.filter(&mut self.mapper, frame, ms);
 
         for side in 0..2 {
             let raw = filtered.axes[4 + side];
@@ -244,9 +237,6 @@ impl SignInPad {
 
         if mode_toggled || exit_by_back {
             self.pin_mode = if exit_by_back { false } else { !self.pin_mode };
-            if let Some((_, prev)) = self.held_key.take() {
-                prev.push_release(&mut keys);
-            }
             if self.pin_mode {
                 rumble = Some((0x5000, 0x7000, 90));
             } else {
@@ -256,68 +246,46 @@ impl SignInPad {
                 self.prev_digital = 0;
                 rumble = Some((0x2800, 0x3000, 45));
             }
-        } else {
-            if let Some((bit, prev)) = self.held_key
-                && (digital & (1u64 << bit)) == 0
-            {
-                self.held_key = None;
-                prev.push_release(&mut keys);
-            }
-            if let Some((bit, key)) = next_key_press(rising, self.pin_mode) {
-                if let Some((_, prev)) = self.held_key.take() {
-                    prev.push_release(&mut keys);
-                }
-                self.held_key = Some((bit, key));
-                key.push_press(&mut keys);
-                rumble = Some((0x1800, 0x2800, 22));
-            }
+        } else if let Some(key) = next_key_press(rising, self.pin_mode) {
+            // A single complete tap prevents a held button from repeating a PIN
+            // digit or leaving Ctrl/Win down during a disconnect or unlock.
+            key.push_press(&mut keys);
+            key.push_release(&mut keys);
+            rumble = Some((0x1800, 0x2800, 22));
         }
 
-        let suppress_xbox = was_pin_mode || self.pin_mode;
+        let direct = was_pin_mode || self.pin_mode;
+        if !direct {
+            // Feed the D-pad through the stick's time-based pointer path.
+            // Partial deflection gives finer movement than a full stick tilt.
+            for (axis, minus, plus) in [(0, BIT_LEFT, BIT_RIGHT), (1, BIT_UP, BIT_DOWN)] {
+                let direction =
+                    i16::from(digital & (1 << plus) != 0) - i16::from(digital & (1 << minus) != 0);
+                if direction != 0 {
+                    filtered.axes[axis] = direction * 18_000;
+                }
+            }
+        }
+        let sample = self.mapper.update(&filtered, modifiers, ms);
         let mouse_motion = [
             sample.motion[0].clamp(-32_767, 32_767) as i16,
             sample.motion[1].clamp(-32_767, 32_767) as i16,
         ];
         let mouse_click_mask = (1u64 << BIT_RPAD_CLICK)
             | (1u64 << BIT_R4)
-            | if suppress_xbox { 0 } else { 1u64 << BIT_RT };
+            | if direct {
+                0
+            } else {
+                (1 << BIT_RT) | (1 << BIT_A)
+            };
         let mouse_buttons = u8::from((digital & mouse_click_mask) != 0);
 
-        let (xbox_buttons, xbox_axes) = if suppress_xbox {
-            (0, [0; 6])
-        } else {
-            let mut axes = sample.axes;
-            // Drive Xbox Left Stick from D-pad so D-pad moves Windows 11's native
-            // PIN selection highlight box instead of typing digits 1/2/3/4 directly.
-            let dpad_x = i16::from((digital & (1u64 << BIT_RIGHT)) != 0)
-                - i16::from((digital & (1u64 << BIT_LEFT)) != 0);
-            let dpad_y = i16::from((digital & (1u64 << BIT_DOWN)) != 0)
-                - i16::from((digital & (1u64 << BIT_UP)) != 0);
-            if dpad_x != 0 {
-                axes[0] = dpad_x * i16::MAX;
-            }
-            if dpad_y != 0 {
-                axes[1] = dpad_y * i16::MAX;
-            }
-            axes[5] = 0; // R2 left-clicks mouse instead of typing '6' via Xbox RT.
-            (sample.buttons & !XBOX_SUPPRESSED_SIGNIN, axes)
-        };
-
-        let warm_hid = self.pin_mode
-            || mouse_motion != [0, 0]
-            || mouse_buttons != 0
-            || !keys.is_empty()
-            || filtered.pads[1].is_some()
-            || (filtered.buttons & (1u64 << BIT_RPAD_TOUCH)) != 0;
-
         SignInStep {
-            xbox_buttons,
-            xbox_axes,
             mouse_motion,
             mouse_buttons,
             keys,
             rumble,
-            warm_hid,
+            pin_mode: direct,
         }
     }
 }
@@ -328,9 +296,35 @@ impl SignInPad {
 pub struct SignInDesktopMerger {
     slot_buttons: [u8; SLOTS],
     last_sent_buttons: u8,
+    keyboard_requested: bool,
 }
 
 impl SignInDesktopMerger {
+    /// Windows exposes a toggle, not an "open" command. Ask for the standard
+    /// keyboard once per lock, after the first completed click. Never inspect
+    /// the focused field or repeat the toggle on subsequent keyboard clicks.
+    pub fn merge(&mut self, slot: usize, step: &mut SignInStep) -> Option<[u8; 5]> {
+        let was_down = self.last_sent_buttons != 0;
+        let report = self.step_mouse(slot, step.mouse_buttons, step.mouse_motion);
+        if step
+            .keys
+            .as_slice()
+            .contains(&SignInKey::ToggleOsk.to_hid_report())
+        {
+            self.keyboard_requested = true;
+        } else if !self.keyboard_requested
+            && was_down
+            && self.last_sent_buttons == 0
+            && !step.pin_mode
+            && step.keys.is_empty()
+        {
+            SignInKey::ToggleOsk.push_press(&mut step.keys);
+            SignInKey::ToggleOsk.push_release(&mut step.keys);
+            self.keyboard_requested = true;
+        }
+        report
+    }
+
     pub fn step_mouse(&mut self, slot: usize, buttons: u8, motion: [i16; 2]) -> Option<[u8; 5]> {
         self.slot_buttons[slot] = buttons;
         let merged = self.slot_buttons.iter().fold(0u8, |acc, &b| acc | b);
@@ -357,7 +351,7 @@ impl SignInDesktopMerger {
 }
 
 /// Shared per-session coordinator owning `SignInPad` slots, mouse button
-/// merging, and on-demand loopback Composite HID (`bus 2-1`).
+/// merging, and one pre-connected loopback composite HID (`bus 2-1`).
 #[cfg(windows)]
 #[derive(Default)]
 pub(crate) struct SignInHost {
@@ -369,58 +363,40 @@ pub(crate) struct SignInHost {
 
 #[cfg(windows)]
 impl SignInHost {
-    pub(crate) fn step(
-        &mut self,
-        slot: usize,
-        frame: Frame,
-        ms: u64,
-    ) -> (u64, [i16; 6], Option<(u16, u16, u32)>) {
+    pub(crate) fn step(&mut self, slot: usize, frame: Frame, ms: u64) -> Option<(u16, u16, u32)> {
         let pad = self.pads[slot].get_or_insert_with(|| SignInPad::new(&frame));
-        let step = pad.step(frame, ms);
+        let mut step = pad.step(frame, ms);
 
-        if step.warm_hid && self.hid.is_none() && ms >= self.hid_backoff_until {
+        if self.hid.is_none() && ms >= self.hid_backoff_until {
             match crate::windows_output::SignInHid::new() {
                 Ok(hid) => self.hid = Some(hid),
                 Err(_) => self.hid_backoff_until = ms.saturating_add(2000),
             }
         }
 
-        let pending_mouse = self
-            .merge
-            .step_mouse(slot, step.mouse_buttons, step.mouse_motion);
         if let Some(hid) = self.hid.as_mut() {
-            if let Some(mouse_report) = pending_mouse
-                && hid.submit_mouse(mouse_report).is_err()
+            let mouse = self.merge.merge(slot, &mut step);
+            if mouse.is_some_and(|report| hid.submit_mouse(report).is_err())
+                || (!step.keys.is_empty() && hid.submit_keys(step.keys.as_slice()).is_err())
             {
                 self.hid = None;
                 self.hid_backoff_until = ms.saturating_add(2000);
+                // A reconnect doesn't mean the keyboard was closed.
                 self.merge.invalidate_sent();
             }
-        } else {
-            self.merge.invalidate_sent();
         }
 
-        for &key_report in step.keys.as_slice() {
-            if let Some(hid) = self.hid.as_mut() {
-                if hid.submit_key(key_report).is_err() {
-                    self.hid = None;
-                    self.hid_backoff_until = ms.saturating_add(2000);
-                    break;
-                }
-            } else {
-                break;
-            }
-        }
-
-        (step.xbox_buttons, step.xbox_axes, step.rumble)
-    }
-
-    pub(crate) fn is_pin_mode(&self, slot: usize) -> bool {
-        self.pads[slot].as_ref().is_some_and(SignInPad::is_pin_mode)
+        step.rumble
     }
 
     pub(crate) fn disconnect_slot(&mut self, slot: usize, ms: u64) {
-        self.pads[slot] = None;
+        if self.pads[slot].take().is_none() {
+            return;
+        }
+        if self.pads.iter().all(Option::is_none) {
+            self.hid = None;
+            self.merge.invalidate_sent();
+        }
         let release = self.merge.disconnect(slot);
         if let Some(hid) = self.hid.as_mut() {
             if let Some(release) = release
@@ -449,11 +425,6 @@ impl SignInHost {
         self.merge.reset();
         self.hid = None;
         self.hid_backoff_until = 0;
-    }
-
-    pub(crate) fn drop_hid_preserving_backoff(&mut self) {
-        self.merge.reset();
-        self.hid = None;
     }
 }
 
@@ -484,141 +455,101 @@ mod tests {
         assert_eq!(INPUTS[BIT_RPAD_CLICK as usize], "rpad-click");
         assert_eq!(INPUTS[BIT_LPAD_CLICK as usize], "lpad-click");
         assert_eq!(INPUTS[BIT_RPAD_TOUCH as usize], "rpad-touch");
-
-        assert_eq!(crate::actions::IDS[11], "guide");
-        assert_eq!(crate::actions::IDS[12], "up");
-        assert_eq!(crate::actions::IDS[13], "down");
-        assert_eq!(crate::actions::IDS[14], "left");
-        assert_eq!(crate::actions::IDS[15], "right");
-        assert_eq!(crate::actions::IDS[16], "lt");
-        assert_eq!(crate::actions::IDS[17], "rt");
     }
 
     #[test]
-    fn dpad_navigates_left_stick_highlight_without_dpad_bits() {
-        let mut pad = SignInPad::new(&Frame::default());
-        for (button, expected_x, expected_y) in [
-            (BIT_UP, 0, -i16::MAX),
-            (BIT_DOWN, 0, i16::MAX),
-            (BIT_LEFT, -i16::MAX, 0),
-            (BIT_RIGHT, i16::MAX, 0),
+    fn stick_and_dpad_move_pointer_without_typing() {
+        for (bit, axis, sign) in [
+            (BIT_UP, 1, -1),
+            (BIT_DOWN, 1, 1),
+            (BIT_LEFT, 0, -1),
+            (BIT_RIGHT, 0, 1),
         ] {
-            let step = pad.step(
-                Frame {
-                    buttons: 1 << button,
-                    axes: [1_500, -2_500, 0, 0, 0, 0],
-                    ..Frame::default()
-                },
-                10,
-            );
-            assert_eq!(step.xbox_buttons, 0);
-            assert_eq!(
-                step.xbox_axes[0],
-                if expected_x != 0 { expected_x } else { 1_500 }
-            );
-            assert_eq!(
-                step.xbox_axes[1],
-                if expected_y != 0 { expected_y } else { -2_500 }
-            );
-            assert!(!step.warm_hid);
-            let _ = pad.step(Frame::default(), 20);
+            let mut pad = SignInPad::new(&Frame::default());
+            pad.step(Frame::default(), 1);
+            let held = Frame {
+                buttons: 1 << bit,
+                ..Default::default()
+            };
+            pad.step(held, 10);
+            let step = pad.step(held, 30);
+            assert_eq!(step.mouse_motion[axis].signum(), sign);
+            assert!(step.keys.is_empty());
+            let stick = Frame {
+                axes: [24_000, 0, 0, 0, 0, 0],
+                ..Default::default()
+            };
+            pad.step(stick, 40);
+            assert!(pad.step(stick, 60).mouse_motion[0] > 0);
         }
+    }
 
-        // Opposing D-pad directions cancel out and fall back to physical Left Stick.
-        let opposing = pad.step(
-            Frame {
-                buttons: (1 << BIT_LEFT) | (1 << BIT_RIGHT),
-                axes: [6_000, -7_000, 0, 0, 0, 0],
-                ..Frame::default()
-            },
-            30,
+    fn expect_osk(keys: KeyEvents) {
+        let mods = [0x09, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            keys.as_slice(),
+            &[mods, SignInKey::ToggleOsk.to_hid_report(), mods, [0; 8]]
         );
-        assert_eq!(opposing.xbox_buttons, 0);
-        assert_eq!(opposing.xbox_axes[0], 6_000);
-        assert_eq!(opposing.xbox_axes[1], -7_000);
-
-        // Neutral D-pad preserves physical Left Stick.
-        let stick = pad.step(
-            Frame {
-                axes: [-9_000, 11_000, 0, 0, 0, 0],
-                ..Frame::default()
-            },
-            40,
-        );
-        assert_eq!(stick.xbox_axes[0], -9_000);
-        assert_eq!(stick.xbox_axes[1], 11_000);
     }
 
     #[test]
-    fn r2_left_clicks_mouse_and_guide_is_suppressed_at_signin() {
+    fn first_click_requests_keyboard_once_per_session_on_release() {
+        for click in [BIT_A, BIT_RPAD_CLICK, BIT_R4, BIT_RT] {
+            let mut merge = SignInDesktopMerger::default();
+            let mut pad = SignInPad::new(&Frame::default());
+            let mut held = Frame::default();
+            if click == BIT_RT {
+                held.axes[5] = 24_000;
+            } else {
+                held.buttons = 1 << click;
+            }
+            let mut down = pad.step(held, 1);
+            assert_eq!(merge.merge(0, &mut down).unwrap()[0], 1);
+            assert!(down.keys.is_empty());
+            let mut up = pad.step(Frame::default(), 2);
+            assert_eq!(merge.merge(0, &mut up).unwrap()[0], 0);
+            expect_osk(up.keys);
+            // Selecting keys on the keyboard, even from another pad, must
+            // never close it. A new lock can request the keyboard again.
+            merge.merge(1, &mut pad.step(held, 3));
+            let mut other = pad.step(Frame::default(), 4);
+            merge.merge(1, &mut other);
+            assert!(other.keys.is_empty());
+            merge.reset();
+            merge.merge(0, &mut pad.step(held, 5));
+            let mut again = pad.step(Frame::default(), 6);
+            merge.merge(0, &mut again);
+            expect_osk(again.keys);
+        }
+    }
+
+    #[test]
+    fn quick_preempts_automatic_keyboard_and_disconnect_is_not_a_click() {
+        let mut merge = SignInDesktopMerger::default();
         let mut pad = SignInPad::new(&Frame::default());
-        let r2_press = pad.step(
-            Frame {
-                axes: [0, 0, 0, 0, 0, 20_000],
-                ..Frame::default()
-            },
-            10,
-        );
-        assert_eq!(r2_press.mouse_buttons, 1);
-        assert!(r2_press.warm_hid);
-        assert_eq!(r2_press.xbox_axes[5], 0);
-        assert_eq!(r2_press.xbox_buttons & BIT_XBOX_RT, 0);
-
-        // Hysteresis keeps left click held above release threshold (12_288).
-        let r2_hold = pad.step(
-            Frame {
-                axes: [0, 0, 0, 0, 0, 14_000],
-                ..Frame::default()
-            },
-            20,
-        );
-        assert_eq!(r2_hold.mouse_buttons, 1);
-        assert_eq!(r2_hold.xbox_axes[5], 0);
-
-        // Below release threshold releases left click.
-        let r2_rel = pad.step(
-            Frame {
-                axes: [0, 0, 0, 0, 0, 10_000],
-                ..Frame::default()
-            },
-            30,
-        );
-        assert_eq!(r2_rel.mouse_buttons, 0);
-        assert_eq!(r2_rel.xbox_axes[5], 0);
-
-        // Steam / Guide button (input bit 10) never emits Xbox Guide at sign-in.
-        assert_eq!(INPUTS[10], "guide");
-        let guide = pad.step(
-            Frame {
-                buttons: 1 << 10,
-                ..Frame::default()
-            },
-            40,
-        );
-        assert_eq!(guide.xbox_buttons, 0);
-        assert_eq!(guide.mouse_buttons, 0);
+        let held = Frame {
+            buttons: 1 << BIT_A,
+            ..Default::default()
+        };
+        merge.merge(0, &mut pad.step(held, 1));
+        assert_eq!(merge.disconnect(0), Some([0; 5]));
+        assert!(!merge.keyboard_requested);
+        let quick = Frame {
+            buttons: 1 << BIT_QUICK,
+            ..Default::default()
+        };
+        let mut request = pad.step(quick, 2);
+        merge.merge(0, &mut request);
+        expect_osk(request.keys);
+        assert!(pad.step(quick, 700).keys.is_empty());
+        merge.merge(0, &mut pad.step(held, 710));
+        let mut up = pad.step(Frame::default(), 720);
+        merge.merge(0, &mut up);
+        assert!(up.keys.is_empty());
     }
 
     #[test]
-    fn stock_xbox_passes_through_until_pin_mode() {
-        let mut pad = SignInPad::new(&Frame::default());
-        let step = pad.step(
-            Frame {
-                buttons: 1 << BIT_A,
-                axes: [12_000, -4_000, 0, 0, 30_000, 0],
-                ..Frame::default()
-            },
-            10,
-        );
-        assert_eq!(step.xbox_buttons, 1 << 1);
-        assert_eq!(step.xbox_axes[0], 12_000);
-        assert_eq!(step.xbox_axes[4], 30_000);
-        assert!(!step.warm_hid);
-        assert!(step.keys.is_empty());
-    }
-
-    #[test]
-    fn right_trackpad_swipe_and_click_emit_mouse_without_affecting_xbox() {
+    fn right_trackpad_swipe_and_click_emit_mouse() {
         let mut pad = SignInPad::new(&Frame::default());
         let touch1 = pad.step(
             Frame {
@@ -628,9 +559,7 @@ mod tests {
             },
             10,
         );
-        assert!(touch1.warm_hid);
         assert_eq!(touch1.mouse_motion, [0, 0]);
-        assert_eq!(touch1.xbox_buttons, 0);
 
         let swipe = pad.step(
             Frame {
@@ -642,7 +571,6 @@ mod tests {
         );
         assert!(swipe.mouse_motion[0] > 0);
         assert_eq!(swipe.mouse_buttons, 1);
-        assert_eq!(swipe.xbox_buttons, 0);
 
         let r4_click = pad.step(
             Frame {
@@ -652,7 +580,6 @@ mod tests {
             30,
         );
         assert_eq!(r4_click.mouse_buttons, 1);
-        assert_eq!(r4_click.xbox_buttons, 0);
 
         let release = pad.step(Frame::default(), 40);
         assert_eq!(release.mouse_buttons, 0);
@@ -669,18 +596,8 @@ mod tests {
             },
             10,
         );
-        assert_eq!(
-            osk_down.keys.as_slice(),
-            &[[0x09, 0, 0, 0, 0, 0, 0, 0], [0x09, 0, 0x12, 0, 0, 0, 0, 0]]
-        );
-        assert!(osk_down.warm_hid);
-        assert_eq!(osk_down.xbox_buttons, 0);
-
-        let osk_up = pad.step(Frame::default(), 20);
-        assert_eq!(
-            osk_up.keys.as_slice(),
-            &[[0x09, 0, 0, 0, 0, 0, 0, 0], [0; 8]]
-        );
+        expect_osk(osk_down.keys);
+        assert!(pad.step(Frame::default(), 20).keys.is_empty());
 
         for (bit, expected) in [
             (BIT_L4, SignInKey::Backspace),
@@ -694,9 +611,9 @@ mod tests {
                 },
                 30,
             );
-            assert_eq!(down.keys.as_slice(), &[expected.to_hid_report()]);
+            assert_eq!(down.keys.as_slice(), &[expected.to_hid_report(), [0; 8]]);
             let up = pad.step(Frame::default(), 40);
-            assert_eq!(up.keys.as_slice(), &[[0; 8]]);
+            assert!(up.keys.is_empty());
         }
     }
 
@@ -711,7 +628,6 @@ mod tests {
             10,
         );
         assert!(pad.is_pin_mode());
-        assert!(enter_pin.warm_hid);
         assert!(enter_pin.rumble.is_some());
         let _ = pad.step(Frame::default(), 20);
 
@@ -738,14 +654,15 @@ mod tests {
                 ms,
             );
             ms += 10;
-            assert_eq!(press.xbox_buttons, 0);
-            assert_eq!(press.xbox_axes, [0; 6]);
-            assert_eq!(press.keys.as_slice(), &[[0, 0, usage, 0, 0, 0, 0, 0]]);
+            assert_eq!(
+                press.keys.as_slice(),
+                &[[0, 0, usage, 0, 0, 0, 0, 0], [0; 8]]
+            );
             assert!(press.rumble.is_some());
 
             let rel = pad.step(Frame::default(), ms);
             ms += 10;
-            assert_eq!(rel.keys.as_slice(), &[[0; 8]]);
+            assert!(rel.keys.is_empty());
         }
 
         // LT -> Backspace, RT & Start -> Enter with trigger hysteresis.
@@ -759,7 +676,7 @@ mod tests {
         ms += 10;
         assert_eq!(
             lt_press.keys.as_slice(),
-            &[SignInKey::Backspace.to_hid_report()]
+            &[SignInKey::Backspace.to_hid_report(), [0; 8]]
         );
         let lt_hold_mid = pad.step(
             Frame {
@@ -772,7 +689,7 @@ mod tests {
         assert!(lt_hold_mid.keys.is_empty());
         let lt_rel = pad.step(Frame::default(), ms);
         ms += 10;
-        assert_eq!(lt_rel.keys.as_slice(), &[[0; 8]]);
+        assert!(lt_rel.keys.is_empty());
 
         let rt_press = pad.step(
             Frame {
@@ -784,14 +701,14 @@ mod tests {
         ms += 10;
         assert_eq!(
             rt_press.keys.as_slice(),
-            &[SignInKey::Enter.to_hid_report()]
+            &[SignInKey::Enter.to_hid_report(), [0; 8]]
         );
         assert_eq!(rt_press.mouse_buttons, 0);
         let _ = pad.step(Frame::default(), ms);
         ms += 10;
 
         // Rolling from Digit(1) directly to Start without releasing Digit(1) first
-        // emits break followed by Enter in one tick.
+        // emits just the fresh Enter tap.
         let d1 = pad.step(
             Frame {
                 buttons: 1 << BIT_UP,
@@ -800,7 +717,10 @@ mod tests {
             ms,
         );
         ms += 10;
-        assert_eq!(d1.keys.as_slice(), &[SignInKey::Digit(1).to_hid_report()]);
+        assert_eq!(
+            d1.keys.as_slice(),
+            &[SignInKey::Digit(1).to_hid_report(), [0; 8]]
+        );
         let overlap = pad.step(
             Frame {
                 buttons: (1 << BIT_UP) | (1 << BIT_START),
@@ -811,10 +731,10 @@ mod tests {
         ms += 10;
         assert_eq!(
             overlap.keys.as_slice(),
-            &[[0; 8], SignInKey::Enter.to_hid_report()]
+            &[SignInKey::Enter.to_hid_report(), [0; 8]]
         );
 
-        // Exiting PIN mode via Back releases held key and suppresses Back until released.
+        // Exiting PIN mode suppresses Back until released.
         let exit = pad.step(
             Frame {
                 buttons: (1 << BIT_START) | (1 << BIT_BACK),
@@ -824,8 +744,7 @@ mod tests {
         );
         ms += 10;
         assert!(!pad.is_pin_mode());
-        assert_eq!(exit.xbox_buttons, 0);
-        assert_eq!(exit.keys.as_slice(), &[[0; 8]]);
+        assert!(exit.keys.is_empty());
         assert!(exit.rumble.is_some());
 
         let still_held = pad.step(
@@ -836,7 +755,7 @@ mod tests {
             ms,
         );
         ms += 10;
-        assert_eq!(still_held.xbox_buttons, 0);
+        assert!(still_held.keys.is_empty());
 
         let _ = pad.step(Frame::default(), ms);
         ms += 10;
@@ -847,7 +766,10 @@ mod tests {
             },
             ms,
         );
-        assert_eq!(fresh_back.xbox_buttons, 1 << 9);
+        assert_eq!(
+            fresh_back.keys.as_slice(),
+            &[SignInKey::Escape.to_hid_report(), [0; 8]]
+        );
     }
 
     #[test]
@@ -864,10 +786,8 @@ mod tests {
         let mut pad = SignInPad::new(&initial);
         let first = pad.step(initial, 10);
         assert!(!pad.is_pin_mode());
-        assert_eq!(first.xbox_axes, [0; 6]);
         assert_eq!(first.mouse_buttons, 0);
         assert!(first.keys.is_empty());
-        assert!(!first.warm_hid);
     }
 
     #[test]
@@ -906,7 +826,7 @@ mod tests {
     fn desktop_merger_preserves_multi_slot_buttons_and_disconnect_release() {
         let sampling = SignInPad::sampling();
         assert_eq!(sampling.pads, [false, true]);
-        assert!(!sampling.gyro && sampling.sticks == [false, false]);
+        assert!(!sampling.gyro && sampling.sticks == [true, false]);
 
         let mut merge = SignInDesktopMerger::default();
         assert_eq!(merge.step_mouse(0, 0, [0, 0]), None);

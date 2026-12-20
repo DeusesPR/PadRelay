@@ -10,6 +10,9 @@ use std::path::Path;
 
 use crate::health::{Line, State};
 
+#[cfg(windows)]
+mod wake;
+
 #[cfg(any(test, feature = "legacy-bridge"))]
 pub(crate) const BRIDGE_DLL_NAME: &str = "PadRelayBridge.dll";
 
@@ -153,7 +156,7 @@ pub(crate) fn evaluate_signin(status: crate::signin::Status) -> Option<Line> {
         | crate::signin::Status::Disabled => None,
         crate::signin::Status::Enabled => Some(Line {
             title: "Windows sign-in controller ready (Experimental)".to_string(),
-            detail: "The optional experimental PadRelaySignIn service is running and provides Xbox, trackpad mouse, On-Screen Keyboard toggle, and 0–9 PIN input at sign-in and lock screens."
+            detail: "PadRelaySignIn is running. Turn on Start at sign-in for desktop control. With the stock layout, use the right pad as a mouse and Quick for the keyboard."
                 .to_string(),
             state: State::Good,
         }),
@@ -183,6 +186,7 @@ pub(crate) fn scan_windows(_exe_dir: Option<&Path>) -> Vec<Line> {
         lines.push(signin_line);
     }
     lines.extend(evaluate_legacy(legacy_installed()));
+    lines.extend(wake::scan());
     lines
 }
 

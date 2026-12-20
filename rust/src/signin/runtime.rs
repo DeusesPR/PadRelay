@@ -1,5 +1,4 @@
-//! Hardened Session 0 service runtime for pre-login and lock-screen Xbox 360
-//! passthrough using strictly stock `Layout::default()`.
+//! Session 0 service for fixed keyboard and mouse controls at Windows sign-in.
 use super::pad::{SignInHost, SignInPad};
 use super::session::query_console_state;
 use super::sync::{self, ServiceSync};
@@ -7,7 +6,7 @@ use super::{ConsoleState, SERVICE_NAME, should_relay_at_signin};
 use crate::{
     input::{Frame, Input, Source},
     relay::SLOTS,
-    windows_output::{Output, RelaySession},
+    windows_output::RelaySession,
 };
 use std::{
     ffi::c_void,
@@ -208,9 +207,8 @@ fn sanitize_environment() {
 }
 
 struct ActiveRelay {
-    pads: [Option<Output>; SLOTS],
+    edges: Vec<(usize, Frame, u64)>,
     host: SignInHost,
-    backoff_until: [u64; SLOTS],
     ids: [Option<u32>; SLOTS],
     latest_ms: [u64; SLOTS],
     input: Input,
@@ -221,9 +219,8 @@ impl ActiveRelay {
     fn open(sdl_dll: &Path) -> Result<Self, String> {
         let input = Input::open_idle(sdl_dll, Source::Direct, SLOTS)?;
         Ok(Self {
-            pads: Default::default(),
+            edges: Vec::with_capacity(16),
             host: SignInHost::default(),
-            backoff_until: [0; SLOTS],
             ids: [None; SLOTS],
             latest_ms: [0; SLOTS],
             input,
@@ -234,7 +231,8 @@ impl ActiveRelay {
     fn poll_once(&mut self) -> Result<bool, String> {
         let ms = self.input.ticks_ns() / 1_000_000;
         let mut latest = self.latest_ms;
-        let mut edges: Vec<(usize, Frame, u64)> = Vec::with_capacity(16);
+        let edges = &mut self.edges;
+        edges.clear();
         let frames =
             self.input
                 .poll_timed_edges([SignInPad::sampling(); SLOTS], |slot, frame, stamp_ns| {
@@ -243,62 +241,32 @@ impl ActiveRelay {
                 });
         let ids: [Option<u32>; SLOTS] = std::array::from_fn(|i| self.input.slot_id(i));
         for slot in 0..SLOTS {
-            if ids[slot] != self.ids[slot] || frames[slot].is_none() {
-                self.pads[slot] = None;
+            if ids[slot] != self.ids[slot] || (self.ids[slot].is_some() && frames[slot].is_none()) {
                 self.host.disconnect_slot(slot, ms);
-                self.backoff_until[slot] = 0;
                 self.latest_ms[slot] = ms;
             }
         }
-        self.ids = ids;
-        if ids.iter().all(Option::is_none) {
-            self.host.drop_hid_preserving_backoff();
-        }
-
-        for (slot, edge, edge_ms) in edges {
-            if ids[slot].is_some() {
-                self.step_slot(slot, edge, edge_ms, true);
+        for &(slot, edge, edge_ms) in edges.iter() {
+            // A recycled slot must start with its new device's held-input gate.
+            if ids[slot].is_some()
+                && ids[slot] == self.ids[slot]
+                && let Some((low, high, dur)) = self.host.step(slot, edge, edge_ms)
+            {
+                self.input.rumble(slot, low, high, dur);
             }
         }
+        self.ids = ids;
         for (slot, frame) in frames.into_iter().enumerate() {
             let Some(f) = frame else {
                 continue;
             };
             self.latest_ms[slot] = ms;
-            self.step_slot(slot, f, ms, false);
-            if let Some((low, high)) = self.pads[slot].as_mut().and_then(Output::feedback)
-                && !self.host.is_pin_mode(slot)
-            {
-                self.input.rumble(slot, low, high, 250);
+            if let Some((low, high, dur)) = self.host.step(slot, f, ms) {
+                self.input.rumble(slot, low, high, dur);
             }
         }
         self.host.poll_hid(ms);
         Ok(ids.iter().any(Option::is_some))
-    }
-
-    fn step_slot(&mut self, slot: usize, frame: Frame, ms: u64, edge_only: bool) {
-        let (buttons, axes, rumble) = self.host.step(slot, frame, ms);
-        if let Some((low, high, dur)) = rumble {
-            self.input.rumble(slot, low, high, dur);
-        }
-        if self.pads[slot].is_none() {
-            if edge_only || ms < self.backoff_until[slot] {
-                return;
-            }
-            match Output::new(slot) {
-                Ok(pad) => self.pads[slot] = Some(pad),
-                Err(_) => {
-                    self.backoff_until[slot] = ms.saturating_add(2000);
-                    return;
-                }
-            }
-        }
-        if let Some(pad) = self.pads[slot].as_mut()
-            && pad.submit(buttons, axes).is_err()
-        {
-            self.pads[slot] = None;
-            self.backoff_until[slot] = ms.saturating_add(2000);
-        }
     }
 }
 
@@ -306,9 +274,6 @@ impl Drop for ActiveRelay {
     fn drop(&mut self) {
         self.host.reset();
         for slot in 0..SLOTS {
-            if let Some(mut pad) = self.pads[slot].take() {
-                let _ = pad.submit(0, [0; 6]);
-            }
             self.input.rumble(slot, 0, 0, 0);
         }
     }
@@ -417,7 +382,14 @@ pub(crate) fn run_service_loop(
             }
         };
 
-        let wait_ms = if has_pad { 1 } else { 40 };
+        // Use the same high-resolution, non-spinning wait as gameplay while
+        // connected. A 1 ms Windows event timeout can last a full timer tick.
+        let wait_ms = if has_pad {
+            active.as_mut().unwrap().input.play_wait();
+            0
+        } else {
+            40
+        };
         let (stop, yielded) = wait_events(
             stop_event.as_raw_handle(),
             session_event.as_raw_handle(),

@@ -1,5 +1,12 @@
-PadRelay 2.0.7 - First-Use Guide
+PadRelay 2.0.8-experimental.1 - First-Use Guide
 ===================================================
+
+Experimental Windows build
+--------------------------
+This installs over PadRelay 2. Keep a keyboard nearby for the first test.
+If you already use controller sign-in, choose Tools > Check setup > Update
+service after upgrading. Enable Start at sign-in under Updates & startup.
+To go back, run the stable 2.0.7 installer and update the service again.
 
 Start playing
 -------------
@@ -88,7 +95,7 @@ Your profiles, game library and backups stay in %APPDATA%\PadRelay-Next.
 Interactive Setup detects an older PadRelay Legacy install and can remove it
 for you while keeping its profiles in %APPDATA%\PadRelay and keeping usbip-win2.
 If you keep it, PadRelay asks once whether to remove it later. You can also
-choose Tools, then Check setup, then Remove Legacy.
+run this experimental Setup again and select Remove Legacy.
 Choose Guide > Bring over Legacy profiles to copy older controls.
 PadRelay keeps your PadRelay Next and RC settings.
 
@@ -122,11 +129,9 @@ not stop the PadRelay install.
 
 Silent Setup does not download the driver and does not start it.
 
-Skipped the driver, or installed silently? Choose Tools, then Check setup,
-then Install driver. PadRelay downloads the Setup of its own version from
-GitHub, checks it like an update, and opens it with only this question,
-Install already selected. PadRelay closes while Setup runs and reopens when
-Setup is done.
+Skipped the driver, or installed silently? Run this experimental Setup
+again and choose Install. In-app driver installation and Legacy removal
+use the stable release channel.
 
 For an offline check, put the original USBip-0.9.8.1-x64.exe in the same
 folder as PadRelay-Next-Setup-x64.exe before you choose Install.
@@ -135,13 +140,19 @@ Sign-In Auto-Start
 ------------------
 - This installer does not create or overwrite Windows startup (Run) entries.
 - Optional sign-in auto-start is managed exclusively inside PadRelay.
-- Optional Tools > Updates & startup > Use controller at Windows sign-in
-  (Experimental) lets D-pad/Left Stick highlight the PIN (A picks), Right
-  Trackpad move the pointer (R2/click left-clicks), Quick (...) toggle the
-  On-Screen Keyboard, and Left Trackpad click enter 0-9 PIN mode before signing
-  in. It requires usbip-win2 and administrator permission. Turn it off
-  in PadRelay or with "PadRelay-Next-CLI.exe sign-in disable" before
-  uninstalling.
+- In Tools > Updates & startup, enable Start at sign-in for desktop control
+  and Use controller at Windows sign-in (Experimental) for the lock screen.
+  The service requires usbip-win2 and administrator permission.
+- Point with the right trackpad, left stick or D-pad. Click with A, R2, R4
+  or the right pad. The first click requests the Windows On-Screen Keyboard.
+  Quick (...) toggles it. Left pad click switches to direct PIN entry.
+- After unlock, the stock All games layout keeps right pad mouse, pad click
+  or R4 for left click, left pad scroll and right click, and Quick for typing.
+  Custom profiles keep their saved controls.
+- Check setup can report Windows wake support for the puck, USB-C and
+  Bluetooth. Try Sleep and press Steam. Wake depends on the PC and driver.
+- Disable the service in PadRelay or run "PadRelay-Next-CLI.exe sign-in
+  disable" before uninstalling.
 - Open Tools > Check setup to update or start the sign-in service. Choose
   Update service or Start service and approve the Windows permission prompt.
 

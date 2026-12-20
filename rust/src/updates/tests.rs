@@ -704,6 +704,23 @@ fn first_check_can_opt_in_before_saving_any_profile() {
 }
 
 #[test]
+fn experimental_signin_release_is_manual_and_can_upgrade_to_stable() {
+    let tag = "padrelay-next-v2.0.8-experimental.1";
+    let current = "2.0.8-experimental.1";
+    for names in [WINDOWS_FILES, LINUX_FILES] {
+        let preview = release(tag, false, true, files(tag, names[0]));
+        let feed = list(vec![preview, published("padrelay-next-v2.0.7", names[0])]);
+        assert!(offer(&feed, "2.0.7", names).is_none());
+        assert_eq!(offer(&feed, "2.0.6", names).unwrap().version, "2.0.7");
+        assert!(offer(&feed, current, names).is_none());
+        // Even a mislabelled GitHub release cannot put a preview on stable.
+        assert!(offer(&list(vec![published(tag, names[0])]), "2.0.7", names).is_none());
+        let stable = list(vec![published("padrelay-next-v2.0.8", names[0])]);
+        assert_eq!(offer(&stable, current, names).unwrap().version, "2.0.8");
+    }
+}
+
+#[test]
 fn upgrade_feed_offers_2_0_7_to_earlier_2_0_releases() {
     let tag = "padrelay-next-v2.0.7";
     for files in [WINDOWS_FILES, LINUX_FILES] {

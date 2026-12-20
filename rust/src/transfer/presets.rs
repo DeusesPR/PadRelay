@@ -163,6 +163,21 @@ fn apply_desktop_controls(layout: &mut Layout, layer: usize) {
     bind(layout, layer, "guide", "open-big-picture");
 }
 
+/// Keep a stock All games profile usable after a controller unlock. Only
+/// otherwise unused inputs are assigned, so A, triggers and Guide remain Xbox.
+#[cfg(windows)]
+pub(crate) fn enable_stock_pointer(layout: &mut Layout) {
+    if *layout != Layout::default() {
+        return;
+    }
+    set_mouse_pad(layout, 0);
+    bind(layout, 0, "rpad-click", "mouse-left");
+    bind(layout, 0, "r4", "mouse-left");
+    bind(layout, 0, "lpad-click", "mouse-right");
+    bind(layout, 0, "quick", "toggle-osk");
+    set_scroll_pad(layout, 0);
+}
+
 fn couch_hybrid() -> Layout {
     let mut layout = Layout::default();
     set_mouse_pad(&mut layout, 0);

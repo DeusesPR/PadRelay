@@ -2,6 +2,8 @@
 //! File decoding never writes to either app's saved profiles.
 mod earlier;
 mod presets;
+#[cfg(windows)]
+pub(crate) use presets::enable_stock_pointer;
 pub mod report;
 mod shelf;
 mod steam;

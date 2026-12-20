@@ -452,11 +452,14 @@ enum HidConnection {
     Backoff(Instant),
 }
 
+const ATTACH_INPUT_LIMIT: Duration = Duration::from_millis(250);
+
 struct SignInHidCore {
     backend: Arc<dyn AttachBackend>,
     registry: Arc<SessionRegistry>,
     state: HidConnection,
-    pending_keys: VecDeque<[u8; KBD_REPORT_LEN]>,
+    pending_keys: Vec<[u8; KBD_REPORT_LEN]>,
+    pending_since: Option<Instant>,
     pending_mouse: VecDeque<[u8; MOUSE_REPORT_LEN]>,
 }
 
@@ -470,7 +473,8 @@ impl SignInHidCore {
             backend,
             registry,
             state,
-            pending_keys: VecDeque::new(),
+            pending_keys: Vec::new(),
+            pending_since: None,
             pending_mouse: VecDeque::new(),
         })
     }
@@ -507,17 +511,21 @@ impl SignInHidCore {
         match &self.state {
             HidConnection::Attaching { rx, .. } => match rx.try_recv() {
                 Ok(Ok(ep)) => {
-                    for report in self.pending_keys.drain(..) {
-                        if ep.submit_key(report).is_err() {
-                            break;
-                        }
-                    }
-                    for report in self.pending_mouse.drain(..) {
-                        if ep.submit_mouse(report).is_err() {
-                            break;
-                        }
-                    }
-                    if ep.is_disconnected() {
+                    // Queue the click before the keyboard shortcut. Don't
+                    // replay stale input after a slow device connection.
+                    let fresh = self
+                        .pending_since
+                        .is_some_and(|start| start.elapsed() <= ATTACH_INPUT_LIMIT);
+                    let failed = fresh
+                        && (self
+                            .pending_mouse
+                            .iter()
+                            .any(|&report| ep.submit_mouse(report).is_err())
+                            || (!self.pending_keys.is_empty()
+                                && ep.submit_keys(&self.pending_keys).is_err()));
+                    self.clear_pending();
+                    if failed || ep.is_disconnected() {
+                        self.registry.retire_signin(ep);
                         self.state = HidConnection::Backoff(
                             Instant::now() + self.backend.backoff_duration(),
                         );
@@ -530,8 +538,7 @@ impl SignInHidCore {
                     return Err("sign-in HID attach worker stopped".into());
                 }
                 Ok(Err(_err)) => {
-                    self.pending_keys.clear();
-                    self.pending_mouse.clear();
+                    self.clear_pending();
                     self.state =
                         HidConnection::Backoff(Instant::now() + self.backend.backoff_duration());
                 }
@@ -561,29 +568,39 @@ impl SignInHidCore {
         Ok(())
     }
 
-    fn submit_key(&mut self, report: [u8; KBD_REPORT_LEN]) -> Result<(), String> {
+    fn clear_pending(&mut self) {
+        self.pending_since = None;
+        self.pending_keys.clear();
+        self.pending_mouse.clear();
+    }
+
+    fn begin_pending(&mut self) {
+        let now = Instant::now();
+        if self
+            .pending_since
+            .is_some_and(|start| now.duration_since(start) > ATTACH_INPUT_LIMIT)
+        {
+            self.clear_pending();
+        }
+        self.pending_since.get_or_insert(now);
+    }
+
+    fn submit_keys(&mut self, tap: &[[u8; KBD_REPORT_LEN]]) -> Result<(), String> {
         self.poll()?;
         match &self.state {
             HidConnection::Attaching { .. } => {
-                if self.pending_keys.len() >= HID_QUEUE_CAP {
-                    self.pending_keys.pop_front();
+                self.begin_pending();
+                if self.pending_keys.len() + tap.len() > HID_QUEUE_CAP {
+                    self.clear_pending();
+                    return Err("sign-in keyboard queue full".into());
                 }
-                self.pending_keys.push_back(report);
+                self.pending_keys.extend_from_slice(tap);
                 Ok(())
             }
             HidConnection::Backoff(_) | HidConnection::Retiring => {
                 Err("sign-in HID endpoint is unavailable".into())
             }
-            HidConnection::Live(ep) => {
-                if ep.submit_key(report).is_ok() {
-                    return Ok(());
-                }
-                if self.pending_keys.len() >= HID_QUEUE_CAP {
-                    self.pending_keys.pop_front();
-                }
-                self.pending_keys.push_back(report);
-                self.poll()
-            }
+            HidConnection::Live(ep) => ep.submit_keys(tap),
         }
     }
 
@@ -591,19 +608,14 @@ impl SignInHidCore {
         self.poll()?;
         match &self.state {
             HidConnection::Attaching { .. } => {
+                self.begin_pending();
                 push_mouse_report(&mut self.pending_mouse, report);
                 Ok(())
             }
             HidConnection::Backoff(_) | HidConnection::Retiring => {
                 Err("sign-in HID endpoint is unavailable".into())
             }
-            HidConnection::Live(ep) => {
-                if ep.submit_mouse(report).is_ok() {
-                    return Ok(());
-                }
-                push_mouse_report(&mut self.pending_mouse, report);
-                self.poll()
-            }
+            HidConnection::Live(ep) => ep.submit_mouse(report),
         }
     }
 
@@ -615,8 +627,7 @@ impl SignInHidCore {
 
 impl Drop for SignInHidCore {
     fn drop(&mut self) {
-        self.pending_keys.clear();
-        self.pending_mouse.clear();
+        self.clear_pending();
         match std::mem::replace(&mut self.state, HidConnection::Retiring) {
             HidConnection::Attaching { cancel, .. } => cancel.cancel(),
             HidConnection::Live(ep) => self.registry.retire_signin(ep),
@@ -718,8 +729,8 @@ impl SignInHid {
         self.inner.poll()
     }
 
-    pub fn submit_key(&mut self, report: [u8; KBD_REPORT_LEN]) -> Result<(), String> {
-        self.inner.submit_key(report)
+    pub fn submit_keys(&mut self, tap: &[[u8; KBD_REPORT_LEN]]) -> Result<(), String> {
+        self.inner.submit_keys(tap)
     }
 
     pub fn submit_mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]) -> Result<(), String> {

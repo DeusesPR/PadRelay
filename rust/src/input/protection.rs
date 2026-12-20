@@ -129,6 +129,12 @@ impl Input {
         self.guards[slot] = Guard::default();
     }
 
+    #[cfg(windows)]
+    pub(crate) fn guard_active(&self, slot: usize) -> bool {
+        let guard = &self.guards[slot];
+        guard.state == Protection::Active && guard.id == self.slot_id(slot)
+    }
+
     pub(crate) fn protect_outputs(
         &mut self,
         enabled: bool,

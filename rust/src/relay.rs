@@ -492,6 +492,8 @@ impl Play {
 struct Native {
     #[cfg(test)]
     private_endpoints: bool,
+    #[cfg(windows)]
+    game_suspended: bool,
     now: u64,
     desktop: Desktop,
     pending: PendingDesktop,
@@ -503,6 +505,12 @@ impl Devices for Native {
     fn send(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
         #[cfg(any(windows, target_os = "linux"))]
         {
+            // A profile switch can request neutral reports during a lock.
+            // It must not create a new Xbox endpoint on the secure desktop.
+            #[cfg(windows)]
+            if self.game_suspended {
+                return Ok(());
+            }
             let fault = &mut self.faults[slot];
             if fault.waiting(self.now) {
                 return Ok(());
@@ -594,7 +602,16 @@ impl Native {
         #[cfg(not(target_os = "linux"))]
         {
             let ready = self.ready();
-            let eligible = std::array::from_fn(|i| ready[i] && !self.faults[i].blocked());
+            let eligible = std::array::from_fn(|i| {
+                // Hold existing direct-reader leases through Win+L and the
+                // asynchronous Xbox reconnect, only for the same physical pad.
+                #[cfg(windows)]
+                let restoring =
+                    (self.game_suspended || self.pads[i].is_some()) && input.guard_active(i);
+                #[cfg(not(windows))]
+                let restoring = false;
+                (ready[i] || restoring) && !self.faults[i].blocked()
+            });
             input.protect_outputs(enabled, eligible, self.now)
         }
         #[cfg(target_os = "linux")]
@@ -655,17 +672,6 @@ impl Native {
             )))?;
         }
         Ok(())
-    }
-    #[cfg(windows)]
-    fn zero_pads(&mut self) {
-        for slot in 0..SLOTS {
-            if let Some(pad) = self.pads[slot].as_mut()
-                && let Err(error) = pad.submit(0, [0; 6])
-            {
-                self.faults[slot].fail(self.now, error, 2000);
-                self.unplug(slot);
-            }
-        }
     }
     #[cfg(windows)]
     fn unplug_all(&mut self) {
@@ -893,18 +899,6 @@ impl Session {
         }
         neutral
     }
-    #[cfg(windows)]
-    fn submit_locked(&mut self, slot: usize, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
-        if self.play.running {
-            self.devices.send(slot, buttons, axes)?;
-        } else if let Some(pad) = self.devices.pads[slot].as_mut()
-            && let Err(error) = pad.submit(buttons, axes)
-        {
-            self.devices.faults[slot].fail(self.devices.now, error, 2000);
-            self.devices.unplug(slot);
-        }
-        Ok(())
-    }
     fn rescale(&mut self, choices: Choices) {
         for (h, profile) in self.haptics.iter_mut().zip(choices) {
             h.reduction = self.library.profile(profile).unwrap().layout.reduction();
@@ -957,7 +951,14 @@ impl Session {
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
             Control::Play(mut lib, choices, editor_attached, protect) => {
                 #[cfg(windows)]
-                self.signin.prepare_play();
+                {
+                    self.signin.prepare_play();
+                    // Change the relay's private copy only. Never save over the
+                    // user's profile or remap game-specific controls.
+                    if self.signin.has_service() && input.source() == Source::Direct {
+                        crate::transfer::enable_stock_pointer(&mut lib.default.layout);
+                    }
+                }
                 self.protect = protect && input.source() == Source::Direct;
                 #[cfg(target_os = "linux")]
                 if self.protect != self.hotplug.is_some() {
@@ -1132,9 +1133,7 @@ impl Session {
         }
         #[cfg(windows)]
         if self.signin.is_locked() {
-            for s in &mut sampling {
-                s.pads[1] = true;
-            }
+            sampling = [crate::signin::pad::SignInPad::sampling(); SLOTS];
         }
         let mut frames = input.poll_timed_edges(sampling, |slot, frame, stamp_ns| {
             if let Some(id) = ids[slot] {
@@ -1228,8 +1227,13 @@ impl Session {
             .and_then(|watch| watch.observe(&self.current, edges));
         #[cfg(windows)]
         let route = {
-            let wants = self.play.running || self.devices.pads.iter().any(Option::is_some);
-            self.signin.sync(ms, wants)
+            let wants = self.play.running
+                || self.signin.is_locked()
+                || self.devices.pads.iter().any(Option::is_some);
+            let route = self.signin.sync(ms, wants);
+            self.devices.game_suspended =
+                !matches!(route, crate::signin::SessionRoute::Normal { .. });
+            route
         };
         #[cfg(windows)]
         match route {
@@ -1251,10 +1255,14 @@ impl Session {
                 }
                 edges.clear();
             }
-            crate::signin::SessionRoute::LockedStockXbox { entered_lock } => {
+            crate::signin::SessionRoute::Locked { entered_lock } => {
                 if entered_lock {
                     self.play.merge = Default::default();
                     let _ = self.devices.pause();
+                    // Detach XInput so Windows doesn't switch to its gamepad
+                    // PIN keypad. The first normal sample reconnects each slot.
+                    self.devices.unplug_all();
+                    edges.clear();
                     for h in &mut self.haptics {
                         h.game = (0, 0);
                         h.until = 0;
@@ -1262,22 +1270,18 @@ impl Session {
                 }
                 for e in edges.iter() {
                     let f = self.library.calibration[e.slot].for_mapping(&e.frame);
-                    let (buttons, axes, rumble) = self.signin.step_locked(e.slot, f, e.time_ms);
-                    if let Some((low, high, dur)) = rumble {
+                    if let Some((low, high, dur)) = self.signin.step_locked(e.slot, f, e.time_ms) {
                         self.haptics[e.slot].cue = (low, high);
                         self.haptics[e.slot].until = ms + u64::from(dur);
                     }
-                    self.submit_locked(e.slot, buttons, axes)?;
                 }
                 for (slot, frame) in frames.iter().enumerate() {
                     if let Some(f) = frame {
                         let f = self.library.calibration[slot].for_mapping(f);
-                        let (buttons, axes, rumble) = self.signin.step_locked(slot, f, ms);
-                        if let Some((low, high, dur)) = rumble {
+                        if let Some((low, high, dur)) = self.signin.step_locked(slot, f, ms) {
                             self.haptics[slot].cue = (low, high);
                             self.haptics[slot].until = ms + u64::from(dur);
                         }
-                        self.submit_locked(slot, buttons, axes)?;
                     }
                 }
                 self.signin.poll_locked_hid(ms);
@@ -1285,8 +1289,15 @@ impl Session {
             }
             crate::signin::SessionRoute::Normal { exited_lock } => {
                 if exited_lock {
-                    self.devices.zero_pads();
+                    // The pending batch may still contain secure-desktop
+                    // input. Resume from the held state, never replay edges.
+                    edges.clear();
                     if self.play.running {
+                        // The service can have started after Play, for example
+                        // when enabled in a second window or after an update.
+                        if input.source() == Source::Direct {
+                            crate::transfer::enable_stock_pointer(&mut self.library.default.layout);
+                        }
                         self.play
                             .reset_players_after_lock(&self.library, &self.current.frames);
                     }

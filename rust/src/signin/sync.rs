@@ -235,7 +235,7 @@ impl ServiceSync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionRoute {
     DisconnectedFromConsole,
-    LockedStockXbox { entered_lock: bool },
+    Locked { entered_lock: bool },
     Normal { exited_lock: bool },
 }
 
@@ -344,7 +344,7 @@ impl UserHandoff {
     /// `Output` and `PadRelay_SetReadLock`.
     pub(crate) fn prepare_play(&mut self) {
         self.refresh_handles();
-        if self.mutex.is_none() && self.locked_event.is_none() {
+        if !self.has_service() {
             self.on_console = true;
             return;
         }
@@ -397,7 +397,7 @@ impl UserHandoff {
         if due {
             self.initialized = true;
             self.refresh_handles();
-            let service_present = self.mutex.is_some() || self.locked_event.is_some();
+            let service_present = self.has_service();
             if service_present {
                 self.on_console = console_active();
                 if self.on_console {
@@ -420,7 +420,7 @@ impl UserHandoff {
             self.next_check_ms = ms.saturating_add(interval);
         }
 
-        if self.mutex.is_none() && self.locked_event.is_none() {
+        if !self.has_service() {
             let exited_lock = std::mem::replace(&mut self.was_locked, false);
             self.clear_lock_mappers();
             return SessionRoute::Normal { exited_lock };
@@ -441,7 +441,7 @@ impl UserHandoff {
             if entered_lock {
                 self.clear_lock_mappers();
             }
-            SessionRoute::LockedStockXbox { entered_lock }
+            SessionRoute::Locked { entered_lock }
         } else {
             let exited_lock = self.was_locked;
             self.was_locked = false;
@@ -450,6 +450,10 @@ impl UserHandoff {
             }
             SessionRoute::Normal { exited_lock }
         }
+    }
+
+    pub(crate) fn has_service(&self) -> bool {
+        self.mutex.is_some() || self.locked_event.is_some()
     }
 
     pub(crate) fn is_locked(&self) -> bool {
@@ -461,7 +465,7 @@ impl UserHandoff {
         slot: usize,
         frame: Frame,
         ms: u64,
-    ) -> (u64, [i16; 6], Option<(u16, u16, u32)>) {
+    ) -> Option<(u16, u16, u32)> {
         self.lock_host.step(slot, frame, ms)
     }
 
@@ -503,7 +507,7 @@ mod tests {
             let mut handoff = UserHandoff::with_prefix(&waiter_tag);
             // Initially console locked while service owns lock event.
             let route = handoff.sync_with(10, true, || true, || ConsoleState::Unlocked);
-            assert_eq!(route, SessionRoute::LockedStockXbox { entered_lock: true });
+            assert_eq!(route, SessionRoute::Locked { entered_lock: true });
             assert!(handoff.owned);
             // Leaving ownership releases UserPlay cleanly.
             let off = handoff.sync_with(20, false, || true, || ConsoleState::Unlocked);
@@ -552,10 +556,10 @@ mod tests {
         assert_eq!(r2, SessionRoute::DisconnectedFromConsole);
         assert!(!probe());
 
-        // Returning to console while locked claims UserPlay and uses stock Xbox mode.
+        // Returning to console while locked claims UserPlay and uses fixed sign-in controls.
         service.set_console_locked(true);
         let r3 = handoff.sync_with(500, true, || true, || ConsoleState::SignInOrLocked);
-        assert_eq!(r3, SessionRoute::LockedStockXbox { entered_lock: true });
+        assert_eq!(r3, SessionRoute::Locked { entered_lock: true });
         assert!(probe());
 
         // Unlock resumes normal user mapping after suppressed lock release.

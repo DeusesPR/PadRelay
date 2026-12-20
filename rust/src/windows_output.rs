@@ -454,7 +454,7 @@ impl SignInHid {
         Ok(())
     }
 
-    pub fn submit_key(&mut self, _report: [u8; 8]) -> Result<(), String> {
+    pub fn submit_keys(&mut self, _tap: &[[u8; 8]]) -> Result<(), String> {
         Ok(())
     }
 

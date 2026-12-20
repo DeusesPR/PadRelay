@@ -499,6 +499,12 @@ fn select(bytes: &[u8], current: &str, files: &[&str]) -> Result<Option<Offer>, 
 /// off the UI thread. The download is checked like an update.
 #[cfg(windows)]
 pub fn own_setup() -> Result<Package, String> {
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        return Err(format!(
+            "Run the PadRelay {} preview installer again to change the driver or remove Legacy.",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
     let current = env!("CARGO_PKG_VERSION");
     let list = transport::feed(&transport::Progress::default())?;
     own_release(&list, current, WINDOWS_FILES[0])?.ok_or_else(|| {
