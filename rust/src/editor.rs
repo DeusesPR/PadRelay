@@ -965,17 +965,10 @@ impl Editor {
                 w.set_playing(true);
                 w.set_testing(false);
                 if self.background.parked() {
+                    self.leave_editor(w);
                     if self.background.auto_started() {
-                        // An automatic transition must not reactivate an old
-                        // game or minimize over a quick return to the editor.
                         self.game_window = Default::default();
-                        if focus::editor_focus(w) != Some(true) {
-                            w.window().set_minimized(true);
-                        }
                     } else {
-                        // Explicitly choosing Keep draft & play is a request
-                        // to minimize, even while the prompt still has focus.
-                        w.window().set_minimized(true);
                         self.game_window.resume();
                     }
                     w.set_hint(
@@ -988,7 +981,7 @@ impl Editor {
                     "Choose Edit to pause game input. Tools lets you switch profiles.".into(),
                 );
                 if w.window().is_visible() {
-                    w.window().set_minimized(true);
+                    self.leave_editor(w);
                 }
                 if self.route.launching() {
                     self.game_window = Default::default();

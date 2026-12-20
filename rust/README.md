@@ -51,7 +51,9 @@ A **button set** is optional. Use one when the same paddle needs a second action
 
 To start play yourself every time, turn off **Tools → Controller input → Play when I switch to a saved game**. Automatic play needs the focused game's executable. Windows, supported X11 desktops and Sway can provide that information. On desktops that cannot, choose **Play**.
 
-When you minimize or use the controller shortcut with unsaved edits, choose what happens next.
+On Windows, **Minimize** keeps PadRelay on the taskbar. With the tray icon available, the **X** on the window or its taskbar preview hides the editor and keeps game input running. Reopen it from the tray, the app shortcut or your controller. Choose **Quit PadRelay** to stop game input.
+
+When you close to the tray, minimize or use the controller shortcut with unsaved edits, choose what happens next.
 
 - **Save & play** saves all your edits and uses them now.
 - **Keep draft & play** uses your last saved controls. Reopen the editor to continue your draft before you quit.

@@ -139,11 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Ok(mut state) = close_state.try_borrow_mut()
             && state.close_requested(&app)
         {
-            if login {
-                // A background sign-in session has no initial window, so
-                // its event loop requires an explicit exit on a real Quit.
-                let _ = slint::quit_event_loop();
-            }
+            let _ = slint::quit_event_loop();
             return CloseRequestResponse::HideWindow;
         }
         CloseRequestResponse::KeepWindowShown
@@ -184,13 +180,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    if deferred {
-        slint::run_event_loop_until_quit()?;
-        if w.window().is_visible() {
-            w.hide()?;
-        }
-    } else {
-        w.run()?;
+    if !deferred {
+        w.show()?;
+    }
+    // Both desktop and sign-in launches can run with only a tray icon.
+    slint::run_event_loop_until_quit()?;
+    if w.window().is_visible() {
+        w.hide()?;
     }
     Ok(())
 }

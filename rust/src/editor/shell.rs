@@ -36,6 +36,7 @@ pub(super) struct Shell {
     deferred: Option<Command>,
     startup: bool,
     minimized: bool,
+    close_to_tray: bool,
     // Requesting activation and receiving focus are separate desktop events.
     // Until the latter arrives the relay must stay in Play, even at sign-in.
     activation: Option<Activation>,
@@ -66,6 +67,7 @@ impl Shell {
             deferred: None,
             startup: false,
             minimized: false,
+            close_to_tray: false,
             activation: None,
             status: None,
         }
@@ -310,19 +312,39 @@ impl Editor {
         }
     }
 
+    pub(super) fn leave_editor(&mut self, w: &App) {
+        let closing = std::mem::take(&mut self.shell.close_to_tray);
+        // An automatic switch must not minimize over a quick return to Edit.
+        if !closing && self.background.auto_started() && focus::editor_focus(w) == Some(true) {
+            return;
+        }
+        // Explorer can restart while a draft prompt or Play request is pending.
+        if closing && self.shell.attached() {
+            match w.hide() {
+                Ok(()) => return,
+                Err(e) => eprintln!("Could not hide the controller editor. {e}"),
+            }
+        }
+        w.window().set_minimized(true);
+    }
+
     /// Never leave a hidden editor behind without a way to reach it.
     pub fn close_requested(&mut self, w: &App) -> bool {
         if w.get_ask_resume() {
+            self.shell.close_to_tray = false;
             w.set_ask_resume(false);
             return false;
         }
-        // Explorer or a Linux panel can disappear between two UI ticks.
-        // Decide whether Close means Minimize using the live icon state.
         if self.shell.attached() && self.client.is_some() {
-            if w.get_playing() {
-                w.window().set_minimized(true);
-            } else if let Err(e) = self.request_resume(w) {
+            if let Err(e) = self.request_resume(w) {
                 w.set_hint(e.into());
+            } else {
+                self.shell.close_to_tray = true;
+                if w.get_playing() {
+                    self.shell.activation = None;
+                    self.game_window = Default::default();
+                    self.leave_editor(w);
+                }
             }
             return false;
         }
@@ -410,6 +432,10 @@ impl Editor {
 
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
+        // Cancelled prompts and failed starts must not affect a later Play.
+        if self.shell.close_to_tray && !self.opening && !w.get_ask_resume() {
+            self.shell.close_to_tray = false;
+        }
         let minimized = w.window().is_minimized();
         self.activation_tick(w, minimized);
         // A late restore can arrive even after an activation timed out.

@@ -42,6 +42,8 @@ Run **Test four Windows players on a private desktop** in the [development works
 python -B rust/qa/windows_session.py
 ```
 
+Run `python -B rust/qa/test_taskbar_close.py` to check that closing the editor removes its visible window while mapped Xbox input continues. The test reopens it from the tray, closes it while minimized and simulates tray loss to check that the taskbar entry returns.
+
 The test builds a private copy in a temporary directory. The cache stays in `rust/target/qa-windows`. A scripted SDL library supplies four controllers. The test uses loopback USB/IP clients in place of the kernel driver, records the final keyboard and mouse events before Windows receives them, and gives the editor a separate instance lock, settings folder and desktop. The tray thread sends icon operations to a file fixture in place of Explorer. It tests sign-in with a panel, with a failed panel restart and with no panel. It never switches the user's desktop.
 
 The editor and relay run together in PadRelay input mode and in Steam Input mode with both shortcut option orders. The test checks Xbox button and stick reports, a tap, a stick flick and two trackpad swipes completed inside one poll, two players holding the same Space key, one mouse-wheel notch, neutral output on pause, the Steam shortcut on the correct player, rumble, reconnects, and release on exit.
