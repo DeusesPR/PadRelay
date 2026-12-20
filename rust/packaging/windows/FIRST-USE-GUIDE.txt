@@ -1,4 +1,4 @@
-PadRelay 2.0.9 - First-Use Guide
+PadRelay 2.0.10 - First-Use Guide
 ===================================================
 
 Experimental features
@@ -33,8 +33,9 @@ Use Add game and save for game-specific controls. Switching from Edit to
 that game starts play with saved controls. Other apps leave Edit open.
 Turn this off in Tools > Controller input > Play when I switch to a saved game.
 Test stays paused until you choose Play. Click the Test mode reminder
-to resume with saved controls and keep your draft. If the reminder fades,
-press a controller button again to bring it back.
+to resume with saved controls and keep your draft. Or touch the right
+trackpad to aim inside the reminder. Keep your thumb on the pad while
+you squeeze and release R2. Press a button again if the reminder fades.
 
 When you connect a controller during play, look for "Pad 1 connected".
 If asked to save, choose Save & play to use your edits. Keep draft & play

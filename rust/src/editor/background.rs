@@ -2,13 +2,14 @@
 //! the current inspector mounted and the uncommitted layout in the editor.
 //! The relay only receives the revision and indices of saved profiles.
 use super::{App, Editor, Matching, Request, focus};
-use padrelay::relay::InputStatus;
+use crate::popup::Pointer;
+use padrelay::relay::{InputStatus, Snapshot};
 use slint::{ComponentHandle, SharedString};
 use std::time::{Duration, Instant};
 
 const SETTLE: Duration = Duration::from_millis(90);
 const HINT_MS: u32 = 2400;
-const RESUME_MS: u32 = 4000;
+const RESUME_MS: u32 = 6000;
 
 #[derive(Default)]
 struct Focus {
@@ -56,6 +57,51 @@ struct View {
     automatic: bool,
 }
 
+/// Require the same controller to aim, press R2, then release it to neutral.
+/// A trigger that opened the reminder or was already held cannot confirm.
+#[derive(Default)]
+struct ReminderPad {
+    owner: Option<u32>,
+    armed: bool,
+    cursor: Pointer,
+}
+
+impl ReminderPad {
+    fn update(&mut self, state: &Snapshot) -> Option<Pointer> {
+        if self.cursor == Pointer::Click {
+            return None;
+        }
+        let touch = state.ids.iter().zip(&state.frames).find_map(|(id, frame)| {
+            let id = (*id)?;
+            if self.owner.is_some_and(|owner| owner != id) {
+                return None;
+            }
+            let frame = frame.as_ref()?;
+            let (x, y) = frame.pads[1]?;
+            (x.is_finite() && y.is_finite()).then_some((id, x, y, frame.axes[5]))
+        });
+        let next = if let Some((id, x, y, trigger)) = touch {
+            self.owner = Some(id);
+            let pressed = matches!(self.cursor, Pointer::Point { down: true, .. });
+            if pressed && trigger <= 1000 {
+                Pointer::Click
+            } else {
+                self.armed |= trigger <= 1000;
+                Pointer::Point {
+                    x: (x * 255.0).round() as u8,
+                    y: (y * 255.0).round() as u8,
+                    down: pressed || (self.armed && trigger >= 16_384),
+                }
+            }
+        } else {
+            self.owner = None;
+            self.armed = false;
+            Pointer::Hidden
+        };
+        (std::mem::replace(&mut self.cursor, next) != next).then_some(next)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Background {
     focus: Focus,
@@ -64,6 +110,7 @@ pub(super) struct Background {
     serial: u32,
     watch: Option<u32>,
     next_test_press: Option<Instant>,
+    reminder_pad: ReminderPad,
 }
 
 impl Background {
@@ -238,6 +285,12 @@ impl Editor {
         if active != Some(false) || !self.background.focus.away || w.get_playing() {
             return;
         }
+        if self.background.next_test_press.is_some_and(|at| now < at)
+            && self.can_resume_test(w)
+            && let Some(pointer) = self.background.reminder_pad.update(&self.snapshot)
+        {
+            self.shell.popup.pointer(pointer);
+        }
         if self.background.next_test_press.is_some() && self.shell.popup.resume_clicked() {
             self.stop_watching();
             if self.can_resume_test(w) {
@@ -319,14 +372,21 @@ impl Editor {
                 ("PadRelay · Advanced input open", "Choose Play in PadRelay")
             }
             InputStatus::Paused if self.can_resume_test(w) => {
-                let title = "PadRelay · Test mode";
+                self.background.reminder_pad = ReminderPad::default();
+                let title = "Test mode · Right pad + R2";
                 let text = if self.book.dirty() {
                     "Click to play saved controls"
                 } else {
                     "Click to resume game input"
                 };
                 if !self.shell.popup.show_resume(title, text, RESUME_MS) {
-                    self.notify(title, "Choose Play in PadRelay", 0, RESUME_MS, false);
+                    self.notify(
+                        "PadRelay · Test mode",
+                        "Choose Play in PadRelay",
+                        0,
+                        RESUME_MS,
+                        false,
+                    );
                 }
                 self.background.next_test_press =
                     Some(Instant::now() + Duration::from_millis(RESUME_MS.into()));
@@ -361,6 +421,54 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_requires_one_pad_from_touch_through_trigger_release() {
+        let mut pad = ReminderPad::default();
+        let mut state = Snapshot::default();
+        state.ids[0] = Some(7);
+        state.ids[1] = Some(9);
+        let mut frame = padrelay::input::Frame::default();
+        frame.pads[1] = Some((0.1, 0.5));
+        state.frames[0] = Some(frame);
+        assert!(matches!(
+            pad.update(&state),
+            Some(Pointer::Point { down: false, .. })
+        ));
+        frame.axes[5] = 29_000;
+        state.frames[1] = Some(frame);
+        assert_eq!(pad.update(&state), None);
+        state.frames[0] = Some(frame);
+        assert!(matches!(
+            pad.update(&state),
+            Some(Pointer::Point { down: true, .. })
+        ));
+        state.ids[0] = Some(8);
+        assert_eq!(pad.update(&state), Some(Pointer::Hidden));
+        frame.axes[5] = 0;
+        state.frames[0] = Some(frame);
+        assert!(matches!(
+            pad.update(&state),
+            Some(Pointer::Point { down: false, .. })
+        ));
+        frame.axes[5] = 30_000;
+        state.frames[0] = Some(frame);
+        pad.update(&state);
+        frame.pads[1] = None;
+        state.frames[0] = Some(frame);
+        assert_eq!(pad.update(&state), Some(Pointer::Hidden));
+        frame.axes[5] = 0;
+        frame.pads[1] = Some((0.2, 0.4));
+        state.frames[0] = Some(frame);
+        pad.update(&state);
+        frame.axes[5] = 30_000;
+        state.frames[0] = Some(frame);
+        pad.update(&state);
+        frame.axes[5] = 0;
+        state.frames[0] = Some(frame);
+        assert_eq!(pad.update(&state), Some(Pointer::Click));
+        assert_eq!(pad.update(&state), None);
+    }
 
     #[test]
     fn only_a_settled_departure_from_a_focused_editor_can_start_play() {

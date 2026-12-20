@@ -23,7 +23,7 @@ use libloading::Library;
 
 use super::{
     BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, COLOR_CORAL, COLOR_PANEL, COLOR_TEXT_MAIN,
-    COLOR_TEXT_MUTED, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
+    COLOR_TEXT_MUTED, Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
     paint_card_chrome_bgra, scale_px, stack_work_area,
 };
 
@@ -919,6 +919,7 @@ struct X11Backend {
     owns_colormap: bool,
     argb_alpha: bool,
     action: X11SlotWindow,
+    base: Vec<u8>,
     resume: Option<mpsc::Sender<()>>,
     pressed: bool,
     battery: Option<X11SlotWindow>,
@@ -968,6 +969,7 @@ impl X11Backend {
             owns_colormap,
             argb_alpha,
             action,
+            base: Vec::new(),
             resume: None,
             pressed: false,
             battery: None,
@@ -1239,6 +1241,7 @@ impl X11Backend {
                     req.resume.is_some(),
                 );
             }
+            self.base.clear();
             self.resume = req.resume.clone();
             self.pressed = false;
             &mut self.action
@@ -1263,6 +1266,21 @@ impl X11Backend {
         blit_slot(&self.x11, self.dpy, self.visual, self.depth, slot);
         unsafe {
             (self.x11.flush)(self.dpy);
+        }
+    }
+
+    fn pointer(&mut self, pointer: Pointer) {
+        let Some(tx) = &self.resume else { return };
+        if !self.action.mapped || self.action.expires_at.is_none_or(|at| Instant::now() >= at) {
+            return;
+        }
+        if pointer == Pointer::Click {
+            let _ = tx.send(());
+            self.hide_slot(false);
+        } else if let Some(card) = self.action.card.as_mut() {
+            pointer.paint(&mut card.pixels, &mut self.base, card.width, card.height);
+            blit_slot(&self.x11, self.dpy, self.visual, self.depth, &self.action);
+            unsafe { (self.x11.flush)(self.dpy) };
         }
     }
 
@@ -1614,6 +1632,7 @@ enum SlotOp {
 
 #[derive(Default)]
 struct Pending {
+    pointer: Option<Pointer>,
     action: Option<SlotOp>,
     battery: Option<SlotOp>,
     quit: bool,
@@ -1686,11 +1705,15 @@ impl X11Worker {
         }
     }
 
-    fn enqueue(&self, action: Option<SlotOp>, battery: Option<SlotOp>) {
+    fn enqueue(&self, action: Option<SlotOp>, battery: Option<SlotOp>, pointer: Option<Pointer>) {
         {
             let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(op) = action {
                 guard.action = Some(op);
+                guard.pointer = None;
+            }
+            if pointer.is_some() {
+                guard.pointer = pointer;
             }
             if let Some(op) = battery {
                 guard.battery = Some(op);
@@ -1772,9 +1795,14 @@ fn run_x11_worker(
                     break;
                 }
             }
-            let (quit, action_op, battery_op) = {
+            let (quit, action_op, battery_op, pointer) = {
                 let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-                (guard.quit, guard.action.take(), guard.battery.take())
+                (
+                    guard.quit,
+                    guard.action.take(),
+                    guard.battery.take(),
+                    guard.pointer.take(),
+                )
             };
             if quit {
                 break;
@@ -1784,6 +1812,9 @@ fn run_x11_worker(
                     SlotOp::Show(req) => backend.show_slot(&req),
                     SlotOp::Hide => backend.hide_slot(false),
                 }
+            }
+            if let Some(pointer) = pointer {
+                backend.pointer(pointer);
             }
             if let Some(op) = battery_op {
                 match op {
@@ -1846,26 +1877,32 @@ impl LinuxPopup {
             return false;
         };
         if is_battery {
-            worker.enqueue(None, Some(SlotOp::Show(req)));
+            worker.enqueue(None, Some(SlotOp::Show(req)), None);
         } else {
-            worker.enqueue(Some(SlotOp::Show(req)), None);
+            worker.enqueue(Some(SlotOp::Show(req)), None, None);
         }
         true
+    }
+
+    pub(crate) fn pointer(&self, pointer: Pointer) {
+        if let Some(worker) = &self.worker {
+            worker.enqueue(None, None, Some(pointer));
+        }
     }
 
     pub(crate) fn hide_slot(&mut self, battery: bool) {
         if let Some(worker) = &self.worker {
             if battery {
-                worker.enqueue(None, Some(SlotOp::Hide));
+                worker.enqueue(None, Some(SlotOp::Hide), None);
             } else {
-                worker.enqueue(Some(SlotOp::Hide), None);
+                worker.enqueue(Some(SlotOp::Hide), None, None);
             }
         }
     }
 
     pub(crate) fn hide_all(&mut self) {
         if let Some(worker) = &self.worker {
-            worker.enqueue(Some(SlotOp::Hide), Some(SlotOp::Hide));
+            worker.enqueue(Some(SlotOp::Hide), Some(SlotOp::Hide), None);
         }
     }
 }

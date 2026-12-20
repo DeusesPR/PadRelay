@@ -118,6 +118,56 @@ impl Rect {
     }
 }
 
+/// A soft pointer confined to the Test reminder. Games may hide or lock
+/// the desktop cursor, so no controller event is injected into the OS.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pointer {
+    #[default]
+    Hidden,
+    Point {
+        x: u8,
+        y: u8,
+        down: bool,
+    },
+    Click,
+}
+
+impl Pointer {
+    /// Keep a clean copy on first touch. Motion reuses the already rendered
+    /// text and chrome and never changes window position or expiry.
+    fn paint(self, bgra: &mut [u8], base: &mut Vec<u8>, width: i32, height: i32) {
+        if base.is_empty() {
+            base.extend_from_slice(bgra);
+        } else {
+            bgra.copy_from_slice(base);
+        }
+        let Self::Point { x, y, down } = self else {
+            return;
+        };
+        let radius = (height / 10).max(3);
+        let margin = radius * 2;
+        let coord = |v, size| margin + i32::from(v) * (size - 2 * margin - 1) / 255;
+        let (cx, cy) = (coord(x, width), coord(y, height));
+        let outline = (radius / 3).max(1);
+        for dy in -radius - outline..=radius + outline {
+            for dx in -radius - outline..=radius + outline {
+                let d = dx * dx + dy * dy;
+                let color = if d > (radius + outline).pow(2) {
+                    continue;
+                } else if d > radius * radius {
+                    COLOR_PANEL
+                } else if down || d >= (radius - outline).pow(2) {
+                    COLOR_MINT
+                } else {
+                    COLOR_TEXT_MAIN
+                };
+                let i = (((cy + dy) * width + cx + dx) * 4) as usize;
+                bgra[i..i + 4].copy_from_slice(&[color[2], color[1], color[0], 255]);
+            }
+        }
+    }
+}
+
 /// Sanitized popup request sent to the platform backend.
 #[derive(Debug, Clone)]
 pub(crate) struct PopupRequest {
@@ -472,6 +522,13 @@ impl Popup {
         false
     }
 
+    pub fn pointer(&self, pointer: Pointer) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.resume.is_some() {
+            self.inner.pointer(pointer);
+        }
+    }
+
     pub fn resume_clicked(&self) -> bool {
         self.resume.as_ref().is_some_and(|rx| rx.try_recv().is_ok())
     }
@@ -535,6 +592,23 @@ impl Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_or_lifting_the_pointer_restores_the_card() {
+        for dpi in [48, 96, 168, 768] {
+            let (w, h) = (scale_px(BASE_MIN_WIDTH, dpi), scale_px(BASE_HEIGHT, dpi));
+            let mut pixels = vec![0; (w * h * 4) as usize];
+            paint_card_chrome_bgra(&mut pixels, w, h, dpi, false);
+            let clean = pixels.clone();
+            let mut base = Vec::new();
+            for (x, y, down) in [(0, 0, false), (255, 255, true), (120, 75, false)] {
+                Pointer::Point { x, y, down }.paint(&mut pixels, &mut base, w, h);
+                assert!(pixels != clean && base == clean);
+            }
+            Pointer::Hidden.paint(&mut pixels, &mut base, w, h);
+            assert!(pixels == clean);
+        }
+    }
 
     #[test]
     fn corner_mapping_and_placement_match_legacy_negative_coords() {

@@ -1,4 +1,4 @@
-# PadRelay for Linux · 2.0.9
+# PadRelay for Linux · 2.0.10
 
 PadRelay maps a 2026 Steam Controller to Xbox controls, a keyboard or a mouse on x86-64 Linux. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
@@ -28,7 +28,7 @@ A corner message such as **Pad 1 connected** identifies a controller that joins 
 
 If asked to save, **Cancel** returns to editing. **Keep draft & play** uses saved controls and keeps your edits until you quit. **Discard & play…** asks before clearing unsaved edits and undo history across all profiles. **Save & play** applies your edits.
 
-**Test** stays paused when you switch apps. On X11, click the Test mode reminder to resume with saved controls and keep your draft. Press a controller button again to bring back a missed reminder. On Wayland, choose **Play** in PadRelay.
+**Test** stays paused when you switch apps. On X11, click the Test mode reminder to resume with saved controls and keep your draft. You can also touch the right trackpad to aim inside the reminder and keep your finger there while you squeeze and release R2. Press a controller button again to bring back a missed reminder. On Wayland, choose **Play** in PadRelay.
 
 ## Device permissions
 
@@ -70,7 +70,7 @@ The Linux kernel tests exercise four virtual controllers, keyboard, mouse and th
 
 ## Source and licenses
 
-`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.9`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
+`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.0.10`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
 
 This binary is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
 

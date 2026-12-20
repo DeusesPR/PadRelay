@@ -15,8 +15,8 @@ use std::thread::{self, JoinHandle};
 
 use super::{
     BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, COLOR_CORAL, COLOR_TEXT_MAIN, COLOR_TEXT_MUTED,
-    PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds, paint_card_chrome_bgra,
-    scale_px, stack_work_area,
+    Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
+    paint_card_chrome_bgra, scale_px, stack_work_area,
 };
 
 type Hwnd = isize;
@@ -681,10 +681,7 @@ fn foreground_work_area_and_dpi(hwnd: Hwnd, dpi_procs: &DpiProcs) -> (Rect, i32)
     (work, dpi)
 }
 
-fn present_layered(hwnd: Hwnd, dib: &DibSurface, bounds: Rect, duration_ms: u32) {
-    unsafe {
-        KillTimer(hwnd, TIMER_HIDE_ID);
-    }
+fn update_layered(hwnd: Hwnd, dib: &DibSurface, bounds: Rect) -> bool {
     let pt_dst = Point {
         x: bounds.left,
         y: bounds.top,
@@ -700,13 +697,18 @@ fn present_layered(hwnd: Hwnd, dib: &DibSurface, bounds: Rect, duration_ms: u32)
         source_constant_alpha: 255,
         alpha_format: AC_SRC_ALPHA,
     };
-    let ok = unsafe {
+    unsafe {
         UpdateLayeredWindow(
             hwnd, 0, &pt_dst, &size, dib.hdc, &pt_src, 0, &blend, ULW_ALPHA,
         ) != 0
-            && SetTimer(hwnd, TIMER_HIDE_ID, duration_ms, ptr::null()) != 0
-    };
-    if ok {
+    }
+}
+
+fn present_layered(hwnd: Hwnd, dib: &DibSurface, bounds: Rect, duration_ms: u32) {
+    unsafe { KillTimer(hwnd, TIMER_HIDE_ID) };
+    if update_layered(hwnd, dib, bounds)
+        && unsafe { SetTimer(hwnd, TIMER_HIDE_ID, duration_ms, ptr::null()) } != 0
+    {
         unsafe {
             SetWindowPos(
                 hwnd,
@@ -774,6 +776,7 @@ enum SlotOp {
 
 #[derive(Default)]
 struct Pending {
+    pointer: Option<Pointer>,
     action: Option<SlotOp>,
     battery: Option<SlotOp>,
     wake_posted: bool,
@@ -808,11 +811,15 @@ impl WorkerHandle {
         }
     }
 
-    fn enqueue(&self, action: Option<SlotOp>, battery: Option<SlotOp>) {
+    fn enqueue(&self, action: Option<SlotOp>, battery: Option<SlotOp>, pointer: Option<Pointer>) {
         let should_post = {
             let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(op) = action {
                 guard.action = Some(op);
+                guard.pointer = None;
+            }
+            if pointer.is_some() {
+                guard.pointer = pointer;
             }
             if let Some(op) = battery {
                 guard.battery = Some(op);
@@ -908,6 +915,8 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
     let mut battery_hwnd: Hwnd = 0;
     let mut resume: Option<mpsc::Sender<()>> = None;
     let mut target = Rect::default();
+    let mut reminder = None;
+    let mut base = Vec::new();
     let mut msg: Msg = unsafe { zeroed() };
 
     while unsafe { GetMessageW(&mut msg, 0, 0, 0) } > 0 {
@@ -915,15 +924,21 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
             break;
         }
         if msg.message == WM_APP_WAKE {
-            let (action_op, battery_op) = {
+            let (action_op, battery_op, pointer) = {
                 let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 guard.wake_posted = false;
-                (guard.action.take(), guard.battery.take())
+                (
+                    guard.action.take(),
+                    guard.battery.take(),
+                    guard.pointer.take(),
+                )
             };
 
             if let Some(op) = action_op {
                 release_press(action_hwnd);
                 resume = None;
+                reminder = None;
+                base.clear();
                 match op {
                     SlotOp::Hide => hide_hwnd(action_hwnd),
                     SlotOp::Show(req) => {
@@ -940,10 +955,28 @@ fn run_worker(shared: Arc<Mutex<Pending>>, ready_tx: mpsc::SyncSender<Option<Hwn
                             };
                             unsafe { SetWindowLongW(action_hwnd, GWL_EXSTYLE, style) };
                             present_layered(action_hwnd, &dib, bounds, req.duration_ms);
+                            if resume.is_some() {
+                                reminder = Some(dib);
+                            }
                         } else {
                             hide_hwnd(action_hwnd);
                         }
                     }
+                }
+            }
+
+            if let Some(pointer) = pointer
+                && let Some(dib) = reminder.as_mut()
+                && let Some(tx) = &resume
+                && unsafe { IsWindowVisible(action_hwnd) } != 0
+            {
+                if pointer == Pointer::Click {
+                    hide_hwnd(action_hwnd);
+                    let _ = tx.send(());
+                } else {
+                    let (w, h) = (dib.width, dib.height);
+                    pointer.paint(dib.pixels_mut(), &mut base, w, h);
+                    update_layered(action_hwnd, dib, target);
                 }
             }
 
@@ -1051,26 +1084,32 @@ impl WindowsPopup {
             return false;
         };
         if is_battery {
-            worker.enqueue(None, Some(SlotOp::Show(req)));
+            worker.enqueue(None, Some(SlotOp::Show(req)), None);
         } else {
-            worker.enqueue(Some(SlotOp::Show(req)), None);
+            worker.enqueue(Some(SlotOp::Show(req)), None, None);
         }
         true
+    }
+
+    pub(crate) fn pointer(&self, pointer: Pointer) {
+        if let Some(worker) = &self.worker {
+            worker.enqueue(None, None, Some(pointer));
+        }
     }
 
     pub(crate) fn hide_slot(&mut self, battery: bool) {
         if let Some(worker) = &self.worker {
             if battery {
-                worker.enqueue(None, Some(SlotOp::Hide));
+                worker.enqueue(None, Some(SlotOp::Hide), None);
             } else {
-                worker.enqueue(Some(SlotOp::Hide), None);
+                worker.enqueue(Some(SlotOp::Hide), None, None);
             }
         }
     }
 
     pub(crate) fn hide_all(&mut self) {
         if let Some(worker) = &self.worker {
-            worker.enqueue(Some(SlotOp::Hide), Some(SlotOp::Hide));
+            worker.enqueue(Some(SlotOp::Hide), Some(SlotOp::Hide), None);
         }
     }
 }

@@ -2,7 +2,7 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Stable PadRelay 2.0.9**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.9) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Stable PadRelay 2.0.10**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.10) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
 Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
@@ -58,7 +58,7 @@ When you minimize or use the controller shortcut with unsaved edits, choose what
 - **Discard & play…** asks for confirmation. Once Play starts, the editor clears unsaved edits and undo history across all profiles. Your saved controls stay the same.
 - **Cancel** returns to editing. For a reversible reset, choose **Tools → Undo all**.
 
-If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. On Windows and X11, click the **Test mode** reminder to resume with saved controls and keep your draft. Press a controller button again to bring back a missed reminder. Holding a button won't repeat it.
+If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. On Windows and X11, click the **Test mode** reminder to resume with saved controls and keep your draft. From the couch, touch the right trackpad to position the pointer inside the reminder. Keep your thumb there while you squeeze and release R2. Press a controller button again to bring back a missed reminder. Holding a button won't repeat it.
 
 ## Make it yours
 
@@ -160,7 +160,7 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ### Windows sign-in and lock screen (Experimental)
 
-In PadRelay 2.0.9, go to **Tools → Updates & startup → Experimental features**. If you already use controller sign-in, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test.
+In PadRelay 2.0.10, go to **Tools → Updates & startup → Experimental features**. If you already use controller sign-in, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test.
 
 In **Tools → Updates & startup**, enable **Start at sign-in** so PadRelay starts minimized in Play mode, then enable **Use controller at Windows sign-in** under **Experimental features**. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
 
@@ -203,12 +203,12 @@ On Windows, PadRelay 2's installer automatically detects an older **PadRelay Leg
 
 ## Build from source
 
-Use a current stable Rust toolchain. The [2.0.9 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.9/PadRelay-v2.0.9-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.0.10 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/PadRelay-v2.0.10-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
 
 ```sh
-git clone --branch padrelay-next-v2.0.9 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.10 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features

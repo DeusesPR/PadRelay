@@ -7,7 +7,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.0.9'
+    [string]$Version = '2.0.10'
 )
 
 $ErrorActionPreference = 'Stop'
