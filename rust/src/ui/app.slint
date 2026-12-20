@@ -39,13 +39,16 @@ component MapStage inherits Rectangle {
 component PageBody inherits ScrollView {
     in property <string> section;
     in property <length> form-height;
+    in property <length> scrollbar-gutter;
+    out property <length> measured-height: form.preferred-height;
     changed section => {self.content-y = 0px;}
     vertical-stretch: 1;
     horizontal-scrollbar-policy: always-off;
     content-height: max(self.visible-height, self.form-height);
-    VerticalLayout {
+    form := VerticalLayout {
         width: root.visible-width;
         height: root.content-height;
+        padding-right: root.scrollbar-gutter;
         @children
     }
 }
@@ -549,11 +552,18 @@ export component App inherits Window {
         if root.page!="" && root.page!="practice" : Rectangle {
             background:Ink.base;
             vertical-stretch:1;
-            VerticalLayout {
+            section-layout := VerticalLayout {
+                // The Windows scrollbar overlays its viewport. Give it space outside
+                // the buttons even before it appears, so wrapping stays stable.
+                private property <bool> update-page: root.page=="updates" || root.page=="release";
+                private property <length> gutter: self.update-page ? 18px : 0px;
+                private property <length> inset: root.short ? 10px : root.small ? 16px : 26px;
                 x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
-                padding:root.short ? 10px : root.small ? 16px : 26px; spacing:root.short ? 8px : root.small ? 12px : 18px;
+                padding:self.inset; padding-right:self.update-page ? 8px : self.inset;
+                spacing:root.short ? 8px : root.small ? 12px : 18px;
                 HorizontalLayout {
                     height:38px;
+                    padding-right:section-layout.gutter;
                     Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="double-input"?"Fix double input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay":"Guide";horizontal-stretch:1;}
                     spacing:10px;
                     if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
@@ -611,6 +621,7 @@ export component App inherits Window {
                 }
                 PageBody {
                     section: root.page;
+                    scrollbar-gutter: section-layout.gutter;
                     form-height: root.page=="manage" || root.page=="find" || root.page=="health" || root.page=="guide" || root.page=="sharing" ? 0px :
                         root.page=="games" && root.game-info.title=="" ? 0px :
                         root.page=="players" ? 0px :
@@ -621,9 +632,7 @@ export component App inherits Window {
                         root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
                         root.page=="double-input" ? (root.low ? 214px : 350px) :
                         root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
-                        root.page=="updates" && root.show-signin ? (root.small ? 510px : 560px) + (root.update-note!="" ? 30px : 0px) + (root.signin-error!="" ? 64px : 0px) :
-                        root.page=="updates" ? 444px + (root.update-note!="" ? 30px : 0px) :
-                        root.page=="release" && root.release-info.notes!="" ? (root.small ? 540px : 600px) :
+                        section-layout.update-page ? self.measured-height :
                         444px;
                     if root.page=="input" : ControllerInput {
                         protection-status: root.protect-input ? root.protection-status : "";
@@ -682,7 +691,7 @@ export component App inherits Window {
                         choose(n)=>{root.change("update-format",n);}
                     }
                     if root.page=="updates" : VerticalLayout {
-                        spacing:root.small?10px:18px;
+                        spacing:root.small ? 9px : 14px;
                         HorizontalLayout {
                             spacing:12px;
                             VerticalLayout {

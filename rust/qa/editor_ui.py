@@ -322,6 +322,7 @@ class Editor:
         small = self.frame("compact")
         self.click(55, 610)
         tools = self.frame("tools")
+        self.check_updates()
         self.check_setup()
         self.click(218, 369)
         controller_input = self.frame("controller-input")
@@ -463,6 +464,29 @@ class Editor:
             self.file.read_bytes() == before,
             "Display options changed a saved player profile",
         )
+
+    def check_updates(self):
+        self.click(629, 296)  # Updates & startup, in the offline editor
+        self.size(1360, 790)
+        wide = self.frame()
+        # Quit must be fully in view without scrolling. Check the top half
+        # of the label without actually closing the editor.
+        require(
+            max(self.region(wide, 1040, 660, 144, 14)) > 180,
+            "Updates & startup clipped the Quit button",
+        )
+        self.size(800, 450)
+        compact = self.frame()
+        # The scrollbar overlays the viewport. Leave a strip of background
+        # between the right edge of Check now and the scrollbar hit area.
+        require(
+            self.region(compact, 778, 116, 4, 10)
+            == self.region(compact, 2, 116, 4, 10),
+            "The scrollbar overlaps the Check now button",
+        )
+        self.size(1020, 640)
+        self.click(55, 610)
+        self.frame(wait_for_tools=True)
 
     def check_setup(self):
         self.click(629, 224)
