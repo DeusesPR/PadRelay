@@ -55,7 +55,7 @@ PadRelay Legacy has separate source downloads for [Windows 1.2.2](https://github
 
 ## PadRelay Legacy for Windows and the optional Go bridge
 
-The Legacy Windows app uses [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are used in Legacy. Its Go runtime and module notices are under `licenses/Go`. PadRelay 2.0.9 uses native Rust output by default.
+The Legacy Windows app uses [Go 1.27.4](https://github.com/golang/go/tree/go1.27.4) and links the VIIPER server under GPL-3.0-or-later. The following direct and indirect dependencies are used in Legacy. Its Go runtime and module notices are under `licenses/Go`. PadRelay uses native Rust output by default.
 
 | Component | Credits | Terms |
 | --- | --- | --- |

@@ -98,7 +98,7 @@ Your profiles, game library and backups stay in %APPDATA%\PadRelay-Next.
 Interactive Setup detects an older PadRelay Legacy install and can remove it
 for you while keeping its profiles in %APPDATA%\PadRelay and keeping usbip-win2.
 If you keep it, PadRelay asks once whether to remove it later. You can also
-run this experimental Setup again and select Remove Legacy.
+run PadRelay Setup again and select Remove Legacy.
 Choose Guide > Bring over Legacy profiles to copy older controls.
 PadRelay keeps your PadRelay Next and RC settings.
 
@@ -132,7 +132,7 @@ not stop the PadRelay install.
 
 Silent Setup does not download the driver and does not start it.
 
-Skipped the driver, or installed silently? Run this experimental Setup
+Skipped the driver, or installed silently? Run PadRelay Setup
 again and choose Install. In-app driver installation and Legacy removal
 use the stable release channel.
 
