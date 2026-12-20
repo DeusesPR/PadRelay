@@ -2,7 +2,7 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Experimental Windows 2.0.8-experimental.1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.8-experimental.1) · [**Stable PadRelay 2.0.7**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.7) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Stable PadRelay 2.0.8**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.8) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
 Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
@@ -160,9 +160,9 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ### Windows sign-in and lock screen (Experimental)
 
-These instructions cover the [Windows 2.0.8-experimental.1 prerelease](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.8-experimental.1). Keep a physical keyboard available for the first test. To roll back, run [2.0.7 Setup](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.7/PadRelay-Next-Setup-x64.exe) and update the service again in **Tools → Check setup**.
+In PadRelay 2.0.8, go to **Tools → Updates & startup → Experimental features**. If you already use controller sign-in, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test.
 
-In **Tools → Updates & startup**, enable **Start at sign-in** so PadRelay starts minimized in Play mode, then enable **Use controller at Windows sign-in (Experimental)**. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
+In **Tools → Updates & startup**, enable **Start at sign-in** so PadRelay starts minimized in Play mode, then enable **Use controller at Windows sign-in** under **Experimental features**. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
 
 **At the lock screen**
 
@@ -203,12 +203,12 @@ On Windows, PadRelay 2's installer automatically detects an older **PadRelay Leg
 
 ## Build from source
 
-Use a current stable Rust toolchain. The [2.0.8-experimental.1 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.8-experimental.1/PadRelay-v2.0.8-experimental.1-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.0.8 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.8/PadRelay-v2.0.8-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
 
 ```sh
-git clone --branch padrelay-next-v2.0.8-experimental.1 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.0.8 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features

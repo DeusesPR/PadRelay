@@ -72,16 +72,16 @@ impl Status {
                 "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
             }
             Self::Disabled => {
-                "Experimental. Point with the right pad, left stick or D-pad. Click with A, R2, R4 or the pad to request the keyboard. Quick toggles it. Also turn on Start at sign-in for desktop control."
+                "Use your controller to unlock Windows. Turn on Start at sign-in to keep using the trackpads on the desktop with the default All games layout."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."
             }
             Self::NeedsUpdate => {
-                "Installed sign-in service does not match this PadRelay copy. Update it to match your version."
+                "Choose Update service to use the new keyboard and trackpad controls. Windows will ask for permission."
             }
             Self::Enabled => {
-                "Right pad, left stick or D-pad moves the pointer. A, R2, R4 or pad click requests the keyboard once. Quick toggles it. Left pad click switches to direct PIN entry."
+                "Click with A, R2, R4 or the right pad to open the keyboard. Quick toggles it. Click the left pad for PIN entry. After sign-in, use the right pad as a mouse with the default All games layout."
             }
         }
     }

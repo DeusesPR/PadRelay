@@ -8,7 +8,7 @@
   #define RepoRoot "..\..\.."
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.0.8-experimental.1"
+  #define AppVersion "2.0.8"
 #endif
 #ifndef VersionInfoVersion
   #define VersionInfoVersion "2.0.8.0"

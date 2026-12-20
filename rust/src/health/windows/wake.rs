@@ -88,7 +88,7 @@ fn line(name: &str, enabled: bool, programmable: bool) -> Line {
         "Windows lists no wake control for this connection. Try a direct motherboard port and check USB wake support in firmware. Use Sleep for the test."
     };
     Line {
-        title: format!("Wake from sleep · {name}"),
+        title: format!("Wake from sleep · {name} (Experimental)"),
         detail: detail.into(),
         state: State::Info,
     }
@@ -126,7 +126,7 @@ pub(super) fn scan() -> Vec<Line> {
     }
     vec![Line {
         state: State::Info,
-        title: "Wake from sleep".into(),
+        title: "Wake from sleep (Experimental)".into(),
         detail: "Windows couldn’t report wake settings. Reconnect the controller and choose Check again.".into(),
     }]
 }

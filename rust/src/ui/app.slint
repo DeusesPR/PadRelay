@@ -728,7 +728,8 @@ export component App inherits Window {
                             spacing:16px;
                             VerticalLayout {
                                 spacing:7px;horizontal-stretch:1;
-                                Label {text:"Use controller at Windows sign-in (Experimental)";font-weight:700;}
+                                Label {text:"Experimental features";color:Ink.mint;font-weight:700;}
+                                Label {text:"Use controller at Windows sign-in";font-weight:700;}
                                 Muted {text:root.signin-status;wrap:word-wrap;}
                                 if root.signin-error != "" : Label {text:root.signin-error;color:Ink.coral;wrap:word-wrap;}
                             }

@@ -1,12 +1,12 @@
-PadRelay 2.0.8-experimental.1 - First-Use Guide
+PadRelay 2.0.8 - First-Use Guide
 ===================================================
 
-Experimental Windows build
---------------------------
-This installs over PadRelay 2. Keep a keyboard nearby for the first test.
-If you already use controller sign-in, choose Tools > Check setup > Update
-service after upgrading. Enable Start at sign-in under Updates & startup.
-To go back, run the stable 2.0.7 installer and update the service again.
+Experimental features
+---------------------
+In Tools > Updates & startup, look under Experimental features for
+controller sign-in. If you already use it, choose Update service when
+offered. Enable Start at sign-in to use the trackpads on the desktop.
+Keep a physical keyboard nearby for your first test.
 
 Start playing
 -------------
@@ -141,7 +141,7 @@ Sign-In Auto-Start
 - This installer does not create or overwrite Windows startup (Run) entries.
 - Optional sign-in auto-start is managed exclusively inside PadRelay.
 - In Tools > Updates & startup, enable Start at sign-in for desktop control
-  and Use controller at Windows sign-in (Experimental) for the lock screen.
+  and Use controller at Windows sign-in under Experimental features.
   The service requires usbip-win2 and administrator permission.
 - Point with the right trackpad, left stick or D-pad. Click with A, R2, R4
   or the right pad. The first click requests the Windows On-Screen Keyboard.
