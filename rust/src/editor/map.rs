@@ -118,6 +118,20 @@ fn column_row(front: bool, stages: bool, id: usize) -> i32 {
     }
 }
 
+/// The action in as few letters as possible, for a label on the photo.
+fn short(action: &str) -> String {
+    let main = action.split("  ·  ").next().unwrap_or(action);
+    // The inspector has the exact timing. A label only has room for "X · Rapid".
+    let end = main
+        .find(" · ")
+        .and_then(|at| Some(at + main[at..].find(|c: char| c.is_ascii_digit())?))
+        .unwrap_or(main.len());
+    main[..end]
+        .trim_end()
+        .replace("Xbox ", "")
+        .replace("Key ", "")
+}
+
 fn point(
     l: &Layout,
     reference: &Layout,
@@ -145,6 +159,11 @@ fn point(
     };
     Point {
         id: id as i32,
+        note: if different && switch.is_none() {
+            short(&label).into()
+        } else {
+            Default::default()
+        },
         name: match id {
             28 => "L grip",
             29 => "R grip",
@@ -379,6 +398,17 @@ mod tests {
         )
     }
     #[test]
+    fn notes_keep_the_action_and_leave_out_its_timing() {
+        for (action, note) in [
+            ("Xbox X · Rapid 10/s", "X · Rapid"),
+            ("Ctrl + Key 1 · Toggle", "Ctrl + 1 · Toggle"),
+            ("Key F5  ·  Switch to Driving", "F5"),
+        ] {
+            assert_eq!(short(action), note);
+        }
+    }
+
+    #[test]
     fn hidden_directions_and_shortcuts_do_not_add_false_dots() {
         let mut l = Layout::default();
         for id in 0..24 {
@@ -401,7 +431,7 @@ mod tests {
             },
         );
         l.add_layer("Flight", 10, false, 0).unwrap();
-        assert!(inspect(&l, 0, 10).switcher);
+        assert!(inspect(&l, 0, 10).switcher && inspect(&l, 0, 10).note.is_empty());
         assert!(!inspect(&l, 0, 10).changed);
         assert!(!inspect(&l, 0, 21).changed);
         assert!(!inspect(&l, 0, 7).changed);
@@ -426,7 +456,8 @@ mod tests {
             },
         );
         let rt = inspect(&l, 0, 23);
-        assert!(rt.changed && rt.description.contains("Xbox A"));
+        assert!(rt.changed && rt.description.contains("Xbox A") && rt.note == "RT");
+        assert!(inspect(&l, 0, 22).note.is_empty());
         assert!(!inspect(&l, 1, 23).changed);
         let mut a = l.axis(1, 2);
         a.soft = 15;

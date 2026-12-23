@@ -176,7 +176,7 @@ impl Version {
             }
         } else {
             w.set_update_status(UNAVAILABLE.into());
-            w.set_schedule("Last automatic check   —\nNext automatic check   Disabled".into());
+            w.set_schedule("".into());
         }
     }
 
@@ -443,7 +443,7 @@ impl Editor {
                 Ok(())
             };
         }
-        self.update_command(w, "updates")?;
+        self.command(w, "settings")?;
         let action = if firmware {
             "update-steam"
         } else if w.get_update_ready() {
@@ -451,21 +451,19 @@ impl Editor {
         } else {
             "update-check"
         };
-        self.update_command(w, action)
+        self.command(w, action)
     }
 
     pub(super) fn update_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if cmd == "updates" {
+        if cmd == "settings" {
             self.version.cancel();
             self.version.clear_signin_error(w);
             w.set_capturing(false);
             w.set_listening(false);
-            w.set_page("updates".into());
+            w.set_page("settings".into());
             self.version.refresh_signin_status(w);
             self.version.refresh(w);
-            w.set_hint(
-                "Checks exclude PadRelay Legacy. You choose when to install updates.".into(),
-            );
+            w.set_hint("Changes here apply right away.".into());
             return Ok(());
         }
         if matches!(cmd, "update-signin" | "update-signin-disable") {
@@ -619,6 +617,7 @@ impl Editor {
         self.route.cancel_launch();
         self.route.drain_change();
         self.client = None;
+        self.pointer = Default::default();
         w.set_playing(false);
         self.opening = false;
         self.players.matcher = None;

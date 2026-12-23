@@ -1,5 +1,4 @@
-import { ListView } from "std-widgets.slint";
-import { TextField, Ink, Label, Muted, Divider } from "common.slint";
+import { TextField, Ink, Label, Muted, Divider, ListView } from "common.slint";
 
 export struct ControlRow {
     id: int, title: string, code: string, mapping: string, modified: bool, shortcut: bool,
@@ -11,16 +10,20 @@ component Result inherits Rectangle {
     callback choose();
     callback roll(length);
     height: 52px;
-    background: root.current ? Ink.surface(#392729) : tap.has-hover ? Ink.surface(#232630) : Ink.panel;
-    border-radius: 7px;
+    Rectangle {
+        y: 0px; height: parent.height - 4px;
+        background: root.current ? Ink.coral-tint : tap.has-hover ? Ink.surface(#222630) : Ink.panel;
+        border-radius: 10px;
+    }
     if current : Rectangle {
-        width: 3px; height: parent.height - 18px; x: 1px; y: 9px;
+        width: 3px; height: parent.height - 22px; x: 1px; y: 9px;
         border-radius: 1.5px; background: Ink.coral;
     }
     HorizontalLayout {
+        y: 0px; height: parent.height - 4px;
         padding-left: 14px; padding-right: 14px; spacing: 14px;
         VerticalLayout {
-            padding-top:12px; padding-bottom:12px;
+            padding-top:10px; padding-bottom:10px;
             Rectangle {
                 width: 82px; border-radius: 7px;
                 background: Ink.field; border-width: 1px;
@@ -97,8 +100,9 @@ export component FindControl inherits VerticalLayout {
         Muted {text:"◆  Set shortcut";color:Ink.shortcut(#a0cfff);}
     }
     results:=ListView {
-        horizontal-scrollbar-policy:always-off;vertical-stretch:1;
+       vertical-stretch:1;
         for row[i] in root.rows : Result {
+            width:results.visible-width - (root.rows.length * 52px > results.visible-height ? 14px : 0px);
             item:row; current:i==root.selected;
             choose=>{root.pick(row.id);}
             roll(d)=>{results.content-y=clamp(results.content-y+clamp(d,-52px,52px),min(0px,results.visible-height - results.content-height),0px);}

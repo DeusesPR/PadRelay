@@ -327,6 +327,8 @@ struct WindowContext {
     hicon: HIcon,
     owns_icon: bool,
     taskbar_created_msg: u32,
+    // Windows follows each click with an event of its own.
+    click_events: bool,
 }
 
 impl WindowContext {
@@ -351,7 +353,7 @@ impl WindowContext {
             return false;
         }
         nid.u_timeout_or_version = NOTIFYICON_VERSION_4;
-        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &mut nid) };
+        self.click_events = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &mut nid) } != 0;
         self.shared.icon_added.store(true, Ordering::Release);
         true
     }
@@ -471,6 +473,10 @@ unsafe extern "system" fn wnd_proc(
     match msg {
         WM_TRAY_CALLBACK => {
             let event = (l_param as usize & 0xFFFF) as u32;
+            if ctx.click_events && matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
+                // Acting on the button as well would do everything twice.
+                return 0;
+            }
             match event {
                 NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP => {
                     let _ = ctx.shared.tx.send(Command::Editor);
@@ -685,6 +691,7 @@ fn run_tray_thread(shared: Arc<Shared>, ready_tx: mpsc::SyncSender<Result<Hwnd, 
         hicon,
         owns_icon,
         taskbar_created_msg: taskbar_msg,
+        click_events: false,
     });
 
     unsafe {

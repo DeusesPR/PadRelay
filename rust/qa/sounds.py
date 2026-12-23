@@ -11,7 +11,7 @@ import wave
 from pathlib import Path
 
 from app_switch import build
-from editor_ui import Editor, require
+from editor_ui import RAISED, Editor, require
 from locator import Session, settings
 from windows_session import until
 
@@ -21,10 +21,12 @@ def prepare(crate):
     # copy. No native file dialog or sound can escape the test desktop.
     file = crate / "src/editor/sounds.rs"
     source = file.read_text(encoding="utf8")
-    old = """rfd::FileDialog::new()
-            .set_title("Choose a recording to trim")
-            .add_filter("Audio files", EXTENSIONS)
-            .pick_file()"""
+    old = """super::focus::pick_file(
+            w,
+            rfd::FileDialog::new()
+                .set_title("Choose a recording to trim")
+                .add_filter("Audio files", EXTENSIONS),
+        )"""
     require(source.count(old) == 1, "Check audio picker override")
     file.write_text(
         source.replace(
@@ -89,7 +91,7 @@ def run(exe, home, options, from_finder):
     editor = Editor(app, options)
 
     def capture(name):
-        app.hover(editor.px(149), editor.px(16))
+        editor.park()
         time.sleep(0.35)
         return editor.frame(name)
 
@@ -115,39 +117,39 @@ def run(exe, home, options, from_finder):
         editor.size(1360, 810)
         time.sleep(1.6)
         if from_finder:
-            editor.click(790, 33)
+            editor.open("tools")
+            editor.click(365, 275)  # Find controller
             finder = capture("find-import")
-            editor.click(1110, 351)
+            editor.click(1179, 331)
             trim = capture("find-trim")
             require(trim != finder, "Find did not open the trimmer")
-            editor.click(1040, 646)
+            editor.click(1092, 508)
             require(capture("find-canceled") == finder, "Cancel did not return to Find")
             require(not sounds.exists() and not find.exists(), "Cancel saved settings")
-            editor.click(1110, 351)
+            editor.click(1179, 331)
         capture("trim")
         require(not packets() and not speaker.exists(), "Opening a file played it")
         require(
             not sounds.exists() and not find.exists(), "Opening a file saved settings"
         )
         editor.click(284, 296)
-        editor.click(678, 481)
+        editor.click(724, 424)  # Length
         capture("selection")
         editor.size(800, 400)
         # The editor can be ready before the controller helper finishes
         # loading SDL. A disabled preview button intentionally ignores clicks.
         def pad_ready():
-            button = editor.region(editor.frame(), 14, 305, 85, 28)
-            return button.count(bytes.fromhex("ff7767")) > 400
+            return RAISED in editor.region(editor.frame(), 90, 309, 80, 4)
 
-        app.hover(editor.px(149), editor.px(16))
+        editor.park()
         until("Pad 1 preview to become enabled", pad_ready, timeout=30)
         capture("trim-compact")
-        editor.click(45, 320)
+        editor.click(129, 324)
         last("881f")
         require(
             len(list(clips.glob("preview-*.wav"))) == 1, "Expected one temporary clip"
         )
-        editor.click(45, 320)
+        editor.click(129, 324)
         last("86010200")
         until("preview cleanup", lambda: not list(clips.glob("*.wav")))
         require(
@@ -155,7 +157,7 @@ def run(exe, home, options, from_finder):
         )
         editor.size(1360, 810)
         capture("trim-stopped")
-        editor.click(1140, 646)
+        editor.click(1199, 508)  # Save clip
         until("saved clip", sounds.exists)
         cfg = json.loads(read(sounds))
         require(all(not s["enabled"] for s in cfg["events"]), "An event was enabled")
@@ -176,20 +178,21 @@ def run(exe, home, options, from_finder):
             require(cfg["events"][0]["sound"] == item["id"], "Missing clip assignment")
             require(not find.exists(), "Saving the trim also changed Find")
             capture("clip-saved")
-            editor.click(1148, 549)
+            editor.click(1187, 458)
             until("Use for Find", find.exists)
-            editor.click(1008, 106)
+            editor.open("tools")
+            editor.click(365, 275)  # Find controller
         capture("finder")
         choice = json.loads(read(find))
         require(
             choice["tone"] == "Custom" and choice["custom"] == item["id"],
             "Wrong Find clip",
         )
-        editor.click(1148, 373)
+        editor.click(1199, 359)  # Listen on PC
         audio("PC preview", str(len(data)))
-        editor.click(1148, 373)
+        editor.click(1199, 359)  # Listen on PC
         audio("PC stopped", "stop")
-        editor.click(968, 570)
+        editor.click(1046, 557)  # Find Pad 1
         until("new stream", lambda: packets().count("11 86020208") == 2)
         step(1)
         last("881f")

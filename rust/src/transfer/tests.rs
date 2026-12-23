@@ -139,7 +139,7 @@ fn bulk_import_does_not_replace_default_or_a_known_game_or_read_unrelated_files(
     }
     let index = json!({"version":1,"games":{
         "first":{"name":"First","exe_path":a},
-        "second":{"name":"Second","exe_path":b},
+        "second":{"name":"default profile","exe_path":b},
         "other":{"name":"Removed","exe_path":base.path().join("gone.exe")},
         "bad":{"name":"No file"}
     }});
@@ -166,7 +166,7 @@ fn bulk_import_does_not_replace_default_or_a_known_game_or_read_unrelated_files(
             "b":{"output":"key-65","also":"mouse-left","mode":"rapid-held","rate":19}});
         let win = json!({"default":{}, "games":[
             {"title":"First","executable":a,"bindings":bindings},
-            {"title":"Second","executable":b,"bindings":bindings},
+            {"title":"default profile","executable":b,"bindings":bindings},
             {"title":"Removed","executable":base.path().join("gone.exe"),"bindings":bindings}]});
         fs::write(
             data.join("standalone-profiles.json"),
@@ -182,6 +182,8 @@ fn bulk_import_does_not_replace_default_or_a_known_game_or_read_unrelated_files(
     assert_eq!(change.draft.default, library.default);
     assert_eq!(change.draft.games[0], library.games[0]);
     assert_eq!(change.draft.find(&b), Some(2));
+    // The profile menus already use that name for something else.
+    assert_eq!(change.draft.title(2), "default profile (2)");
     assert_eq!(
         change.draft.profile(2).unwrap().layout.digital(0, 1).rate,
         19

@@ -863,3 +863,158 @@ fn locked_profile_switch_cannot_create_a_gamepad() {
     devices.send(0, 0, [0; 6]).unwrap();
     assert!(devices.pads.iter().all(Option::is_none));
 }
+
+/// Where the pointer is, and whether PadRelay is in front and below it.
+struct Around(Option<(i32, i32)>, bool, bool);
+impl pointer::Screen for Around {
+    fn pointer(&self) -> Option<(i32, i32)> {
+        self.0
+    }
+    fn front(&self) -> bool {
+        self.1
+    }
+    fn over(&self) -> bool {
+        self.2
+    }
+}
+const HERE: Around = Around(None, true, true);
+const REACH: Reach = Reach {
+    process: 1,
+    trigger: true,
+};
+const A: u64 = 1;
+const B: u64 = 2;
+const LEFT: u8 = 1;
+fn seen(at: (i32, i32)) -> Around {
+    Around(Some(at), true, true)
+}
+/// A finger on the right pad, with buttons.
+fn at(x: f32, buttons: u64) -> Frame {
+    Frame {
+        pads: [None, Some((x, 0.5))],
+        ..frame(buttons)
+    }
+}
+
+#[test]
+fn the_editor_pointer_clicks_only_while_aiming_and_yields_to_steam() {
+    const PAD: u64 = 1 << 20;
+    let mut trigger = at(0.5, 0);
+    trigger.axes[5] = 32767;
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    p.start(&mut d, REACH).unwrap();
+    // Looking up A on the picture before aiming cannot click.
+    p.sample(&mut d, 0, frame(A), 0, &seen((9, 9))).unwrap();
+    // Steam moves the pointer during the whole swipe. Stay out of its way.
+    for (x, ms) in [(0.1, 10), (0.2, 50), (0.4, 90), (0.8, 130)] {
+        p.sample(&mut d, 0, at(x, A | B), ms, &seen((ms as i32, 9)))
+            .unwrap();
+    }
+    assert!(d.keys.is_empty() && d.movement == [0; 2]);
+
+    // The pointer rests during the next swipe, so PadRelay moves it.
+    p.sample(&mut d, 0, frame(0), 200, &HERE).unwrap();
+    for (x, ms) in [(0.1, 210), (0.2, 250), (0.3, 290), (0.5, 300)] {
+        p.sample(&mut d, 0, at(x, A), ms, &seen((9, 9))).unwrap();
+    }
+    assert!(d.movement[0] > 0 && d.movement[1] == 0);
+    // A was already down before the swipe. Each press counts once from now on.
+    assert!(d.keys.iter().all(|k| *k == DesktopState::default()));
+    let mut ms = 310;
+    for f in [at(0.5, A), at(0.5, PAD), trigger] {
+        for (f, mouse) in [(at(0.5, 0), 0), (f, LEFT), (f, LEFT), (at(0.5, 0), 0)] {
+            p.sample(&mut d, 0, f, ms, &HERE).unwrap();
+            assert_eq!(d.keys.last().unwrap().mouse, mouse);
+            ms += 10;
+        }
+    }
+    p.sample(&mut d, 0, at(0.5, B), ms, &HERE).unwrap();
+    assert_eq!(d.keys.last(), Some(&DesktopState::default().with_vk(27)));
+    p.sample(&mut d, 0, frame(A), ms + 4000, &HERE).unwrap();
+    assert_eq!(d.keys.last().unwrap().mouse, LEFT);
+    p.stop(&mut d).unwrap();
+    assert_eq!(d.keys.last(), Some(&DesktopState::default()));
+
+    // A press long after the last touch is a look-up again.
+    p.start(&mut d, REACH).unwrap();
+    for (x, ms) in [(0.1, 0), (0.3, 70)] {
+        p.sample(&mut d, 0, at(x, 0), ms, &HERE).unwrap();
+    }
+    let before = d.keys.len();
+    p.sample(&mut d, 0, frame(0), 5000, &HERE).unwrap();
+    p.sample(&mut d, 0, frame(A), 5100, &HERE).unwrap();
+    assert_eq!(d.keys.len(), before);
+    assert!(d.counters == [0; 4] && d.unplugged.is_empty());
+}
+
+#[test]
+fn the_editor_pointer_never_presses_into_another_app() {
+    const BESIDE: Around = Around(None, true, false);
+    const BEHIND: Around = Around(None, false, true);
+    let escape = DesktopState::default().with_vk(27);
+    let scroll = Frame {
+        pads: [Some((0.5, 0.05)), None],
+        ..frame(0)
+    };
+    let mut pull = at(0.5, 0);
+    pull.axes[5] = 32767;
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    let mut ms = 0;
+    let mut play = |p: &mut pointer::Pointer, f: Frame, screen: &Around| {
+        ms += 100;
+        let (from, sent) = (d.movement, d.keys.len());
+        p.sample(&mut d, 0, f, ms, screen).unwrap();
+        let mut now = d.keys.last().copied().unwrap_or_default();
+        // A wheel step is taken back as soon as it is sent.
+        now.mouse |= d.keys[sent..].iter().fold(0, |m, k| m | (k.mouse & 96));
+        (now, d.movement != from)
+    };
+    let still = |mouse| DesktopState {
+        mouse,
+        ..Default::default()
+    };
+    p.start(&mut Mock::default(), REACH).unwrap();
+    for (f, screen, keys) in [
+        (at(0.1, 0), HERE, still(0)),
+        (at(0.5, 0), HERE, still(0)),
+        // Beside the window nothing is pressed, not even after sliding back.
+        (at(0.5, A), BESIDE, still(0)),
+        (at(0.5, A), HERE, still(0)),
+        (at(0.5, 0), HERE, still(0)),
+        (scroll, BESIDE, still(0)),
+        (scroll, HERE, still(32)),
+        // A drag may leave the window. Letting go counts anywhere.
+        (at(0.5, A), HERE, still(LEFT)),
+        (at(0.5, A), BESIDE, still(LEFT)),
+        (at(0.5, 0), BESIDE, still(0)),
+        // Keys follow the focus, not the pointer.
+        (at(0.5, B), BESIDE, escape),
+        (at(0.5, A), HERE, still(LEFT)),
+        // Another app came forward: let go of everything, and start over.
+        (at(0.5, A), BEHIND, still(0)),
+        (at(0.5, A | B), BEHIND, still(0)),
+        (at(0.5, A | B), HERE, still(0)),
+        (at(0.5, B), HERE, still(0)),
+        (at(0.5, A | B), HERE, still(LEFT)),
+    ] {
+        assert_eq!(play(&mut p, f, &screen).0, keys, "{f:?} {}", screen.2);
+    }
+    assert!(!play(&mut p, at(0.9, 0), &BEHIND).1);
+    assert!(!play(&mut p, at(0.5, 0), &HERE).1 && play(&mut p, at(0.9, 0), &BESIDE).1);
+
+    // While its range is measured, R2 is not a click. A still finishes that.
+    let measure = Reach {
+        trigger: false,
+        ..REACH
+    };
+    p.start(&mut Mock::default(), measure).unwrap();
+    for (f, mouse) in [
+        (at(0.1, 0), 0),
+        (at(0.5, 0), 0),
+        (pull, 0),
+        (at(0.5, A), LEFT),
+        (at(0.5, 0), 0),
+    ] {
+        assert_eq!(play(&mut p, f, &HERE).0, still(mouse));
+    }
+}

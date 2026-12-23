@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from locator import ROOT, WINDOWS, Editor, Session, settings, stage
+from editor_ui import coral
 from windows_session import Xbox, advance_cursor, stage_sources, until
 from windows_session import build as windows_build
 
@@ -406,16 +407,14 @@ class SwitchSession(Session):
 
 def has_return_button(editor, frame):
     # Only the button that restores PadRelay input fills this area in coral.
-    area = editor.region(frame, 600, 376, 207, 90)
-    return area.count(bytes.fromhex("ff7767")) > 1800
+    return coral(editor.region(frame, 612, 174, 180, 36)) > 1800
 
 
 def input_description(editor, frame):
-    # A prior Play session adds a per-pad status below the instructions.
     # Compare the heading and instructions relative to their first text row.
-    for y in range(295, 385):
-        if max(editor.region(frame, 608, y, 205, 1)) > 180:
-            return editor.region(frame, 604, y, 585, 62)
+    for y in range(92, 140):
+        if max(editor.region(frame, 611, y, 205, 1)) > 180:
+            return editor.region(frame, 604, y, 600, 48)
     raise AssertionError("Missing controller input heading")
 
 
@@ -507,24 +506,24 @@ def launch_game(exe, home, output):
         app.start()
         editor.size(1020, 640)
         time.sleep(0.8)
-        editor.click(55, 610)
-        editor.click(218, 369)
-        editor.click(661, 89)
-        app.hover(12, 55)
+        editor.open("tools")
+        editor.click(550, 409)  # Controller input
+        editor.click(908, 368)  # Fix double input
+        editor.park()
         editor.frame("game-options")
-        editor.click(91, 415)  # Cancel the chooser
-        app.hover(12, 55)
+        editor.click(205, 379)  # Cancel the chooser
+        editor.park()
         cancelled = editor.frame("game-cancel")
         assert not receipt.exists()
         (home / "selection").write_text(str(game), encoding="utf8")
-        editor.click(91, 415)
-        app.hover(12, 55)
+        editor.click(205, 379)
+        editor.park()
         picked = editor.frame("game-picked")
-        area = (190, 389, 170, 62)
-        assert editor.region(picked, *area).count(bytes.fromhex("ff7767")) > 1400
-        assert bytes.fromhex("ff7767") not in editor.region(cancelled, *area)
+        area = (300, 355, 170, 50)
+        assert coral(editor.region(picked, *area)) > 1400
+        assert not coral(editor.region(cancelled, *area))
         assert not receipt.exists(), "Picking a file ran it before Play & launch"
-        editor.click(249, 415)
+        editor.click(380, 379)
         expect = output_reader(stack, home)
         expect(0)
         until("protected game launch", receipt.exists)
@@ -650,21 +649,21 @@ def connect_in_game(exe, home, output):
             switch.restore("controller")
             step(index + 1)
             editor.size(1360, 810)
-            app.hover(149, 16)
+            editor.park()
             editor.frame(f"editor-{index}")
 
         def edit_b(index):
             open_settings(index)
-            editor.click(611, 275)  # B
-            app.hover(149, 16)
+            editor.click(672, 167)  # B
+            editor.park()
             editor.frame(f"change-{index}")
-            editor.click(1225, 385)  # Xbox X
-            app.hover(149, 16)
+            editor.click(1222, 300)  # Xbox X
+            editor.park()
             editor.frame(f"draft-{index}")
             step(index + 2)
             step(index + 3)
             prompt = editor.frame(f"prompt-{index}")
-            assert editor.region(prompt, 398, 364, 160, 42).count(bytes.fromhex("ff7767")) > 850, "No save prompt"
+            assert coral(editor.region(prompt, 398, 364, 160, 42)) > 850, "No save prompt"
             assert saved.read_bytes() == before
 
         def play_b(index, expected):
@@ -677,7 +676,7 @@ def connect_in_game(exe, home, output):
         edit_b(17)
         editor.size(800, 400)
         small = editor.frame("save-small")
-        assert editor.region(small, 120, 160, 150, 40).count(bytes.fromhex("ff7767")) > 800
+        assert coral(editor.region(small, 120, 160, 150, 40)) > 800
         editor.click(200, 296)  # Discard & play…
         time.sleep(0.25)
         editor.frame("discard-small")
@@ -785,21 +784,21 @@ def run(exe, home, output):
         if not WINDOWS:
             switch = LinuxSwitch(app, stack)
         time.sleep(1.5)
-        editor.click(611, 275)  # B
+        editor.click(672, 167)  # B
         time.sleep(0.32)
-        editor.click(1225, 385)  # Xbox X
+        editor.click(1222, 300)  # Xbox X
         time.sleep(0.32)
-        editor.click(1312, 541)  # More
-        app.hover(149, 16)
+        editor.click(1303, 470)  # More
+        editor.park()
         time.sleep(0.42)
         draft = editor.frame("draft")
         assert file.read_bytes() == saved
 
         def verify_draft(name):
-            app.hover(149, 16)
+            editor.park()
             time.sleep(0.42)
             restored = editor.frame(name)
-            area = (1020, 173, 320, 536)
+            area = (1012, 130, 340, 620)
             assert editor.region(draft, *area) == editor.region(restored, *area), (
                 f"{name} reset or changed the binding inspector"
             )
@@ -858,7 +857,7 @@ def run(exe, home, output):
             switch.restore("players")
             time.sleep(0.5)
             expect(1 << 4)
-            editor.click(1155, 108)
+            editor.click(125, 30)  # Back leaves the game in play
             switch.minimize()
             switch.leave()
         step(6)
@@ -873,20 +872,20 @@ def run(exe, home, output):
         def prompt(index, name=None):
             step(index)
             step(index + 1)
-            app.hover(149, 16)
+            editor.park()
             time.sleep(0.4)
             dialog = editor.frame(name)
             button = editor.region(dialog, 398, 364, 160, 42)
-            assert button.count(bytes.fromhex("ff7767")) > 850, "No save prompt"
+            assert coral(button) > 850, "No save prompt"
             assert file.read_bytes() == saved
             expect(0)
 
         prompt(9, "save-prompt")
         editor.click(480, 500)  # Discard & play asks before clearing the draft.
-        app.hover(149, 16)
+        editor.park()
         time.sleep(0.25)
         confirmation = editor.frame("discard-confirm")
-        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800
+        assert coral(editor.region(confirmation, 802, 450, 135, 43)) > 800
         app.key("Return")  # Back has initial focus, including after a pointer click.
         time.sleep(0.25)
         editor.click(929, 305)  # Cancel
@@ -897,7 +896,7 @@ def run(exe, home, output):
         app.key("Left")  # Wrap from Cancel to Discard & play.
         app.key("Return")
         confirmation = editor.frame("discard-keyboard")
-        assert editor.region(confirmation, 802, 450, 135, 43).count(bytes.fromhex("ff7767")) > 800, (
+        assert coral(editor.region(confirmation, 802, 450, 135, 43)) > 800, (
             "Tab did not restore prompt navigation after clicking the background"
         )
         editor.click(715, 410)  # Confirmation text, outside both buttons.
@@ -907,7 +906,7 @@ def run(exe, home, output):
         app.key("Right")
         app.key("Return")
         dialog = editor.frame()
-        assert editor.region(dialog, 398, 364, 160, 42).count(bytes.fromhex("ff7767")) > 850
+        assert coral(editor.region(dialog, 398, 364, 160, 42)) > 850
         print("Tab and arrows recovered Cancel and Back after clicks outside the buttons.")
         app.key("Escape")
         verify_draft("escaped")
@@ -954,10 +953,10 @@ def run(exe, home, output):
         file.write_bytes(saved)
         switch.restore("taskbar")
         verify_draft("conflict")
-        editor.click(1201, 772)  # Save
+        editor.click(1152, 30)  # Save
         until("Save to commit Xbox X", lambda: file.read_bytes() != saved)
         assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
-        editor.click(338, 30)  # Test
+        editor.open("test")
         time.sleep(0.45)
         switch.leave()
         time.sleep(0.4)
@@ -989,12 +988,12 @@ def run(exe, home, output):
         print("Test resumed on a popup click without stealing focus or repeating on hold.")
         switch.restore("taskbar")
         time.sleep(0.3)
-        editor.click(245, 36)  # Edit
+        editor.open("controls")
         time.sleep(0.3)
-        editor.click(54, 774)  # Tools
+        editor.open("tools")
         time.sleep(0.3)
-        editor.click(272, 434)  # Controller input
-        app.hover(149, 16)
+        editor.click(720, 418)  # Controller input
+        editor.park()
         time.sleep(0.45)
         page = editor.frame("input")
         switch.leave()
@@ -1006,21 +1005,22 @@ def run(exe, home, output):
         switch.restore("taskbar")
         time.sleep(0.5)
         now = editor.frame("input-back")
-        body = (604, 316, 589, 208)
+        body = (592, 86, 656, 380)
         assert editor.region(page, *body) == editor.region(now, *body)
 
         # Following the instructions in a second app pauses the demonstration.
         # No game output or edits are allowed to escape from this screen.
         before = file.read_bytes()
-        editor.click(1036, 108)  # Advanced
+        editor.click(1168, 419)  # Advanced
+        editor.park()
         advanced = editor.frame("advanced")
         switch.leave()
         time.sleep(0.45)
         switch.stays_open()
         switch.restore("taskbar")
         time.sleep(0.35)
-        editor.click(1093, 164)  # Watch setup
-        app.hover(149, 16)
+        editor.click(1151, 124)  # Watch setup
+        editor.park()
         time.sleep(0.5)
         switch.leave()
         time.sleep(0.45)
@@ -1033,23 +1033,20 @@ def run(exe, home, output):
         assert editor.frame() == paused, "Lost focus but the lesson kept running"
         expect(0)
         editor.click(1261, 765)  # Back to input
+        editor.park()
         previous = editor.frame("tutorial-back")
-        source = (158, 191, 470, 363)
+        source = (190, 135, 508, 390)
         assert editor.region(previous, *source) == editor.region(advanced, *source)
-        editor.click(1160, 108)  # Back to the normal controller page
+        editor.click(125, 30)  # Back to the normal controller page
+        editor.park()
         assert editor.region(editor.frame(), *body) == editor.region(page, *body)
         assert file.read_bytes() == before
         print(
             "Following Advanced setup paused the lesson and left input and profiles alone."
         )
 
-        # The checked box also moves with the session status.
-        checked = [
-            y for y in range(446, 502)
-            if editor.region(page, 608, y, 18, 1).count(bytes.fromhex("ff7767")) >= 7
-        ]
-        assert len(checked) >= 10, "Missing checked game switch preference"
-        editor.click(617, checked[len(checked) // 2])
+        editor.open("settings")
+        editor.click(1076, 387)  # Play when I switch to a saved game
         display = profiles / "padrelay-next-display.json"
         until("app switching preference", display.exists)
         assert json.loads(display.read_bytes())["play_on_switch"] is False
@@ -1069,23 +1066,25 @@ def run(exe, home, output):
         # Changing who reads the controller must keep the editor reachable,
         # even when Steam isn't running and there is no Steam virtual pad.
         # Keep hover out of the comparison and check the card status as well.
-        app.hover(149, 16)
+        editor.open("tools")
+        editor.click(720, 418)  # Controller input
+        editor.park()
         time.sleep(0.25)
         baseline = editor.frame("manual")
         assert not has_return_button(editor, baseline)
-        link_status = (172, 570, 376, 74)
-        for y, name in [(363, "steam"), (475, "released")]:
-            editor.click(1036, 108)  # Advanced
+        link_status = (200, 655, 350, 62)
+        for y, name in [(308, "steam"), (426, "released")]:
+            editor.click(1168, 419)  # Advanced
             time.sleep(0.35)
-            editor.click(275, y)
+            editor.click(440, y)
             time.sleep(0.85)
-            editor.click(1160, 108)  # Back
-            app.hover(149, 16)
+            editor.click(125, 30)  # Back
+            editor.park()
             waiting = editor.frame(name)
             assert editor.region(waiting, *body) != editor.region(baseline, *body)
             assert has_return_button(editor, waiting), f"No way back from {name}"
-            editor.click(700, 423)  # Use PadRelay input on the first page
-            app.hover(149, 16)
+            editor.click(700, 192)  # Use PadRelay input on the first page
+            editor.park()
             time.sleep(0.85)
             restored = editor.frame("direct-after-" + name)
             # Returning from an Advanced screen clears keyboard focus on the
@@ -1136,16 +1135,16 @@ def game_draft(exe, home, output, preferences):
         time.sleep(1.6)
         # View > Use as a set shortcut > Edit buttons > L4 > Xbox X > Rapid.
         for point in [
-            (252, 217),
-            (1185, 237),
-            (1242, 609),
-            (1064, 678),
-            (1225, 385),
-            (1227, 542),
+            (314, 124),
+            (1182, 150),
+            (1222, 542),
+            (1088, 700),
+            (1222, 300),
+            (1222, 470),
         ]:
             editor.click(*point)
             time.sleep(0.24)
-        app.hover(149, 16)
+        editor.park()
         draft = editor.frame("game-draft")
         assert file.read_bytes() == saved
         switch.leave()
@@ -1155,14 +1154,14 @@ def game_draft(exe, home, output, preferences):
             pad.expect(0)
         switch.restore("launcher")
         time.sleep(0.7)
-        app.hover(149, 16)
+        editor.park()
         restored = editor.frame("game-restored")
-        for area in [(26, 70, 705, 76), (1020, 173, 320, 536)]:
+        for area in [(105, 8, 640, 44), (1012, 130, 340, 620)]:
             assert editor.region(draft, *area) == editor.region(restored, *area), (
                 "Opening PadRelay reset the game, set or Rapid settings"
             )
         assert file.read_bytes() == saved
-        editor.click(1201, 772)
+        editor.click(1152, 30)
         until("game draft saved", lambda: file.read_bytes() != saved)
         changed = json.loads(file.read_bytes())
         assert changed["default"] == original
@@ -1208,17 +1207,17 @@ def launch_sources(exe, home, output):
             app.start(timeout=12)
             editor.size(1360, 810)
             time.sleep(0.5)
-            editor.click(54, 774)
+            editor.open("tools")
             time.sleep(0.4)
-            editor.click(272, 434)
-            app.hover(149, 16)
+            editor.click(720, 418)  # Controller input
+            editor.park()
             time.sleep(1.2)
             view = editor.frame("launch-" + label)
             assert has_return_button(editor, view) == (game_id and metadata), label
             assert not editor.file.exists(), "Controller source leaked into the profile"
             return (
-                editor.region(view, 173, 573, 360, 71),
-                editor.region(view, 594, 280, 553, 237),
+                editor.region(view, 200, 655, 350, 62),
+                editor.region(view, 592, 86, 656, 380),
             )
         finally:
             app.finish()
@@ -1259,9 +1258,9 @@ def stalled_startup(exe, home, output, expected):
         app.start(handoff=("--play", "--steam-input"), timeout=20)
         assert 9 < time.monotonic() - start < 20 and marker.exists()
         editor.size(1360, 810)
-        editor.click(54, 774)
+        editor.open("tools")
         time.sleep(0.45)
-        editor.click(272, 434)
+        editor.click(720, 418)  # Controller input
         time.sleep(0.45)
         # The stalled helper has up to five seconds to exit. Do not click
         # while it is still closing and both input sources are unavailable.
@@ -1271,11 +1270,11 @@ def stalled_startup(exe, home, output, expected):
             timeout=9,
         )
         waiting = editor.frame("service-timeout")
-        editor.click(700, 423)  # Use PadRelay input
-        app.hover(149, 16)
+        editor.click(700, 192)  # Use PadRelay input
+        editor.park()
         time.sleep(1.2)
         direct = editor.frame("service-recovered")
-        area = (604, 320, 550, 104)
+        area = (592, 86, 656, 146)
         assert editor.region(waiting, *area) != editor.region(direct, *area)
         assert input_description(editor, direct) == expected
         assert not editor.file.exists()

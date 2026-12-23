@@ -13,6 +13,7 @@ pub(crate) use map::practice;
 mod photo;
 pub(crate) use photo::{bind_highlights, locate_live as locate};
 mod picker;
+mod pointer;
 mod preview;
 mod repair;
 mod sharing;
@@ -101,8 +102,47 @@ enum AfterPause {
     Input,
 }
 
+/// What the map is for right now, once a page over it closes.
+fn map_hint(w: &App) -> &'static str {
+    if w.get_playing() {
+        "Pause to edit your controls."
+    } else if w.get_testing() {
+        "Testing only. Nothing goes to your game or desktop."
+    } else {
+        "Click any control to edit it."
+    }
+}
+
+/// The pages behind the open one. Back retraces the way here, and the places
+/// on the navigation rail start over.
+#[derive(Default)]
+struct Trail(Vec<SharedString>);
+
+impl Trail {
+    fn place(page: &str) -> bool {
+        matches!(
+            page,
+            "" | "tools" | "settings" | "sharing" | "manage" | "guide"
+        )
+    }
+    fn moved(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        if Self::place(from) || Self::place(to) {
+            self.0.clear();
+        }
+        if let Some(n) = self.0.iter().position(|p| p == to) {
+            self.0.truncate(n);
+        } else if !Self::place(to) {
+            self.0.push(from.into());
+        }
+    }
+}
+
 pub struct Editor {
     book: Workspace,
+    trail: Trail,
     layer: usize,
     source: usize,
     slot: usize,
@@ -119,6 +159,7 @@ pub struct Editor {
     finder: locator::Finder,
     shell: shell::Shell,
     background: background::Background,
+    pointer: pointer::Pointer,
     version: version::Version,
     repair: repair::Repair,
     picker: Picker,
@@ -191,6 +232,7 @@ impl Editor {
             sounds: sounds::Panel::new(&book.store),
             version: version::Version::new(w, book.store.directory(), offline, after_update),
             book,
+            trail: Trail::default(),
             layer: 0,
             source: 0,
             slot: 0,
@@ -206,6 +248,7 @@ impl Editor {
             finder: Default::default(),
             shell: shell::Shell::new(offline),
             background: Default::default(),
+            pointer: Default::default(),
             repair: Default::default(),
             picker: Picker::default(),
             sharing: sharing::Sharing::default(),
@@ -240,11 +283,19 @@ impl Editor {
         state
     }
 
-    pub fn welcome(&self, w: &App) {
+    pub fn welcome(&mut self, w: &App) {
         // Back from a Setup change, Check setup shows its result first.
         if !self.book.recovery && !self.version.outcome_check() && self.book.store.needs_welcome() {
             w.set_welcome(true);
-            w.set_page("guide".into());
+            self.show_guide(w);
+        }
+    }
+    fn show_guide(&mut self, w: &App) {
+        w.set_page("guide".into());
+        w.set_hint("".into());
+        // The first step reports the driver and device access by itself.
+        if let Err(e) = self.check_setup(w) {
+            w.set_hint(e.into());
         }
     }
     fn refresh(&self, w: &App) {
@@ -473,7 +524,8 @@ impl Editor {
             return Ok(());
         }
         match key {
-            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" | "protect-input" => {
+            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" | "protect-input"
+            | "pad-pointer" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }
             "update-format" => {
@@ -724,6 +776,40 @@ impl Editor {
     }
 
     pub fn command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
+        let from = w.get_page();
+        let result = self.dispatch(w, cmd);
+        if cmd != "close" {
+            self.trail.moved(&from, &w.get_page());
+        }
+        result
+    }
+
+    /// Return to the page this one was opened from. Page names double as
+    /// commands, so its form is filled in again.
+    fn back(&mut self, w: &App) -> Result<(), String> {
+        let from = w.get_page();
+        let page = self.trail.0.pop().unwrap_or_default();
+        w.set_page("".into());
+        match page.as_str() {
+            "" => {
+                if w.get_playing() && from == "players" {
+                    // The tray switcher never paused the relay. Leave the new
+                    // session choices in effect and give the player the screen.
+                    w.window().set_minimized(true);
+                }
+                w.set_hint(map_hint(w).into());
+            }
+            "input-advanced" => self.show_advanced_input(w),
+            "double-input" => self.show_game_launch(w),
+            "release" => self.update_command(w, "update-review")?,
+            // Opening Controller input asks a running game to pause.
+            "input" if w.get_playing() => {}
+            page => self.dispatch(w, page)?,
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self, w: &App, cmd: &str) -> Result<(), String> {
         if self.opening {
             return Ok(());
         }
@@ -758,9 +844,10 @@ impl Editor {
                     | "fix-signin-start"
                     | "players"
                     | "quit"
-                    | "updates"
+                    | "settings"
                     | "startup"
                     | "close"
+                    | "map"
                     | "automatic"
             )
         {
@@ -801,7 +888,7 @@ impl Editor {
             "save" | "play" => self.save_controls(w, cmd == "play")?,
             "map" | "cancel-set" => {
                 self.close_panel(w);
-                w.set_hint("Click any control to edit it.".into());
+                w.set_hint(map_hint(w).into());
             }
             "new" | "new-here" => self.switch_panel(w, None, cmd == "new-here")?,
             "switch" | "shortcut" => {
@@ -833,7 +920,7 @@ impl Editor {
                 let n = w.get_editing_switch() as usize;
                 if n > 0
                     && confirm(
-                        "Remove action set?",
+                        "Remove button set?",
                         "Remove this shortcut and its button changes from the draft? You can choose Undo to get them back.",
                     )
                 {
@@ -846,10 +933,14 @@ impl Editor {
                 }
             }
             "undo" | "redo" => self.travel(w, cmd == "redo"),
-            "practice" if !w.get_creating() && !w.get_testing() && !w.get_playing() => {
+            "practice" if !w.get_creating() && !w.get_playing() => {
+                if w.get_testing() {
+                    self.command(w, "edit")?;
+                }
                 w.set_capturing(false);
                 w.set_listening(false);
                 w.set_page("practice".into());
+                w.set_hint("Practice only. Your own controls stay unchanged.".into());
                 practice(w, 16, 0, false);
             }
             "find" => self.find_controls(w),
@@ -864,36 +955,28 @@ impl Editor {
                     );
                 }
             }
-            "close" if w.get_page() == "steam-tutorial" => self.show_advanced_input(w),
-            "close" if matches!(w.get_page().as_str(), "input-advanced" | "double-input") => {
-                self.show_input(w)
-            }
-            "close" => {
-                let quick_switch = w.get_playing() && w.get_page() == "players";
-                w.set_page("".into());
-                if quick_switch {
-                    // The tray switcher never paused the relay. Leave the new
-                    // session choices in effect and give the player the screen.
-                    w.window().set_minimized(true);
-                }
-            }
+            "close" => self.back(w)?,
             _ if cmd == "sharing" || cmd.starts_with("share-") => {
                 return self.share_command(w, cmd);
             }
-            "tools" | "guide" | "players" | "connect" => {
-                if cmd == "players" {
-                    w.set_hint(if w.get_playing() {
-                        "Changes apply now and reset when you quit.".into()
-                    } else {
-                        "These choices last until you quit.".into()
-                    });
-                }
-                if matches!(cmd, "connect" | "guide") {
-                    w.set_connection_guide(cmd == "connect");
-                }
+            "guide" => {
                 w.set_capturing(false);
                 w.set_listening(false);
-                w.set_page(if cmd == "connect" { "guide" } else { cmd }.into());
+                self.show_guide(w);
+            }
+            "tools" | "players" | "connect" => {
+                w.set_hint(
+                    match (cmd, w.get_playing()) {
+                        ("players", true) => "Changes apply now and reset when you quit.",
+                        ("players", false) => "These choices last until you quit.",
+                        (_, true) => "Some tools open after you pause.",
+                        _ => "",
+                    }
+                    .into(),
+                );
+                w.set_capturing(false);
+                w.set_listening(false);
+                w.set_page(cmd.into());
             }
             "input" => self.show_input(w),
             "double-input" if w.get_page() == "input" => self.show_game_launch(w),
@@ -917,7 +1000,7 @@ impl Editor {
             "fix-signin-start" => self.fix_command(w, padrelay::health::Fix::SigninStart)?,
             "startup" => self.shell.toggle_startup(w)?,
             "quit" => self.quit(w)?,
-            _ if cmd == "updates" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
+            _ if cmd == "settings" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
             _ if cmd == "alerts" || cmd.starts_with("alert-") => self.alert_command(w, cmd)?,
             _ if cmd == "locator" || cmd.starts_with("locator-") => self.locator_command(w, cmd)?,
             _ if cmd == "sounds" || cmd.starts_with("sound-") => return self.sound_command(w, cmd),
@@ -952,6 +1035,7 @@ impl Editor {
                 }
             }
             Notice::Protection(status) => self.route.protection(w, status),
+            Notice::Pointing(awake) => self.pointing(awake),
             Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
             Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),
             Notice::Speaker(event) => self.connection_sound(w, event),
@@ -977,9 +1061,7 @@ impl Editor {
                     return;
                 }
                 self.restart(w);
-                w.set_hint(
-                    "Choose Edit to pause game input. Tools lets you switch profiles.".into(),
-                );
+                w.set_hint("Pause to edit. Tools lets you switch profiles while you play.".into());
                 if w.window().is_visible() {
                     self.leave_editor(w);
                 }
@@ -996,6 +1078,7 @@ impl Editor {
                 state,
             } => {
                 self.route.cancel_launch();
+                self.pointer = Default::default();
                 let returning = self.opening && w.get_playing();
                 self.opening = false;
                 self.players.matcher = None;
@@ -1168,6 +1251,7 @@ impl Editor {
         self.input_tick(w);
         self.shell_tick(w);
         self.background_tick(w);
+        self.pointer_tick(w);
         // Let the viewer follow a step in Steam without missing the next one.
         if w.get_page() == "steam-tutorial"
             && w.get_tutorial_running()
@@ -1299,7 +1383,8 @@ impl Editor {
             if edge.slot != self.slot || Some(edge.id) != self.snapshot.ids[self.slot] {
                 continue;
             }
-            let now = self.captured(&edge.frame, held);
+            let seen = self.pointer.without_own(self.slot, edge.frame);
+            let now = self.captured(&seen, held);
             let pressed = now & !held;
             down |= pressed;
             held = now;
@@ -1313,6 +1398,7 @@ impl Editor {
             }
         }
         let frame = self.snapshot.frames[self.slot].unwrap_or_default();
+        let frame = self.pointer.without_own(self.slot, frame);
         let now = self.captured(&frame, held);
         down |= now & !held;
         if let Some(pair) = capture_pair(now, now & !held) {
@@ -1368,4 +1454,30 @@ impl Editor {
 fn capture_pair(held: u64, pressed: u64) -> Option<u64> {
     let clicks = held & ((1 << 26) - 1);
     (clicks.count_ones() == 2 && clicks & pressed != 0).then_some(clicks)
+}
+
+#[cfg(test)]
+mod trail_tests {
+    use super::*;
+
+    #[test]
+    fn back_retraces_the_way_to_a_page() {
+        let mut trail = Trail::default();
+        let mut open = |from: &str, to: &str| {
+            trail.moved(from, to);
+            trail.0.iter().map(|p| p.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(open("", "tools"), Vec::<String>::new());
+        assert_eq!(open("tools", "input"), ["tools"]);
+        assert_eq!(open("input", "input-advanced"), ["tools", "input"]);
+        // The page is already on the way here, so Back must not loop.
+        assert_eq!(open("input-advanced", "input"), ["tools"]);
+        assert_eq!(open("input", "health"), ["tools", "input"]);
+        // A place on the rail starts over, even with a stale way behind it.
+        assert_eq!(open("", "connect"), [""]);
+        assert_eq!(open("connect", "health"), ["", "connect"]);
+        assert_eq!(open("health", "settings"), Vec::<String>::new());
+        assert_eq!(open("settings", "release"), ["settings"]);
+        assert_eq!(open("release", "release"), ["settings"]);
+    }
 }

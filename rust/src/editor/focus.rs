@@ -111,6 +111,18 @@ pub(super) fn editor_focus(app: &App) -> Option<bool> {
         .flatten()
 }
 
+/// PadRelay's own dialogs answer the controller too, so keep an active pointer
+/// while one is open. A locked desktop has no foreground window at all.
+pub(super) fn keeps_pointer(app: &App, active: bool) -> bool {
+    editor_focus(app).unwrap_or_else(|| {
+        #[cfg(windows)]
+        let shown = platform::any_foreground();
+        #[cfg(not(windows))]
+        let shown = true;
+        active && shown && app.window().is_visible() && !app.window().is_minimized()
+    })
+}
+
 #[derive(Default)]
 pub(super) struct GameWindow {
     #[cfg(windows)]
@@ -203,6 +215,11 @@ mod platform {
         } else {
             owner(front).map(|_| false)
         }
+    }
+
+    pub(super) fn any_foreground() -> bool {
+        // SAFETY: this query takes no pointers.
+        unsafe { GetForegroundWindow() != 0 }
     }
 
     fn owner(window: isize) -> Option<u32> {

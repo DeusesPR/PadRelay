@@ -310,7 +310,7 @@ pub(crate) fn normalize_windows_path(path: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn foreground_pid() -> Option<u32> {
+pub(crate) fn foreground_pid() -> Option<u32> {
     type Hwnd = *mut std::ffi::c_void;
     #[link(name = "user32")]
     unsafe extern "system" {

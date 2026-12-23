@@ -23,6 +23,8 @@ pub(crate) use discover::{steam_libraries, steam_roots};
 pub(crate) use select::local_directory;
 mod match_proc;
 mod watch;
+#[cfg(windows)]
+pub(crate) use match_proc::foreground_pid;
 pub use match_proc::{Focus, Matcher};
 pub use watch::{Matching, Players};
 mod select;

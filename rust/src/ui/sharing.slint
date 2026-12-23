@@ -1,5 +1,4 @@
-import { ListView, ScrollView } from "std-widgets.slint";
-import { Check, TextField, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
+import { Check, TextField, Ink, KeyButton, Label, Muted, Field, Divider, Heading, Segments, ListView, ScrollView } from "common.slint";
 
 export struct ShareRow { title:string, detail:string, before:string, kind:int, }
 export struct ShareData {
@@ -13,13 +12,13 @@ component LayoutChoice inherits Rectangle {
     callback select();
     callback roll(length);
     height:62px;
-    background: current ? Ink.surface(#302328) : area.has-hover ? Ink.field : transparent;
-    border-width: keys.has-focus ? 1px : 0px;
-    border-color:Ink.main; border-radius:7px;
+    background: current ? Ink.coral-tint : area.has-hover ? Ink.surface(#20242e) : transparent;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color:Ink.main; border-radius:10px;
     if root.current : Rectangle { x:1px; y:7px; width:3px; height:parent.height - 14px; background:Ink.coral; border-radius:1.5px; }
     VerticalLayout {
         padding-left:14px; padding-right:12px; padding-top:8px; padding-bottom:8px;
-        Label { text:root.record.title; font-weight:600; color:root.current ? Ink.emphasis(#ff9b8d) : Ink.main; }
+        Label { text:root.record.title; font-weight:600; color:Ink.high && root.current ? Ink.coral : Ink.main; }
         Muted { text:root.record.detail; }
     }
     area:=TouchArea {
@@ -48,10 +47,10 @@ component Detail inherits Rectangle {
     private property <length> start:min(164px,root.width * 0.28);
     private property <length> column:max(1px,(root.width - start - 44px) / 2);
     height:max(section ? 43px : 39px, max(value.preferred-height, max(label.preferred-height, previous.preferred-height)) + 18px);
-    background:warning ? Ink.surface(#302328) : transparent;
+    background:warning ? Ink.amber-tint : transparent;
     label:=Muted {
         x:8px; width:max(1px,root.start - 16px);
-        color:root.warning ? Ink.emphasis(#ff9b8d) : Ink.muted;
+        color:root.warning ? Ink.amber : Ink.muted;
         text:root.section ? "" : root.line.title;
         wrap:word-wrap; overflow:clip;
     }
@@ -85,7 +84,7 @@ export component SourceList inherits ListView {
     in property <int> selected;
     in property <int> tab;
     callback pick(int);
-    horizontal-scrollbar-policy:always-off;vertical-stretch:1;
+   vertical-stretch:1;
     changed tab=>{self.content-y=0px;}
     in property <bool> follow-selection;
     function reveal() {
@@ -98,6 +97,7 @@ export component SourceList inherits ListView {
     changed selected=>{root.reveal();}
     changed visible-height=>{root.reveal();}
     for entry[i] in root.records : LayoutChoice {
+        width:root.visible-width - (root.records.length * 62px > root.visible-height ? 14px : 0px);
         record:entry;current:i==root.selected;
         select=>{root.pick(i);}
         roll(d)=>{root.content-y=clamp(root.content-y+clamp(d,-62px,62px),min(0px,root.visible-height - root.content-height),0px);}
@@ -111,7 +111,7 @@ component Report inherits ListView {
     changed title=>{self.content-y=0px;}
     private property <bool> full:data.full;
     changed full=>{self.content-y=0px;}
-    horizontal-scrollbar-policy:always-off;vertical-stretch:1;
+   vertical-stretch:1;
     for entry in root.data.report : Detail {
         line:entry;
         roll(d)=>{root.content-y=clamp(root.content-y+clamp(d,-37px,37px),min(0px,root.visible-height - root.content-height),0px);}
@@ -141,13 +141,12 @@ export component Sharing inherits VerticalLayout {
     spacing:short?7px:tight?12px:18px;
     HorizontalLayout {
         height:38px;spacing:6px;
-        for tabtitle[i] in ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets"] : KeyButton {dense:root.slim;
-            title:tabtitle;
-            selected:root.data.tab==i;
-            quiet:!self.selected;
-            hit=>{root.change("share-tab",i);}
+        Segments {
+            dense:root.slim; current:root.data.tab;
+            items:root.data.tab==6 ? ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets", "Imported"] :
+                ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets"];
+            picked(i)=>{if i<6 {root.change("share-tab",i);}}
         }
-        if root.data.tab==6 : KeyButton {dense:root.slim;title:"Imported";selected:true;}
         Rectangle {horizontal-stretch:1;}
         if root.data.tab>0 && root.data.tab<5 : KeyButton {dense:root.slim;
             title:"Refresh"; icon:@image-url("icons/update.svg"); quiet:true;
@@ -161,7 +160,6 @@ export component Sharing inherits VerticalLayout {
             width:34%;
             spacing:root.tight?12px:18px;
             if root.save || root.data.copying : save-panel:=ScrollView {
-                horizontal-scrollbar-policy:always-off;
                 content-height:max(save-panel.visible-height, name-form.preferred-height);
                 name-form:=VerticalLayout {
                     width:save-panel.visible-width; height:save-panel.content-height;
@@ -197,7 +195,7 @@ export component Sharing inherits VerticalLayout {
                     if !root.short : Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
                     if !root.short && root.save : Divider {}
                     if !root.short && root.save : Label {text:"Share with another player";font-weight:700;}
-                    if !root.short && root.save : Muted {text:root.data.extended ? "Export layout keeps your settings on Windows and Linux. Export for Legacy shows what will change for PadRelay Legacy." : "Choose Export layout and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
+                    if !root.short && root.save : Muted {text:root.data.extended ? "Export keeps your settings on Windows and Linux. Export for Legacy shows what will change for PadRelay Legacy." : "Choose Export and send the JSON file. They can import it on Windows or Linux.";wrap:word-wrap;}
                     if !root.short : Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
                     Rectangle {vertical-stretch:1;}
                 }
@@ -239,20 +237,16 @@ export component Sharing inherits VerticalLayout {
             }
         }
         Rectangle {
-            horizontal-stretch:1; background:Ink.panel; border-radius:12px;
-            border-color:Ink.hairline; border-width:1px;
+            horizontal-stretch:1; background:Ink.panel; border-radius:14px;
+            border-color:Ink.high ? Ink.main : #242833; border-width:1px;
             VerticalLayout {
                 padding:root.short?8px:root.tight?14px:20px;spacing:root.short?5px:root.tight?10px:14px;
                 if root.data.ready : HorizontalLayout {
                     height:root.save ? 28px : 34px;spacing:4px;
                     Heading {text:root.data.title;horizontal-stretch:1;font-size:19px;min-width:50px;}
-                    if !root.save : KeyButton {dense:root.slim;
-                        title:"Changes"; selected:!root.data.full; quiet:!self.selected;
-                        hit=>{root.change("share-view",0);}
-                    }
-                    if !root.save : KeyButton {dense:root.slim;
-                        title:"All controls"; selected:root.data.full; quiet:!self.selected;
-                        hit=>{root.change("share-view",1);}
+                    if !root.save : Segments {
+                        height:34px; dense:true; items:["Changes","All controls"]; current:root.data.full ? 1 : 0;
+                        picked(i)=>{root.change("share-view",i);}
                     }
                 }
                 if root.data.ready : Report {data:root.data;}

@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use super::{
-    BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, COLOR_CORAL, COLOR_TEXT_MAIN, COLOR_TEXT_MUTED,
-    Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
+    BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, BASE_TEXT_LEFT, COLOR_AMBER, COLOR_TEXT_MAIN,
+    COLOR_TEXT_MUTED, Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
     paint_card_chrome_bgra, scale_px, stack_work_area,
 };
 
@@ -549,10 +549,9 @@ fn render_popup_dib(req: &PopupRequest, dpi: i32) -> Option<DibSurface> {
         (0, 0)
     };
 
-    let text_left = scale_px(24, dpi);
-    let caption_left = scale_px(38, dpi); // leaves room for status dot at x=28
+    let text_left = scale_px(BASE_TEXT_LEFT, dpi);
     let right_pad = scale_px(18, dpi);
-    let needed_w = (caption_left + cap_w + right_pad).max(text_left + pri_w + right_pad);
+    let needed_w = text_left + cap_w.max(pri_w) + right_pad;
     let width = needed_w.clamp(min_w, max_w);
 
     let Some(mut dib) = DibSurface::new(width, height) else {
@@ -567,17 +566,17 @@ fn render_popup_dib(req: &PopupRequest, dpi: i32) -> Option<DibSurface> {
 
     unsafe {
         SetBkMode(dib.hdc, TRANSPARENT_BK);
-        let right = (width - scale_px(14, dpi)).max(caption_left + 1);
+        let right = (width - scale_px(14, dpi)).max(text_left + 1);
 
         let cap_color = if req.battery {
-            colorref(COLOR_CORAL)
+            colorref(COLOR_AMBER)
         } else {
             colorref(COLOR_TEXT_MUTED)
         };
         let prev = SelectObject(dib.hdc, caption_font);
         SetTextColor(dib.hdc, cap_color);
         let mut cap_rc = WinRect {
-            left: caption_left,
+            left: text_left,
             top: scale_px(10, dpi),
             right,
             bottom: scale_px(29, dpi),
@@ -1128,7 +1127,7 @@ mod tests {
     }
 
     #[test]
-    fn offscreen_dib_renders_mint_and_coral_cards_without_windows() {
+    fn offscreen_dib_renders_mint_and_amber_cards_without_windows() {
         for (dpi, battery, title, msg) in [
             (96, false, "Active", "Driving"),
             (144, false, "Restored", "Base controls"),
@@ -1172,7 +1171,7 @@ mod tests {
             // Verify high-contrast text pixels were drawn (bright luminance inside text area).
             let mut bright_text_px = 0usize;
             let mut accent_px = 0usize;
-            let accent = if battery { COLOR_CORAL } else { COLOR_MINT };
+            let accent = if battery { COLOR_AMBER } else { COLOR_MINT };
             for y in 0..h {
                 for x in 0..w {
                     let i = (y * w + x) as usize * 4;
@@ -1180,7 +1179,12 @@ mod tests {
                     if a == 255 && r == accent[0] && g == accent[1] && b == accent[2] {
                         accent_px += 1;
                     }
-                    if a == 255 && x >= scale_px(24, dpi) && r > 180 && g > 180 && b > 180 {
+                    if a == 255
+                        && x >= scale_px(BASE_TEXT_LEFT, dpi)
+                        && r > 180
+                        && g > 180
+                        && b > 180
+                    {
                         bright_text_px += 1;
                     }
                 }

@@ -1,5 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
-import { Choice, Heading, Ink, KeyButton, Label, Muted } from "common.slint";
+import { Choice, Heading, Ink, KeyButton, Label, Muted, Card, Divider, SettingRow } from "common.slint";
 
 export struct ReleaseInfo {
     available: string,
@@ -31,132 +30,87 @@ export component ReleasePanel inherits VerticalLayout {
     in property <bool> offered: root.info.available!="";
     callback command(string);
     callback choose(int);
-    spacing: root.small ? 12px : 20px;
-    HorizontalLayout {
-        spacing: 12px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 4px;
-            Heading {
-                text: root.offered ? "PadRelay  " + root.info.available : root.status;
-                font-size: 19px;
+    spacing: root.small ? 12px : 16px;
+    alignment: start;
+    Card {
+        inset: root.small ? 14px : 18px;
+        HorizontalLayout {
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center; spacing: 4px;
+                Heading { text: root.offered ? "PadRelay " + root.info.available : root.status; font-size: 19px; }
+                Muted { text: "You have " + root.installed + (root.info.size != "" ? "  ·  " + root.info.size + " download" : ""); }
             }
-            Muted { text: "Your version  " + root.installed; }
-        }
-        if root.offered : KeyButton {
-            width: 172px; height: 38px; title: "View release notes";
-            enabled: !root.checking && !root.active;
-            hit => { root.command("update-view"); }
-        }
-        KeyButton {
-            width: 150px; height: 38px;
-            icon: @image-url("icons/update.svg");
-            title: root.checking ? "Checking…" : "Check again";
-            enabled: !root.checking && !root.active;
-            hit => { root.command("update-check"); }
-        }
-    }
-    if root.info.formats.length > 0 : Rectangle {
-        border-radius: 12px; border-color: Ink.hairline; border-width: 1px;
-        background: Ink.panel;
-        min-height: root.small ? 130px : 152px;
-        VerticalLayout {
-            padding: root.small ? 14px : 20px;
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 14px;
-                if root.info.formats.length > 1 : Choice {
-                    width: 212px; height: 38px;
-                    field-label: "Package format"; model: root.info.formats;
-                    enabled: !root.active;
-                    selection: root.info.selected;
-                    chosen(i) => { root.choose(i); }
-                }
-                if root.info.formats.length == 1 : Label {
-                    width: 212px; height: 38px;
-                    text: root.info.formats[0]; color: Ink.mint; font-weight: 600;
-                }
-                Label { text: root.info.name; font-weight: 600; horizontal-stretch: 1; }
-                Muted { text: root.info.size; }
-            }
-            HorizontalLayout {
-                spacing: 14px;
-                Muted { text: "SHA-256"; }
-                Label { text: root.info.digest; font-size: 14px; horizontal-stretch: 1; }
-            }
-            if !root.active : Muted {
-                text: root.info.saved ?
-                    (root.info.saved-note != "" ? root.info.saved-note : "Saved and verified.") :
-                    "PadRelay checks the file size and SHA-256 against GitHub and the published checksum.";
-                color: root.info.saved ? Ink.mint : Ink.muted;
-                wrap: word-wrap;
-            }
-            if root.active : HorizontalLayout {
-                spacing: 15px;
-                Label { text: root.info.reviewing ? (root.info.auto-quit ? "Verifying and starting the update" : "Verifying and opening package") : root.info.progress>0 ? "Downloading" : "Checking release"; }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Rectangle {
-                        height: 6px; background: Ink.hairline; border-radius: 3px;
-                        Rectangle { x: 0px; width: parent.width * root.info.progress / 100; background: Ink.mint; border-radius: 3px; }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if !root.active : KeyButton {
+                        icon: @image-url("icons/update.svg"); quiet: root.offered;
+                        title: root.checking ? "Checking…" : "Check again";
+                        enabled: !root.checking;
+                        hit => { root.command("update-check"); }
+                    }
+                    if root.active : KeyButton { title: "Cancel"; hit => { root.command("update-cancel"); } }
+                    if !root.active && root.info.formats.length > 0 : KeyButton {
+                        primary: true;
+                        title: root.info.saved ? (root.info.auto-quit ? "Install & restart" : "Open package") :
+                            (root.info.auto-quit ? "Update & restart" : "Download & open");
+                        enabled: !root.checking && !root.unsaved && !(root.info.saved && root.info.playing && root.info.auto-quit);
+                        hit => { root.command(root.info.saved ? "update-open" : "update-download"); }
                     }
                 }
-                Label { text: root.info.progress + "%"; color: Ink.mint; }
             }
         }
-    }
-    if root.info.formats.length == 0 && root.offered : Label {
-        color: Ink.muted;
-        text: root.checking ? "Checking the available packages on GitHub…" :
-            "No verified package is available for this system. Review the release notes or check again.";
-        wrap: word-wrap;
-    }
-    if root.info.problem!="" : Label { text: root.info.problem; color: Ink.coral; wrap:word-wrap; }
-    if root.info.notes!="" : Rectangle {
-        vertical-stretch: 1; min-height: 72px;
-        border-radius: 12px; border-color: Ink.hairline; border-width: 1px;
-        background: Ink.panel;
-        notes := ScrollView {
-            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
-            horizontal-scrollbar-policy: always-off;
-            content-height: text.preferred-height;
-            text := VerticalLayout {
-                width: notes.visible-width; height: self.preferred-height;
-                padding: root.small ? 14px : 18px; spacing: 6px;
-                Label { text: "What’s new in " + root.info.available; font-weight: 700; }
-                Muted { text: root.info.notes; wrap: word-wrap; }
+        if root.active : HorizontalLayout {
+            spacing: 15px;
+            Label { text: root.info.reviewing ? (root.info.auto-quit ? "Verifying and starting the update" : "Verifying and opening package") : root.info.progress>0 ? "Downloading" : "Checking release"; }
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center;
+                Rectangle {
+                    height: 6px; background: Ink.hairline; border-radius: 3px;
+                    Rectangle { x: 0px; width: parent.width * root.info.progress / 100; background: Ink.mint; border-radius: 3px; }
+                }
             }
+            Label { text: root.info.progress + "%"; color: Ink.mint; }
         }
-    }
-    if root.info.notes=="" : Rectangle { vertical-stretch: 1; }
-    HorizontalLayout {
-        spacing: 14px;
-        Muted {
-            horizontal-stretch: 1;
+        if root.offered : Muted {
             wrap: word-wrap;
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
                 root.unsaved ? "Save or undo your edits before downloading an update." :
                 root.info.playing && root.info.auto-quit ? "Stop playing to install: updating closes PadRelay and its virtual controller. You can download now." :
                 root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens; your profiles are kept. Setup asks first if a game is running." :
                     "Verified and ready. Install the package, then restart PadRelay.") :
-                root.info.formats.length>0 ? (root.info.auto-quit ? "Downloads and verifies, then PadRelay closes, updates and reopens. Setup asks first if a game is running." :
-                    "Downloads and verifies automatically, then opens the package or its folder.") : "";
+                root.info.formats.length>0 ? (root.info.auto-quit ? "PadRelay downloads and verifies the update, then closes, updates and reopens. Setup asks first if a game is running." :
+                    "PadRelay downloads and verifies the package, then opens it or its folder.") :
+                root.checking ? "Checking the available packages on GitHub…" :
+                "No verified package is available for this system. Review the release notes or check again.";
         }
-        if root.active : KeyButton {
-            width: 176px; height: 40px; title: "Cancel";
-            hit => {root.command("update-cancel");}
+        if root.info.problem != "" : Label { text: root.info.problem; color: Ink.amber; wrap: word-wrap; }
+        if root.info.formats.length > 0 : Divider {}
+        if root.info.formats.length > 0 : SettingRow {
+            title: root.info.name;
+            detail: root.info.saved ? (root.info.saved-note != "" ? root.info.saved-note : "Saved and verified.") : "SHA-256 " + root.info.digest;
+            detail-color: root.info.saved ? Ink.mint : Ink.muted;
+            if root.info.formats.length > 1 : Choice {
+                width: 212px;
+                field-label: "Package format"; model: root.info.formats;
+                enabled: !root.active;
+                selection: root.info.selected;
+                chosen(i) => { root.choose(i); }
+            }
         }
-        if !root.active : KeyButton {
-            width: 178px; height: 40px; title: "Back to updates";
-            hit => {root.command("updates");}
+    }
+    if root.offered : Card {
+        inset: root.small ? 14px : 18px;
+        HorizontalLayout {
+            spacing: 12px;
+            Heading { text: "What’s new"; font-size: 17px; horizontal-stretch: 1; }
+            KeyButton {
+                title: "View on GitHub"; enabled: !root.checking && !root.active;
+                hit => { root.command("update-view"); }
+            }
         }
-        if !root.active && root.info.formats.length > 0 : KeyButton {
-            width: 208px; height: 40px; primary: true;
-            title: root.info.saved ? (root.info.auto-quit ? "Install & restart" : "Open package") :
-                (root.info.auto-quit ? "Update & restart" : "Download & open");
-            enabled: !root.checking && !root.unsaved && !(root.info.saved && root.info.playing && root.info.auto-quit);
-            hit => {root.command(root.info.saved ? "update-open" : "update-download");}
-        }
+        Label { text: root.info.notes != "" ? root.info.notes : "The release page lists the changes."; wrap: word-wrap; color: Ink.text(#d4d9e6); }
     }
 }

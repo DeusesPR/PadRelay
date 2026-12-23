@@ -88,8 +88,9 @@ Assert-True (([regex]::Matches($iss, 'DeleteFile\s*\(')).Count -eq 1) 'Setup may
 Assert-Match $iss 'DeleteFile\(DriverTempPath\(\)\)' 'Temporary driver cleanup must use DriverTempPath().'
 Assert-Match $iss "(?s)PrepareLegacyAction\(WizardSilent, LegacyPresentAtStart, UserChoseLegacyRemove\(\)\);.*?if Action <> 'remove' then.*?DetectLegacyInstall\(VersionNow, UninsNow, DirNow\).*?CanOpenPathForWrite\(AddBackslash\(DirNow\) \+ 'PadRelay\.exe', Reason\).*?PreserveUsbipBeforeLegacyUninstall\(\);.*?Exec\(UninsNow, LegacyUninstallOptions, '', SW_HIDE, ewWaitUntilTerminated, Status\)" 'Legacy removal must be guarded by policy, path validation, busy check, and driver preservation.'
 Assert-Match $iss "(?s)PrepareDriverChange\(WizardSilent, DriverPresentAtStart, UserChoseDriverInstall\(\)\);.*?if Action <> 'install' then.*?AcquireDriver\(Verified\).*?UsbipDriverPresent\(VersionNow\).*?ShellExec\('runas', DriverTempPath\(\), DriverOptions," 'Driver install must follow a silent/existing-driver guard, verification, and a second presence check.'
-Assert-Match $iss "(?s)DriverChoicePage\.SelectedValueIndex := 1;.*?if ChangeMode = 'driver' then\s+DriverChoicePage\.SelectedValueIndex := 0;" 'Skip must be the default; Install is preselected only after Install driver in Check setup.'
-Assert-Match $iss 'Skip the driver\. I can still edit and test' 'The choice page must offer skip and still allow editing and testing.'
+Assert-True (([regex]::Matches($iss, 'DriverChoicePage\.SelectedValueIndex := (\d)') | ForEach-Object { $_.Groups[1].Value }) -join '' -eq '0') 'Install must be the default, so games can use the controller.'
+Assert-Match $iss 'Not now\. I can still set up and test my controls' 'The choice page must offer to go on without the driver.'
+Assert-NotMatch $iss '(?m)^LicenseFile=' 'The GPL needs no agreement to use PadRelay. Setup installs the licence text instead.'
 Assert-Match $iss 'procedure OfferDriverInstall\(\);' 'Driver setup must be a procedure so it cannot abort PrepareToInstall by returning an error.'
 Assert-Match $iss '(?s)Result := CheckInstallFiles\(\);\s+if \(Result <> ''''\) and WizardSilent and \(not UpdateMode\) then\s+Result := CloseRunningPadRelay\(\)\s+else if Result <> '''' then\s+begin\s+if RetryFileCheck\(Result\) then\s+Result := CheckInstallFiles\(\)\s+else\s+(?://[^\r\n]*\s+)*Result := ''Setup was canceled\. PadRelay was not changed\.'';\s+end;\s+if Result <> '''' then\s+Exit;.*?RemoveLegacyIfChosen\(\);\s+OfferDriverInstall\(\);' 'PrepareToInstall may block only on files in use, not on a skipped or failed driver or Legacy removal.'
 $closeRunning = Get-Content -LiteralPath (Join-Path $packagingDir 'CloseRunning.iss') -Raw
@@ -100,8 +101,7 @@ Assert-Match $closeRunning "PadRelayQuitEvent = 'Local\\PadRelay\.9D3AF7D3-1AC5-
 Assert-Match $iss '(?s)function RetryFileCheck.*?Problem := CloseRunningPadRelay\(\);.*?TaskDialogMsgBox' 'Setup must close PadRelay automatically before asking the player anything.'
 Assert-Match $iss "(?s)function CloseRunningPadRelay\(\): String;.*?if TerminalPadRelayRunningIn\(ExpandConstant\('\{app\}'\)\) then\s+Exit;\s+if AskPadRelayToQuit\(\) then" 'Setup must never signal quit or close anything while a terminal PadRelay session (game launch, configure, run) is running.'
 Assert-Match $iss 'Parameters: "--after-update"; WorkingDir: "\{app\}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate' 'An in-app update must reopen PadRelay when it finishes.'
-Assert-Match $iss "(?s)function ShouldSkipPage.*?if UpgradeAtStart and \(\(PageID = wpLicense\)" 'Updates must skip the pages already answered.'
-$upgradeSkip = [regex]::Match($iss, '(?s)if UpgradeAtStart and \(\(PageID = wpLicense\).*?\bthen\b').Value
+$upgradeSkip = [regex]::Match($iss, '(?s)if UpgradeAtStart and \(\(PageID = wpSelectDir\).*?\bthen\b').Value
 Assert-True ($upgradeSkip -and $upgradeSkip -notmatch 'LegacyChoicePage|DriverChoicePage') 'Updates must still ask about PadRelay Legacy and a missing driver.'
 Assert-Match $closeRunning 'StartsWith\(\$d, \[StringComparison\]::OrdinalIgnoreCase\)' 'Setup may only close PadRelay processes started from its own install folder.'
 
@@ -183,7 +183,7 @@ foreach ($requiredFile in @(
 Assert-Match $iss '(?m)^Name:\s*desktopicon;' 'Installer must offer an optional desktop shortcut task.'
 Assert-Match $iss '(?m)^Filename:\s*"\{app\}\\PadRelay-Next\.exe".*postinstall' 'Installer must offer optional postinstall launch.'
 Assert-Match $iss 'usbip-win2' 'Installer must include clear usbip-win2 first-use guidance.'
-Assert-Match $iss '%APPDATA%\\PadRelay-Next' 'Installer guidance must document separate PadRelay-Next config path.'
+Assert-Match $guide '%APPDATA%\\PadRelay-Next' 'The guide must say where profiles are kept.'
 
 Write-Host 'Static .iss checks passed.'
 

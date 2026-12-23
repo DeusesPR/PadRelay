@@ -231,6 +231,12 @@ class Window:
         self._event(X.ButtonRelease, 1)
         time.sleep(0.16)
 
+    def scroll(self, notches):
+        """Turn the wheel down where the pointer is."""
+        for _ in range(notches):
+            self._event(X.ButtonPress, 5)
+            self._event(X.ButtonRelease, 5)
+
     def key(self, name, ctrl=False):
         if ctrl:
             self._event(X.KeyPress, self.d.keysym_to_keycode(XK.XK_Control_L))

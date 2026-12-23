@@ -210,6 +210,11 @@ impl Editor {
     pub(super) fn setup(&mut self, w: &App) -> Result<(), String> {
         w.set_page("health".into());
         self.version.clear_signin_error(w);
+        self.check_setup(w)
+    }
+
+    /// Check setup and the Guide share one scan.
+    pub(super) fn check_setup(&mut self, w: &App) -> Result<(), String> {
         if self.tools.health.is_some() {
             return Ok(());
         }
@@ -246,9 +251,10 @@ impl Editor {
             report: None,
         });
         w.set_checking(true);
+        w.set_setup_state(3);
         w.set_setup_summary("".into());
         w.set_setup_lines(Default::default());
-        if w.get_signin_error().is_empty() {
+        if w.get_page() == "health" && w.get_signin_error().is_empty() {
             w.set_hint("Checking local setup…".into());
         }
         Ok(())
@@ -276,6 +282,9 @@ impl Editor {
         if let Some(check) = &mut self.tools.health {
             match check.poll(Instant::now()) {
                 Ok(Some(health)) => {
+                    let problem = health.lines.iter().find(|l| l.state == State::Warning);
+                    w.set_setup_state(if problem.is_some() { 2 } else { 1 });
+                    w.set_setup_headline(problem.map_or("", |l| l.title.as_ref()).into());
                     w.set_setup_summary(health.summary().into());
                     w.set_setup_lines(model(health.lines.into_iter().map(|line| ReportLine {
                         fix: line.fix().map_or("", super::repair::key).into(),
@@ -297,7 +306,10 @@ impl Editor {
                 Err(_) => {
                     self.tools.health = None;
                     w.set_checking(false);
-                    w.set_hint("Setup check was interrupted. Try Check again.".into());
+                    w.set_setup_state(0);
+                    if w.get_page() == "health" {
+                        w.set_hint("Setup check was interrupted. Try Check again.".into());
+                    }
                 }
             }
         }

@@ -152,7 +152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if login {
         deferred = state.borrow_mut().login(&w);
     } else if !offline {
-        state.borrow().welcome(&w);
+        state.borrow_mut().welcome(&w);
     }
     let timer = Rc::new(Timer::default());
     let control = Rc::downgrade(&timer);

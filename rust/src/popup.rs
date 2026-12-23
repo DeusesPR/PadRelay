@@ -28,12 +28,14 @@ mod windows;
 pub(crate) use windows::work_area;
 
 /// PadRelay dark palette (aligned with `src/ui/common.slint` `Ink`).
-pub(crate) const COLOR_PANEL: [u8; 3] = [0x19, 0x1b, 0x22]; // #191b22
-pub(crate) const COLOR_BORDER: [u8; 3] = [0x32, 0x35, 0x40]; // #323540
-pub(crate) const COLOR_TEXT_MAIN: [u8; 3] = [0xf6, 0xf7, 0xfb]; // #f6f7fb
-pub(crate) const COLOR_TEXT_MUTED: [u8; 3] = [0xb2, 0xb9, 0xca]; // #b2b9ca
-pub(crate) const COLOR_MINT: [u8; 3] = [0x6c, 0xe7, 0xbf]; // #6ce7bf
-pub(crate) const COLOR_CORAL: [u8; 3] = [0xff, 0x77, 0x67]; // #ff7767
+pub(crate) const COLOR_PANEL: [u8; 3] = [0x19, 0x1c, 0x24];
+pub(crate) const COLOR_BORDER: [u8; 3] = [0x3a, 0x40, 0x4f];
+pub(crate) const COLOR_TEXT_MAIN: [u8; 3] = [0xf5, 0xf6, 0xfb];
+pub(crate) const COLOR_TEXT_MUTED: [u8; 3] = [0xae, 0xb5, 0xc7];
+pub(crate) const COLOR_MINT: [u8; 3] = [0x6c, 0xe7, 0xbf];
+pub(crate) const COLOR_AMBER: [u8; 3] = [0xff, 0xc2, 0x7a];
+const COLOR_MINT_TINT: [u8; 3] = [0x17, 0x35, 0x2e];
+const COLOR_AMBER_TINT: [u8; 3] = [0x35, 0x29, 0x1a];
 
 pub(crate) const DEFAULT_SET_DURATION_MS: u32 = 2_000;
 pub(crate) const DEFAULT_BATTERY_DURATION_MS: u32 = 4_000;
@@ -41,9 +43,11 @@ pub(crate) const MIN_DURATION_MS: u32 = 250;
 pub(crate) const MAX_DURATION_MS: u32 = 30_000;
 
 pub(crate) const BASE_MIN_WIDTH: i32 = 218;
-pub(crate) const BASE_MAX_WIDTH: i32 = 336;
+pub(crate) const BASE_MAX_WIDTH: i32 = 400;
 pub(crate) const BASE_HEIGHT: i32 = 64;
-pub(crate) const BASE_RADIUS: i32 = 12;
+pub(crate) const BASE_RADIUS: i32 = 14;
+/// Both lines start here, right of the status mark.
+pub(crate) const BASE_TEXT_LEFT: i32 = 58;
 pub(crate) const BASE_MARGIN: i32 = 20;
 pub(crate) const BASE_STACK_GAP: i32 = 10;
 
@@ -337,9 +341,8 @@ fn rounded_rect_coverage(x: i32, y: i32, width: i32, height: i32, radius: f32) -
     (cov * 255.0 + 0.5) as u8
 }
 
-/// Paints the opaque card chrome (dark panel, 1px hairline border, rounded
-/// left accent bar, and circular status indicator dot) into a top-down
-/// little-endian BGRA buffer (`width * height * 4` bytes).
+/// Paints the opaque card chrome (dark panel, 1px hairline border and a round
+/// status mark) into a top-down little-endian BGRA buffer (`width * height * 4` bytes).
 pub(crate) fn paint_card_chrome_bgra(
     buf: &mut [u8],
     width: i32,
@@ -356,21 +359,17 @@ pub(crate) fn paint_card_chrome_bgra(
         return;
     }
 
-    let accent = if battery { COLOR_CORAL } else { COLOR_MINT };
+    let (accent, tint) = if battery {
+        (COLOR_AMBER, COLOR_AMBER_TINT)
+    } else {
+        (COLOR_MINT, COLOR_MINT_TINT)
+    };
     let radius = scale_px(BASE_RADIUS, dpi) as f32;
     let border_px = (scale_px(1, dpi)).max(1) as f32;
 
-    // Left vertical accent pill.
-    let bar_x0 = scale_px(10, dpi);
-    let bar_w = scale_px(4, dpi).max(3);
-    let bar_y0 = scale_px(12, dpi);
-    let bar_y1 = (height - scale_px(12, dpi)).max(bar_y0 + 8);
-    let bar_r = (bar_w as f32 * 0.5).max(1.5);
-
-    // Small status dot on the caption row.
-    let dot_r = (scale_px(4, dpi) as f32).max(3.0);
-    let dot_cx = scale_px(28, dpi) as f32;
-    let dot_cy = scale_px(20, dpi) as f32;
+    // A tinted disc with a solid center, centered beside both lines.
+    let mark = [scale_px(33, dpi) as f32, height as f32 * 0.5];
+    let discs = [(scale_px(15, dpi), tint), (scale_px(5, dpi), accent)];
 
     for y in 0..height {
         for x in 0..width {
@@ -396,22 +395,9 @@ pub(crate) fn paint_card_chrome_bgra(
             };
             let mut rgb = lerp_rgb(COLOR_PANEL, COLOR_BORDER, border_mix);
 
-            // Left accent pill.
-            if x >= bar_x0 - 1 && x <= bar_x0 + bar_w + 1 && y >= bar_y0 - 1 && y <= bar_y1 + 1 {
-                let cov =
-                    rounded_rect_coverage(x - bar_x0, y - bar_y0, bar_w, bar_y1 - bar_y0, bar_r);
-                if cov > 0 {
-                    rgb = lerp_rgb(rgb, accent, cov as f32 / 255.0);
-                }
-            }
-
-            // Status dot next to the caption.
-            let ddx = px - dot_cx;
-            let ddy = py - dot_cy;
-            let ddist = (ddx * ddx + ddy * ddy).sqrt() - dot_r;
-            if ddist < 0.75 {
-                let cov = (0.5 - ddist).clamp(0.0, 1.0);
-                rgb = lerp_rgb(rgb, accent, cov);
+            let from_mark = (px - mark[0]).hypot(py - mark[1]);
+            for (radius, color) in discs {
+                rgb = lerp_rgb(rgb, color, radius as f32 + 0.5 - from_mark);
             }
 
             buf[idx] = rgb[2];
@@ -737,7 +723,7 @@ mod tests {
 
             let mut smooth = 0usize;
             let mut accent_px = 0usize;
-            let target = if battery { COLOR_CORAL } else { COLOR_MINT };
+            let target = if battery { COLOR_AMBER } else { COLOR_MINT };
             for px in buf.as_chunks::<4>().0 {
                 let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
                 if a > 0 && a < 255 {
@@ -748,7 +734,7 @@ mod tests {
                 }
             }
             assert!(smooth >= 12, "expected anti-aliased corner pixels");
-            assert!(accent_px >= 60, "expected accent bar + dot pixels");
+            assert!(accent_px >= 60, "expected the status mark");
         }
     }
 

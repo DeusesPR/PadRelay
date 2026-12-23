@@ -3,15 +3,18 @@ import { ReleasePanel, ReleaseInfo } from "update.slint";
 import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { ShortcutPanel } from "shortcut.slint";
-import { Palette, ScrollView } from "std-widgets.slint";
-import { Choice, Check, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Nav, Field, Divider } from "common.slint";
+import { Palette } from "std-widgets.slint";
+import { Choice, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Divider, Segments, Badge, ScrollView } from "common.slint";
+import { Rail, PadLegend } from "shell.slint";
+import { Settings } from "settings.slint";
+import { Tools } from "tools.slint";
 import { Cap, Point, Deck, Highlight, Pen, Trace, Overlay, Paddles } from "deck.slint";
 import { AxisTabs, AxisPanel } from "tuning.slint";
 import { GyroControls } from "gyro.slint";
 import { BindingPanel } from "binding.slint";
 import { MappingLesson } from "practice.slint";
 
-import { Calibrate, MenuItem, Setup, ReportLine } from "service.slint";
+import { Calibrate, Setup, ReportLine } from "service.slint";
 import { ControllerSounds, SoundForm } from "sounds.slint";
 import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
@@ -21,9 +24,9 @@ import { ControllerInput, AdvancedInput, GameLaunch } from "input.slint";
 import { SteamPlayer } from "steam-player.slint";
 import { SteamLesson } from "steam-movie.slint";
 import { Connection, LinkInfo } from "connection.slint";
-import { Guide } from "guide.slint";
+import { Guide, ConnectGuide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
-import { GameProfiles, ManagedGames, PlayerProfiles } from "profiles.slint";
+import { GameProfiles, ManagedGames, PlayerProfiles, Backups } from "profiles.slint";
 export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
@@ -40,15 +43,15 @@ component PageBody inherits ScrollView {
     in property <string> section;
     in property <length> form-height;
     in property <length> scrollbar-gutter;
+    in property <length> inset;
     out property <length> measured-height: form.preferred-height;
     changed section => {self.content-y = 0px;}
     vertical-stretch: 1;
-    horizontal-scrollbar-policy: always-off;
     content-height: max(self.visible-height, self.form-height);
     form := VerticalLayout {
         width: root.visible-width;
         height: root.content-height;
-        padding-right: root.scrollbar-gutter;
+        padding-top: root.inset; padding-bottom: root.inset; padding-right: root.scrollbar-gutter;
         @children
     }
 }
@@ -85,8 +88,10 @@ export component App inherits Window {
     in property <bool> welcome;
     in property <[Point]> practice-points;
     in property <string> practice-result;
-    in-out property <bool> connection-guide;
     in property <bool> has-tray;
+    // The controller can point and select in this window, and does right now.
+    in property <bool> pad-pointer: true;
+    in property <bool> pad-pointing;
     in property <bool> can-startup;
     in property <bool> startup;
     in property <bool> show-signin;
@@ -158,6 +163,10 @@ export component App inherits Window {
     in property <string> hint;
     in property <[ReportLine]> setup-lines;
     in property <string> setup-summary;
+    // The check behind the Guide's first step: 0 not run, 1 ready, 2 needs
+    // attention, 3 checking. The headline is the first thing to fix.
+    in property <int> setup-state;
+    in property <string> setup-headline;
     in property <string> fixing;
     in-out property <int> fix-progress: -1;
     in property <bool> checking;
@@ -193,7 +202,8 @@ export component App inherits Window {
     in-out property <bool> tutorial-running;
     private property <int> tutorial-position;
     changed page => {
-        if (page=="" || page=="tools" || page=="guide" || page=="input" || input-subpage) && !ask-resume {shortcuts.focus();}
+        // These pages focus their own search field or player.
+        if page!="find" && page!="games" && page!="manage" && page!="sharing" && page!="steam-tutorial" && !ask-resume {shortcuts.focus();}
         if root.page != "steam-tutorial" {
             root.tutorial-running = false;
             if root.tutorial-position >= SteamLesson.length-ms { root.tutorial-position = 0; }
@@ -276,7 +286,10 @@ export component App inherits Window {
     private property <bool> focus-face: side-open && (!playing || parked-edit) && self.width < 1100px;
     private property <int> selected-face: mark<0 || mark==4 || mark==5 ? last-view :
         (mark>=15 && mark<=18) || (mark>=22 && mark<=25) || mark==28 || mark==29 ? 2 : 1;
-    out property <int> side: !focus-face ? map-view : panel-view>=0 ? panel-view :
+    // Two faces beside the panel would push it off the edge of a small
+    // window. Offer Both again as soon as there is room or it closes.
+    private property <bool> room-for-both: !focus-face || self.width - rail-width - 330px > 2 * 228px;
+    out property <int> side: !focus-face ? map-view : panel-view>0 || (panel-view==0 && room-for-both) ? panel-view :
         map-view==0 ? selected-face : map-view;
     changed focus-face => { self.panel-view = -1; }
     in-out property <int> example;
@@ -295,28 +308,44 @@ export component App inherits Window {
     private property <bool> editing: !testing && (!playing || parked-edit);
     private property <int> mark: !editing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
     private property <bool> narrow: self.width < 1150px;
+    // A full top bar gives up the icons on Save and Play first, then the two
+    // lists shrink. Play must never slide past the edge of the window.
+    private property <bool> tight-bar: self.width < 1240px;
     private property <bool> small: self.height < 715px;
     private property <bool> slim: self.width < 1000px;
     private property <bool> short: self.height < 620px;
     private property <bool> low: self.height < 530px;
     // A fractional line straddles a dirty rectangle when a tab or the map
-    // redraws. Keep the chrome and both separators on whole screen pixels.
+    // redraws. Keep the chrome and every separator on whole screen pixels.
     private property <length> bar-line: max(1phx, round(1px / 1phx) * 1phx);
-    private property <length> header-height: root.short ? 46px : root.small ? 54px : 64px;
-    private property <length> footer-height: root.short ? 51px : root.small ? 59px : 73px;
+    private property <length> rail-width: round((root.slim ? 66px : 88px) / 1phx) * 1phx;
+    private property <length> bar-height: round((root.low ? 48px : root.short ? 52px : 60px) / 1phx) * 1phx;
+    private property <length> foot-height: round((root.low ? 38px : root.short ? 42px : 50px) / 1phx) * 1phx;
+    private property <length> key-height: root.low ? 34px : root.short ? 36px : 40px;
+    private property <bool> on-map: root.page == "";
+    private property <bool> destination: root.page=="" || root.page=="tools" || root.page=="settings" ||
+        root.page=="sharing" || root.page=="manage" || root.page=="guide";
+    // Pages whose changes are not part of the profile have nothing to save.
+    private property <bool> savable: root.page!="sharing" && root.page!="connect" && root.page!="practice" && root.page!="release";
+    pure function page-title() -> string {
+        return page=="tools" ? "Tools" : page=="settings" ? "Settings" : page=="sharing" ? "Layouts" :
+            page=="manage" ? "Games" : page=="games" ? "Add a game" :
+            page=="guide" ? (root.welcome ? "Welcome to PadRelay" : "Get started") : page=="connect" ? "How to connect" :
+            page=="practice" ? "Try a remap" : page=="players" ? "Player profiles" : page=="backups" ? "Restore a backup" :
+            page=="cal" ? "Calibration" : page=="health" ? "Check setup" : page=="alerts" ? "Vibration & alerts" :
+            page=="input" ? "Controller input" : page=="input-advanced" ? "Advanced input" : page=="double-input" ? "Fix double input" :
+            page=="locator" ? "Find controller" : page=="sounds" ? (root.sound-form.trimming ? "Trim audio" : "Controller sounds") :
+            page=="find" ? "Search controls" : page=="release" ? "Review update" : "";
+    }
 
     forward-focus: shortcuts;
     shortcuts:=FocusScope {
         enabled: !root.ask-resume;
         key-pressed(e)=>{
             if root.capturing {return reject;}
-            if root.page=="guide" && e.text==Key.Return {
-                root.command("close"); return accept;
-            }
             if e.text==Key.Escape {
                 if root.page=="manage" && root.renaming-game {root.renaming-game=false;return accept;}
                 if root.page=="sharing" && root.share-data.copying {root.command("share-cancel");return accept;}
-                if root.page=="guide" && root.connection-guide {root.connection-guide=false; return accept;}
                 if root.page!="" {root.command("close");}
                 else if root.creating {root.command("cancel-set");}
                 else if root.testing {root.command("edit");}
@@ -343,104 +372,136 @@ export component App inherits Window {
         position <=> root.tutorial-position; path:root.input-path;
         leave => {root.command("close");}
     }
-    if root.page!="steam-tutorial" : VerticalLayout {
-        x: 0px; y: 0px; width: 100%; height: 100%;
-        HorizontalLayout {
-            height: round(root.header-height / 1phx) * 1phx - root.bar-line;
-            padding-left: root.slim ? 12px : 22px; padding-right: root.slim ? 12px : 20px; spacing: root.slim ? 4px : 8px;
-            Image {width: 34px; source: @image-url("../../../assets/logo/padrelay-128.png");image-fit: contain;}
-            if !root.slim : Label {text: "PadRelay"; font-size: 24px; font-weight: 800; width: 126px;}
-            VerticalLayout {padding-top:13px;padding-bottom:13px; Rectangle {width:1px;background:Ink.hairline;}}
-            Nav {dense:root.slim;icon:@image-url("icons/edit.svg");title:"Edit";current:root.editing && root.page=="";hit=>{root.command("edit");}}
-            Nav {dense:root.slim;icon:@image-url("icons/test.svg");title:"Test";current:root.testing && root.page=="";hit=>{root.command("test");}}
-            Nav {dense:root.slim;icon:@image-url("icons/layouts.svg");title:"Layouts & sharing";enabled:!root.playing && !root.creating;current:root.page=="sharing";hit=>{root.command("sharing");}}
-            Nav {dense:root.slim;icon:@image-url("icons/guide.svg");title:"Guide";current:root.page=="guide";hit=>{root.command("guide");}}
-            Rectangle {horizontal-stretch:1;}
-            if root.page=="" && root.link-info.connection!="" && !root.playing && root.width>=1320px : VerticalLayout {
-                alignment:center;
-                KeyButton {
-                    title:"Find controller"; icon:@image-url("icons/ring.svg");
-                    height:36px; hit=>{root.command("locator");}
-                }
-            }
-            Connection {
-                device:root.link-info; narrow:root.width < 1210px;
-                input-mode:root.input-mode; switching:root.input-busy;
-                playing:root.playing; testing:root.testing;
-                needs-help:root.page=="" && !root.playing;
-                help=>{root.command(root.input-mode==0 ? "connect":"input");}
-            }
-            HorizontalLayout {
-                width:102px;
-                padding-top:root.short?5px:root.small?9px:14px; padding-bottom:self.padding-top;
-                Choice {
-                    field-label: "Select controller"; width: 102px; model:["Pad 1","Pad 2","Pad 3","Pad 4"];selection:root.player;
-                    chosen(index)=>{root.change("player",index);}
-                }
-            }
+    // Place the rail and the work area by hand. Pages measure themselves from
+    // the width they get, so it can't depend on what they contain.
+    if root.page!="steam-tutorial" : Rectangle {
+        Rail {
+            x: 0px; width: root.rail-width;
+            page: root.page; testing: root.testing; locked: root.playing; creating: root.creating;
+            update-ready: root.update-ready;
+            command(k) => { root.command(k); }
         }
-        Divider { height:root.bar-line; }
-        if root.page=="" : VerticalLayout {
-            vertical-stretch:1;
-            HorizontalLayout {
-                padding-left: root.slim ? 12px : 20px; padding-right: self.padding-left;
-                padding-top: root.low ? 8px : root.short ? 3px : root.small ? 6px : 12px;
-                padding-bottom: root.low ? 8px : root.short ? 5px : root.small ? 8px : 14px;
-                spacing:root.slim ? 7px : root.narrow ? 12px : 24px;
-                Field {
-                    title:"Controls for"; inline:root.low;
-                    HorizontalLayout {
-                        spacing:6px;
-                        Choice {field-label:"Controls for";width: root.narrow ? 153px : 217px; model:root.profiles;selection:root.profile;enabled:!root.playing && !root.creating;
-                            chosen(index)=>{root.change("profile",index);}}
-                        if root.editing : KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:"Add game"; enabled:!root.creating;hit=>{root.command("games");}}
+        Rectangle { x: root.rail-width; width: root.bar-line; background: Ink.hairline; }
+        VerticalLayout {
+            x: root.rail-width + root.bar-line; width: root.width - self.x;
+            // Top bar: what you are looking at, then the pad, Save and Play.
+            Rectangle {
+                height: root.bar-height; background: Ink.chrome;
+                HorizontalLayout {
+                    padding-left: root.slim ? 10px : 16px; padding-right: self.padding-left;
+                    padding-top: (parent.height - root.key-height) / 2; padding-bottom: self.padding-top;
+                    spacing: root.slim ? 6px : 8px;
+                    if root.on-map : Choice {
+                        field-label: "Controls for"; prefix: root.slim ? "" : root.narrow || (root.tight-bar && root.sets.length > 1) ? "For" : "Controls for";
+                        preferred-width: root.slim ? 148px : root.narrow ? 200px : root.sets.length > 1 ? 236px : 268px;
+                        min-width: root.slim ? 112px : root.narrow ? 130px : 164px; max-width: self.preferred-width;
+                        model: root.profiles; selection: root.profile; enabled: !root.playing && !root.creating;
+                        chosen(index) => { root.change("profile", index); }
                     }
-                }
-                if root.editing : Field {
-                    title:root.sets.length>1 ? "Button set to edit" : "Extra controls (optional)"; inline:root.low;
-                    HorizontalLayout {
-                        spacing:6px;
-                        if root.sets.length>1 : Choice {field-label:"Button set to edit";width: root.narrow ? 144px : 180px;model:root.sets;selection:root.layer;enabled:!root.creating;
-                            chosen(index)=>{root.change("set",index);}}
-                        KeyButton {dense:root.slim;icon:@image-url("icons/add.svg");title:root.sets.length>1 || root.slim ? "New set" : "New button set"; enabled:!root.creating;hit=>{root.command("new");}}
-                        if root.layer>0 : KeyButton {dense:root.slim;title:"Shortcut";enabled:!root.creating;hit=>{root.command("shortcut");}}
+                    if root.on-map && root.editing : KeyButton {
+                        title: root.narrow || root.sets.length > 1 ? "" : "Add game"; accessible-label: "Add a game";
+                        icon: @image-url("icons/add.svg"); enabled: !root.creating;
+                        hit => { root.command("games"); }
                     }
-                }
-                if root.editing && (root.sets.length==1 || root.width>=1270px) : VerticalLayout {
-                    Rectangle {}
-                    KeyButton {
-                        dense:root.slim; icon:@image-url("icons/guide.svg"); quiet:true;
-                        title:root.slim ? "Try a remap" : "How to remap";
-                        enabled:!root.creating; hit=>{root.command("practice");}
+                    if root.on-map && root.editing && !root.slim : Rectangle {
+                        width: 9px; horizontal-stretch: 0;
+                        Rectangle { width: 1px; height: 22px; background: Ink.edge; }
                     }
-                }
-                if !root.editing : Field {
-                    title:root.testing ? "Active set" : "Game input"; inline:root.low;
-                    // Match Edit's controls so changing tabs keeps the photo
-                    // and its pick targets at the same pixel coordinates.
-                    Label {text:root.testing?root.live-set:"Playing";color:Ink.mint;font-size:18px;font-weight:700;width:190px;height:38px;}
-                }
-                Rectangle {horizontal-stretch:1;}
-                Field {
-                    title:"Controller view"; inline:root.low;
-                    HorizontalLayout {
-                        spacing:4px;
-                        for item[i] in ["Both","Front","Back"] : KeyButton {dense:root.slim;
-                            title:item;selected:root.side==i;
-                            hit=>{
-                                if root.focus-face {root.panel-view=i;} else {root.map-view=i;}
-                                if i!=0 {root.last-view=i;}
-                            }
+                    if root.on-map && root.editing && root.sets.length > 1 : Choice {
+                        field-label: "Button set to edit"; prefix: root.tight-bar ? "" : "Set";
+                        preferred-width: root.slim ? 118px : root.narrow ? 150px : 176px;
+                        min-width: root.slim ? 96px : root.narrow ? 104px : 120px; max-width: self.preferred-width;
+                        model: root.sets; selection: root.layer; enabled: !root.creating;
+                        chosen(index) => { root.change("set", index); }
+                    }
+                    if root.on-map && root.editing && root.layer > 0 && !root.slim : KeyButton {
+                        dense: root.tight-bar; title: "Shortcut"; enabled: !root.creating;
+                        hit => { root.command("shortcut"); }
+                    }
+                    if root.on-map && root.editing : KeyButton {
+                        dense: root.slim;
+                        title: root.sets.length > 1 ? "" : root.narrow ? "New set" : "New button set";
+                        accessible-label: "New button set";
+                        icon: @image-url("icons/layouts.svg"); enabled: !root.creating;
+                        hit => { root.command("new"); }
+                    }
+                    if root.on-map && !root.editing : HorizontalLayout {
+                        spacing: 10px; padding-left: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Badge { text: root.testing ? "Testing" : "Playing"; tone: 1; }
                         }
+                        Label { text: root.testing ? root.live-set : root.width < 1100px ? "" : "Game input is on"; font-weight: 600; }
                     }
-                }
-                if root.editing : VerticalLayout {
-                    width: root.slim ? 58px : 98px;
-                    Rectangle {}
-                    KeyButton {dense:root.slim;icon:@image-url("icons/gyro.svg");title:"Gyro";selected:root.tuning && root.axis-index==6;enabled:!root.creating;hit=>{root.command("tuning");}}
+                    if !root.destination : KeyButton {
+                        title: ""; accessible-label: "Back"; icon: @image-url("icons/left.svg"); quiet: true;
+                        hit => { root.command("close"); }
+                    }
+                    if !root.on-map : Heading {
+                        text: root.page-title(); font-size: root.slim ? 18px : 21px;
+                        horizontal-stretch: 0;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    // Actions that belong to the page.
+                    if root.page=="manage" : KeyButton {
+                        title: "Add game"; icon: @image-url("icons/add.svg"); dense: root.slim;
+                        enabled: !root.renaming-game; hit => { root.command("games"); }
+                    }
+                    if root.page=="players" : KeyButton {
+                        dense: root.slim; title: "All automatic";
+                        enabled: root.pins[0]!=0 || root.pins[1]!=0 || root.pins[2]!=0 || root.pins[3]!=0;
+                        hit => { root.command("automatic"); }
+                    }
+                    if root.page=="sharing" : KeyButton {
+                        dense: root.slim; icon: @image-url("icons/import.svg"); title: "Import…";
+                        hit => { root.command("share-import"); }
+                    }
+                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
+                        dense: root.slim; title: "Export for Legacy…"; hit => { root.command("share-older"); }
+                    }
+                    if root.page=="sharing" : KeyButton {
+                        dense: root.slim; icon: @image-url("icons/export.svg"); title: "Export…";
+                        enabled: root.share-data.ready; hit => { root.command("share-export"); }
+                    }
+                    if root.on-map && root.editing && root.sets.length > 1 ? root.width >= 1100px : root.on-map || !root.slim : Connection {
+                        device: root.link-info; narrow: root.width < (!root.on-map ? 1240px : root.sets.length > 1 ? 1420px : root.dirty ? 1320px : 1280px);
+                        input-mode: root.input-mode; switching: root.input-busy;
+                        playing: root.playing; testing: root.testing;
+                        needs-help: root.on-map && !root.playing && !root.input-offline;
+                        help => { root.command(root.input-mode==0 ? "connect" : "input"); }
+                    }
+                    Choice {
+                        field-label: "Select controller"; width: root.tight-bar ? 82px : 96px;
+                        model: ["Pad 1","Pad 2","Pad 3","Pad 4"]; selection: root.player;
+                        chosen(index) => { root.change("player", index); }
+                    }
+                    if !root.playing && ((root.on-map && !root.testing) || (root.page=="manage" && !root.renaming-game && root.can-undo)) && (root.can-undo || !root.slim) : KeyButton {
+                        title: ""; accessible-label: "Undo"; icon: @image-url("icons/undo.svg"); quiet: true;
+                        enabled: root.can-undo && !root.creating; hit => { root.command("undo"); }
+                    }
+                    if !root.playing && ((root.on-map && !root.testing) || (root.page=="manage" && !root.renaming-game)) && root.can-redo : KeyButton {
+                        title: ""; accessible-label: "Redo"; icon: @image-url("icons/redo.svg"); quiet: true;
+                        enabled: !root.creating; hit => { root.command("redo"); }
+                    }
+                    if !root.playing && root.savable : KeyButton {
+                        dense: root.tight-bar; icon: @image-url("icons/save.svg"); title: root.dirty ? "Save" : "Saved";
+                        accessible-label: root.dirty ? "Save changes" : "Saved";
+                        width: root.tight-bar ? 62px : 96px;
+                        enabled: root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);
+                        hit => { root.command("save"); }
+                    }
+                    if root.savable || root.playing : KeyButton {
+                        dense: root.tight-bar; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                        title: root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";
+                        width: root.tight-bar ? (root.playing || root.dirty ? 92px : 62px) : root.playing || root.dirty ? 136px : 104px;
+                        enabled: root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game));
+                        primary: root.can-play || root.playing;
+                        hit => { root.command(root.playing ? "edit" : "play"); }
+                    }
                 }
             }
-            MapStage {
+            Rectangle { height: root.bar-line; vertical-stretch: 0; background: root.playing ? Ink.mint : Ink.hairline; }
+            if root.on-map : MapStage {
                 if root.side!=2 : Deck {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
                     locate(x,y,depth)=>{return root.locate(true,x,y,root.pose[0],root.pose[1],depth);}
@@ -457,10 +518,9 @@ export component App inherits Window {
                 }
                 if root.side-open && (!root.playing || root.parked-edit) : Rectangle {
                     width:root.narrow?330px:356px;
-                    background:Ink.panel;
+                    background:Ink.chrome;
                     clip:true;
                     scroll := ScrollView {
-                        horizontal-scrollbar-policy:always-off;
                         // Keep the scroll bar out of live redraws. Measuring text
                         // on a new sample rarely changes the height of the form.
                         private property <length> measured-height: panel.preferred-height;
@@ -470,7 +530,7 @@ export component App inherits Window {
                             root.gyro-setup ? -3 : root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
                         changed selection=>{self.content-y=0px;}
                         panel := VerticalLayout {
-                            width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:16px; spacing:root.short?8px:12px;
+                            width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:18px; padding-right:root.short?15px:18px; spacing:root.short?8px:14px;
                             if root.testing : TestPanel {
                                 gyro-shortcut:root.gyro-test-shortcut;gyro-enabled:root.gyro-enabled;
                                 short:root.short;low:root.low;
@@ -537,109 +597,44 @@ export component App inherits Window {
                     }
                 }
             }
-        }
-        if root.page=="practice" : MappingLesson {
-            vertical-stretch:1;
-            short:root.short; slim:root.slim; low:root.low;
-            points:root.practice-points; result:root.practice-result;
-            photo:root.rear-photo; pose:root.pose;
-            measured(w)=>{root.rear-width=w;}
-            locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
-            practice(source,output,test)=>{root.practice(source,output,test);}
-            change(k,n)=>{root.change(k,n);}
-            leave=>{root.command("close");}
-        }
-        if root.page!="" && root.page!="practice" : Rectangle {
-            background:Ink.base;
-            vertical-stretch:1;
-            section-layout := VerticalLayout {
-                // The Windows scrollbar overlays its viewport. Give it space outside
-                // the buttons even before it appears, so wrapping stays stable.
-                private property <bool> update-page: root.page=="updates" || root.page=="release";
-                private property <length> gutter: self.update-page ? 18px : 0px;
-                private property <length> inset: root.short ? 10px : root.small ? 16px : 26px;
-                x:(parent.width - self.width) / 2; width:min(parent.width,1100px);
-                padding:self.inset; padding-right:self.update-page ? 8px : self.inset;
-                spacing:root.short ? 8px : root.small ? 12px : 18px;
-                HorizontalLayout {
-                    height:38px;
-                    padding-right:section-layout.gutter;
-                    Heading {text:root.page=="sounds"?(root.sound-form.trimming?"Trim audio":"Controller sounds"):root.page=="locator"?"Find controller":root.page=="input"?"Controller input":root.page=="input-advanced"?"Advanced input":root.page=="double-input"?"Fix double input":root.page=="find"?"Find a control":root.page=="alerts"?"Vibration & alerts":root.page=="release"?"Review update":root.page=="updates"?"Updates & startup":root.page=="cal"?"Calibration & diagnostics":root.page=="health"?"Check setup":root.page=="games"?"Add a game":root.page=="manage"?"Game profiles":root.page=="sharing"?"Layouts & sharing":root.page=="tools"?"Tools":root.page=="players"?"Player profiles":root.page=="backups"?"Restore a backup":root.connection-guide?"How to connect":root.welcome?"Welcome to PadRelay":"Guide";horizontal-stretch:1;}
-                    spacing:10px;
-                    if (root.page=="tools" || root.page=="alerts" || root.page=="locator") && !root.playing : KeyButton {
-                        title:root.slim ? "Sounds" : "Controller sounds"; dense:root.slim; icon:@image-url("icons/sounds.svg");
-                        hit=>{root.command("sounds");}
-                    }
-                    if (root.page=="tools" || root.page=="alerts" || (root.page=="sounds" && !root.sound-form.trimming)) && !root.playing : KeyButton {
-                        title:"Find controller"; dense:root.slim; icon:@image-url("icons/ring.svg");
-                        hit=>{root.command("locator");}
-                    }
-                    if root.page=="tools" && !root.playing && !root.creating : KeyButton {
-                        title:"Undo all"; icon:@image-url("icons/undo.svg");enabled:root.can-revert;
-                        hit=>{root.command("undo-all");}
-                    }
-                    if root.page=="tools" && root.editing && !root.creating : KeyButton {dense:root.slim;
-                        title:"Search controls   Ctrl+F";icon:@image-url("icons/search.svg");
-                        hit=>{root.command("find");}
-                    }
-                    if root.page=="players" : KeyButton {
-                        dense:root.slim; title:"All automatic";
-                        enabled:root.pins[0]!=0 || root.pins[1]!=0 || root.pins[2]!=0 || root.pins[3]!=0;
-                        hit=>{root.command("automatic");}
-                    }
-                    if root.page=="manage" : KeyButton {
-                        title:"Add game"; icon:@image-url("icons/add.svg"); dense:root.slim;
-                        enabled:!root.renaming-game; hit=>{root.command("games");}
-                    }
-                    if root.page=="guide" && !root.creating && !root.testing && !root.playing : KeyButton {
-                        dense:root.slim; icon:@image-url("icons/press.svg"); title:"Try a remap";
-                        hit=>{root.command("practice");}
-                    }
-                    if root.page=="guide" : KeyButton {dense:root.slim;
-                        icon:@image-url("icons/guide.svg");title:"Help with a control…";
-                        enabled:!root.input-offline;hit=>{root.command("guide-help");}
-                    }
-                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/import.svg");title:"Import…";hit=>{root.command("share-import");}}
-                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {dense:root.slim;
-                        title:"Export for Legacy…";hit=>{root.command("share-older");}
-                    }
-                    if root.page=="sharing" : KeyButton {dense:root.slim;icon:@image-url("icons/export.svg");title:"Export layout…";enabled:root.share-data.ready;hit=>{root.command("share-export");}}
-                    if root.page=="input" : KeyButton {
-                        title: "Fix double input"; dense: root.slim;
-                        hit => {root.command("double-input");}
-                    }
-                    if root.page=="input" : KeyButton {
-                        title: "Advanced"; icon: @image-url("icons/tools.svg"); width: 134px;
-                        hit => {root.command("input-advanced");}
-                    }
-                    KeyButton {
-                        dense:root.slim;
-                        title:root.input-subpage ? "Back" : root.playing && root.page=="players" ? "Minimize" : "Close";
-                        icon:root.input-subpage ? @image-url("icons/left.svg") : root.playing && root.page=="players" ? @image-url("icons/down.svg") : @image-url("icons/close.svg");
-                        hit=>{root.command("close");}
-                    }
-                }
-                PageBody {
-                    section: root.page;
-                    scrollbar-gutter: section-layout.gutter;
-                    form-height: root.page=="manage" || root.page=="find" || root.page=="health" || root.page=="guide" || root.page=="sharing" ? 0px :
-                        root.page=="games" && root.game-info.title=="" ? 0px :
-                        root.page=="players" ? 0px :
-                        root.page=="locator" ? 224px :
+            if root.page=="practice" : MappingLesson {
+                vertical-stretch:1;
+                short:root.short; slim:root.slim; low:root.low;
+                points:root.practice-points; result:root.practice-result;
+                photo:root.rear-photo; pose:root.pose;
+                measured(w)=>{root.rear-width=w;}
+                locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
+                practice(source,output,test)=>{root.practice(source,output,test);}
+                change(k,n)=>{root.change(k,n);}
+            }
+            if !root.on-map && root.page!="practice" : Rectangle {
+                background: Ink.base; vertical-stretch: 1;
+                section := VerticalLayout {
+                    // Forms that scroll keep a strip free for the scroll bar,
+                    // even before it appears, so wrapping stays stable.
+                    private property <length> inset: root.short ? 12px : root.small ? 18px : 28px;
+                    // Forms with a known height, and pages with lists that scroll on their own.
+                    private property <length> fixed-form: root.page=="locator" ? 224px :
                         root.page=="sounds" ? (root.height < 570px ? 234px : root.small ? 376px : 482px) :
-                        root.page=="backups" ? 205px :
-                        root.page=="tools" ? 0px :
-                        root.page=="input" ? (root.short ? (root.input-mode==0 ? 236px : 270px) : 332px) :
-                        root.page=="double-input" ? (root.low ? 214px : 350px) :
-                        root.page=="input-advanced" ? (root.slim ? 510px : root.small ? 460px : 485px) :
-                        section-layout.update-page ? self.measured-height :
-                        444px;
+                        root.page=="cal" || (root.page=="games" && root.game-info.title!="") ? 444px : 0px;
+                    private property <bool> own-lists: root.page=="manage" || root.page=="games" || root.page=="find" || root.page=="health" ||
+                        root.page=="sharing" || root.page=="players";
+                    private property <bool> flowing: self.fixed-form > 0px ?
+                        self.fixed-form > root.height - root.bar-height - root.foot-height - 2 * self.inset - 2px : !self.own-lists;
+                    private property <length> gutter: self.flowing ? 18px : 0px;
+                    x: (parent.width - self.width) / 2;
+                    width: min(parent.width, root.page=="settings" || root.page=="release" ? 860px : 1120px);
+                    padding-left: self.inset; padding-right: self.flowing ? self.inset - 10px : self.inset;
+                    PageBody {
+                        section: root.page;
+                        scrollbar-gutter: section.gutter; inset: section.inset;
+                        form-height: section.fixed-form > 0px ? section.fixed-form + 2 * section.inset : section.own-lists ? 0px : self.measured-height;
                     if root.page=="input" : ControllerInput {
-                        protection-status: root.protect-input ? root.protection-status : "";
+                        protect-input: root.protect-input; protection-status: root.protection-status;
                         protection-incomplete: root.protection-help != "";
+                        protect(b)=>{root.change("protect-input", b ? 1 : 0);}
                         mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
-                        play-on-switch:root.play-on-switch; dirty:root.dirty; testing:root.testing;
-                        auto-play(b)=>{root.change("play-on-switch", b ? 1 : 0);}
+                        dirty:root.dirty;
                         short:root.short; slim:root.slim;
                         photo:root.front-photo; measured(w)=>{root.guide-width=w;}
                         connected:root.link-info.connection!=""; connection:root.pad-status[root.player]; pad:root.player;
@@ -652,7 +647,7 @@ export component App inherits Window {
                         protect(b)=>{root.change("protect-input", b ? 1 : 0);}
                         direct:root.input-mode==0 && !root.input-offline && !root.input-busy && root.input-running;
                         connected:root.can-play && !root.creating;
-                        dirty:root.dirty; slim:root.slim; low:root.low; offline:root.input-offline;
+                        dirty:root.dirty; slim:root.slim; short:root.short; offline:root.input-offline;
                         game-file:root.game-file; option:root.game-option;
                         command(k)=>{root.command(k);}
                     }
@@ -690,89 +685,18 @@ export component App inherits Window {
                         command(k)=>{root.command(k);}
                         choose(n)=>{root.change("update-format",n);}
                     }
-                    if root.page=="updates" : VerticalLayout {
-                        spacing:root.small ? 9px : 14px;
-                        HorizontalLayout {
-                            spacing:12px;
-                            VerticalLayout {
-                                spacing:5px;horizontal-stretch:1;
-                                Heading {text:"PadRelay  ·  " + root.version;font-size:18px;}
-                                Label {text:root.update-status;color:root.update-ready?Ink.mint:Ink.muted;wrap:word-wrap;}
-                                if root.update-note!="" : Label {text:root.update-note;color:root.update-note-failed?Ink.coral:Ink.mint;wrap:word-wrap;}
-                            }
-                            if root.update-log-ready : KeyButton {width:180px; height:38px;title:"Open setup log";hit=>{root.command("update-log");}}
-                            if root.update-ready : KeyButton {width:180px; height:38px;title:"Review update";primary:true;enabled:!root.checking-version;hit=>{root.command("update-review");}}
-                            KeyButton {width:180px; height:38px;
-                                icon:@image-url("icons/update.svg");
-                                title:root.checking-version?"Checking…":"Check now"; enabled:root.can-check && !root.checking-version;
-                                hit=>{root.command("update-check");}
-                            }
-                        }
-                        Divider {}
-                        HorizontalLayout {
-                            spacing:16px;
-                            VerticalLayout {
-                                spacing:7px;horizontal-stretch:1;
-                                Label {text:"Automatic update checks";font-weight:700;}
-                                Muted {text:"Check GitHub daily for stable PadRelay releases. Legacy releases are excluded.";wrap:word-wrap;}
-                            }
-                            KeyButton {width:180px; height:38px;
-                                title:root.auto-check?"Turn off checks":"Turn on checks";enabled:root.can-check;
-                                selected:root.auto-check;hit=>{root.command("update-auto");}
-                            }
-                        }
-                        Label {text:root.schedule;wrap:word-wrap;color:Ink.mint;}
-                        Divider {}
-                        HorizontalLayout {
-                            spacing:16px;
-                            VerticalLayout {
-                                spacing:7px;horizontal-stretch:1;
-                                Label {text:"Start at sign-in";font-weight:700;}
-                                Muted {text:root.startup?"PadRelay starts minimized in Play mode when you sign in.":"Start manually, or have your saved controls ready when you sign in.";wrap:word-wrap;}
-                            }
-                            KeyButton {width:180px; height:38px;title:root.startup ? "Disable startup":"Enable startup";selected:root.startup;enabled:root.can-startup;hit=>{root.command("startup");}}
-                        }
-                        if root.show-signin : Divider {}
-                        if root.show-signin : HorizontalLayout {
-                            spacing:16px;
-                            VerticalLayout {
-                                spacing:7px;horizontal-stretch:1;
-                                Label {text:"Experimental features";color:Ink.mint;font-weight:700;}
-                                Label {text:"Use controller at Windows sign-in";font-weight:700;}
-                                Muted {text:root.signin-status;wrap:word-wrap;}
-                                if root.signin-error != "" : Label {text:root.signin-error;color:Ink.coral;wrap:word-wrap;}
-                            }
-                            if root.signin-removable : KeyButton {
-                                width:132px; height:38px;
-                                title:"Disable";
-                                enabled:root.signin-can-change && !root.signin-busy;
-                                hit=>{root.command("update-signin-disable");}
-                            }
-                            KeyButton {
-                                width:180px; height:38px;
-                                title:root.signin-busy ? "Working…" : root.signin-action;
-                                selected:root.signin-enabled;
-                                enabled:root.signin-can-change && !root.signin-busy;
-                                hit=>{root.command("update-signin");}
-                            }
-                        }
-                        Divider {}
-                        HorizontalLayout {
-                            spacing:16px;
-                            VerticalLayout {
-                                spacing:7px;horizontal-stretch:1;
-                                Label {text:"Controller and puck firmware";font-weight:700;}
-                                Muted {text:"In Steam Settings, choose Controller to see available firmware updates.";wrap:word-wrap;}
-                            }
-                            KeyButton {width:180px; height:38px;title:"Open Steam Settings";enabled:root.can-check;hit=>{root.command("update-steam");}}
-                        }
-                        Rectangle {vertical-stretch:1;}
-                        Divider {}
-                        HorizontalLayout {
-                            spacing:12px;
-                            Muted {horizontal-stretch:1;text:root.has-tray?"Closing the window keeps PadRelay in your system tray. Quit to stop game input.":"Closing this window also quits PadRelay.";wrap:word-wrap;}
-                            KeyButton {width:180px; height:38px;title:"Quit PadRelay";hit=>{root.command("quit");}}
-                        }
+                    if root.page=="settings" : Settings {
+                        tight: root.short; offline: root.input-offline; has-tray: root.has-tray;
+                        version: root.version; update-status: root.update-status; update-ready: root.update-ready;
+                        update-note: root.update-note; update-note-failed: root.update-note-failed; update-log-ready: root.update-log-ready;
+                        checking-version: root.checking-version; can-check: root.can-check; auto-check: root.auto-check; schedule: root.schedule;
+                        startup: root.startup; can-startup: root.can-startup; play-on-switch: root.play-on-switch;
+                        open-maximized: root.open-maximized; reduce-motion: Highlight.immediate; motion-fixed: Highlight.desktop-reduces-motion;
+                        pad-pointer: root.pad-pointer;
+                        show-signin: root.show-signin; signin-enabled: root.signin-enabled; signin-busy: root.signin-busy;
+                        signin-can-change: root.signin-can-change; signin-removable: root.signin-removable;
+                        signin-action: root.signin-action; signin-status: root.signin-status; signin-error: root.signin-error;
+                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
                     }
                     if root.page=="health" : Setup {
                         results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
@@ -807,12 +731,16 @@ export component App inherits Window {
                     }
                     if root.page=="guide" : Guide {
                         photo: root.front-photo; measured(w)=>{root.guide-width=w;}
-                        slim:root.slim;short:root.short;
-                        connected: root.link-info.connection != "";
-                        pad: root.player;
-                        connection: root.pad-status[root.player];
-                        pairing <=> root.connection-guide;
-                        playing: root.playing; creating: root.creating;
+                        slim: root.slim; short: root.short; offline: root.input-offline;
+                        connected: root.link-info.connection != ""; pad: root.player; connection: root.pad-status[root.player];
+                        setup-state: root.setup-state; setup-headline: root.setup-headline;
+                        playing: root.playing; can-play: root.can-play && !root.creating; dirty: root.dirty; creating: root.creating;
+                        command(s) => {root.command(s);}
+                    }
+                    if root.page=="connect" : ConnectGuide {
+                        photo: root.front-photo; measured(w)=>{root.guide-width=w;}
+                        slim: root.slim; short: root.short;
+                        connected: root.link-info.connection != ""; pad: root.player; connection: root.pad-status[root.player];
                         command(s) => {root.command(s);}
                     }
                     if root.page=="players" : PlayerProfiles {
@@ -821,108 +749,83 @@ export component App inherits Window {
                         pins:root.pins; choices:root.pin-choices; status:root.pad-status;
                         select-profile(i,n)=>{root.change("pin",i*1000+n);}
                     }
-                    if root.page=="backups" : VerticalLayout {
-                        spacing:12px;
-                        Muted {text:"Restore into a draft first. Choose Undo to go back or Save changes to keep it.";wrap:word-wrap;}
-                        if root.backup-rows.length==0 : Label {text:"No backups yet. Saving a profile keeps up to three recent versions here.";}
-                        for row[i] in root.backup-rows : KeyButton { title:row;hit=>{root.change("restore",i);} }
-                        Rectangle {vertical-stretch:1;}
+                    if root.page=="backups" : Backups {
+                        rows: root.backup-rows; can-revert: root.can-revert;
+                        restore(i)=>{root.change("restore",i);} command(k)=>{root.command(k);}
                     }
-                    if root.page=="tools" : VerticalLayout {
-                        spacing:root.short?6px:root.small?9px:12px;
-                        HorizontalLayout {
-                            spacing:12px;
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Player profiles";detail:"Choose controls for each connected pad";icon:@image-url("icons/users.svg");open=>{root.command("players");}}
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Restore a backup";detail:"Review earlier saves and undo changes";icon:@image-url("icons/backup.svg");enabled:!root.playing;open=>{root.command("backups");}}
-                        }
-                        HorizontalLayout {
-                            spacing:12px;
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Calibration & diagnostics";detail:"Measure drift, trigger travel and input timing";icon:@image-url("icons/calibrate.svg");enabled:!root.playing;open=>{root.command("cal");}}
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Check setup";detail:"Check device access and possible conflicts";icon:@image-url("icons/health.svg");open=>{root.command("health");}}
-                        }
-                        HorizontalLayout {
-                            spacing:12px;
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Vibration & alerts"; detail:"Set sounds, vibration and low battery warnings";icon:@image-url("icons/vibrate.svg");enabled:!root.playing;open=>{root.command("alerts");}}
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"Updates & startup";detail:root.update-ready?"An update is available":"Choose how PadRelay starts and checks for updates";icon:@image-url("icons/update.svg");alert:root.update-ready;open=>{root.command("updates");}}
-                        }
-                        HorizontalLayout {
-                            spacing:12px;
-                            MenuItem {
-                                width:(parent.width - 12px) / 2; compact:root.small; short:root.short;
-                                title:"Controller input";
-                                detail:root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
-                                    root.input-mode==2 ? "Controllers released · Select a source to resume" :
-                                    !root.input-running ? "Select a source to reconnect" :
-                                    root.input-mode==1 ? "Steam Input active · Switch back to PadRelay" : "Play without Steam or fix double input";
-                                icon:@image-url("icons/input.svg"); open=>{root.command("input");}
-                            }
-                            MenuItem {width:(parent.width - 12px) / 2;compact:root.small;short:root.short;title:"How to connect";detail:"Use USB-C, Bluetooth or the wireless puck";icon:@image-url("icons/edit.svg");enabled:!root.playing;open=>{root.command("connect");}}
-                        }
-                        Divider {}
-                        HorizontalLayout {
-                            spacing: 14px; vertical-stretch: 0;
-                            Label { text: "Contrast"; font-weight: 600; }
-                            Choice {
-                                width: 188px; field-label: "Editor contrast";
-                                model: ["Match desktop", "Standard", "High contrast"];
-                                selection: Ink.preference;
-                                chosen(n) => { root.change("contrast", n); }
-                            }
-                            Check {
-                                text: "Open maximized"; value: root.open-maximized;
-                                changed-to(b) => { root.change("maximize", b ? 1 : 0); }
-                            }
-                            Check {
-                                text: "Reduce motion"; value: Highlight.immediate;
-                                enabled: !Highlight.desktop-reduces-motion;
-                                changed-to(b) => { root.change("reduce-motion", b ? 1 : 0); }
-                            }
-                            Rectangle { horizontal-stretch:1; }
-                            KeyButton {
-                                title:"Manage games…"; icon:@image-url("icons/folder.svg");
-                                height:root.short ? 32px : 38px; dense:root.slim;
-                                enabled:!root.playing && !root.creating;
-                                hit=>{root.command("manage");}
-                            }
-                        }
-                        Rectangle {vertical-stretch:1;}
+                    if root.page=="tools" : Tools {
+                        short: root.short; playing: root.playing; creating: root.creating; editing: root.editing;
+                        setup-detail: root.setup-state==2 ? root.setup-headline : "Driver, device access and other mapping apps.";
+                        input-detail: root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
+                            root.input-mode==2 ? "Controllers released. Choose a source to resume." :
+                            !root.input-running ? "Choose a source to reconnect." :
+                            root.input-mode==1 ? "Steam Input is active." : "Play without Steam or fix double input.";
+                        command(k)=>{root.command(k);}
                     }
                 }
             }
         }
-        Divider { height:root.bar-line; }
-        if root.page!="practice" : HorizontalLayout {
-            height: round(root.footer-height / 1phx) * 1phx - root.bar-line;
-            padding-left:root.slim ? 12px : 16px; padding-right:self.padding-left; spacing:root.slim ? 6px : 8px;
-            padding-top: root.short ? 6px : root.small ? 10px : 15px; padding-bottom:self.padding-top;
-            KeyButton {dense:root.slim;icon:@image-url("icons/tools.svg");title:root.update-ready?"Tools  •  Update":"Tools";selected:root.page=="tools";active:root.update-ready;hit=>{root.command("tools");}}
-            if !root.playing && root.page=="" && !root.creating && (root.width>=1210px || root.testing) : KeyButton {dense:root.slim;icon:@image-url("icons/vibrate.svg");title:"Vibration & alerts";hit=>{root.command("alerts");}}
-            if root.editing && root.page=="" && !root.creating && !root.gyro-setup : KeyButton {dense:root.slim;icon:@image-url("icons/press.svg");title:root.listening ? "Listening…" : "Press to edit"; selected:root.listening;hit=>{root.listening=!root.listening;}}
-            HorizontalLayout {
-                padding-left:root.narrow ? 0px : 12px; padding-right:self.padding-left;
-                horizontal-stretch:1;
-                Label {text:root.page=="guide" ? (root.connection-guide ? "If your controller doesn’t appear, try Check setup." : "Press F1 to reopen the guide.") : root.hint;horizontal-stretch:1;wrap:word-wrap;color:Ink.text(#c4cadd);font-size:14px;}
+            Rectangle { height: root.bar-line; vertical-stretch: 0; background: Ink.hairline; }
+            // Bottom bar: quick ways to pick a control, what just happened, and
+            // which side of the controller to show.
+            Rectangle {
+                height: root.foot-height; background: Ink.chrome;
+                HorizontalLayout {
+                    padding-left: root.slim ? 10px : 16px; padding-right: self.padding-left;
+                    padding-top: root.low ? 3px : 5px; padding-bottom: self.padding-top;
+                    spacing: root.slim ? 4px : 6px;
+                    if root.on-map && root.editing && !root.creating && !root.gyro-setup : KeyButton {
+                        dense: root.slim; quiet: !root.listening; icon: @image-url("icons/press.svg");
+                        title: root.listening ? "Listening…" : "Press to edit"; active: root.listening;
+                        hit => { root.listening = !root.listening; }
+                    }
+                    if root.on-map && root.editing : KeyButton {
+                        dense: root.slim; quiet: !self.selected; icon: @image-url("icons/gyro.svg"); title: "Gyro";
+                        selected: root.tuning && root.axis-index==6; enabled: !root.creating;
+                        hit => { root.command("tuning"); }
+                    }
+                    if root.on-map && root.editing && root.width >= 1100px : KeyButton {
+                        dense: root.slim; quiet: true; icon: @image-url("icons/search.svg"); title: "Search"; enabled: !root.creating;
+                        hit => { root.command("find"); }
+                    }
+                    if root.on-map && root.editing && !root.slim : Rectangle {
+                        width: 13px; horizontal-stretch: 0;
+                        Rectangle { width: 1px; height: 20px; background: Ink.edge; }
+                    }
+                    VerticalLayout {
+                        alignment: center; horizontal-stretch: 1; min-width: 60px;
+                        // Aligned to the top, a message that is too long loses its end instead of its start.
+                        Label {
+                            text: root.hint; wrap: word-wrap; vertical-alignment: top;
+                            height: min(self.preferred-height, root.short ? 18px : 36px);
+                            color: Ink.text(#c9cedd); font-size: root.slim ? 13px : 14px;
+                        }
+                    }
+                    if root.pad-pointing && root.width >= (root.on-map ? 1240px : 1100px) : PadLegend {
+                        testing: root.on-map && root.testing && root.link-info.connection!=""; measuring: root.cal-running; brief: root.on-map && root.width < 1500px;
+                    }
+                    if root.page=="sharing" : KeyButton {
+                        dense: root.slim; quiet: true; title: root.slim ? "Community" : "Community layouts";
+                        icon: @image-url("icons/users.svg"); enabled: !root.input-offline;
+                        hit => { root.command("share-community"); }
+                    }
+                    if root.page=="sharing" : KeyButton {
+                        dense: root.slim; quiet: true; title: "Post on GitHub…"; icon: @image-url("icons/export.svg");
+                        enabled: !root.input-offline; hit => { root.command("share-post"); }
+                    }
+                    if root.on-map : Segments {
+                        dense: root.short; height: root.low ? 32px : root.short ? 34px : 40px;
+                        property <int> skip: root.room-for-both ? 0 : 1;
+                        items: root.room-for-both ? ["Both", "Front", "Back"] : ["Front", "Back"];
+                        current: root.side - self.skip;
+                        picked(i) => {
+                            let face = i + self.skip;
+                            if root.focus-face { root.panel-view = face; } else { root.map-view = face; }
+                            if face != 0 { root.last-view = face; }
+                        }
+                    }
+                }
             }
-            if !root.playing && (root.page=="" || (root.page=="manage" && !root.renaming-game && root.can-undo)) && (root.can-undo || !root.slim) : KeyButton {dense:root.slim;icon:@image-url("icons/undo.svg");title:"Undo";enabled:root.can-undo && !root.creating;hit=>{root.command("undo");}}
-            if !root.playing && (root.page=="" || (root.page=="manage" && !root.renaming-game)) && root.can-redo : KeyButton {dense:root.slim;icon:@image-url("icons/redo.svg");title:"Redo";enabled:!root.creating;hit=>{root.command("redo");}}
-            if root.page=="sharing" : KeyButton {dense:root.slim;
-                title:root.slim?"Community":"Community layouts";icon:@image-url("icons/users.svg");
-                enabled:!root.input-offline; hit=>{root.command("share-community");}
-            }
-            if root.page=="sharing" : KeyButton {dense:root.slim;
-                title:"Post on GitHub…";icon:@image-url("icons/export.svg");
-                enabled:!root.input-offline; hit=>{root.command("share-post");}
-            }
-            if root.page=="guide" && !root.creating && !root.testing : KeyButton {dense:root.slim;
-                title:"Open Test";icon:@image-url("icons/test.svg");hit=>{root.command("test");}
-            }
-            if root.page=="guide" : KeyButton {dense:root.slim;
-                title:root.testing?"Back to Test":root.playing?"Pause to edit":root.creating || root.details?"Back to editing":"Customize controls";
-                primary:true;
-                hit=>{root.command(root.playing?"edit":"close");}
-            }
-            if !root.playing && root.page!="sharing" && root.page!="guide" && root.page!="locator" && root.page!="sounds" : KeyButton {dense:root.slim;icon:@image-url("icons/save.svg");title:root.dirty?"Save changes":"Saved";enabled:root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);hit=>{root.command("save");}}
-            if root.page!="sharing" && root.page!="guide" && root.page!="locator" && root.page!="sounds" : KeyButton {dense:root.slim;icon:root.playing?@image-url("icons/pause.svg") : @image-url("icons/play.svg");title:root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";enabled:root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game)); primary:root.can-play || root.playing; hit=>{root.command(root.playing ? "edit" : "play");}}
         }
     }
     }

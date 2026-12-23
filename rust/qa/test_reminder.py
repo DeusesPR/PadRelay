@@ -58,11 +58,11 @@ def exercise(exe, home):
         if not qa.WINDOWS:
             switch = qa.LinuxSwitch(app, stack)
         time.sleep(1.5)
-        editor.click(611, 275)  # B
+        editor.click(672, 167)  # B
         time.sleep(0.32)
-        editor.click(1225, 385)  # Draft X, saved Y.
+        editor.click(1222, 300)  # Draft X, saved Y.
         time.sleep(0.35)
-        editor.click(338, 30)
+        editor.open("test")
         time.sleep(0.5)
         switch.leave()
         qa.until("Test watch", (home / "watch-ready").exists)
@@ -86,7 +86,7 @@ def exercise(exe, home):
         assert prefs.read_bytes() == saved
         switch.restore("taskbar")
         time.sleep(0.75)
-        editor.click(1201, 772)
+        editor.click(1152, 30)  # Save
         qa.until("draft restored for explicit Save", lambda: prefs.read_bytes() != saved)
         assert json.loads(prefs.read_bytes())["default"]["base"]["b"]["output"] == "x"
 

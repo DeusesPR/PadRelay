@@ -49,6 +49,8 @@ export struct Point {
     cap:Cap,
     id: int, name: string, cx: float, cy: float, lit: bool,
     changed: bool, switcher: bool, description: string, label:string, long-name:string, rank:int,
+    // The action in as few letters as possible, for a changed control.
+    note:string,
 }
 export component Deck inherits Rectangle {
     in property <image> photo;
@@ -267,11 +269,14 @@ export component Deck inherits Rectangle {
            parent.height - self.height - (root.landscape ? 28px : root.compact ? 25px : 41px) :
            root.top-row + self.chip-row * (root.row-height + 3px);
         property <bool> selected: root.chosen == p.id || root.secondary == p.id || root.hover == i;
+        // Say what a changed control does right on its label, where one fits.
+        property <bool> noted: p.note != "" && !root.detail && !self.face && self.height >= 35px;
         // Only the label should dim under the pointer. Keep its line, legend
         // and markers outside the button's pressed-state opacity.
         KeyButton {
             width: parent.width; height: parent.height;
             title: chip.arrow ? "" : p.name;
+            note: chip.noted ? p.note : "";
             accessible-label: p.description;
             icon: !chip.arrow ? @image-url("") : p.id==11 ? @image-url("icons/up.svg") : p.id==12 ? @image-url("icons/down.svg") : p.id==13 ? @image-url("icons/left.svg") : @image-url("icons/right.svg");
             icon-size:self.width>=35px ? 22px : 18px;
@@ -366,7 +371,7 @@ export component Deck inherits Rectangle {
                     link.stick ? root.pose[p.id - 6] : {dx:0, dy:0, active:false, clicked:false}, root.depth(p.id,p.lit));
             }
         }
-        if p.changed : Rectangle {
+        if p.changed && !chip.noted : Rectangle {
             x:parent.width - 7px; y:-2px; width:9px; height:9px; border-radius: 5px;
             background: Ink.coral; border-width: 1px; border-color: Ink.base;
         }

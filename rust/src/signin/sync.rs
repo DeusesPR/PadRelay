@@ -231,6 +231,15 @@ impl ServiceSync {
     }
 }
 
+impl Drop for ServiceSync {
+    /// A player's open handles keep these events alive after the service
+    /// stops. Never leave them saying that Windows is still locked.
+    fn drop(&mut self) {
+        self.set_console_locked(false);
+        self.set_idle(true);
+    }
+}
+
 /// Action the user-session relay should take on the current poll tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionRoute {
@@ -356,6 +365,9 @@ impl UserHandoff {
 
     pub(crate) fn release_play(&mut self) {
         self.release_user_play();
+        // The next Play looks again, so a removed service is noticed.
+        self.mutex = None;
+        self.locked_event = None;
         self.clear_lock_mappers();
         self.was_locked = false;
     }
@@ -568,6 +580,20 @@ mod tests {
         assert_eq!(r4, SessionRoute::Normal { exited_lock: true });
         handoff.release_play();
         assert!(!probe());
+        assert!(!handoff.has_service());
+
+        // A service that stops while Windows is locked must not leave the
+        // next game on the fixed sign-in controls.
+        service.set_console_locked(true);
+        let r5 = handoff.sync_with(900, true, || true, || ConsoleState::SignInOrLocked);
+        assert_eq!(r5, SessionRoute::Locked { entered_lock: true });
+        drop(service);
+        let r6 = handoff.sync_with(910, true, || true, || ConsoleState::Unlocked);
+        assert_eq!(r6, SessionRoute::Normal { exited_lock: true });
+        handoff.release_play();
+        assert!(!handoff.has_service());
+        handoff.prepare_play();
+        assert!(!handoff.has_service());
     }
 
     #[test]

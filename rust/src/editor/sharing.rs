@@ -217,8 +217,8 @@ impl Sharing {
                 let sets = p.layout.layer_count() - 1;
                 match sets {
                     0 => "Base controls".into(),
-                    1 => "Base + 1 action set".into(),
-                    _ => format!("Base + {sets} action sets"),
+                    1 => "Base + 1 button set".into(),
+                    _ => format!("Base + {sets} button sets"),
                 }
             };
             add(i, &p.title, &detail);
@@ -529,7 +529,7 @@ impl Editor {
             );
         }
         let mut text = format!(
-            "Add {} game profiles to the draft? {} already linked or missing. Your default profile and existing games stay as they are.",
+            "Add {} game profiles to the draft? {} already linked or missing. All games and the games you already have stay as they are.",
             plan.added, plan.skipped
         );
         if plan.desktop {
@@ -560,7 +560,7 @@ impl Editor {
         self.restart(w);
         w.set_hint(
             format!(
-                "Added {} game profiles to the draft. Choose Save changes to keep them.",
+                "Added {} game profiles to the draft. Choose Save to keep them.",
                 plan.added
             )
             .into(),

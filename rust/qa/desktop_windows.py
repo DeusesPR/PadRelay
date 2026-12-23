@@ -378,6 +378,14 @@ class Window:
         self.pointer(x, y, [(0x200, 0), (0x201, 1), (0x202, 0)])
         time.sleep(0.2)
 
+    def scroll(self, notches):
+        """Turn the wheel down where the pointer is."""
+        self.check_target()
+        for _ in range(notches):
+            require(post(self.h, 0x20A, (-120 & 0xFFFF) << 16, 0))
+            time.sleep(0.02)
+        time.sleep(0.2)
+
     def snapshot(self):
         w, h = self.size()
         dc = require(get_dc(self.h))

@@ -16,12 +16,12 @@ var
 
 procedure InitializeDriverPages();
 begin
-  DriverDownload := CreateDownloadPage('Downloading usbip-win2 ' + USBIPVersion,
-    'The download page shows the upstream installer address. The file is checked before Windows asks for permission.', nil);
+  DriverDownload := CreateDownloadPage('Getting the driver',
+    'usbip-win2 ' + USBIPVersion + ' comes from its own project on GitHub. Setup checks the file before Windows asks for permission.', nil);
   // Keep the URL visible. The download is a user-chosen step, not a background fetch.
   DriverDownload.ShowBaseNameInsteadOfUrl := False;
-  DriverProgress := CreateOutputMarqueeProgressPage('Checking usbip-win2 ' + USBIPVersion,
-    'Setup is verifying the installer. Windows may later ask for permission to run it.');
+  DriverProgress := CreateOutputMarqueeProgressPage('Adding the driver',
+    'Choose Yes when Windows asks for permission.');
 end;
 
 function DriverIsCurrent(const Version: String): Boolean;
@@ -153,7 +153,7 @@ begin
         Log('Getting the USB/IP driver from the upstream release.');
         DownloadDriver();
       end;
-      DriverProgress.SetText('Checking the USB/IP driver...', USBIPFile);
+      DriverProgress.SetText('Checking the file...', USBIPFile);
       DriverProgress.Show;
       try
         DriverProgress.Animate;
@@ -195,8 +195,8 @@ begin
     if Done or WizardSilent then
       Exit;
   until SuppressibleMsgBox(Reason + #13#10#13#10 +
-      'Choose Retry to try again, or Cancel to continue without the driver. The editor and mapping tester still work.',
+      'Choose Retry to try again, or Cancel to continue without the driver. You can add it later from Tools -> Check setup in PadRelay.',
       mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY;
-  Result := 'cancel';
-  Log('Driver download or verification was canceled. Setup will continue without it.');
+  Result := 'fail';
+  Log('Setup will continue without the driver.');
 end;

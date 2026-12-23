@@ -10,7 +10,7 @@ The original Windows and Linux editions are called **PadRelay Legacy** on GitHub
 
 ![PadRelay with the left rear paddle selected and Xbox X set to repeat ten times a second](docs/binding.png)
 
-Hover over a label or a control in the photo to see its white outline. Click to select it in coral. Live input lights up in mint. Each line stops at the edge of the control, even as it moves. The small dot on a label marks a remap, and a diamond marks a set shortcut.
+Hover over a label or a control in the photo to see its white outline. Click to select it in coral. Live input lights up in mint. Each line stops at the edge of the control, even as it moves. A label shows what you mapped it to, or a small dot when space is tight. A diamond marks a set shortcut.
 
 ## Play without Steam
 
@@ -36,29 +36,29 @@ From a terminal, start Play first and use `padrelay-next launch -- /path/to/game
 
 ## Remap your first button
 
-Want to try it without changing anything? Choose **Edit → How to remap** or **Guide → Try a remap**. Click a rear paddle, choose an Xbox button, then try it on the picture. Practice uses the real mapper and leaves your settings untouched. You can also start the app with `--offline` to leave connected devices alone.
+Want to try it without changing anything? Choose **Guide → Try a remap**. Click a rear paddle, choose an Xbox button, then try it on the picture. Practice uses the real mapper and leaves your settings untouched. You can also start the app with `--offline` to leave connected devices alone.
 
 1. Under **Controls for**, leave **All games** selected. To change just one game, choose **Add game** and select its executable. **All other games** is the shared layout for games without their own controls.
 2. Click the **L4** paddle on the back of the controller or click its label. Choose **Xbox → A**. Pressing L4 will now do the same thing as pressing A.
 3. Open **Test** and press L4, or click its label to simulate a press. Look for **Xbox A**. Click again to release it. Test keeps game, keyboard and mouse output paused. **Release all & reset** clears simulated presses and toggles.
-4. **Save changes** keeps the editor open. **Save & play** saves and minimizes it for live play.
+4. **Save** keeps the editor open. **Save & play** saves and minimizes it for live play.
 
 A **button set** is optional. Use one when the same paddle needs a second action. For example, select **L5 → Use as a set shortcut**, keep **While held**, and choose **Edit buttons**. Map **L4 → Xbox → X** in the new set. L4 sends X while you hold L5 and A when you release it. Use **Button set to edit** to go back to **Base controls**. Test lets you check the shortcut and both actions.
 
 ## Switch between a game and the editor
 
-**Play** works with any game. By default, switching from **Edit** to a game you added and saved also starts play. PadRelay minimizes and uses your last saved controls. Other apps, including screenshot tools, leave Edit open. Return from the taskbar, tray, app shortcut or a controller button to continue the same draft.
+**Play** works with any game. By default, switching from PadRelay to a game you added and saved also starts play. PadRelay minimizes and uses your last saved controls. Other apps, including screenshot tools, leave the editor open. Return from the taskbar, tray, app shortcut or a controller button to continue the same draft.
 
-To start play yourself every time, turn off **Tools → Controller input → Play when I switch to a saved game**. Automatic play needs the focused game's executable. Windows, supported X11 desktops and Sway can provide that information. On desktops that cannot, choose **Play**.
+To start play yourself every time, turn off **Settings → Play when I switch to a saved game**. Automatic play needs the focused game's executable. Windows, supported X11 desktops and Sway can provide that information. On desktops that cannot, choose **Play**.
 
-On Windows, **Minimize** keeps PadRelay on the taskbar. With the tray icon available, the **X** on the window or its taskbar preview hides the editor and keeps game input running. Reopen it from the tray, the app shortcut or your controller. Choose **Quit PadRelay** to stop game input.
+On Windows, **Minimize** keeps PadRelay on the taskbar. With the tray icon available, the **X** on the window or its taskbar preview hides the editor and keeps game input running. Reopen it from the tray, the app shortcut or your controller. Choose **Quit** in the tray or in **Settings** to stop game input.
 
 When you close to the tray, minimize or use the controller shortcut with unsaved edits, choose what happens next.
 
 - **Save & play** saves all your edits and uses them now.
 - **Keep draft & play** uses your last saved controls. Reopen the editor to continue your draft before you quit.
 - **Discard & play…** asks for confirmation. Once Play starts, the editor clears unsaved edits and undo history across all profiles. Your saved controls stay the same.
-- **Cancel** returns to editing. For a reversible reset, choose **Tools → Undo all**.
+- **Cancel** returns to editing. For a reversible reset, choose **Tools → Restore a backup → Undo all**.
 
 If you turn on your controller during play, a corner message such as **Pad 1 connected** appears before you press a button. A brief message on your first deliberate input tells you whether game input is active or paused. **Test**, calibration, practice, recording a shortcut, Advanced input and open prompts stay paused when you switch windows. On Windows and X11, click the **Test mode** reminder to resume with saved controls and keep your draft. From the couch, touch the right trackpad to position the pointer inside the reminder. Keep your thumb there while you squeeze and release R2. Press a controller button again to bring back a missed reminder. Holding a button won't repeat it.
 
@@ -67,16 +67,22 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - **Press to edit** finds a control from a physical press. Select **More…** for a tap, hold, double press, press or release action, or a second output. Sticks, trackpads, gyro and triggers have their own tuning controls.
 - **Keyboard** bindings include **Left/Right Win**, **Volume Mute/Down/Up**, and **Media Next/Previous/Stop/Play/Pause**. Under **PadRelay**, you can also bind **On-Screen Keyboard** (Windows `Win+Ctrl+O` toggle) and **Open Steam Big Picture** (`steam://open/bigpicture`).
 - The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. Select **Steam → PadRelay → Open PadRelay editor**. If Steam already changes sets immediately, add a hold delay to that shortcut first. Tap Steam to edit during play and tap again to return. Game input pauses only when the editor comes to the front. If the game stays in front, keep playing or press **Alt+Tab** to switch to PadRelay.
-- **Add game** starts a profile for an installed game. **Tools → Manage games…** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
+- **Add game** starts a profile for an installed game. **Games** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
-- **Tools → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
-- **Tools** also contains **Calibration & diagnostics**, **Vibration & alerts**, **Check setup** and **Updates & startup**. Automatic checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies the exact revision you are running.
+- **Settings → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
+- **Tools** also contains **Calibration**, **Vibration & alerts** and **Check setup**. **Settings** has updates, startup and display options. Automatic update checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies the exact revision you are running.
+
+### Use PadRelay with the controller (Experimental)
+
+With PadRelay in front, the right pad moves the pointer, **R2** or **A** selects, the left pad scrolls and **B** goes back. On Windows, the **…** button opens the on-screen keyboard. Buttons select only while you aim, so pressing one to look it up won’t click anything. The pointer never clicks in other apps. In **Test**, hold **B** to leave.
+
+This is on by default on Windows. If Steam already moves the pointer with your controller, PadRelay leaves it to Steam. PadRelay can’t check that on Linux, so turn it on in **Settings → Experimental features** if you want it.
 
 ### Aim with the mouse
 
-In **Edit**, select **Gyro**, a trackpad or a stick and choose **Mouse movement**. Start with **Linear** and **100%** sensitivity. Use **Play** to try it in a game. **Test** previews your controls without moving the system pointer.
+In **Controls**, select **Gyro**, a trackpad or a stick and choose **Mouse movement**. Start with **Linear** and **100%** sensitivity. Use **Play** to try it in a game. **Test** previews your controls without moving the system pointer.
 
-- **Gyro** moves the pointer as you turn the controller. Use **Activate gyro** to aim only while holding a button or touching a control. If the pointer creeps while the pad is still, run **Tools → Calibration & diagnostics → Gyro** on a flat surface. Increase **Stillness threshold** only as needed. The default is 1°/s.
+- **Gyro** moves the pointer as you turn the controller. Use **Activate gyro** to aim only while holding a button or touching a control. If the pointer creeps while the pad is still, run **Tools → Calibration → Gyro** on a flat surface. Increase **Stillness threshold** only as needed. The default is 1°/s.
 - **Trackpad** moves the pointer by the distance you swipe. Lift your finger to reposition it. Increase **Touch noise filter** if the pointer shakes under a resting finger.
 - **Stick** controls speed. Increase **Deadzone** if the stick moves the pointer when released. **Sensitivity** sets the speed at full travel.
 
@@ -84,7 +90,7 @@ Existing layouts keep their saved numbers. For mouse movement, the gyro now uses
 
 ### Choose when gyro is active
 
-1. In **Edit → Gyro**, set **Gyro output** to **Mouse movement**, **Xbox left stick** or **Xbox right stick**.
+1. In **Controls → Gyro**, set **Gyro output** to **Mouse movement**, **Xbox left stick** or **Xbox right stick**.
 2. In **Activate gyro**, choose one control or select **More…** to combine inputs. To aim while touching the right trackpad and pulling the left trigger, add **R pad touch** and **L2**. Choose **All inputs together**. Choose **Any one input** if either should work on its own.
 3. Choose **Hold to aim**, **Press to toggle** or **Pause while held**. Toggle resets when you start Play, reconnect or switch to a set with a different gyro shortcut or output. If the shortcut is already held, release it and press it again to toggle. Choose **Clear inputs** to go back to always on.
 
@@ -94,7 +100,7 @@ The controls keep their existing actions. Keyboard and mouse actions mapped on t
 
 On Wayland, choose controller inputs or map the key or mouse button to your controller. On X11, side buttons require XInput 2. Windows desktop restrictions can prevent key detection, for example when playing with elevated permissions. Use a controller shortcut if your game blocks desktop input.
 
-Use **Export layout** to share a combination between updated versions. **Export for Legacy** explains any changes before export and turns off gyro in sets with unsupported shortcuts. Legacy accepts a single held controller input. Stick and trackpad directions require a D-pad output in that set. Legacy also interprets gyro and trackpad mouse thresholds differently, so check those controls after import.
+Use **Export…** to share a combination between updated versions. **Export for Legacy** explains any changes before export and turns off gyro in sets with unsupported shortcuts. Legacy accepts a single held controller input. Stick and trackpad directions require a D-pad output in that set. Legacy also interprets gyro and trackpad mouse thresholds differently, so check those controls after import.
 
 For the terminal, try `axis gyro --target mouse --activation "lt+rpad-touch"`. Use `+` for all, `|` for any, and an optional `toggle:` or `pause:` prefix. Run `controls` to find input names and key IDs.
 
@@ -104,7 +110,7 @@ Select **L pad** or **R pad**, open **Move** and change **Send movement to**. Ea
 
 ## Find a controller and try sounds
 
-1. Wake the controller and choose its **Pad** in the editor. Open **Tools → Find controller**. On wider screens there’s also a bell button at the top.
+1. Wake the controller and choose its **Pad** in the editor. Open **Tools → Find controller**.
 2. Click **Find Pad 1** (or the number you picked). The phone ring repeats for up to 30 seconds. Only the selected controller plays it.
 3. Press **Steam** on that pad to stop and return to the editor. That press is used only for the search. The next press follows your normal mapping. **Stop** ends the search from the computer.
 
@@ -122,17 +128,17 @@ Open **Tools → Controller sounds**. All three events start off. Choose an even
 
 **Import audio…** accepts local WAV, MP3, FLAC, Ogg Vorbis, M4A (AAC or ALAC) and AIFF files up to 64 MiB. Choose mono or stereo, up to 10 minutes at 48 kHz or 5 minutes at 96 kHz stereo. Click the waveform to set a start point, adjust **Length** and choose **Save clip**. The library holds up to 24 clips of up to 30 seconds each. You can also open a recording with `--review-sound "recording.mp3"`. Opening it starts a review without playing or saving the file.
 
-Melodies and recordings use the controller’s haptic motors. Playback is experimental. Simple notes work best. Try USB-C first, especially if wireless playback sounds rough. The original file stays intact. Controller sounds, Find preferences and clip names stay on this computer and out of shared layouts. The controller's firmware and factory power sounds stay unchanged. **Vibration & alerts** has separate short WAV cues for action sets.
+Melodies and recordings use the controller’s haptic motors. Playback is experimental. Simple notes work best. Try USB-C first, especially if wireless playback sounds rough. The original file stays intact. Controller sounds, Find preferences and clip names stay on this computer and out of shared layouts. The controller's firmware and factory power sounds stay unchanged. **Vibration & alerts** has separate short WAV cues for button sets.
 
 ## Switch computers or bring over a layout
 
-To start fast on a couch or desktop PC without cluttering the default Xbox layout, open **Guide → Starter presets** or **Layouts & sharing → Presets**. PadRelay includes four editable starter layouts (**Couch + Xbox (Hybrid)**, **Couch Mode (Toggle Set)**, **Desktop & Media Remote**, and **Xbox 360 (Stock)**). Review the controls, test them, or load one into the editor to customize anything you like. From a terminal, use `padrelay-next preset list` or `padrelay-next preset NAME [--apply]`.
+To start fast on a couch or desktop PC without cluttering the default Xbox layout, open **Guide → Starter presets** or **Layouts → Presets**. PadRelay includes four editable starter layouts (**Couch + Xbox (Hybrid)**, **Couch Mode (Toggle Set)**, **Desktop & Media Remote**, and **Xbox 360 (Stock)**). Review the controls, test them, or load one into the editor to customize anything you like. From a terminal, use `padrelay-next preset list` or `padrelay-next preset NAME [--apply]`.
 
-Choose **Guide → Bring over Legacy profiles** to review controls from PadRelay Legacy before saving them. The picker brings over action-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
+Choose **Guide → From Legacy** to review controls from PadRelay Legacy before saving them. The picker brings over button-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
 
-For a friend or a second computer, use **Layouts & sharing**.
+For a friend or a second computer, use **Layouts**.
 
-1. Select a layout and choose **Export layout…** to keep all your settings. If your friend uses PadRelay Legacy and the layout includes newer options, choose **Export for Legacy…** and review what will change.
+1. Select a layout and choose **Export…** to keep all your settings. If your friend uses PadRelay Legacy and the layout includes newer options, choose **Export for Legacy…** and review what will change.
 2. On the other computer, choose **Import…** and select the JSON file. You can also import supported Steam Input VDF layouts. Review any conversion notes.
 3. Compare **Changes** or **All controls**, then choose **Try in Test** or **Use in editor**. Save when ready. You can keep a separate copy in **My layouts**.
 
@@ -147,7 +153,7 @@ If another source is active, open **Tools → Controller input → Use PadRelay 
 <details>
 <summary>Advanced input options</summary>
 
-- **Use a saved Steam layout**. Import its VDF file through **Layouts & sharing**. Check the conversion notes, test it and save. After that, PadRelay runs the supported controls itself.
+- **Use a saved Steam layout**. Import its VDF file through **Layouts**. Check the conversion notes, test it and save. After that, PadRelay runs the supported controls itself.
 - **Have Steam run the layout**. Use this option if you want Steam to handle the layout during play. Open **Tools → Controller input → Advanced → Watch setup** for the illustrated [shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC) and [controller layout](https://store.steampowered.com/news/group/45479024/view/508485755865138098) steps. The offline guide pauses when you switch apps. Use Space to pause or play, the arrow keys to step through it and Esc to go back. **Copy app path** copies the path only when you click it.
 - **Release controllers**. Give another app control while keeping PadRelay open for offline editing.
 
@@ -162,9 +168,7 @@ Advanced input choices last for this session. Opening the tutorial never starts 
 
 ### Windows sign-in and lock screen (Experimental)
 
-In PadRelay 2.0.10, go to **Tools → Updates & startup → Experimental features**. If you already use controller sign-in, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test.
-
-In **Tools → Updates & startup**, enable **Start at sign-in** so PadRelay starts minimized in Play mode, then enable **Use controller at Windows sign-in** under **Experimental features**. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
+In **Settings**, turn on **Start with your computer** so PadRelay starts minimized in Play mode, then turn on **Use the controller at the Windows sign-in screen** under **Experimental features**. If you already use it, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
 
 **At the lock screen**
 

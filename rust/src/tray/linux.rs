@@ -681,9 +681,7 @@ mod impl_sni {
                 if update_became_true {
                     let _ = tx.send(Action::Notify {
                         title: APP_NAME.to_string(),
-                        body:
-                            "An update is available. Open Tools → Updates & startup to review it."
-                                .to_string(),
+                        body: "An update is available. Open Settings to review it.".to_string(),
                     });
                 }
             }

@@ -2,6 +2,7 @@
 //! File decoding never writes to either app's saved profiles.
 mod earlier;
 mod presets;
+pub(crate) use presets::editor_pointer;
 #[cfg(windows)]
 pub(crate) use presets::enable_stock_pointer;
 pub mod report;
@@ -316,7 +317,8 @@ pub fn plan_games(
             plan.skipped += 1;
             continue;
         }
-        let n = plan.draft.add(&p.title, paths[0].clone(), None)?;
+        let name = plan.draft.free_name(&p.title);
+        let n = plan.draft.add(&name, paths[0].clone(), None)?;
         for alias in paths.iter().skip(1) {
             plan.draft.link(n, (*alias).clone())?;
         }

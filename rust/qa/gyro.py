@@ -46,21 +46,21 @@ def check(options):
             window.start(timeout=15)
             editor.size(1360, 810)
             editor.frame()
-            editor.click(1280, 120)  # Gyro
-            editor.click(1300, 325)  # More
+            editor.click(285, 785)  # Gyro
+            editor.click(1305, 249)  # More
             editor.frame("gyro-controls")
-            editor.click(1183, 388)  # Keyboard
-            editor.click(1150, 468)  # Press a key
+            editor.click(1181, 312)  # Keyboard
+            editor.click(1182, 406)  # Press a key
             window.key("Right")
             editor.frame("gyro-chord")
-            editor.click(790, 675)  # Add L4 directly from the back of the controller.
-            editor.click(1300, 190)  # Done
+            editor.click(811, 700)  # Add L4 directly from the back of the controller.
+            editor.click(1296, 100)  # Done
             editor.frame("gyro-summary")
             previous = json.loads(editor.file.read_bytes())
-            editor.click(1130, 774)  # Save
+            editor.click(1152, 30)  # Save
             saved = read_change(editor.file, previous, "Saving the gyro shortcut")["default"]
             require('"l4+rpad-touch+key-39"' in json.dumps(saved), "The shortcut wasn't saved")
-            editor.click(1300, 325)  # Edit
+            editor.click(1305, 249)  # Edit
             editor.size(1130, 670)
             editor.frame("gyro-compact")
             if options.x11:

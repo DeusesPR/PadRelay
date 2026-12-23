@@ -98,7 +98,7 @@ mod menu {
             Command::Updates if state.update => ("Update _available…", None),
             Command::Updates => ("Check for _updates", None),
             Command::Firmware => ("Check _firmware in Steam…", None),
-            Command::Startup => ("_Start at sign-in", Some(state.startup)),
+            Command::Startup => ("_Start with your computer", Some(state.startup)),
             Command::Quit => ("_Quit", None),
         }
     }

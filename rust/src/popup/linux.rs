@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 use libloading::Library;
 
 use super::{
-    BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, COLOR_CORAL, COLOR_PANEL, COLOR_TEXT_MAIN,
-    COLOR_TEXT_MUTED, Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra, compute_bounds,
-    paint_card_chrome_bgra, scale_px, stack_work_area,
+    BASE_HEIGHT, BASE_MAX_WIDTH, BASE_MIN_WIDTH, BASE_TEXT_LEFT, COLOR_AMBER, COLOR_PANEL,
+    COLOR_TEXT_MAIN, COLOR_TEXT_MUTED, Pointer, PopupRequest, Rect, apply_rounded_alpha_mask_bgra,
+    compute_bounds, paint_card_chrome_bgra, scale_px, stack_work_area,
 };
 
 type Display = c_void;
@@ -631,10 +631,9 @@ fn render_card_cairo(
         (c.surface_destroy)(measure_surf);
     }
 
-    let text_left = scale_px(24, dpi);
-    let caption_left = scale_px(38, dpi);
+    let text_left = scale_px(BASE_TEXT_LEFT, dpi);
     let right_pad = scale_px(18, dpi);
-    let needed_w = (caption_left + cap_w + right_pad).max(text_left + pri_w + right_pad);
+    let needed_w = text_left + cap_w.max(pri_w) + right_pad;
     let width = needed_w.clamp(min_w, max_w);
 
     let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -654,9 +653,9 @@ fn render_card_cairo(
     }
     let cr = unsafe { (c.create)(surf) };
     if !cr.is_null() {
-        let clip_right = (width - scale_px(14, dpi)).max(caption_left + 1) as f64;
+        let clip_right = (width - scale_px(14, dpi)).max(text_left + 1) as f64;
         let cap_rgb = if req.battery {
-            COLOR_CORAL
+            COLOR_AMBER
         } else {
             COLOR_TEXT_MUTED
         };
@@ -664,9 +663,9 @@ fn render_card_cairo(
             (c.save)(cr);
             (c.rectangle)(
                 cr,
-                caption_left as f64,
+                text_left as f64,
                 0.0,
-                (clip_right - caption_left as f64).max(1.0),
+                (clip_right - text_left as f64).max(1.0),
                 height as f64,
             );
             (c.clip)(cr);
@@ -683,7 +682,7 @@ fn render_card_cairo(
                 cap_rgb[1] as f64 / 255.0,
                 cap_rgb[2] as f64 / 255.0,
             );
-            (c.move_to)(cr, caption_left as f64, scale_px(24, dpi) as f64);
+            (c.move_to)(cr, text_left as f64, scale_px(24, dpi) as f64);
             (c.show_text)(cr, cap_cstr.as_ptr());
             (c.restore)(cr);
 
@@ -836,29 +835,26 @@ fn render_card_fallback_font(
 ) -> RenderedCard {
     let cap_scale = ((dpi + 48) / 96).max(1);
     let pri_scale = ((2 * dpi + 48) / 96).max(2);
-    let text_left = scale_px(24, dpi);
-    let caption_left = scale_px(38, dpi);
+    let text_left = scale_px(BASE_TEXT_LEFT, dpi);
     let right_pad = scale_px(18, dpi);
 
     let cap_w = req.caption.chars().count() as i32 * 6 * cap_scale;
     let pri_w = req.primary.chars().count() as i32 * 6 * pri_scale;
-    let width = (caption_left + cap_w + right_pad)
-        .max(text_left + pri_w + right_pad)
-        .clamp(min_w, max_w);
+    let width = (text_left + cap_w.max(pri_w) + right_pad).clamp(min_w, max_w);
 
     let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
     paint_card_chrome_bgra(&mut pixels, width, height, dpi, req.battery);
 
-    let max_x = (width - scale_px(14, dpi)).max(caption_left + 1);
+    let max_x = (width - scale_px(14, dpi)).max(text_left + 1);
     let cap_rgb = if req.battery {
-        COLOR_CORAL
+        COLOR_AMBER
     } else {
         COLOR_TEXT_MUTED
     };
     draw_bitmap_text(
         &mut pixels,
         [width, height],
-        [caption_left, scale_px(16, dpi)],
+        [text_left, scale_px(16, dpi)],
         max_x,
         cap_scale,
         cap_rgb,
@@ -1982,7 +1978,7 @@ mod tests {
         };
 
         // Fallback bitmap font path (zero Cairo).
-        for (req, accent) in [(&req_set, COLOR_MINT), (&req_bat, COLOR_CORAL)] {
+        for (req, accent) in [(&req_set, COLOR_MINT), (&req_bat, COLOR_AMBER)] {
             let card = render_card_linux(req, 96, true, None);
             assert!(card.width >= BASE_MIN_WIDTH && card.width <= BASE_MAX_WIDTH);
             assert_eq!(card.height, BASE_HEIGHT);

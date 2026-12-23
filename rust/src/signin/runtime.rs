@@ -336,7 +336,17 @@ pub(crate) fn run_service_loop(
             sync.set_idle(true);
             let wait_ms = yield_until
                 .and_then(|u| u.checked_duration_since(Instant::now()))
-                .map_or(INFINITE, |d| (d.as_millis() as u32).clamp(10, 2500));
+                .map_or_else(
+                    // No event says a player let go while Windows is locked.
+                    || {
+                        if locked && user_playing {
+                            500
+                        } else {
+                            INFINITE
+                        }
+                    },
+                    |d| (d.as_millis() as u32).clamp(10, 2500),
+                );
             let (stop, yielded) = wait_events(
                 stop_event.as_raw_handle(),
                 session_event.as_raw_handle(),

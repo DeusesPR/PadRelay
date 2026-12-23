@@ -616,14 +616,14 @@ def run(exe, home, arguments, *, panel=None, reader=None):
                 before = file.read_bytes()
                 app.players()
                 app.resize(800, 400)
-                app.click(565, 152)  # Pad 1
-                app.click(526, 235)  # Circuit
+                app.click(640, 117)  # Pad 1
+                app.click(640, 244)  # Circuit
                 step(16)
                 recovered.expect(0x8000)
                 replacement.expect(buttons_b)
                 step(17)
                 recovered.expect()
-                app.click(684, 75)  # All automatic
+                app.click(552, 24)  # All automatic
                 step(18)
                 recovered.expect(buttons_b)
                 replacement.expect(buttons_b)
@@ -631,7 +631,7 @@ def run(exe, home, arguments, *, panel=None, reader=None):
                 recovered.expect()
                 assert keys() == [0, 2, 0, 2, 0]
                 assert file.read_bytes() == before
-                app.click(753, 76)  # Minimize without ending play
+                app.click(88, 24)  # Back minimizes without ending play
                 until("player switcher to minimize", app.minimized)
                 replacement.expect(buttons_b)
                 # Lose the tray immediately before Close. The normal editor

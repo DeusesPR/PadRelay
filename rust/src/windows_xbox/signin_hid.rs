@@ -275,6 +275,8 @@ struct ReportQueue<const N: usize> {
     reports: VecDeque<[u8; N]>,
     pending_urbs: VecDeque<PendingInUrb>,
     last_sent: [u8; N],
+    /// With the writer now, so it may not have arrived yet.
+    writing: Option<[u8; N]>,
     draining_neutral: bool,
     drain_done: bool,
     closed: bool,
@@ -286,6 +288,7 @@ impl<const N: usize> ReportQueue<N> {
             reports: VecDeque::new(),
             pending_urbs: VecDeque::new(),
             last_sent: [0u8; N],
+            writing: None,
             draining_neutral: false,
             drain_done: false,
             closed: false,
@@ -342,7 +345,11 @@ impl<const N: usize> ReportEndpoint<N> {
     fn drain_neutral(&self, release_needed: fn(&[u8; N]) -> bool, timeout: Duration) {
         let mut guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
         let needs = !guard.closed
-            && (release_needed(&guard.last_sent) || guard.reports.iter().any(release_needed));
+            && [&guard.last_sent]
+                .into_iter()
+                .chain(&guard.writing)
+                .chain(&guard.reports)
+                .any(release_needed);
         if !needs {
             return;
         }
@@ -384,6 +391,7 @@ impl<const N: usize> ReportEndpoint<N> {
                     if !guard.pending_urbs.is_empty() && !guard.reports.is_empty() {
                         let urb = guard.pending_urbs.pop_front().unwrap();
                         let report = guard.reports.pop_front().unwrap();
+                        guard.writing = Some(report);
                         break (urb, report);
                     }
                     guard = self.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
@@ -398,6 +406,7 @@ impl<const N: usize> ReportEndpoint<N> {
 
             let mut guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
             guard.last_sent = report;
+            guard.writing = None;
             if guard.draining_neutral && guard.reports.is_empty() {
                 guard.drain_done = true;
                 self.cv.notify_all();
@@ -913,6 +922,23 @@ mod tests {
         assert_eq!(seen[0], (8, vec![0; 8]));
         assert_eq!(seen[1], (9, vec![0; 5]));
         closer.join().unwrap();
+    }
+
+    #[test]
+    fn shutdown_releases_whatever_the_unfinished_write_leaves_held() {
+        const DOWN: [u8; KBD_REPORT_LEN] = [0, 0, 0x1E, 0, 0, 0, 0, 0];
+        const UP: [u8; KBD_REPORT_LEN] = [0; KBD_REPORT_LEN];
+        for (last_sent, writing, release) in [(DOWN, UP, true), (UP, DOWN, true), (UP, UP, false)] {
+            let endpoint = ReportEndpoint::new();
+            {
+                let mut queue = endpoint.mu.lock().unwrap();
+                queue.last_sent = last_sent;
+                queue.writing = Some(writing);
+            }
+            endpoint.drain_neutral(|r| *r != UP, Duration::ZERO);
+            let queued = &endpoint.mu.lock().unwrap().reports;
+            assert_eq!(queued.iter().eq([&UP]), release);
+        }
     }
 
     #[test]

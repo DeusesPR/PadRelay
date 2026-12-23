@@ -19,6 +19,7 @@ fn apply(app: &App, settings: DisplayOptions) {
     app.set_open_maximized(settings.open_maximized);
     app.set_play_on_switch(settings.play_on_switch);
     app.set_protect_input(settings.protect_input);
+    app.set_pad_pointer(settings.pad_pointer);
     app.global::<Highlight>()
         .set_reduce_motion(settings.reduce_motion);
 }
@@ -98,10 +99,18 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
                 "Other apps can read the physical controller during Play."
             }
         }
+        ("pad-pointer", 0..=1) => {
+            next.pad_pointer = value != 0;
+            if next.pad_pointer {
+                "Right pad points, R2 or A selects and B goes back."
+            } else {
+                "The controller no longer moves the pointer in this window."
+            }
+        }
         ("play-on-switch", 0..=1) => {
             next.play_on_switch = value != 0;
             if next.play_on_switch {
-                "Switch from Edit to a game you’ve added and saved to play."
+                "Switch from PadRelay to a game you’ve added and saved to play."
             } else {
                 "Use Play or minimize the editor to resume game input."
             }

@@ -1,4 +1,4 @@
-import { Choice, Check, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+import { Choice, Check, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider, Segments } from "common.slint";
 
 export component StepSlider inherits VerticalLayout {
     in property <string> title;
@@ -39,11 +39,12 @@ export component AxisTabs inherits VerticalLayout {
     private property <bool> trigger: axis-index==2 || axis-index==3;
     callback page(int);
     spacing:5px;
-    HorizontalLayout {
-        spacing:5px;
-        KeyButton { title:root.trigger ? "Analog" : "Move";selected:root.tuning; compact:true;hit=>{root.page(-1);}}
-        KeyButton { title:root.trigger ? "Soft pull" : "Click";selected:!root.tuning && root.chosen==(root.trigger ? root.touch-input:root.main-input);compact:true;hit=>{root.page(root.trigger ? root.touch-input : root.main-input);}}
-        KeyButton { title:root.trigger ? "Full pull" : "Touch";selected:!root.tuning && root.chosen==(root.trigger ? root.main-input : root.touch-input);compact:true;hit=>{root.page(root.trigger ? root.main-input : root.touch-input);}}
+    Segments {
+        dense:true;
+        items:root.trigger ? ["Analog","Soft pull","Full pull"] : ["Move","Click","Touch"];
+        current:root.tuning ? 0 : root.chosen==(root.trigger ? root.touch-input : root.main-input) ? 1 :
+            root.chosen==(root.trigger ? root.main-input : root.touch-input) ? 2 : -1;
+        picked(i)=>{root.page(i==0 ? -1 : (i==1)==root.trigger ? root.touch-input : root.main-input);}
     }
     if root.directions>=0 : HorizontalLayout {
         spacing:5px;

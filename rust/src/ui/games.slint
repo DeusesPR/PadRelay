@@ -1,5 +1,4 @@
-import { ListView } from "std-widgets.slint";
-import { TextField, Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider } from "common.slint";
+import { TextField, Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider, ListView } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct GameInfo {
@@ -63,7 +62,7 @@ export component GamePicker inherits VerticalLayout {
             }
         }
         Rectangle {
-            horizontal-stretch:1;background:Ink.panel;border-radius:12px;border-width:1px;border-color:Ink.hairline;
+            horizontal-stretch:1;background:Ink.panel;border-radius:14px;border-width:1px;border-color:Ink.high ? Ink.main : #242833;
             if root.info.title=="" : VerticalLayout {
                 padding:root.small ? 12px : 26px;spacing:10px;alignment:center;
                 Heading {text:"Choose a game";}
@@ -79,7 +78,7 @@ export component GamePicker inherits VerticalLayout {
                     chosen(index)=>{root.change("game-file",index);}
                 }
                 ListView {
-                    vertical-stretch:1;horizontal-scrollbar-policy:always-off;
+                    vertical-stretch:1;
                     min-height:47px;
                     for f in root.info.paths : Rectangle {
                         height:max(38px,path.preferred-height + 10px);

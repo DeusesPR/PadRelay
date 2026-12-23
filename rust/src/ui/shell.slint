@@ -1,0 +1,156 @@
+import { Ink, Label, Muted, KeyButton } from "common.slint";
+
+component RailItem inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    in property <bool> alert;
+    in property <bool> tight;
+    callback hit();
+    private property <bool> near: touch.has-hover || keys.has-focus;
+    private property <color> ink: Ink.high && current ? Ink.on-accent : current || near ? Ink.main : Ink.muted;
+    vertical-stretch: 0;
+    opacity: enabled ? 1 : Ink.high ? 0.7 : 0.4;
+    forward-focus: keys;
+    Rectangle {
+        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+        border-radius: 12px;
+        background: root.current ? (Ink.high ? Ink.coral : Ink.raised) : root.near ? Ink.surface(#1f222b) : transparent;
+        border-width: keys.has-focus ? 2px : Ink.high && root.near ? 1px : 0px;
+        border-color: Ink.high ? Ink.mint : white;
+    }
+    if root.current && !Ink.high : Rectangle {
+        x: 0px; y: (parent.height - self.height) / 2;
+        width: 3px; height: root.tight ? 20px : 28px;
+        border-top-right-radius: 2px; border-bottom-right-radius: 2px;
+        background: Ink.coral;
+    }
+    VerticalLayout {
+        alignment: center; spacing: root.tight ? 1px : 4px;
+        Image {
+            height: root.tight ? 18px : 23px; source: root.icon; image-fit: contain;
+            colorize: root.current && !Ink.high ? Ink.coral : root.ink; accessible-role: none;
+        }
+        Label {
+            text: root.title; font-size: root.tight ? 10.5px : 12px; font-weight: 600;
+            horizontal-alignment: center; color: root.ink; accessible-role: none;
+        }
+    }
+    if root.alert : Rectangle {
+        x: parent.width / 2 + 9px; y: root.tight ? 5px : 9px;
+        width: 9px; height: 9px; border-radius: 5px;
+        background: Ink.mint; border-width: 1.5px; border-color: Ink.chrome;
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.hit(); } }
+    keys := FocusScope {
+        width: 0px; enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return { root.hit(); return accept; }
+            return reject;
+        }
+    }
+    accessible-role: tab;
+    accessible-label: root.alert ? root.title + ". Update available" : root.title;
+    accessible-enabled: root.enabled;
+    accessible-item-selected: root.current;
+    accessible-action-default => { if root.enabled { root.hit(); } }
+}
+
+// The places you can be. Everything else opens from one of these and has a
+// Back button, so the same spot always means the same page.
+export component Rail inherits Rectangle {
+    in property <string> page;
+    in property <bool> testing;
+    in property <bool> locked;
+    in property <bool> creating;
+    in property <bool> update-ready;
+    callback command(string);
+    private property <bool> tight: self.height < 600px;
+    private property <length> item-height: root.tight ? min(48px, (self.height - 52px) / 7) : 64px;
+    background: Ink.chrome;
+    horizontal-stretch: 0;
+    accessible-role: tab-list;
+    VerticalLayout {
+        padding-bottom: root.tight ? 2px : 10px;
+        Rectangle {
+            height: root.tight ? 46px : 72px;
+            Image {
+                width: root.tight ? 30px : 40px; height: self.width;
+                source: @image-url("../../../assets/logo/padrelay-128.png");
+                accessible-role: none;
+            }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Controls"; icon: @image-url("icons/edit.svg");
+            current: root.page == "" && !root.testing;
+            hit => { root.command(root.locked ? "map" : "edit"); }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Test"; icon: @image-url("icons/test.svg");
+            current: root.page == "" && root.testing;
+            hit => { root.command("test"); }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Layouts"; icon: @image-url("icons/layouts.svg");
+            enabled: !root.locked && !root.creating; current: root.page == "sharing";
+            hit => { root.command("sharing"); }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Games"; icon: @image-url("icons/games.svg");
+            enabled: !root.locked && !root.creating; current: root.page == "manage" || root.page == "games";
+            hit => { root.command("manage"); }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Tools"; icon: @image-url("icons/tools.svg");
+            current: root.page == "tools" || root.page == "players" || root.page == "backups" || root.page == "cal" ||
+                root.page == "health" || root.page == "alerts" || root.page == "input" || root.page == "input-advanced" ||
+                root.page == "double-input" || root.page == "locator" || root.page == "sounds" || root.page == "find";
+            hit => { root.command("tools"); }
+        }
+        Rectangle { vertical-stretch: 1; }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Settings"; icon: @image-url("icons/settings.svg");
+            current: root.page == "settings" || root.page == "release"; alert: root.update-ready;
+            hit => { root.command("settings"); }
+        }
+        RailItem {
+            height: root.item-height; tight: root.tight; title: "Guide"; icon: @image-url("icons/guide.svg");
+            current: root.page == "guide" || root.page == "connect" || root.page == "practice";
+            hit => { root.command("guide"); }
+        }
+    }
+}
+
+component PadKey inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> does;
+    spacing: 7px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: cap.preferred-width + 14px; height: 22px; border-radius: 6px;
+            background: Ink.raised; border-width: 1px; border-color: Ink.edge;
+            cap := Label { text: root.key; font-size: 12px; font-weight: 700; }
+        }
+    }
+    Muted { text: root.does; font-size: 13px; }
+}
+
+// What the controller does while this window is in front.
+export component PadLegend inherits HorizontalLayout {
+    in property <bool> brief;
+    in property <bool> testing;
+    // R2 is being measured, so it can't click.
+    in property <bool> measuring;
+    private property <string> clicks: root.measuring ? "A" : "R2";
+    horizontal-stretch: 0;
+    spacing: 14px;
+    accessible-role: text;
+    accessible-label: root.testing ? "Controller: hold B to leave Test" :
+        "Controller: right pad moves the pointer, " + root.clicks + " clicks, left pad scrolls, B goes back";
+    if !root.testing : PadKey { key: "R pad"; does: "Point"; }
+    if !root.testing : PadKey { key: root.clicks; does: "Select"; }
+    if !root.testing && !root.brief : PadKey { key: "L pad"; does: "Scroll"; }
+    PadKey { key: root.testing ? "Hold B" : "B"; does: root.testing ? "Leave Test" : "Back"; }
+}

@@ -1,38 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
-import { Ink, Label, Muted, Heading, KeyButton, Divider } from "common.slint";
-
-component Step inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> detail;
-    in property <image> symbol;
-    in property <color> tint: Ink.coral;
-    in property <string> light;
-    spacing: 16px;
-    Rectangle {
-        width: 34px;
-        if root.light == "" : Image {
-            width: 26px; height: 26px;
-            y: (parent.height - self.height) / 2;
-            source: root.symbol; colorize: root.tint;
-            image-fit: contain; accessible-role: none;
-        }
-        if root.light != "" : Rectangle {
-            width: 13px; height: 13px; border-radius: 7px;
-            y: (parent.height - self.height) / 2;
-            background: root.tint;
-        }
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 14px;
-            Label { text: root.title; font-size: 17px; font-weight: 700; }
-            if root.light != "" : Muted { text: root.light; color: root.tint; horizontal-alignment: right; }
-        }
-        Label { text: root.detail; wrap: word-wrap; color: Ink.muted; }
-    }
-}
+import { Ink, Label, Muted, Heading, KeyButton, Card } from "common.slint";
 
 export component ControllerCard inherits Rectangle {
     in property <image> photo;
@@ -42,14 +8,11 @@ export component ControllerCard inherits Rectangle {
     in property <bool> connected;
     in property <bool> slim;
     in property <bool> short;
-    in property <bool> alternate;
     callback measured(int);
-    callback connect();
-    callback check();
     init => {root.measured(controller.pixels);}
-    border-radius: 18px;
-    border-width: 1px; border-color: Ink.hairline;
-    background: @linear-gradient(166deg, Ink.surface(#262934), Ink.surface(#17191f));
+    border-radius: 18px; clip: true;
+    border-width: 1px; border-color: Ink.high ? Ink.main : #242833;
+    background: @linear-gradient(166deg, Ink.surface(#262a36), Ink.surface(#16181f));
     VerticalLayout {
         padding-top: root.short ? 10px : 20px; padding-bottom: self.padding-top;
         spacing: root.short ? 4px : 12px;
@@ -75,10 +38,52 @@ export component ControllerCard inherits Rectangle {
                 horizontal-alignment: center;
             }
         }
-        HorizontalLayout {
-            alignment: center; padding-top: 8px; spacing: 8px;
-            KeyButton { dense:root.slim; title: root.alternate ? "Back to guide" : "How to connect"; hit => { root.connect(); } }
-            KeyButton { dense:root.slim; title: "Check setup"; icon: @image-url("icons/health.svg"); hit => { root.check(); } }
+    }
+}
+
+// One step with its live state. state: 0 to do, 1 done, 2 needs attention,
+// 3 checking.
+component Step inherits Rectangle {
+    in property <int> number;
+    in property <int> state;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> short;
+    horizontal-stretch: 1;
+    border-radius: 14px;
+    background: Ink.panel;
+    border-width: 1px;
+    border-color: root.state == 2 ? Ink.amber : Ink.high ? Ink.main : #242833;
+    HorizontalLayout {
+        padding: root.short ? 11px : 16px; spacing: root.short ? 11px : 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: root.short ? 28px : 36px; height: self.width; border-radius: self.width / 2;
+                background: root.state == 1 ? Ink.mint : root.state == 2 ? Ink.amber : Ink.raised;
+                border-width: Ink.high ? 1px : 0px; border-color: Ink.main;
+                if root.state == 1 : Image {
+                    width: 18px; height: 18px; source: @image-url("icons/save.svg"); colorize: Ink.high ? Ink.base : #10241e;
+                    accessible-role: none;
+                }
+                if root.state != 1 : Label {
+                    text: root.state == 2 ? "!" : root.state == 3 ? "…" : root.number;
+                    font-size: root.short ? 14px : 16px; font-weight: 700; horizontal-alignment: center;
+                    color: root.state == 2 ? (Ink.high ? Ink.base : #2b1c08) : Ink.main;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1; alignment: center; spacing: 3px;
+            Label { text: root.title; font-size: root.short ? 15px : 16px; font-weight: 650; }
+            Muted {
+                text: root.detail; wrap: word-wrap;
+                color: root.state == 1 ? Ink.mint : root.state == 2 ? Ink.amber : Ink.muted;
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            HorizontalLayout { @children }
         }
     }
 }
@@ -86,86 +91,138 @@ export component ControllerCard inherits Rectangle {
 export component Guide inherits HorizontalLayout {
     in property <image> photo;
     in property <bool> connected;
+    in property <bool> offline;
     in property <bool> playing;
+    in property <bool> can-play;
+    in property <bool> dirty;
     in property <bool> creating;
     in property <string> connection;
     in property <int> pad;
-    in-out property <bool> pairing;
+    in property <int> setup-state;
+    in property <string> setup-headline;
     callback measured(int);
     callback command(string);
     in property <bool> slim;
     in property <bool> short;
-    spacing: slim ? 18px : 38px;
-    ControllerCard {
-        width: 39%; photo: root.photo; measured(w) => { root.measured(w); }
+    spacing: slim ? 18px : 32px;
+    if !root.slim : ControllerCard {
+        width: 36%; photo: root.photo; measured(w) => { root.measured(w); }
         connected: root.connected; connection: root.connection; pad: root.pad;
         short: root.short; slim: root.slim;
-        alternate: root.pairing;
-        connect => { root.pairing = !root.pairing; }
-        check => { root.command("health"); }
+        status: "Connect one to play.";
     }
-    steps := ScrollView {
-        horizontal-stretch: 1;
-        horizontal-scrollbar-policy: always-off;
-        property <bool> pairing: root.pairing;
-        changed pairing => {self.content-y=0px;}
-        content-height: max(self.visible-height, root.slim ? 450px : 418px);
+    VerticalLayout {
+        horizontal-stretch: 1; spacing: root.short ? 8px : 12px; alignment: start;
+        Label {
+            text: "Four steps to play. This page updates as you go.";
+            color: Ink.muted; wrap: word-wrap;
+        }
+        Step {
+            number: 1; state: root.setup-state; short: root.short;
+            title: "Set up this PC";
+            detail: root.setup-state == 1 ? "Ready. Games will see an Xbox controller." :
+                root.setup-state == 2 ? root.setup-headline :
+                root.setup-state == 3 ? "Checking the driver and device access…" :
+                "Check the driver and device access.";
+            KeyButton {
+                title: root.setup-state == 2 ? "Fix…" : "Details"; primary: root.setup-state == 2; dense: root.slim;
+                accessible-label: root.setup-state == 2 ? "Fix setup" : "Setup details";
+                hit => { root.command("health"); }
+            }
+        }
+        Step {
+            number: 2; state: root.connected ? 1 : 0; short: root.short;
+            title: "Connect your controller";
+            detail: root.connected ? "Pad " + (root.pad + 1) + "  ·  " + root.connection : "Use USB-C, the wireless puck or Bluetooth.";
+            KeyButton { title: "Show me how"; dense: root.slim; enabled: !root.playing; hit => { root.command("connect"); } }
+        }
+        Step {
+            number: 3; short: root.short;
+            title: "Try your buttons";
+            detail: "Press anything and watch it light up. Test sends nothing to your game.";
+            KeyButton { title: "Open Test"; dense: root.slim; enabled: !root.creating; hit => { root.command("test"); } }
+        }
+        Step {
+            number: 4; state: root.playing ? 1 : 0; short: root.short;
+            title: "Play";
+            detail: root.playing ? "Your controls are on. Open your game." : "Choose Play, then open your game. PadRelay can stay in the background.";
+            KeyButton {
+                title: root.playing ? "Pause" : root.dirty ? "Save & play" : "Play"; primary: !root.playing; dense: root.slim;
+                icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                enabled: root.playing || root.can-play;
+                hit => { root.command(root.playing ? "edit" : "play"); }
+            }
+        }
+        if !root.playing && !root.creating : VerticalLayout {
+            spacing: 8px; padding-top: root.short ? 2px : 8px;
+            Heading { text: "Make it yours"; font-size: 17px; height: 24px; }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                private property <bool> dense: root.slim || root.width < 920px;
+                KeyButton { dense: parent.dense; icon: @image-url("icons/press.svg"); title: "Try a remap"; hit => { root.command("practice"); } }
+                KeyButton { dense: parent.dense; icon: @image-url("icons/layouts.svg"); title: "Starter presets"; hit => { root.command("share-presets"); } }
+                KeyButton { dense: parent.dense; icon: @image-url("icons/import.svg"); title: "From Legacy"; accessible-label: "Bring over Legacy profiles"; hit => { root.command("share-earlier"); } }
+                KeyButton { dense: parent.dense; quiet: true; title: "Ask for help…"; enabled: !root.offline; hit => { root.command("guide-help"); } }
+            }
+        }
+    }
+}
+
+component Way inherits Card {
+    in property <string> title;
+    in property <string> light;
+    in property <color> tint;
+    in property <string> detail;
+    gap: 8px;
+    HorizontalLayout {
+        spacing: 10px;
         VerticalLayout {
-            width:steps.visible-width;
-            height:steps.content-height;
-            padding-right:root.short ? 12px : 0px;
-            if !root.pairing : VerticalLayout {
-                spacing: 12px;
-                Step {
-                    symbol: @image-url("icons/edit.svg"); title: "Choose where to use your controls";
-                    detail: "Start with “All games” under “Controls for”. Choose “Add game” to give one game its own controls.";
-                }
-                Divider {}
-                Step {
-                    symbol: @image-url("icons/press.svg"); title: "Map a button";
-                    detail: "In Edit, click the L4 paddle, then choose Xbox → A. You only need a button set if you want a shortcut to switch controls.";
-                }
-                Divider {}
-                Step {
-                    symbol: @image-url("icons/test.svg"); title: "Try your changes in Test";
-                    detail: "Press a button on your controller or click it on screen. Click again to release it. Test sends nothing to your game.";
-                }
-                Divider {}
-                Step {
-                    symbol: @image-url("icons/play.svg"); title: "Save & play"; tint: Ink.mint;
-                    detail: "Save & play applies your changes. Switching from Edit to a saved game uses your last save and keeps your draft.";
-                }
-                if !root.playing && !root.creating : HorizontalLayout {
-                    height: 40px; spacing: 8px;
-                    KeyButton {
-                        dense: root.slim; icon: @image-url("icons/edit.svg"); title: "Starter presets";
-                        hit => { root.command("share-presets"); }
-                    }
-                    KeyButton {
-                        dense: root.slim; icon: @image-url("icons/import.svg"); title: "Bring over Legacy profiles";
-                        hit => { root.command("share-earlier"); }
-                    }
-                }
-            }
-            if root.pairing : VerticalLayout {
-                spacing: 14px;
-                Label { text: "Start with your controller turned off."; font-weight: 600; }
-                Step {
-                    title: "USB-C"; light: "Green light"; tint: Ink.mint;
-                    detail: "Plug the controller directly into your computer with a USB-C data cable. A charging-only cable won’t work.";
-                }
-                Divider {}
-                Step {
-                    title: "Paired puck"; light: "White light"; tint: Ink.main;
-                    detail: "Connect the puck to your computer. Hold A + R1 + Steam to use the first puck slot.";
-                }
-                Divider {}
-                Step {
-                    title: "Bluetooth"; light: "Blue light"; tint: Ink.shortcut(#92c8ff);
-                    detail: "Hold B + R1 + Steam through two chimes. When the light flashes blue, choose Steam Ctrl in Bluetooth settings.";
-                }
-                Muted { text: "For the second wireless slot, use L1 instead of R1."; wrap: word-wrap; }
-            }
+            alignment: center;
+            Rectangle { width: 12px; height: 12px; border-radius: 6px; background: root.tint; }
+        }
+        Label { text: root.title; font-size: 16px; font-weight: 650; horizontal-stretch: 0; }
+        Muted { text: root.light; color: root.tint; horizontal-stretch: 1; }
+    }
+    Label { text: root.detail; wrap: word-wrap; color: Ink.muted; }
+}
+
+export component ConnectGuide inherits HorizontalLayout {
+    in property <image> photo;
+    in property <bool> connected;
+    in property <string> connection;
+    in property <int> pad;
+    in property <bool> slim;
+    in property <bool> short;
+    callback measured(int);
+    callback command(string);
+    spacing: slim ? 18px : 32px;
+    if !root.slim : ControllerCard {
+        width: 36%; photo: root.photo; measured(w) => { root.measured(w); }
+        connected: root.connected; connection: root.connection; pad: root.pad;
+        short: root.short; slim: root.slim; status: "Waiting for a controller…";
+    }
+    VerticalLayout {
+        horizontal-stretch: 1; alignment: start; spacing: root.short ? 8px : 12px;
+        Label {
+            text: root.connected ? "Pad " + (root.pad + 1) + " is connected  ·  " + root.connection : "Start with the controller turned off, then pick one way.";
+            color: root.connected ? Ink.mint : Ink.muted; wrap: word-wrap;
+        }
+        Way {
+            title: "USB-C"; light: "Green light"; tint: Ink.mint; inset: root.short ? 12px : 16px;
+            detail: "Plug the controller into your computer with a USB-C data cable. A charging-only cable won’t work.";
+        }
+        Way {
+            title: "Wireless puck"; light: "White light"; tint: Ink.main; inset: root.short ? 12px : 16px;
+            detail: "Plug in the puck. Hold A + R1 + Steam to use its first slot, or A + L1 + Steam for the second.";
+        }
+        Way {
+            title: "Bluetooth"; light: "Blue light"; tint: Ink.shortcut(#92c8ff); inset: root.short ? 12px : 16px;
+            detail: "Hold B + R1 + Steam through two chimes. When the light flashes blue, choose Steam Ctrl in Bluetooth settings. For the second slot, use L1 instead of R1.";
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            KeyButton { title: "Check setup"; icon: @image-url("icons/health.svg"); hit => { root.command("health"); } }
+            if root.connected : KeyButton { title: "Open Test"; primary: true; icon: @image-url("icons/test.svg"); hit => { root.command("test"); } }
         }
     }
 }

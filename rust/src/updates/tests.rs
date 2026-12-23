@@ -173,13 +173,7 @@ fn tags_and_semver() {
 }
 
 #[test]
-fn dates_and_interval() {
-    assert_eq!(format_unix(0), "1970-01-01 00:00 UTC");
-    assert_eq!(format_unix(86_400), "1970-01-02 00:00 UTC");
-    assert_eq!(format_unix(T0), "2021-01-01 00:00 UTC");
-    assert_eq!(format_unix(T0 + DAY), "2021-01-02 00:00 UTC");
-    assert_eq!(format_unix(1_700_000_000), "2023-11-14 22:13 UTC");
-    assert_eq!(format_unix(-1), "unknown");
+fn a_check_is_due_once_a_day() {
     assert!(due(None, T0));
     assert!(!due(Some(T0), T0));
     assert!(!due(Some(T0), T0 + DAY - 1));
@@ -413,7 +407,7 @@ fn curl_plan_stays_on_the_official_list() {
     assert_eq!(user_agent("  "), "PadRelay-Next/dev");
     #[cfg(windows)]
     {
-        assert_eq!(program, CURL_WINDOWS);
+        assert_eq!(program, CURL_WINDOWS.as_str());
         assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
     }
     #[cfg(target_os = "linux")]
@@ -463,10 +457,7 @@ fn sidecar_roundtrip_and_rejected_tags() {
     assert!(created.url().is_none());
     assert!(!created.busy());
     assert_eq!(created.spawns(), 0);
-    assert_eq!(
-        created.schedule(),
-        "Last automatic check   never\nNext automatic check   disabled"
-    );
+    assert_eq!(created.schedule(), "Off. Not checked yet.");
     assert_eq!(created.summary(), "Automatic update checks are off.");
     drop(created);
 
@@ -483,7 +474,7 @@ fn sidecar_roundtrip_and_rejected_tags() {
         loaded.summary(),
         no_new_release(env!("CARGO_PKG_VERSION_PRE"))
     );
-    assert!(loaded.schedule().contains("never"));
+    assert_eq!(loaded.schedule(), "Once a day. Not checked yet.");
     drop(loaded);
 
     fs::write(
@@ -495,10 +486,7 @@ fn sidecar_roundtrip_and_rejected_tags() {
     assert_eq!(kept.available(), Some("9.0.0"));
     assert_eq!(kept.url(), Some(page_url("padrelay-next-9.0.0").as_str()));
     assert!(kept.summary().contains("PadRelay 9.0.0 is available."));
-    assert_eq!(
-        kept.schedule(),
-        "Last automatic check   2021-01-01 00:00 UTC\nNext automatic check   2021-01-02 00:00 UTC"
-    );
+    assert_eq!(kept.schedule(), "Once a day. Last check just now.");
     drop(kept);
 
     fs::write(dir.path().join(STORE_NAME), vec![b'x'; MAX_STORE + 1]).unwrap();
@@ -508,10 +496,7 @@ fn sidecar_roundtrip_and_rejected_tags() {
     updates.set_enabled(true).unwrap();
     let again = Updates::new(dir.path());
     assert!(again.enabled());
-    assert_eq!(
-        again.schedule(),
-        "Last automatic check   never\nNext automatic check   due"
-    );
+    assert_eq!(again.schedule(), "Once a day. Not checked yet.");
     assert_eq!(again.summary(), "No update check yet.");
 
     let file = dir.path().join("blocked");
@@ -525,12 +510,9 @@ fn sidecar_roundtrip_and_rejected_tags() {
 fn preview_builds_never_claim_to_be_the_latest_local_copy() {
     assert_eq!(
         no_new_release("dev"),
-        "No newer stable release found on GitHub. Install preview builds manually."
+        "No newer stable version. Install preview builds yourself."
     );
-    assert_eq!(
-        no_new_release(""),
-        "No newer stable release found on GitHub."
-    );
+    assert_eq!(no_new_release(""), "This is the newest version.");
     let dir = tempfile::tempdir().unwrap();
     let mut updates = fresh(dir.path());
     let mut preview = published("padrelay-next-v9.0.1", host_files().unwrap()[0]);
@@ -572,8 +554,7 @@ fn manual_error_withdraw_and_daily_timer() {
     assert_eq!(updates.available(), Some("9.0.0"));
     assert_eq!(updates.url(), Some(page_url(tag).as_str()));
     assert!(!updates.enabled());
-    assert!(updates.schedule().contains("never"));
-    assert!(updates.schedule().contains("disabled"));
+    assert_eq!(updates.schedule(), "Off. Last check just now.");
     assert_eq!(updates.spawns(), 1);
 
     updates.set_feed(Err("offline".to_string()));
@@ -605,34 +586,35 @@ fn manual_error_withdraw_and_daily_timer() {
     assert_eq!(updates.summary(), ERR_CHECK);
     assert!(updates.available().is_none());
 
+    // The manual check counted, so the first automatic one is a day later.
     updates.set_enabled(true).unwrap();
-    updates.set_now(T0);
+    assert!(!updates.tick());
+    let start = T0 + DAY;
+    updates.set_now(start);
     updates.set_feed(Ok(b"[]".to_vec()));
     assert!(updates.tick());
     finish(&mut updates);
-    assert_eq!(
-        updates.schedule(),
-        "Last automatic check   2021-01-01 00:00 UTC\nNext automatic check   2021-01-02 00:00 UTC"
-    );
+    assert_eq!(updates.schedule(), "Once a day. Last check just now.");
     let spawns = updates.spawns();
-    updates.set_now(T0 + DAY - 1);
+    updates.set_now(start + DAY - 1);
     assert!(!updates.tick());
     assert_eq!(updates.spawns(), spawns);
-    let before = updates.schedule();
+    assert_eq!(updates.schedule(), "Once a day. Last check 23 hours ago.");
     updates.set_feed(Ok(list(vec![published(tag, host_files().unwrap()[0])])));
     updates.manual();
     assert!(updates.tick());
     finish(&mut updates);
-    assert_eq!(updates.schedule(), before);
+    assert_eq!(updates.schedule(), "Once a day. Last check just now.");
     assert_eq!(updates.available(), Some("9.0.0"));
 
-    updates.set_now(T0 + DAY);
+    updates.set_now(start + DAY);
+    assert!(!updates.tick());
+    updates.set_now(start + 2 * DAY - 1);
     updates.set_feed(Ok(b"[]".to_vec()));
     assert!(updates.tick());
     finish(&mut updates);
     assert!(updates.available().is_none());
-    assert!(updates.schedule().contains("2021-01-02 00:00 UTC"));
-    assert!(updates.schedule().contains("2021-01-03 00:00 UTC"));
+    assert_eq!(updates.schedule(), "Once a day. Last check just now.");
 }
 
 #[test]

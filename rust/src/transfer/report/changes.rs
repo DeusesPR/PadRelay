@@ -210,7 +210,7 @@ pub fn changes(before: &Layout, proposal: &Proposal, custom: bool) -> Vec<Review
         let mut removed = Vec::new();
         difference(
             &mut removed,
-            "Action set",
+            "Button set",
             &switch_text(before.switch(i).unwrap(), "this set"),
             "Remove this set",
         );
@@ -287,7 +287,7 @@ mod tests {
         assert!(
             result
                 .iter()
-                .any(|(t, _, v)| *t == "Action set" && v.contains("Remove"))
+                .any(|(t, _, v)| *t == "Button set" && v.contains("Remove"))
         );
         assert!(result.iter().any(|(t, _, _)| *t == "Right paddle R4"));
     }

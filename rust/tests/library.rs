@@ -348,6 +348,7 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
         reduce_motion: true,
         play_on_switch: false,
         protect_input: false,
+        pad_pointer: !cfg!(windows),
     };
     store.save_display_options(&next).unwrap();
     assert!(store.needs_welcome());
@@ -365,14 +366,12 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     fs::write(&settings, br#"{"open_maximized":true}"#).unwrap();
     let old = restored.display_options().unwrap();
     assert!(old.open_maximized && old.play_on_switch && old.protect_input);
+    assert_eq!(old.pad_pointer, cfg!(windows));
     restored
         .save_display_options(&DisplayOptions::default())
         .unwrap();
-    assert!(
-        !fs::read_to_string(&settings)
-            .unwrap()
-            .contains("protect_input")
-    );
+    let saved = fs::read_to_string(&settings).unwrap();
+    assert!(!saved.contains("protect_input") && !saved.contains("pad_pointer"));
     assert_eq!(restored.load_reviewed(revision).unwrap(), library);
     assert_eq!(restored.list().len(), count);
     assert!(Layout::default().save(&settings).is_err());
@@ -427,7 +426,7 @@ fn a_moved_game_keeps_its_layout_and_only_changes_the_selected_link() {
     library.relink(drift, 0, file("moved.exe")).unwrap();
     library.unlink(drift, 1).unwrap();
     assert_eq!(library.title(drift), "Drift Rally");
-    for title in ["dRIft", "Default profile", "Automatic"] {
+    for title in ["dRIft", "All games", "Default profile", "Automatic"] {
         assert!(library.rename(drift, title).is_err());
     }
     assert_eq!(library.find(&file("moved.exe")), Some(drift));

@@ -40,7 +40,11 @@ const STORE_NAME: &str = "padrelay-next-updates.json";
 const RELEASES: &str = "https://api.github.com/repos/DeusesPR/PadRelay/releases";
 const ORIGIN: &str = "https://github.com/DeusesPR/PadRelay";
 #[cfg(windows)]
-const CURL_WINDOWS: &str = r"C:\Windows\System32\curl.exe";
+static CURL_WINDOWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    // Windows is not always installed on C:.
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{root}\System32\curl.exe")
+});
 #[cfg(any(target_os = "linux", test))]
 const CURL_LINUX: &str = "/usr/bin/curl";
 const DAY: i64 = 86_400;
@@ -204,15 +208,13 @@ impl Updates {
             return changed;
         }
         let now = self.now_secs();
-        let auto = self.enabled && due(self.last, now);
-        if !self.manual && !auto {
+        if !self.manual && !due(self.last, now) {
             return changed;
         }
+        // Any check counts for the day, whoever asked for it.
         self.manual = false;
-        if auto {
-            self.last = Some(now);
-            let _ = self.save();
-        }
+        self.last = Some(now);
+        let _ = self.save();
         self.spawn();
         true
     }
@@ -276,20 +278,17 @@ impl Updates {
         }
     }
 
-    /// Last automatic check and the next one, or `disabled` when opted out.
+    /// What happens by itself, and how long ago it last did.
     pub fn schedule(&self) -> String {
-        let last = match self.last {
-            Some(stamp) => format_unix(stamp),
-            None => "never".to_string(),
-        };
-        let next = if !self.enabled {
-            "disabled".to_string()
-        } else if due(self.last, self.now_secs()) {
-            "due".to_string()
+        let last = self.last.map_or("Not checked yet.".into(), |stamp| {
+            let age = self.now_secs().saturating_sub(stamp).max(0);
+            format!("Last check {}.", crate::labels::age(age as u64))
+        });
+        if self.enabled {
+            format!("Once a day. {last}")
         } else {
-            format_unix(self.last.unwrap_or(0).saturating_add(DAY))
-        };
-        format!("Last automatic check   {last}\nNext automatic check   {next}")
+            format!("Off. {last}")
+        }
     }
 
     fn poll(&mut self) -> bool {
@@ -707,40 +706,11 @@ fn wall_now() -> i64 {
         .unwrap_or(0)
 }
 
-fn format_unix(secs: i64) -> String {
-    if !(0..=MAX_YEAR_SECS).contains(&secs) {
-        return "unknown".to_string();
-    }
-    let days = secs.div_euclid(DAY);
-    let tod = secs.rem_euclid(DAY) as u32;
-    let hour = tod / 3600;
-    let minute = (tod % 3600) / 60;
-    let (year, month, day) = civil_ymd(days);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
-}
-
-/// Howard Hinnant's `civil_from_days` for a non-negative Unix day count.
-fn civil_ymd(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let mut year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    (year as i32, month as u32, day as u32)
-}
-
 fn no_new_release(prerelease: &str) -> &'static str {
     if prerelease.is_empty() {
-        "No newer stable release found on GitHub."
+        "This is the newest version."
     } else {
-        "No newer stable release found on GitHub. Install preview builds manually."
+        "No newer stable version. Install preview builds yourself."
     }
 }
 
@@ -779,7 +749,7 @@ fn user_agent(version: &str) -> String {
 fn curl_program() -> Option<&'static str> {
     #[cfg(windows)]
     {
-        Some(CURL_WINDOWS)
+        Some(CURL_WINDOWS.as_str())
     }
     #[cfg(target_os = "linux")]
     {

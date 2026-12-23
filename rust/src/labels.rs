@@ -166,9 +166,20 @@ pub fn control_name(id: usize) -> &'static str {
     }
 }
 
+/// How long ago something happened, for a player rather than a log.
+pub fn age(seconds: u64) -> String {
+    let (n, unit) = match seconds {
+        0..60 => return "just now".into(),
+        60..3600 => (seconds / 60, "minute"),
+        3600..86_400 => (seconds / 3600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::switch_text;
+    use super::{age, switch_text};
     use crate::layout::Shortcut;
 
     #[test]
@@ -211,5 +222,21 @@ mod tests {
             ),
             "Hold Steam for 1000 ms to toggle Custom"
         );
+    }
+
+    #[test]
+    fn ages_read_naturally() {
+        for (seconds, text) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 minute ago"),
+            (3599, "59 minutes ago"),
+            (3600, "1 hour ago"),
+            (86_399, "23 hours ago"),
+            (86_400, "1 day ago"),
+            (200_000, "2 days ago"),
+        ] {
+            assert_eq!(age(seconds), text);
+        }
     }
 }

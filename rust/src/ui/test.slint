@@ -1,4 +1,4 @@
-import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider } from "common.slint";
+import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider, Segments } from "common.slint";
 
 export struct Position { dx:int, dy:int, active:bool, clicked:bool }
 
@@ -91,7 +91,7 @@ component MovementPanel inherits VerticalLayout {
         }
     }
     if root.gyro-shortcut!="" || root.current==4 : Label {
-        text:root.gyro-shortcut=="" ? "Gyro is off. Choose an output in Edit → Gyro." :
+        text:root.gyro-shortcut=="" ? "Gyro is off. Choose an output in Controls → Gyro." :
             root.gyro-shortcut=="Always on" ? "Gyro always on" :
             (root.gyro-enabled ? "Gyro on" : "Gyro paused") + "  ·  " + root.gyro-shortcut;
         color:root.gyro-enabled ? Ink.mint : Ink.muted;
@@ -141,12 +141,9 @@ export component TestPanel inherits VerticalLayout {
         Heading {text:root.connected ? (root.on-screen ? "On-screen test" : "Controller test") : "Test controls";font-size:19px;horizontal-stretch:1;}
         KeyButton {title:"Back to editing";width:139px;compact:true;hit=>{root.command("edit");}}
     }
-    HorizontalLayout {
-        spacing:5px;
-        for title[i] in ["Buttons", "Movement", "Timing"] : KeyButton {
-            title:title;compact:true;selected:root.tab==i;horizontal-stretch:1;
-            hit=>{root.tab=i;}
-        }
+    Segments {
+        dense:true; items:["Buttons", "Movement", "Timing"]; current:root.tab;
+        picked(i)=>{root.tab=i;}
     }
     if root.early : VerticalLayout {
         spacing:5px;

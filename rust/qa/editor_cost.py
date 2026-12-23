@@ -74,8 +74,8 @@ def measure_motion(win, scale):
     """Measure steady motion independently of pointer-down and screenshot costs."""
     app = Editor(win, argparse.Namespace(output=None, scale=scale))
     app.size(1360, 810)
-    app.click(331, 30)  # Test
-    app.click(1185, 227)  # Movement
+    app.open("test")
+    app.click(1184, 141)  # Movement
     time.sleep(0.75)
     result = {}
     # Three full revolutions plus a partial turn. Ending away from the
@@ -83,17 +83,17 @@ def measure_motion(win, scale):
     rate = 60
     count = 3 * rate + 17
     for name, box in (
-        ("stick", (140, 342, 110, 100)),
-        ("trigger", (830, 302, 120, 76)),
+        ("stick", (205, 320, 110, 96)),
+        ("trigger", (850, 280, 100, 64)),
     ):
 
         def position(index, control=name):
             phase = math.tau * index / rate
             if control == "stick":
-                return app.px(1076 + 44 * math.cos(phase)), app.px(
-                    310 + 44 * math.sin(phase)
+                return app.px(1078 + 42 * math.cos(phase)), app.px(
+                    224 + 42 * math.sin(phase)
                 )
-            return app.px(1170 + 88 * math.sin(phase)), app.px(388)
+            return app.px(1170 + 88 * math.sin(phase)), app.px(302)
 
         spots = [position(i + 1) for i in range(count)]
         win.drag(*position(0), "press")
@@ -121,7 +121,7 @@ def measure_motion(win, scale):
                 raise RuntimeError(f"The {name} did not follow the drag")
         finally:
             win.drag(*spots[-1], "release")
-        app.click(1178, 639)  # Release all & reset
+        app.click(1182, 508)  # Release all & reset
     return result
 
 

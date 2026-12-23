@@ -20,9 +20,9 @@ Choose **Play** before opening the game normally. **Prevent double input automat
 
 If one press still triggers two actions, select only **Xbox 360 Controller** in the game. For SDL games, the same panel offers **Play & launch** for a native executable. For Steam and Proton games, use **Copy option** and follow the steps there. Remove the option before moving or uninstalling PadRelay.
 
-Choose **Edit → How to remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
+Choose **Guide → Try a remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
 
-**Play** works on any supported desktop. On X11 and Sway, switching from **Edit** to a game you added and saved can start play automatically. Other apps leave Edit open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** under **Controller input**.
+**Play** works on any supported desktop. On X11 and Sway, switching from PadRelay to a game you added and saved can start play automatically. Other apps leave the editor open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** in **Settings**.
 
 A corner message such as **Pad 1 connected** identifies a controller that joins during play. If you map **Steam → PadRelay → Open PadRelay editor**, tap Steam to edit and tap it again to return. If your game stays in front, keep playing or switch to PadRelay with **Alt+Tab**.
 
@@ -44,11 +44,11 @@ A per-user `./install.sh` copies the editor into your account and does not chang
 
 1. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 2. Choose **Test** and press a button. Try **Movement** for both sticks and triggers, or **Timing** for live events.
-3. In **Edit**, click a control on the picture or choose **Press to edit**. Use **Save & play** to save and minimize. Reopen PadRelay to make changes.
-4. In **Layouts & sharing**, try a Windows or Linux layout, a Steam file or a profile from a previous release. Check the review before you save. Test keeps keyboard, mouse and Xbox output inside the editor.
-5. **Tools** includes player profiles, calibration, backups, setup checks and optional daily update checks.
+3. In **Controls**, click a control on the picture or choose **Press to edit**. Use **Save & play** to save and minimize. Reopen PadRelay to make changes.
+4. In **Layouts**, try a Windows or Linux layout, a Steam file or a profile from a previous release. Check the review before you save. Test keeps keyboard, mouse and Xbox output inside the editor.
+5. **Tools** includes player profiles, calibration, backups and setup checks. **Settings** has startup, display options and optional daily update checks.
 
-If you enable start at sign-in, turn it off before removing the app. Your personal profiles remain on this computer.
+If you turn on **Start with your computer**, turn it off before removing the app. Your personal profiles remain on this computer.
 
 ## Find a controller
 
@@ -60,7 +60,7 @@ Use **Preview once** to compare sounds. Choose **Import audio…** to trim a loc
 
 ## Mouse and gyro
 
-In **Edit**, choose **L pad** or **R pad**, then **Move**. Choose either Xbox stick, mouse movement or a D-pad. For mouse movement, try **Linear** at **100%**. Lift your finger before repositioning it.
+In **Controls**, choose **L pad** or **R pad**, then **Move**. Choose either Xbox stick, mouse movement or a D-pad. For mouse movement, try **Linear** at **100%**. Lift your finger before repositioning it.
 
 Choose **Gyro** and an output. Under **Activate gyro**, use **More…** for shortcuts. Hold, toggle or pause with a single input, all inputs together or any one input. Physical keys and mouse buttons require a local X11 session. Controller controls and the keys and mouse buttons they send work on Wayland too.
 

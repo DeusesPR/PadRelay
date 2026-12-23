@@ -1,4 +1,4 @@
-import { Choice, Ink, KeyButton, Label, Muted, Heading, Divider } from "common.slint";
+import { Choice, Ink, KeyButton, Label, Muted, Heading, Divider, Segments } from "common.slint";
 import { Highlight, Point } from "deck.slint";
 
 export struct FinderInfo {
@@ -27,10 +27,10 @@ export component ControllerFinder inherits HorizontalLayout {
 
     Rectangle {
         width: 44%;
-        border-radius: 16px;
+        border-radius: 18px;
         border-width: 1px;
-        border-color: root.active ? Ink.coral : Ink.hairline;
-        background: @linear-gradient(155deg, Ink.surface(#262934), Ink.surface(#16181e));
+        border-color: root.active ? Ink.coral : Ink.high ? Ink.main : #242833;
+        background: @linear-gradient(166deg, Ink.surface(#262a36), Ink.surface(#16181f));
         VerticalLayout {
             padding-top: root.short ? 8px : 22px;
             padding-bottom: self.padding-top;
@@ -130,10 +130,10 @@ export component ControllerFinder inherits HorizontalLayout {
         HorizontalLayout {
             height: 36px; spacing: 7px;
             Label {text: "Strength"; font-weight: 600; width: root.tight ? 70px : 92px; }
-            for name[i] in ["Quiet","Normal","Strong"] : KeyButton {
-                title: name; dense: root.tight; horizontal-stretch: 1;
-                selected: root.data.level == i; enabled: root.ready;
-                hit => {root.change("locator-level",i);}
+            Segments {
+                horizontal-stretch: 1; dense: root.tight; items: ["Quiet","Normal","Strong"];
+                current: root.data.level; enabled: root.ready;
+                picked(i) => {root.change("locator-level",i);}
             }
         }
         if !root.short : Divider {}

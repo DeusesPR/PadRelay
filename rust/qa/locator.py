@@ -147,10 +147,7 @@ def run(exe, home, options, custom=False):
     name = "custom" if custom else "locator"
 
     def capture(suffix):
-        win.hover(
-            editor.px(690 if editor.dimensions[0] > editor.px(800) else 488),
-            editor.px(26),
-        )
+        editor.park()
         time.sleep(0.4)
         return editor.frame(name + suffix)
 
@@ -160,38 +157,37 @@ def run(exe, home, options, custom=False):
         # The first frame uses thumbnails while both full-size photos
         # are decoded. At 2x the rear photo can take another second.
         time.sleep(1.4)
-        if custom:
-            editor.click(790, 33)
-        else:
+        if not custom:
             capture("-home")
-            editor.click(40, 770)
+        editor.open("tools")
+        if not custom:
             capture("-tools")
-            editor.click(650, 112)
+        editor.click(365, 275)  # Find controller
         if options.scale > 1.5:
             time.sleep(0.9)
         capture("-ready")
         editor.size(800, 400)
         compact = capture("-compact")
         if custom:
-            editor.click(410, 290)
+            editor.click(453, 270)
             wait("11 86020208")
             step(1)
             wait("11 881f")
             step(2)
             wait("11 86010200")
             capture("-found")
-            editor.click(410, 290)
+            editor.click(453, 270)
             wait("11 86020208")
             step(3)
             wait("11 881f")
             capture("-preview")
-            editor.click(621, 290)
+            editor.click(651, 270)
             wait("11 86010200")
-            editor.click(621, 290)
+            editor.click(651, 270)
             wait("11 86020208")
             step(4)
             wait("11 881f")
-            editor.click(768, 75)
+            editor.click(99, 24)  # Back
             wait("11 86010200")
             transitions = [p for p in packets() if not p.startswith("11 881f")]
             require(
@@ -199,7 +195,7 @@ def run(exe, home, options, custom=False):
                 f"Three streams did not end cleanly: {transitions}",
             )
         else:
-            editor.click(631, 286)
+            editor.click(651, 270)
             wait("11 85020cfa")
             step(1)
             active = capture("-active")
@@ -207,29 +203,30 @@ def run(exe, home, options, custom=False):
                 packets() == ["11 85020cfa"], "Other player's Steam stopped the search"
             )
             require(
-                editor.region(compact, 10, 105, 320, 231)
-                != editor.region(active, 10, 105, 320, 231),
+                editor.region(compact, 79, 61, 302, 287)
+                != editor.region(active, 79, 61, 302, 287),
                 "Missing active panel",
             )
             step(2)
             wait("11 82020000")
             found = capture("-found")
             require(
-                editor.region(compact, 40, 308, 280, 28)
-                != editor.region(found, 40, 308, 280, 28),
+                editor.region(compact, 90, 308, 280, 36)
+                != editor.region(found, 90, 308, 280, 36),
                 "Missing found message",
             )
             editor.size(1360, 810)
-            editor.click(790, 33)
+            editor.open("tools")
+            editor.click(365, 275)  # Find controller
             capture("-again")
-            editor.click(859, 345)
+            editor.click(887, 331)
             # Selection highlight follows the system accent and is not a parity frame.
             time.sleep(0.3)
-            editor.click(768, 511)
+            editor.click(887, 540)  # Beacon
             capture("-melody")
             editor.size(800, 400)
-            editor.click(739, 241)
-            editor.click(629, 285)
+            editor.click(733, 223)  # Strong
+            editor.click(651, 270)
             wait("11 86020208")
             step(3)
             wait("11 881f")

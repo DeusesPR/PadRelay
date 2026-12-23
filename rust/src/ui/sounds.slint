@@ -1,4 +1,4 @@
-import { Choice, Check, Divider, Heading, Ink, KeyButton, Label, Muted, Slider, TextField } from "common.slint";
+import { Choice, Divider, Heading, Ink, KeyButton, Label, Muted, Slider, TextField, Switch, Segments, Badge } from "common.slint";
 
 export struct SoundForm {
     event-index: int, enabled: bool, on-pc: bool, level: int,
@@ -20,16 +20,16 @@ component EventCard inherits Rectangle {
     height: low ? 44px : compact ? 60px : 78px;
     border-radius: 12px;
     border-width: keys.has-focus ? 2px : 1px;
-    border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : touch.has-hover ? Ink.stroke(#777d90) : Ink.hairline;
-    background: selected ? Ink.surface(#332328) : touch.has-hover ? Ink.surface(#282b35) : Ink.panel;
+    border-color: keys.has-focus ? Ink.main : selected ? Ink.coral : touch.has-hover ? Ink.stroke(#5a6276) : Ink.hairline;
+    background: selected ? Ink.coral-tint : touch.has-hover ? Ink.surface(#222630) : Ink.panel;
     HorizontalLayout {
         padding-left: root.compact ? 12px : 18px; padding-right: self.padding-left; spacing: 12px;
         VerticalLayout {
             horizontal-stretch: 1; alignment: center; spacing: 5px;
-            Label { text: root.title; color: root.selected ? Ink.coral : Ink.main; font-weight: 700; font-size: root.compact ? 15px : 16px; }
+            Label { text: root.title; font-weight: 600; font-size: root.compact ? 15px : 16px; }
             if !root.low : Muted { text: root.detail; font-size: root.compact ? 13px : 14px; }
         }
-        Label { text: root.active ? "On" : "Off"; font-weight: 600; font-size: 13px; color: root.active ? Ink.mint : Ink.muted; width: 24px; }
+        VerticalLayout { alignment: center; Badge { text: root.active ? "On" : "Off"; tone: root.active ? 1 : 0; } }
     }
     forward-focus: keys;
     touch := TouchArea { mouse-cursor: pointer; clicked => {root.hit();} }
@@ -51,11 +51,11 @@ component Waveform inherits Rectangle {
     callback position(int);
     private property <float> start: data.trimming ? data.start / max(1,data.total) : 0;
     private property <float> length: data.trimming ? data.length / max(1,data.total) : 1;
-    background: Ink.surface(#121319);
+    background: Ink.field;
     border-color: Ink.hairline;
     border-width: 1px;
-    border-radius: 10px;
-    min-height: 62px; max-height: 206px; vertical-stretch: 1;
+    border-radius: 12px;
+    min-height: 62px; max-height: 206px; vertical-stretch: 1000;
     accessible-role: image;
     accessible-label: data.trimming ? "Selected audio from " + data.start-label + " for " + data.length-label : "Audio waveform, " + data.duration;
     bars := Rectangle {
@@ -64,7 +64,7 @@ component Waveform inherits Rectangle {
         private property <length> step: self.width / max(1, root.data.wave.length);
         if root.data.trimming : Rectangle {
             x: parent.width * root.start; width: max(2px, parent.width * root.length);
-            background: Ink.surface(#39252a);
+            background: Ink.coral-tint;
         }
         for v[i] in root.data.wave : Rectangle {
             x: bars.step * (i + 0.15);
@@ -97,7 +97,7 @@ component Listen inherits HorizontalLayout {
     height: 38px; spacing: 10px;
     if data.preview == 0 : KeyButton {
         title: "Play on Pad " + (root.player + 1); dense:root.slim;
-        icon:@image-url("icons/play.svg"); primary:true;
+        icon:@image-url("icons/play.svg");
         enabled: root.data.ready && root.data.connected && !root.data.steam && !root.data.loading;
         hit => {root.command("sound-pad");}
     }
@@ -154,13 +154,19 @@ export component ControllerSounds inherits VerticalLayout {
         VerticalLayout {
             horizontal-stretch:1; spacing:root.low ? 6px : root.compact ? 8px : 14px;
             HorizontalLayout {
-                height: 36px; spacing: 10px;
-                Check {
-                    text: root.hold ? "Play after holding Steam for 3 seconds" : root.loss ? "Play on this PC after a disconnect" : "Play when a pad connects";
-                    value: root.data.enabled; enabled: root.idle && root.data.ready;
-                    changed-to(on) => {root.change("sound-enabled",on ? 1 : 0);}
+                height: 36px; spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        text: title.text;
+                        value: root.data.enabled; enabled: root.idle && root.data.ready;
+                        changed-to(on) => {root.change("sound-enabled",on ? 1 : 0);}
+                    }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                title := Label {
+                    text: root.hold ? "Play after holding Steam for 3 seconds" : root.loss ? "Play on this PC after a disconnect" : "Play when a pad connects";
+                    font-weight: 600; horizontal-stretch: 1; accessible-role: none;
+                }
                 if root.data.event-index == 0 : Choice {
                     width: root.slim ? 142px : 170px;
                     field-label:"Play connection sound on"; model:["Controller","This PC"];
@@ -170,7 +176,7 @@ export component ControllerSounds inherits VerticalLayout {
             }
             Muted {
                 wrap:word-wrap; vertical-stretch:0; font-size:root.low ? 13px : 14px;
-                color: root.hold && root.data.reserved ? Ink.coral : Ink.muted;
+                color: root.hold && root.data.reserved ? Ink.amber : Ink.muted;
                 text: root.low && root.data.status != "" ? root.data.status : root.hold ?
                     (root.data.reserved ? "Your Steam mapping takes priority. The goodbye sound is skipped for this profile." :
                     "Hold Steam alone. A goodbye lasts up to 1.5 seconds. Mapped holds take priority.") :
@@ -207,12 +213,14 @@ export component ControllerSounds inherits VerticalLayout {
             HorizontalLayout {
                 height:36px; spacing:8px;
                 Label {text: "Strength";font-weight:600;width: root.slim ? 76px : 96px;}
-                for name[i] in ["Quiet","Normal","Strong"] : KeyButton {
-                    title:name; horizontal-stretch:1; dense:root.slim; selected:root.data.level==i;
-                    enabled:root.idle;hit=>{root.change("sound-level",i);}
+                Segments {
+                    horizontal-stretch:1; dense:root.slim; items:["Quiet","Normal","Strong"]; current:root.data.level;
+                    enabled:root.idle; picked(i)=>{root.change("sound-level",i);}
                 }
             }
             Listen {data:root.data; player:root.player; slim:root.slim; command(k)=>{root.command(k);}}
+            // The waveform stops growing at some point. Keep the rest together.
+            Rectangle {}
         }
     }
     if data.trimming : VerticalLayout {
@@ -250,6 +258,8 @@ export component ControllerSounds inherits VerticalLayout {
                 hit=>{root.command("sound-add");}
             }
         }
+        // The waveform stops growing at some point. Keep the rest together.
+        Rectangle {}
     }
     if !root.low : Divider {}
     if !root.low : Muted {

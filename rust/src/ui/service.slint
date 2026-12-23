@@ -1,5 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
-import { Ink, KeyButton, Label, Muted, Heading, Divider, Field } from "common.slint";
+import { Ink, KeyButton, Label, Muted, Heading, Divider, Field, Badge, Segments, ScrollView } from "common.slint";
 
 export component CopyButton inherits KeyButton {
     in property <string> action: "Copy summary";
@@ -9,7 +8,7 @@ export component CopyButton inherits KeyButton {
     // Keep the backing multi-line text out of the surrounding layout.
     preferred-width: 148px;
     max-width: 148px;
-    max-height: 38px;
+    max-height: 40px;
     enabled: data!="";
     buffer:=TextInput {
         text:root.data;
@@ -19,43 +18,6 @@ export component CopyButton inherits KeyButton {
     }
     hit=>{buffer.select-all();buffer.copy();root.copied=true;}
     Timer {interval:1600ms; running:root.copied; triggered=>{root.copied=false;}}
-}
-
-export component MenuItem inherits Rectangle {
-    in property <string> title;
-    in property <string> detail;
-    in property <image> icon;
-    in property <bool> enabled:true;
-    in property <bool> alert;
-    callback open();
-    in property <bool> compact: false;
-    in property <bool> short;
-    height:short ? 42px : compact ? 64px : 72px; horizontal-stretch:1;
-    background:touch.has-hover || keys.has-focus ? Ink.surface(#242834) : Ink.panel;
-    border-width:Ink.high && (keys.has-focus || touch.has-hover) ? 2px : 1px;border-radius:11px;
-    border-color:Ink.high && (keys.has-focus || touch.has-hover) ? Ink.mint : keys.has-focus ? Ink.main : touch.has-hover ? Ink.stroke(#5d6272) : Ink.hairline;
-    opacity:enabled?1:Ink.high?0.7:0.54;
-    HorizontalLayout {
-        padding-left:18px;padding-right:16px;spacing:16px;
-        Image {source:root.icon;width:23px;image-fit:contain;colorize:root.alert?Ink.coral:Ink.muted;}
-        VerticalLayout {
-            padding-top:root.compact?8px:11px; padding-bottom:self.padding-top;horizontal-stretch:1;
-            Label {text:root.title;font-size:16px;font-weight:600;color:root.alert?Ink.coral:Ink.main;}
-            if !root.short : Muted {text:root.detail;}
-        }
-        Image {source:@image-url("icons/arrow.svg");width:16px;image-fit:contain;colorize:Ink.muted;}
-    }
-    forward-focus:keys;
-    touch:=TouchArea {enabled:root.enabled;mouse-cursor:pointer;clicked=>{root.open();}}
-    keys:=FocusScope {enabled:root.enabled;width:0px;
-        key-pressed(event)=>{
-            if event.text==Key.Space || event.text==Key.Return {root.open(); return accept;}
-            return reject;
-        }
-    }
-    accessible-role:button;accessible-enabled:enabled;
-    accessible-label:title+"  "+detail;
-    accessible-action-default=>{if enabled {open();}}
 }
 
 // fix: "driver", "legacy", "signin-update", or "signin-start" when Check setup can fix it.
@@ -73,50 +35,62 @@ export component Setup inherits VerticalLayout {
     callback fix(string);
     spacing:14px;
     HorizontalLayout {
-        spacing:10px; height:38px;
-        Muted {text:"Checks controller access, input delivery and other mapping apps. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
+        spacing:10px; height:40px;
+        Muted {text:"Checks the driver, controller access and other mapping apps. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
         CopyButton {data:root.summary;}
         KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking && !root.signin-busy;hit=>{root.again();}}
     }
     scroll := ScrollView {
-        horizontal-scrollbar-policy:always-off;
         content-height:checks.preferred-height;
         checks:=VerticalLayout {
-            width:scroll.visible-width;height:self.preferred-height;spacing:12px;
+            width:scroll.visible-width;height:self.preferred-height;spacing:10px;padding-right:14px;
             for row in root.results : Rectangle {
-                background:Ink.panel; border-radius:10px;
+                background:Ink.panel; border-radius:14px;
+                border-width:1px; border-color:row.severity==2 ? Ink.amber : Ink.high ? Ink.main : #242833;
                 height:body.preferred-height;
-                body:=VerticalLayout {
-                    spacing:7px;padding:16px;
-                    HorizontalLayout {
-                        spacing:8px;
-                        Label {text:row.title;font-size:16px;font-weight:600;horizontal-stretch:1;}
-                        Label {
-                            color:row.severity==0 ? Ink.mint : row.severity==2 ? Ink.emphasis(#ffbd83) : Ink.muted;
-                            text:row.severity==0?"Ready":row.severity==2?"Check this":"Note";
-                            horizontal-alignment:right;
+                body:=HorizontalLayout {
+                    padding:16px; spacing:16px;
+                    VerticalLayout {
+                        alignment:center;
+                        Rectangle {
+                            width:30px; height:30px; border-radius:15px;
+                            background:row.severity==0 ? Ink.mint-tint : row.severity==2 ? Ink.amber : Ink.raised;
+                            border-width:Ink.high ? 1px : 0px; border-color:Ink.main;
+                            if row.severity==0 : Image {
+                                width:16px; height:16px; source:@image-url("icons/save.svg"); colorize:Ink.mint; accessible-role:none;
+                            }
+                            if row.severity!=0 : Label {
+                                text:row.severity==2 ? "!" : "i"; font-weight:700; horizontal-alignment:center;
+                                color:row.severity==2 ? (Ink.high ? Ink.base : #2b1c08) : Ink.muted; accessible-role:none;
+                            }
                         }
                     }
-                    Muted {text:row.detail;wrap:word-wrap;}
-                    if row.fix != "" : HorizontalLayout {
-                        alignment:start;
+                    VerticalLayout {
+                        horizontal-stretch:1; alignment:center; spacing:4px;
+                        Label {text:row.title;font-size:16px;font-weight:600;wrap:word-wrap;}
+                        Muted {text:row.detail;wrap:word-wrap;}
+                        if (row.fix=="signin-update" || row.fix=="signin-start") && root.signin-error != "" : Label {
+                            text:root.signin-error; color:Ink.amber; wrap:word-wrap;
+                        }
+                    }
+                    if row.fix != "" : VerticalLayout {
+                        alignment:center; horizontal-stretch:0;
                         KeyButton {
                             icon:row.fix=="driver" ? @image-url("icons/import.svg")
                                 : row.fix=="legacy" ? @image-url("icons/close.svg")
                                 : @image-url("icons/update.svg");
-                            primary:row.fix=="driver" || row.fix=="signin-update" || row.fix=="signin-start";
+                            primary:row.fix!="legacy"; danger:row.fix=="legacy";
                             title:row.fix=="signin-update" ? (root.signin-busy ? "Working…" : "Update service…")
                                 : row.fix=="signin-start" ? (root.signin-busy ? "Working…" : "Start service…")
-                                : root.fixing==row.fix ? (root.fix-progress < 0 ? "Finding Setup…" : root.fix-progress >= 100 ? "Checking Setup…" : "Downloading Setup… " + root.fix-progress + "%")
+                                : root.fixing==row.fix ? (root.fix-progress < 0 ? "Finding Setup…" : root.fix-progress >= 100 ? "Checking Setup…" : "Downloading " + root.fix-progress + "%")
                                 : row.fix=="driver" ? "Install driver…" : "Remove Legacy…";
                             enabled:root.fixing=="" && !root.checking && !root.signin-busy;
                             hit=>{root.fix(row.fix);}
                         }
                     }
-                    if (row.fix=="signin-update" || row.fix=="signin-start") && root.signin-error != "" : Label {
-                        text:root.signin-error;
-                        color:Ink.coral;
-                        wrap:word-wrap;
+                    if row.fix == "" : VerticalLayout {
+                        alignment:center; horizontal-stretch:0;
+                        Badge {text:row.severity==0?"Ready":row.severity==2?"Check this":"Note"; tone:row.severity==0?1:row.severity==2?2:0;}
                     }
                 }
             }
@@ -216,8 +190,9 @@ export component Calibrate inherits VerticalLayout {
     spacing:13px;
     HorizontalLayout {
         spacing:6px;
-        for item[i] in ["Sticks","Triggers","Gyro","Diagnostics"] : KeyButton {
-            title:item;enabled:root.physical || i==3;selected:i==root.tab;hit=>{if i!=root.tab {root.select(i);}}
+        Segments {
+            items:["Sticks","Triggers","Gyro","Diagnostics"]; current:root.tab; enabled:root.physical;
+            picked(i)=>{if i!=root.tab {root.select(i);}}
         }
         Rectangle {horizontal-stretch:1;}
         Label {text:root.pad;color:root.can-measure ? Ink.mint : Ink.muted;}
@@ -238,7 +213,7 @@ export component Calibrate inherits VerticalLayout {
                 VerticalLayout {
                     padding:18px;spacing:14px;
                     Label {text:"Aim sensitivity";font-size:16px;font-weight:600;}
-                    Muted {text:"Presets change the current set. Choose Gyro in Edit to set an output and activation button.";wrap:word-wrap;}
+                    Muted {text:"Presets change the current set. Choose Gyro in Controls to set an output and activation button.";wrap:word-wrap;}
                     for item[i] in ["Precision · 60%","Balanced · 100%","Fast · 165%","High · 230%"] : KeyButton {
                         title:item;compact:true;enabled:!root.running;hit=>{root.command("gyro-speed-"+i);}
                     }

@@ -1,4 +1,4 @@
-import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider} from "common.slint";
+import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider, Segments } from "common.slint";
 import { StepSlider } from "tuning.slint";
 
 // Each row fits a group of related actions. The ids are independent of the
@@ -11,7 +11,7 @@ export component TileGrid inherits VerticalLayout {
     callback clicked(int);
     spacing:5px;
     for row in root.rows : HorizontalLayout {
-        height:32px;
+        height:34px;
         spacing:5px;
         for id in row : KeyButton {
             horizontal-stretch:1;
@@ -154,13 +154,9 @@ export component BindingPanel inherits VerticalLayout {
             }
             KeyButton {title:"Clear";dense:root.low;height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
         }
-        HorizontalLayout {
-            spacing:4px;
-            for name[i] in ["Xbox","Keyboard","Mouse","PadRelay"] : KeyButton {
-                title:name; type-size:13px; compact:true; selected:root.family==i;
-                horizontal-stretch: i==1 || i==3 ? 13 : 10;
-                hit => {root.family=i;root.capturing=false;}
-            }
+        Segments {
+            dense:true; items:["Xbox","Keyboard","Mouse","PadRelay"]; current:root.family;
+            picked(i)=>{root.family=i;root.capturing=false;}
         }
         if root.family==0 : TileGrid {
             names:["A","B","X","Y","LB","RB","LS","RS","View","Menu","Guide","↑","↓","←","→","LT","RT"];

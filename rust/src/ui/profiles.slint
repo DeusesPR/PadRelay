@@ -1,5 +1,4 @@
-import { ListView } from "std-widgets.slint";
-import { Choice, TextField, Label, Muted, Heading, KeyButton, Ink, Divider } from "common.slint";
+import { Choice, TextField, Label, Muted, Heading, KeyButton, Ink, Divider, Card, SettingRow, ListView } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct ManagedGames {
@@ -59,14 +58,39 @@ export component GameProfiles inherits Rectangle {
     callback filter(string);
     private property <int> active: root.data.game;
     changed active => { files.content-y = 0px; }
-    init => { search.focus(); }
+    private property <bool> empty: root.data.rows.length == 0 && root.query == "";
+    init => { if !root.empty {search.focus();} }
     function step(amount: int) {
         if root.data.rows.length == 0 {return;}
         let i = clamp(root.data.selected + amount, 0, root.data.rows.length - 1);
         root.change("manage-pick", root.data.rows[i].kind);
     }
     vertical-stretch: 1;
+    if root.empty : VerticalLayout {
+        alignment: center; spacing: 14px;
+        Rectangle {
+            height: 64px;
+            Rectangle {
+                width: 64px; height: 64px; border-radius: 18px; background: Ink.raised;
+                border-width: Ink.high ? 1px : 0px; border-color: Ink.edge;
+                Image { width: 30px; height: 30px; source: @image-url("icons/games.svg"); colorize: Ink.coral; accessible-role: none; }
+            }
+        }
+        Heading { text: "Give a game its own controls"; horizontal-alignment: center; }
+        Muted {
+            text: "It starts with a copy of your controls. Every other game keeps using All games.";
+            horizontal-alignment: center; wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            KeyButton {
+                title: "Add a game"; primary: true; icon: @image-url("icons/add.svg");
+                hit => { root.command("games"); }
+            }
+        }
+    }
     HorizontalLayout {
+        visible: !root.empty;
         spacing: root.slim ? 16px : 28px;
         VerticalLayout {
             width: root.slim ? 232px : 304px;
@@ -84,8 +108,7 @@ export component GameProfiles inherits Rectangle {
                 }
             }
             if root.data.rows.length == 0 : Muted {
-                text: root.query == "" ? "No game profiles yet." : "No matching profiles.";
-                wrap: word-wrap;
+                text: "No matching profiles."; wrap: word-wrap;
             }
             SourceList {
                 follow-selection: true; records: root.data.rows; filter: root.query; selected: root.data.selected;
@@ -100,13 +123,8 @@ export component GameProfiles inherits Rectangle {
             spacing: root.short ? 8px : 16px;
             if root.active == 0 : VerticalLayout {
                 spacing: 12px;
-                Heading { text: root.query == "" ? "Give a game its own controls" : "Try another search"; }
-                Label {
-                    text: root.query == "" ?
-                        "Add a game to start with a copy of your controls. Other games keep using the default profile." :
-                        "Search by profile name or game file.";
-                    wrap: word-wrap;
-                }
+                Heading { text: "Try another search"; }
+                Label { text: "Search by profile name or game file."; wrap: word-wrap; }
                 Rectangle { vertical-stretch: 1; }
             }
             if root.active != 0 && !root.renaming : HorizontalLayout {
@@ -152,7 +170,7 @@ export component GameProfiles inherits Rectangle {
                 wrap: word-wrap;
             }
             files := ListView {
-                vertical-stretch: 1; horizontal-scrollbar-policy: always-off;
+                vertical-stretch: 1;
                 for f[i] in root.data.files : GameFile {
                     file: f; enabled: !root.renaming; compact: root.short || root.slim; multiple: root.data.files.length > 1;
                     change => { root.change("manage-relink", i); }
@@ -233,4 +251,31 @@ export component PlayerProfiles inherits VerticalLayout {
     }
     Divider {}
     Rectangle {vertical-stretch:1;}
+}
+
+export component Backups inherits VerticalLayout {
+    in property <[string]> rows;
+    in property <bool> can-revert;
+    callback restore(int);
+    callback command(string);
+    alignment: start; spacing: 14px;
+    Card {
+        SettingRow {
+            title: "Undo everything since the last save";
+            detail: root.can-revert ? "Every profile goes back to its saved controls. Undo brings your draft back." : "You have no unsaved changes.";
+            KeyButton { title: "Undo all"; icon: @image-url("icons/undo.svg"); enabled: root.can-revert; hit => { root.command("undo-all"); } }
+        }
+    }
+    Heading { text: "Earlier saves"; font-size: 17px; height: 26px; }
+    Card {
+        if root.rows.length == 0 : Muted { text: "No backups yet. PadRelay keeps your three most recent saves here."; wrap: word-wrap; }
+        for row[i] in root.rows : VerticalLayout {
+            spacing: 14px;
+            if i > 0 : Divider {}
+            SettingRow {
+                title: row; detail: "Opens as a draft. Save to keep it.";
+                KeyButton { title: "Restore"; icon: @image-url("icons/backup.svg"); accessible-label: "Restore " + row; hit => { root.restore(i); } }
+            }
+        }
+    }
 }

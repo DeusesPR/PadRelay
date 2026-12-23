@@ -295,6 +295,7 @@ impl Editor {
             return Ok(());
         }
         let current = self.client.take();
+        self.pointer = Default::default();
         self.route.source = selected;
         // Never run both readers concurrently. Driver shutdown can take a
         // moment, so keep that wait off the UI thread.
@@ -326,6 +327,7 @@ impl Editor {
     }
 
     pub(super) fn retire_input(&mut self) {
+        self.pointer = Default::default();
         if let Some(client) = self.client.take() {
             // Keep the UI usable during the helper's bounded shutdown wait.
             // Serializing with route changes prevents two live pad readers.

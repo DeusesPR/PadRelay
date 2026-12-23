@@ -54,7 +54,6 @@ WizardImageBackColorDynamicDark=#1B1C23
 UsePreviousTasks=yes
 Compression=lzma2
 SolidCompression=yes
-LicenseFile={#RepoRoot}\LICENSE.txt
 SetupIconFile={#RepoRoot}\assets\logo\padrelay.ico
 UninstallDisplayIcon={app}\PadRelay-Next.exe
 ; Check only the installed PadRelay 2 binaries before replacing or removing files.
@@ -63,24 +62,19 @@ CloseApplications=no
 SetupMutex=PadRelayNextSetup
 
 [Messages]
-WizardSelectDir=Install folder
-SelectDirDesc=Choose where to install PadRelay (separate from PadRelay Legacy).
-WizardSelectTasks=Optional shortcuts
-SelectTasksDesc=Choose optional shortcuts for PadRelay.
-SelectTasksLabel2=Sign-in auto-start is optional and managed inside PadRelay only. Setup does not change Windows startup entries.
-WizardReady=Ready to install PadRelay
-ReadyLabel1=Setup installs PadRelay into your per-user folder and closes a running PadRelay automatically. An existing usbip-win2 driver is left unchanged. A missing driver is installed only if you selected Install.
-ReadyLabel2a=Choose Install to continue or Back to review your choices.
+WizardSelectDir=Where should PadRelay go?
+SelectDirDesc=The suggested folder is right for most PCs.
+WizardSelectTasks=Shortcuts
+SelectTasksDesc=PadRelay is always in the Start menu.
+SelectTasksLabel2=To start PadRelay with Windows, turn that on later in its Settings.
+; Shown only when an update has nothing to ask.
+WizardReady=Update PadRelay
+ReadyLabel1=Setup installs PadRelay {#AppVersion}. A running PadRelay closes by itself. Your profiles and settings stay.
 ReadyLabel2b=Choose Install to continue.
-ReadyMemoTasks=Optional shortcuts
 FinishedHeadingLabel=PadRelay is installed
-FinishedLabel=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
-FinishedLabelNoIcons=PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.
-FinishedRestartLabel=The driver installer asked Windows to restart. You can restart later. The editor and mapping tester work before then.%n%nRestart now?
-ClickFinish=Quit PadRelay Legacy before using a controller with PadRelay.
 
 [Tasks]
-Name: desktopicon; Description: "Create a &desktop shortcut for PadRelay"; GroupDescription: "Shortcuts"; Flags: unchecked
+Name: desktopicon; Description: "Add a &desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\PadRelay-Next.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -105,12 +99,12 @@ Name: "{userdesktop}\PadRelay (2.0)"; Filename: "{app}\PadRelay-Next.exe"; Worki
 [Run]
 ; Optional launch of PadRelay 2 only. The usbip-win2 installer is not a [Run] entry.
 ; Setup started by Check setup (/CHANGE=) reopens PadRelay itself when it closes.
-Filename: "{app}\PadRelay-Next.exe"; Description: "Launch PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent; Check: OfferLaunch
+Filename: "{app}\PadRelay-Next.exe"; Description: "Open PadRelay"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent; Check: OfferLaunch
 ; PadRelay 2.0.4 and earlier open the downloaded Setup without arguments.
 ; That Setup reopens PadRelay itself and skips the Finished page.
 Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait skipifsilent; Check: ReopenForOldUpdater
 ; PadRelay's in-app updater runs Setup with /SILENT /UPDATE=1: reopen PadRelay when done.
-; A visible wizard has the Launch PadRelay checkbox instead, so never both.
+; A visible wizard has the Open PadRelay checkbox instead, so never both.
 ; Quiet updates keep the player's earlier driver and Legacy answers: silent
 ; Setup never downloads the driver or removes Legacy (see DriverOffer.iss).
 ; PadRelay's Check setup starts this Setup with /CHANGE=driver or
@@ -125,7 +119,6 @@ Filename: "{app}\PadRelay-Next.exe"; Parameters: "--after-update"; WorkingDir: "
 [Code]
 var
   DriverChoicePage: TInputOptionWizardPage;
-  DriverInfoPage: TOutputMsgWizardPage;
   LegacyChoicePage: TInputOptionWizardPage;
   DriverPresentAtStart: Boolean;
   DriverVersionAtStart: String;
@@ -247,40 +240,27 @@ begin
     Result := LegacyChoicePage.SelectedValueIndex = 0;
 end;
 
-function DriverInfoText(): String;
+// The Finished page: whether games can use the controller yet, and what to do.
+function FinishedText(): String;
 begin
-  if DriverVersionAtStart <> '' then
-    Result := 'Detected usbip-win2 ' + DriverVersionAtStart + '.'
-  else
-    Result := 'Detected an existing usbip-win2 driver.';
-  Result := Result + ' PadRelay will reuse it and will not repair, upgrade, or remove it.' + #13#10#13#10 +
-    'PadRelay Legacy and its settings stay in place. PadRelay profiles stay in %APPDATA%\PadRelay-Next.' + #13#10#13#10 +
-    'You can edit and test as soon as Setup finishes.';
-  if (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
-    Result := Result + #13#10#13#10 +
-      'This copy is older than usbip-win2 ' + USBIPVersion + '. Setup will not replace it. Live Xbox output in games may need ' + USBIPVersion + ' or newer, which you can install yourself.';
-end;
-
-function FinishedDriverText(): String;
-begin
-  if DriverOutcome = 'unchanged' then
-    Result := 'PadRelay is installed. The existing usbip-win2 driver was left unchanged. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+  if (DriverOutcome = 'success') or (DriverOutcome = 'unchanged') then
+    Result := 'Connect your controller, open PadRelay and choose Play.'
   else if DriverOutcome = 'skip-choice' then
-    Result := 'PadRelay is installed without adding usbip-win2. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
-  else if DriverOutcome = 'success' then
-    Result := 'PadRelay is installed. usbip-win2 ' + USBIPVersion + ' is ready. You can edit, test, and use a virtual Xbox controller in games. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'You can set up and test your controls now. To play, add the driver from Tools -> Check setup in PadRelay.'
   else if DriverOutcome = 'canceled' then
-    Result := 'PadRelay is installed. The USB/IP driver was not changed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
-  else if DriverOutcome = 'failed' then
-    Result := 'PadRelay is installed. The USB/IP driver setup did not finish. You can still edit and test. Profiles stay in %APPDATA%\PadRelay-Next.'
+    Result := 'The driver was not added, because you canceled it or Windows was not given permission. To play, add it from Tools -> Check setup in PadRelay.'
   else
-    Result := 'PadRelay is installed. You can edit and test. Profiles stay in %APPDATA%\PadRelay-Next.';
+    Result := 'The driver setup did not finish. To play, try again from Tools -> Check setup in PadRelay.';
+  if (DriverOutcome = 'unchanged') and (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
+    Result := Result + #13#10#13#10 + 'Your usbip-win2 ' + DriverVersionAtStart + ' is older than ' + USBIPVersion +
+      ' and was left as it is. If games do not see the controller, update that driver.';
   if LegacyOutcome = 'removed' then
-    Result := Result + #13#10#13#10 +
-      'PadRelay Legacy was removed; your Legacy profiles remain in %APPDATA%\PadRelay.'
+    Result := Result + #13#10#13#10 + 'PadRelay Legacy was removed. Bring its profiles over from the Guide in PadRelay.'
   else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
     Result := Result + #13#10#13#10 +
-      'PadRelay Legacy was not removed. You can uninstall PadRelay version 1.x manually from Installed apps (decline any prompt to remove USBip so usbip-win2 stays installed).';
+      'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Tools -> Check setup.';
+  if RestartRequired then
+    Result := Result + #13#10#13#10 + 'Windows needs to restart before games can use the driver.';
 end;
 
 // The Finished page after a Check setup change: what changed, nothing else.
@@ -289,18 +269,18 @@ begin
   if ChangeMode = 'driver' then
   begin
     if DriverOutcome = 'success' then
-      Result := 'usbip-win2 ' + USBIPVersion + ' is installed. Games can now see your controller as an Xbox gamepad.'
+      Result := 'The driver is installed. Games now see your controller as an Xbox pad.'
     else if DriverOutcome = 'unchanged' then
-      Result := 'usbip-win2 is already installed. Setup left it unchanged.'
+      Result := 'The driver is already installed. Setup left it unchanged.'
     else if DriverOutcome = 'skip-choice' then
-      Result := 'The USB/IP driver was not installed. You can install it later from Tools -> Check setup in PadRelay.'
+      Result := 'The driver was not installed. You can add it later from Tools -> Check setup in PadRelay.'
     else if DriverOutcome = 'canceled' then
-      Result := 'The USB/IP driver was not installed: the download was canceled or Windows was not given permission. You can try again from Tools -> Check setup in PadRelay.'
+      Result := 'The driver was not installed, because you canceled it or Windows was not given permission. You can try again from Tools -> Check setup in PadRelay.'
     else
-      Result := 'The USB/IP driver setup did not finish. You can try again from Tools -> Check setup in PadRelay.';
+      Result := 'The driver setup did not finish. You can try again from Tools -> Check setup in PadRelay.';
   end
   else if LegacyOutcome = 'removed' then
-    Result := 'PadRelay Legacy was removed. Your Legacy profiles stay in %APPDATA%\PadRelay, and usbip-win2 stays installed.'
+    Result := 'PadRelay Legacy was removed. Bring its profiles over from the Guide in PadRelay.'
   else if LegacyOutcome = 'keep' then
     Result := 'PadRelay Legacy stays installed.'
   else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
@@ -458,10 +438,9 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  // Updating: skip what the player already answered on the first install
-  // (licence, folder, shortcuts, the driver-already-installed note). A missing
-  // driver or a PadRelay Legacy copy still asks. Inno still shows Ready when
-  // it would be the first page, so an upgrade with nothing to ask is one click.
+  // The last question installs, so there is no summary to confirm. Inno still
+  // shows Ready when it would be the first page: an update with nothing to ask
+  // is one click. A missing driver or a PadRelay Legacy copy still asks.
   // PadRelay reopens by itself after an update from an older updater.
   if OldUpdater and (PageID = wpFinished) and (not RestartRequired) then
     Result := True
@@ -471,46 +450,45 @@ begin
     Result := (ChangeMode <> 'driver') or DriverPresentAtStart
   else if (ChangeMode <> '') and (LegacyChoicePage <> nil) and (PageID = LegacyChoicePage.ID) then
     Result := (ChangeMode <> 'legacy') or (not LegacyPresentAtStart)
-  else if UpgradeAtStart and ((PageID = wpLicense) or (PageID = wpSelectDir) or
-     (PageID = wpSelectTasks) or (PageID = wpReady) or
-     ((DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID))) then
+  else if PageID = wpReady then
     Result := True
-  else if (DriverInfoPage <> nil) and (PageID = DriverInfoPage.ID) then
-    Result := not DriverPresentAtStart
+  // Updating: skip what the player already answered on the first install.
+  else if UpgradeAtStart and ((PageID = wpSelectDir) or (PageID = wpSelectTasks)) then
+    Result := True
   else if (DriverChoicePage <> nil) and (PageID = DriverChoicePage.ID) then
     Result := DriverPresentAtStart
   else if (LegacyChoicePage <> nil) and (PageID = LegacyChoicePage.ID) then
     Result := not LegacyPresentAtStart;
 end;
 
+// Next on this page starts the installation.
+function LastQuestion(PageID: Integer): Boolean;
+begin
+  if not UpgradeAtStart then
+    Result := PageID = wpSelectTasks
+  else if PageID = LegacyChoicePage.ID then
+    Result := True
+  else
+    Result := (PageID = DriverChoicePage.ID) and ShouldSkipPage(LegacyChoicePage.ID);
+end;
+
+// Only an update sees this page, and its folder is already settled: no list.
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
-var
-  DriverNote, LegacyNote: String;
 begin
-  if DriverPresentAtStart then
-    DriverNote := 'USB/IP driver: the installed usbip-win2 driver will be left unchanged.'
-  else if UserChoseDriverInstall() then
-    DriverNote := 'USB/IP driver: verify usbip-win2 ' + USBIPVersion + ', then ask Windows for permission to run that installer only.'
-  else
-    DriverNote := 'USB/IP driver: skipped. You can still edit and test.';
-  Result := MemoDirInfo;
-  if MemoTasksInfo <> '' then
-    Result := Result + NewLine + MemoTasksInfo;
-  Result := Result + NewLine + NewLine + DriverNote;
-  if LegacyPresentAtStart then
-  begin
-    if UserChoseLegacyRemove() then
-    begin
-      if LegacyVersionAtStart <> '' then
-        LegacyNote := 'PadRelay Legacy: remove version ' + LegacyVersionAtStart + ' (keeps %APPDATA%\PadRelay profiles and usbip-win2).'
-      else
-        LegacyNote := 'PadRelay Legacy: remove (keeps %APPDATA%\PadRelay profiles and usbip-win2).';
-    end
-    else
-      LegacyNote := 'PadRelay Legacy: keep installed side-by-side.';
-    Result := Result + NewLine + LegacyNote;
-  end;
+  Result := '';
+end;
+
+// These texts differ in length, so move what is below them.
+procedure ShowFinished(const Text: String);
+var
+  Grown: Integer;
+begin
+  WizardForm.FinishedLabel.Caption := Text;
+  Grown := WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel) + ScaleY(12);
+  WizardForm.IncTopDecHeight(WizardForm.RunList, Grown);
+  WizardForm.YesRadio.Top := WizardForm.YesRadio.Top + Grown;
+  WizardForm.NoRadio.Top := WizardForm.NoRadio.Top + Grown;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -518,18 +496,16 @@ begin
   if (CurPageID = wpFinished) and (ChangeMode <> '') then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'Setup is done';
-    WizardForm.FinishedLabel.Caption := FinishedChangeText();
+    ShowFinished(FinishedChangeText());
   end
   else if CurPageID = wpFinished then
-    WizardForm.FinishedLabel.Caption := FinishedDriverText();
-  // The question is the last page of a Check setup change: Next installs.
-  if (ChangeMode <> '') and
-     (((DriverChoicePage <> nil) and (CurPageID = DriverChoicePage.ID)) or
-      ((LegacyChoicePage <> nil) and (CurPageID = LegacyChoicePage.ID))) then
+  begin
+    if UpgradeAtStart then
+      WizardForm.FinishedHeadingLabel.Caption := 'PadRelay is updated';
+    ShowFinished(FinishedText());
+  end;
+  if LastQuestion(CurPageID) then
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
-  if (CurPageID = wpReady) and OldUpdater then
-    WizardForm.ReadyLabel.Caption := 'Setup updates PadRelay to {#AppVersion} and reopens it when done. ' +
-      'A running PadRelay closes automatically. Your profiles and settings stay.';
 end;
 
 procedure InitializeWizard();
@@ -545,50 +521,26 @@ begin
   RestartRequired := False;
   BrandWizard();
   InitializeDriverPages();
-  DriverInfoPage := CreateOutputMsgPage(wpLicense,
-    'Virtual controller driver',
-    'usbip-win2 is already installed. Setup will not change it.',
-    DriverInfoText());
   DriverChoicePage := CreateInputOptionPage(wpLicense,
-    'Virtual controller driver',
-    'Games need this driver to see your controller as an Xbox gamepad.',
-    'Choose Install to play. Setup checks for usbip-win2 ' + USBIPVersion + ' beside this installer or downloads it from the project on GitHub. It verifies the file before Windows asks for permission.' + #13#10#13#10 +
-    'Only the driver and its Visual C++ runtime need administrator permission. Skip leaves your drivers unchanged. You can run Setup again later.',
+    'Play in games',
+    'Games need a small free driver to see your controller as an Xbox pad.',
+    'Setup gets usbip-win2 ' + USBIPVersion + ' from its project on GitHub and checks the file. Windows then asks for permission once. PadRelay itself never needs administrator rights.',
     True, False);
-  DriverChoicePage.Add('Install usbip-win2 ' + USBIPVersion + ' for gameplay');
-  DriverChoicePage.Add('Skip the driver. I can still edit and test');
-  DriverChoicePage.SelectedValueIndex := 1;
-  // Install driver in Check setup was the explicit choice.
-  if ChangeMode = 'driver' then
-    DriverChoicePage.SelectedValueIndex := 0;
+  DriverChoicePage.Add('Install the driver (recommended)');
+  DriverChoicePage.Add('Not now. I can still set up and test my controls');
+  DriverChoicePage.SelectedValueIndex := 0;
   LegacyChoicePage := CreateInputOptionPage(DriverChoicePage.ID,
-    'PadRelay Legacy detected',
-    'Remove PadRelay Legacy so only one copy of PadRelay is installed.',
-    'Keeping both copies creates duplicate "PadRelay" Start menu entries and can make both apps compete for the controller at sign-in.' + #13#10#13#10 +
-    'Removing PadRelay Legacy keeps your profiles and sounds in %APPDATA%\PadRelay (use Guide -> Bring over Legacy profiles) and keeps the usbip-win2 driver installed.',
+    'PadRelay Legacy is installed',
+    'Two copies can compete for the same controller.',
+    'Your Legacy profiles and sounds stay either way. The Guide in PadRelay brings them over. The usbip-win2 driver stays too.',
     True, False);
   LegacyChoicePage.Add('Remove PadRelay Legacy (recommended)');
-  LegacyChoicePage.Add('Keep PadRelay Legacy installed side-by-side');
+  LegacyChoicePage.Add('Keep both');
   LegacyChoicePage.SelectedValueIndex := 0;
   WizardForm.TasksList.Offset := ScaleX(10);
   WizardForm.RunList.Offset := ScaleX(10);
   WizardForm.TasksList.MinItemHeight := ScaleY(24);
   WizardForm.RunList.MinItemHeight := ScaleY(24);
-end;
-
-procedure ExplainSkippedDriver(const Outcome: String);
-var
-  Text: String;
-begin
-  if WizardSilent then
-    Exit;
-  if Outcome = 'canceled' then
-    Text := 'The USB/IP driver was not installed. The download was canceled, or Windows was not given permission. PadRelay will still be installed. You can edit profiles and use the mapping tester.'
-  else if Outcome = 'failed' then
-    Text := 'The USB/IP driver setup did not finish. PadRelay does not remove drivers. PadRelay will still be installed, and you can edit and test.'
-  else
-    Exit;
-  SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);
 end;
 
 procedure ClearTempDriver();
@@ -601,7 +553,7 @@ procedure OfferDriverInstall();
 var
   Action, Kind, Outcome, VersionNow: String;
   Verified: TFileStream;
-  ExecOk, Registered, Explained: Boolean;
+  ExecOk, Registered: Boolean;
   Status: Integer;
 begin
   RestartRequired := False;
@@ -621,12 +573,9 @@ begin
   begin
     DriverOutcome := InterpretDriverSetup(Kind, False, 0);
     Log('Driver outcome: ' + DriverOutcome);
-    Explained := Kind = 'failed';
     if Verified <> nil then
       Verified.Free;
     ClearTempDriver();
-    if not Explained then
-      ExplainSkippedDriver(DriverOutcome);
     Exit;
   end;
 
@@ -636,9 +585,6 @@ begin
     begin
       Log('Existing usbip-win2 driver left unchanged.');
       DriverOutcome := 'unchanged';
-      if not WizardSilent then
-        SuppressibleMsgBox('usbip-win2 is already installed, so Setup left that driver unchanged.',
-          mbInformation, MB_OK, IDOK);
       Exit;
     end;
     DriverProgress.SetText('Installing USB/IP ' + USBIPVersion + '...', '');
@@ -661,8 +607,6 @@ begin
     DriverOutcome := Outcome;
     RestartRequired := DriverSetupNeedsRestart(DriverOutcome, Status);
     Log('Driver outcome: ' + DriverOutcome);
-    if DriverOutcome <> 'success' then
-      ExplainSkippedDriver(DriverOutcome);
   finally
     Verified.Free;
     ClearTempDriver();
@@ -865,12 +809,9 @@ begin
     LegacyKeptByChoice := LegacyChoicePage.SelectedValueIndex = 1;
   if CurPageID = wpFinished then
     RestartNow := RestartRequired and WizardForm.YesRadio.Checked;
-  if (CurPageID = wpReady) and not WizardSilent then
-  begin
+  // Ask about a PadRelay that is still open while Back and Cancel still work.
+  if ((CurPageID = wpReady) or (CurPageID = wpSelectTasks)) and not WizardSilent then
     Result := RetryFileCheck(CheckInstallFiles());
-    if Result then
-      RetryLegacyClosed();
-  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -893,8 +834,7 @@ begin
   end;
   if Result <> '' then
     Exit;
-  // The Ready page, which normally runs this check, may be skipped when updating.
-  if UpgradeAtStart and (not WizardSilent) then
+  if not WizardSilent then
     RetryLegacyClosed();
   RemoveLegacyIfChosen();
   OfferDriverInstall();
@@ -924,7 +864,7 @@ begin
   begin
     if SuppressibleMsgBox(
       'Optional Windows sign-in controller support (PadRelaySignIn) is currently enabled in Program Files.' + #13#10#13#10 +
-      'Choose Cancel to disable it first in PadRelay -> Tools -> Updates & startup, or choose OK to uninstall only this per-user copy of PadRelay.',
+      'Choose Cancel to disable it first in PadRelay -> Settings, or choose OK to uninstall only this per-user copy of PadRelay.',
       mbInformation, MB_OKCANCEL, IDOK) = IDCANCEL then
       Result := False;
   end;

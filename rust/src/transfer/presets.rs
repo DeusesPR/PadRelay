@@ -178,6 +178,26 @@ pub(crate) fn enable_stock_pointer(layout: &mut Layout) {
     set_scroll_pad(layout, 0);
 }
 
+/// Point, click, scroll and go back in PadRelay's own window. Everything else
+/// keeps its Xbox output, which the editor's pointer never sends.
+pub(crate) fn editor_pointer() -> Layout {
+    let mut layout = Layout::default();
+    set_mouse_pad(&mut layout, 0);
+    // Both trigger stages, so a full pull holds and drags instead of tapping.
+    for source in ["rpad-click", "a", "rt", "rt-soft"] {
+        bind(&mut layout, 0, source, "mouse-left");
+    }
+    bind(&mut layout, 0, "b", "key-27");
+    set_scroll_pad(&mut layout, 0);
+    // A sideways slip while scrolling must not act as Back.
+    for side in ["lpad-left", "lpad-right"] {
+        layout.assign_action(0, input(side), Binding::default());
+    }
+    #[cfg(windows)]
+    bind(&mut layout, 0, "quick", "toggle-osk");
+    layout
+}
+
 fn couch_hybrid() -> Layout {
     let mut layout = Layout::default();
     set_mouse_pad(&mut layout, 0);

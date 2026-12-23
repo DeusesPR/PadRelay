@@ -1,0 +1,180 @@
+import { Ink, Label, Muted, Heading, KeyButton, Choice, Switch, Card, SettingRow, Divider, Badge } from "common.slint";
+
+export component Settings inherits VerticalLayout {
+    in property <bool> tight;
+    in property <bool> offline;
+    in property <bool> has-tray;
+    // Updates
+    in property <string> version;
+    in property <string> update-status;
+    in property <bool> update-ready;
+    in property <string> update-note;
+    in property <bool> update-note-failed;
+    in property <bool> update-log-ready;
+    in property <bool> checking-version;
+    in property <bool> can-check;
+    in property <bool> auto-check;
+    in property <string> schedule;
+    // Playing
+    in property <bool> startup;
+    in property <bool> can-startup;
+    in property <bool> play-on-switch;
+    // Display
+    in property <bool> open-maximized;
+    in property <bool> reduce-motion;
+    in property <bool> motion-fixed;
+    // Experimental
+    in property <bool> pad-pointer;
+    in property <bool> show-signin;
+    in property <bool> signin-enabled;
+    in property <bool> signin-busy;
+    in property <bool> signin-can-change;
+    in property <bool> signin-removable;
+    in property <string> signin-action;
+    in property <string> signin-status;
+    in property <string> signin-error;
+    callback command(string);
+    callback change(string, int);
+    spacing: root.tight ? 10px : 16px;
+
+    Card {
+        inset: root.tight ? 14px : 18px;
+        SettingRow {
+            title: "PadRelay " + root.version;
+            detail: root.update-status;
+            detail-color: root.update-ready ? Ink.mint : Ink.muted;
+            if root.update-log-ready : KeyButton { title: "Open setup log"; hit => { root.command("update-log"); } }
+            if root.update-ready : KeyButton {
+                title: "Review update"; primary: true; enabled: !root.checking-version;
+                hit => { root.command("update-review"); }
+            }
+            KeyButton {
+                icon: @image-url("icons/update.svg");
+                title: root.checking-version ? "Checking…" : "Check now";
+                enabled: root.can-check && !root.checking-version;
+                hit => { root.command("update-check"); }
+            }
+        }
+        if root.update-note != "" : Label {
+            text: root.update-note; color: root.update-note-failed ? Ink.amber : Ink.mint; wrap: word-wrap;
+        }
+        Divider {}
+        SettingRow {
+            title: "Check for updates automatically";
+            detail: root.schedule;
+            Switch {
+                text: "Check for updates automatically"; value: root.auto-check; enabled: root.can-check;
+                changed-to(_) => { root.command("update-auto"); }
+            }
+        }
+    }
+
+    Heading { text: "Playing"; font-size: 17px; height: 26px; }
+    Card {
+        inset: root.tight ? 14px : 18px;
+        SettingRow {
+            title: "Start with your computer";
+            detail: "PadRelay opens in the tray and starts playing when you sign in.";
+            Switch {
+                text: "Start with your computer"; value: root.startup; enabled: root.can-startup;
+                changed-to(_) => { root.command("startup"); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: "Play when I switch to a saved game";
+            detail: "Leaving the editor for a game you added starts its controls. Other apps leave the editor open.";
+            Switch {
+                text: "Play when I switch to a saved game"; value: root.play-on-switch;
+                changed-to(on) => { root.change("play-on-switch", on ? 1 : 0); }
+            }
+        }
+    }
+
+    Heading { text: "Display"; font-size: 17px; height: 26px; }
+    Card {
+        inset: root.tight ? 14px : 18px;
+        SettingRow {
+            title: "Contrast";
+            Choice {
+                width: 200px; field-label: "Contrast";
+                model: ["Match desktop", "Standard", "High contrast"];
+                selection: Ink.preference;
+                chosen(n) => { root.change("contrast", n); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: "Open maximized";
+            Switch {
+                text: "Open maximized"; value: root.open-maximized;
+                changed-to(on) => { root.change("maximize", on ? 1 : 0); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: "Reduce motion";
+            detail: root.motion-fixed ? "Your desktop already turns animations off." : "";
+            Switch {
+                text: "Reduce motion"; value: root.reduce-motion; enabled: !root.motion-fixed;
+                changed-to(on) => { root.change("reduce-motion", on ? 1 : 0); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px; height: 26px;
+        Heading { text: "Experimental features"; font-size: 17px; horizontal-stretch: 0; }
+        VerticalLayout { alignment: center; Badge { text: "Still testing"; tone: 2; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    Card {
+        inset: root.tight ? 14px : 18px;
+        SettingRow {
+            title: "Use the controller in this window";
+            detail: "Right pad points, R2 or A selects, left pad scrolls and B goes back. " + (Platform.os == OperatingSystemType.windows
+                ? "The ··· button opens the on-screen keyboard. If Steam already moves the pointer, PadRelay leaves it to Steam."
+                : "Leave this off if Steam already moves the pointer.");
+            Switch {
+                text: "Use the controller in this window"; value: root.pad-pointer;
+                changed-to(on) => { root.change("pad-pointer", on ? 1 : 0); }
+            }
+        }
+        if root.show-signin : Divider {}
+        if root.show-signin : SettingRow {
+            title: "Use the controller at the Windows sign-in screen";
+            detail: root.signin-error != "" ? root.signin-error : root.signin-status;
+            detail-color: root.signin-error != "" ? Ink.amber : Ink.muted;
+            if root.signin-removable : KeyButton {
+                title: "Turn off"; enabled: root.signin-can-change && !root.signin-busy;
+                hit => { root.command("update-signin-disable"); }
+            }
+            if root.signin-removable || root.signin-busy : KeyButton {
+                title: root.signin-busy ? "Working…" : root.signin-action; primary: !root.signin-busy;
+                enabled: root.signin-can-change && !root.signin-busy;
+                hit => { root.command("update-signin"); }
+            }
+            if !root.signin-removable && !root.signin-busy : Switch {
+                text: "Use the controller at the Windows sign-in screen"; value: root.signin-enabled;
+                enabled: root.signin-can-change;
+                changed-to(_) => { root.command("update-signin"); }
+            }
+        }
+    }
+
+    Heading { text: "More"; font-size: 17px; height: 26px; }
+    Card {
+        inset: root.tight ? 14px : 18px;
+        SettingRow {
+            title: "Controller and puck firmware";
+            detail: "Steam installs firmware updates. Open its settings and choose Controller.";
+            KeyButton { title: "Open Steam settings"; enabled: root.can-check; hit => { root.command("update-steam"); } }
+        }
+        Divider {}
+        SettingRow {
+            title: "Quit PadRelay";
+            detail: root.has-tray ? "Closing the window keeps PadRelay in the system tray. Quit to stop game input." : "Closing the window also quits PadRelay.";
+            KeyButton { title: "Quit"; danger: true; icon: @image-url("icons/power.svg"); hit => { root.command("quit"); } }
+        }
+    }
+}

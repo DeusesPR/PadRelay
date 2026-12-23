@@ -1,5 +1,5 @@
 import { StepSlider } from "tuning.slint";
-import { Choice, Ink, KeyButton, Label, Muted, Field, Divider, Heading } from "common.slint";
+import { Choice, KeyButton, Label, Muted, Field, Divider, Heading, Card } from "common.slint";
 
 export struct AlertForm {
     names:[string], layer:int, game:int, battery:int,
@@ -16,7 +16,6 @@ component Option inherits Field {
     callback choose(int);
     horizontal-stretch:1;
     Choice {
-        height:36px;
         enabled:root.available;
         field-label:root.title;
         model:root.choices;
@@ -25,6 +24,8 @@ component Option inherits Field {
     }
 }
 
+component Pair inherits HorizontalLayout { spacing: 12px; }
+
 export component Alerts inherits HorizontalLayout {
     in property <AlertForm> data;
     in property <string> profile;
@@ -32,77 +33,75 @@ export component Alerts inherits HorizontalLayout {
     in property <bool> creating;
     callback change(string,int);
     callback command(string);
-    spacing:20px;
+    spacing: 14px;
     VerticalLayout {
-        width:35%;
-        spacing:16px;
-        Heading {text:root.profile;font-size:18px;height:28px;}
-        StepSlider {
-            title:"Game vibration";
-            number:root.data.game;
-            adjust(n)=>{root.change("alert-game",n);}
+        width: 36%;
+        spacing: 14px; alignment: start;
+        Card {
+            Heading { text: root.profile; font-size: 17px; }
+            StepSlider {
+                title: "Game vibration";
+                number: root.data.game;
+                adjust(n) => { root.change("alert-game",n); }
+            }
+            Muted {
+                text: root.data.connected ? "Changes rumble from games. Button sets have their own vibration." : "Connect a controller to try it. You can still change it while offline.";
+                wrap: word-wrap;
+            }
+            KeyButton {
+                icon: @image-url("icons/vibrate.svg"); title: "Try on Pad " + (root.player + 1);
+                enabled: root.data.game > 0 && root.data.connected;
+                hit => { root.command("alert-game-sample"); }
+            }
         }
-        KeyButton {
-            icon:@image-url("icons/vibrate.svg");title:"Try on Pad \{root.player+1}";
-            enabled:root.data.game>0 && root.data.connected;
-            hit=>{root.command("alert-game-sample");}
+        Card {
+            Heading { text: "Low battery"; font-size: 17px; }
+            Option {
+                title: "Warn me at";
+                choices: ["Off","5%","10%","15%","20%","25%","30%","35%","40%","45%","50%"];
+                value: root.data.battery;
+                choose(n) => { root.change("alert-battery",n); }
+            }
+            Muted { text: "One warning per wireless controller while you play, on every profile."; wrap: word-wrap; }
         }
-        Muted {
-            text:root.data.connected ? "This changes rumble from games. Set changes have their own vibration." : "Connect a controller to try the vibration. You can still customize it while offline.";
-            wrap:word-wrap;
-        }
-        Divider {}
-        Option {
-            title:"Low battery alert  ·  All profiles";
-            choices:["Off","5%","10%","15%","20%","25%","30%","35%","40%","45%","50%"];
-            value:root.data.battery;
-            choose(n)=>{root.change("alert-battery",n);}
-        }
-        Muted {text:"Warn once per wireless controller during play. Plug in to recharge and reset the alert.";wrap:word-wrap;}
-        Rectangle {vertical-stretch:1;}
     }
-    Rectangle {width:1px;background:Ink.hairline;}
-    if root.data.layer<0 : VerticalLayout {
-        horizontal-stretch:1;
-        spacing:12px;
-        Heading {text:"Action set changes";font-size:18px;height:28px;}
-        Muted {text:"Add a set to get a pop-up, sound or vibration when you switch controls during a game.";wrap:word-wrap;}
-        HorizontalLayout {
-            if !root.creating : KeyButton {icon:@image-url("icons/add.svg");title:"New set";hit=>{root.command("new");}}
-            Rectangle {horizontal-stretch:1;}
+    VerticalLayout {
+        horizontal-stretch: 1; alignment: start;
+        Card {
+            Heading { text: "When you switch button sets"; font-size: 17px; }
+            if root.data.layer < 0 : Muted {
+                text: "Add a button set to get a pop-up, sound or vibration when you switch controls during a game.";
+                wrap: word-wrap;
+            }
+            if root.data.layer < 0 && !root.creating : HorizontalLayout {
+                alignment: start;
+                KeyButton { icon: @image-url("icons/add.svg"); title: "New button set"; hit => { root.command("new"); } }
+            }
+            if root.data.layer >= 0 : VerticalLayout {
+                spacing: 12px;
+                Pair {
+                    Option { title: "Button set"; choices: root.data.names; value: root.data.layer; choose(n) => { root.change("alert-set",n); } }
+                    Option { title: "Pop-up"; choices: root.data.corners; value: root.data.corner; choose(n) => { root.change("alert-corner",n); } }
+                }
+                Pair {
+                    Option { title: "Haptic preset"; choices: root.data.presets; value: root.data.preset; choose(n) => { root.change("alert-preset",n); } }
+                    Option { title: "Motor balance"; available: root.data.strength != 0; choices: root.data.balances; value: root.data.balance; choose(n) => { root.change("alert-balance",n); } }
+                }
+                Pair {
+                    Option { title: "Vibration"; choices: root.data.strengths; value: root.data.strength; choose(n) => { root.change("alert-strength",n); } }
+                    Option { title: "Length"; available: root.data.strength != 0; choices: root.data.durations; value: root.data.duration; choose(n) => { root.change("alert-duration",n); } }
+                }
+                Divider {}
+                Pair {
+                    Option { title: "Sound when entering"; choices: root.data.on; value: root.data.on-index; choose(n) => { root.change("alert-on",n); } }
+                    Option { title: "Sound when leaving"; choices: root.data.off; value: root.data.off-index; choose(n) => { root.change("alert-off",n); } }
+                }
+                Pair {
+                    KeyButton { title: "Try entering"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-on"); } }
+                    KeyButton { title: "Try leaving"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-off"); } }
+                }
+                Muted { text: "Your own sound can be a WAV file of up to 3 seconds."; wrap: word-wrap; }
+            }
         }
-        Rectangle {vertical-stretch:1;}
-    }
-    if root.data.layer>=0 : VerticalLayout {
-        horizontal-stretch:1; spacing:12px;
-        Heading {text:"Action set changes";font-size:18px;height:28px;}
-        HorizontalLayout {
-            spacing:12px;
-            Option {title:"Action set";choices:root.data.names;value:root.data.layer;choose(n)=>{root.change("alert-set",n);}}
-            Option {title:"Pop-up";choices:root.data.corners;value:root.data.corner;choose(n)=>{root.change("alert-corner",n);}}
-        }
-        HorizontalLayout {
-            spacing:12px;
-            Option {title:"Haptic preset";choices:root.data.presets;value:root.data.preset;choose(n)=>{root.change("alert-preset",n);}}
-            Option {title:"Motor balance";available:root.data.strength!=0;choices:root.data.balances;value:root.data.balance;choose(n)=>{root.change("alert-balance",n);}}
-        }
-        HorizontalLayout {
-            spacing:12px;
-            Option {title:"Vibration";choices:root.data.strengths;value:root.data.strength;choose(n)=>{root.change("alert-strength",n);}}
-            Option {title:"Length";available:root.data.strength!=0;choices:root.data.durations;value:root.data.duration;choose(n)=>{root.change("alert-duration",n);}}
-        }
-        Divider {}
-        HorizontalLayout {
-            spacing:12px;
-            Option {title:"Sound when entering";choices:root.data.on;value:root.data.on-index;choose(n)=>{root.change("alert-on",n);}}
-            Option {title:"Sound when leaving";choices:root.data.off;value:root.data.off-index;choose(n)=>{root.change("alert-off",n);}}
-        }
-        HorizontalLayout {
-            spacing:12px;
-            KeyButton {title:"Try entering";icon:@image-url("icons/test.svg");horizontal-stretch:1;hit=>{root.command("alert-preview-on");}}
-            KeyButton {title:"Try leaving";icon:@image-url("icons/test.svg");horizontal-stretch:1;hit=>{root.command("alert-preview-off");}}
-        }
-        Muted {text:"Use a short PCM WAV file, up to 3 seconds.";wrap:word-wrap;}
-        Rectangle {vertical-stretch:1;}
     }
 }

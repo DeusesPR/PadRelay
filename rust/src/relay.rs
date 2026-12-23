@@ -4,6 +4,7 @@
 pub mod client;
 mod delivery;
 mod finder;
+mod pointer;
 mod sounds;
 mod use_notice;
 pub use finder::{Find, FindStatus};
@@ -59,6 +60,8 @@ pub enum Request {
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
+    /// Move the desktop pointer with the right pad in PadRelay's own window.
+    Navigate(Option<Reach>),
     Pause,
     Rumble {
         slot: usize,
@@ -66,6 +69,15 @@ pub enum Request {
         high: u16,
         ms: u32,
     },
+}
+
+/// How far the pointer goes while editing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reach {
+    /// The editor. Its dialogs belong to the same process.
+    pub process: u32,
+    /// R2 clicks, except while its own range is being measured.
+    pub trigger: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -96,6 +108,8 @@ pub struct EditorShortcut {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
     Protection([Protection; SLOTS]),
+    /// Which pads aim the pointer in the editor right now.
+    Pointing([bool; SLOTS]),
     OpenEditor(EditorShortcut),
     OpenBigPicture,
     FirstUse(u32, InputStatus),
@@ -534,8 +548,10 @@ impl Devices for Native {
             }
             #[cfg(windows)]
             {
-                if let Some(reason) = pad.failure() {
-                    fault.fail(self.now, reason.to_owned(), 2000);
+                if let Some(reason) = pad.failure().map(str::to_owned) {
+                    // Its own retry timer would count this failure twice.
+                    self.pads[slot] = None;
+                    fault.fail(self.now, reason, 2000);
                     return Ok(());
                 }
             }
@@ -694,6 +710,7 @@ enum Control {
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
+    Navigate(Option<Reach>),
     Pause,
     Rumble(usize, u16, u16, u32),
     Invalid(String),
@@ -745,6 +762,7 @@ fn listen() -> Receiver<Control> {
                     }
                 }
                 Ok(Request::Switch(choices)) => Control::Switch(choices),
+                Ok(Request::Navigate(reach)) => Control::Navigate(reach),
                 Ok(Request::Pause) => Control::Pause,
                 Ok(Request::CheckOutput(ticket)) => Control::CheckOutput(ticket),
                 Ok(Request::Signal(pad, reset)) if pad.is_none_or(|(i, _)| i < SLOTS) => {
@@ -864,6 +882,7 @@ struct Session {
     finder: finder::Finder,
     signal: Option<Puck>,
     play: Play,
+    pointer: pointer::Pointer,
     devices: Native,
     library: Library,
     current: Snapshot,
@@ -878,6 +897,7 @@ impl Session {
         {
             self.hotplug = None;
         }
+        self.pointer.stop(&mut self.devices)?;
         let profile = player.map_or(0, |slot| self.play.players[slot].profile);
         let layers = self.play.players.each_ref().map(|p| p.layer);
         let neutral = self.play.pause(&mut self.devices);
@@ -949,7 +969,18 @@ impl Session {
                 self.finder.begin(search, &self.current, now)
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
+            Control::Navigate(reach) => {
+                self.pointer.stop(&mut self.devices)?;
+                if let Some(reach) = reach
+                    && !self.play.running
+                    && input.source() == Source::Direct
+                {
+                    self.pointer.start(&mut self.devices, reach)?;
+                }
+                Ok(())
+            }
             Control::Play(mut lib, choices, editor_attached, protect) => {
+                self.pointer.stop(&mut self.devices)?;
                 #[cfg(windows)]
                 {
                     self.signin.prepare_play();
@@ -1181,6 +1212,7 @@ impl Session {
                     self.signal = None;
                 }
                 self.play.disconnect(&mut self.devices, i)?;
+                self.pointer.disconnect(&mut self.devices, i)?;
                 let reduction = self
                     .library
                     .profile(self.play.players[i].profile)
@@ -1319,6 +1351,27 @@ impl Session {
             }
             edges.clear();
         }
+        if !normal_route {
+            self.pointer.stop(&mut self.devices)?;
+        } else if self.pointer.running() {
+            // The editor still receives these edges for its own picture.
+            let screen = self.pointer.screen();
+            let held = frames
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, f)| f.map(|f| (slot, f, ms)));
+            for (slot, f, ms) in edges
+                .iter()
+                .map(|e| (e.slot, e.frame, e.time_ms))
+                .chain(held)
+            {
+                self.pointer
+                    .sample(&mut self.devices, slot, f, ms, &screen)?;
+            }
+        }
+        if let Some(awake) = self.pointer.woke(ms) {
+            notify(Notice::Pointing(awake))?;
+        }
         if self.play.running {
             #[cfg(windows)]
             let allow_protect =
@@ -1344,6 +1397,14 @@ impl Session {
         self.devices.check(&self.current.ids, self.play.running)?;
         for (slot, h) in self.haptics.iter_mut().enumerate() {
             #[cfg(any(windows, target_os = "linux"))]
+            if !normal_route
+                || self.devices.faults[slot].blocked()
+                || self.devices.pads[slot].is_none()
+            {
+                // The game can no longer stop what it started.
+                h.game = (0, 0);
+            }
+            #[cfg(any(windows, target_os = "linux"))]
             if let Some(pad) = &mut self.devices.pads[slot] {
                 // Keep the endpoint alive during editing. Service force feedback
                 // requests without leaking game rumble into the editor.
@@ -1361,10 +1422,10 @@ impl Session {
                         continue;
                     }
                 }
-                if !normal_route || self.devices.faults[slot].blocked() {
-                    h.game = (0, 0);
-                } else if let Some(motors) = pad.feedback()
+                if let Some(motors) = pad.feedback()
                     && self.play.running
+                    && normal_route
+                    && !self.devices.faults[slot].blocked()
                 {
                     h.game = motors;
                 }

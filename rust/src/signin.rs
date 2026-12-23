@@ -72,7 +72,7 @@ impl Status {
                 "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
             }
             Self::Disabled => {
-                "Use your controller to unlock Windows. Turn on Start at sign-in to keep using the trackpads on the desktop with the default All games layout."
+                "Use your controller to unlock Windows. Turn on Start with your computer to keep using the trackpads on the desktop with the default All games layout."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."

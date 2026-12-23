@@ -143,7 +143,7 @@ impl Editor {
         if !matches!(action, Plan::Open(_)) {
             w.set_hint(
                 format!(
-                    "{} is ready to edit. Save changes to use these controls in game.",
+                    "{} is ready to edit. Choose Save to use these controls in game.",
                     self.book.library.title(self.book.current)
                 )
                 .into(),
@@ -196,7 +196,7 @@ impl Editor {
                     self.players.rebind(&old, &self.book.library);
                     self.select_game(w, 0);
                     w.set_hint(
-                        "Backup loaded. Review it in Test, then Save changes or Undo.".into(),
+                        "Backup loaded. Review it in Test, then choose Save or Undo.".into(),
                     );
                 }
             }
@@ -259,20 +259,19 @@ impl Editor {
                     .unwrap_or_default()
                     .as_secs();
                 w.set_backup_rows(strings(self.backups.iter().enumerate().map(|(i, b)| {
-                    let diff = now.saturating_sub(b.date / 1000);
-                    let age = match diff {
-                        0..=59 => "Just now".into(),
-                        60..=3599 => format!("{} min ago", diff / 60),
-                        3600..=86399 => format!("{} hours ago", diff / 3600),
-                        _ => format!("{} days ago", diff / 86400),
+                    let age = padrelay::labels::age(now.saturating_sub(b.date / 1000));
+                    let games = match b.games {
+                        0 => "All games".into(),
+                        1 => "All games + 1 game".into(),
+                        n => format!("All games + {n} games"),
                     };
                     format!(
-                        "{}     ·     {age}     ·     Default + {} games",
+                        "{}  ·  {age}  ·  {games}",
                         ["Newest", "Previous", "Older"].get(i).unwrap_or(&"Older"),
-                        b.games
                     )
                 })));
                 w.set_page(key.into());
+                w.set_hint("A backup opens as a draft. Nothing changes until you save.".into());
             }
             "automatic" => {
                 self.players.pinned = [None; 4];

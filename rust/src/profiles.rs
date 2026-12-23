@@ -107,7 +107,7 @@ impl Library {
     pub fn title(&self, n: usize) -> &str {
         n.checked_sub(1)
             .and_then(|i| self.games.get(i))
-            .map_or("Default profile", |g| g.name.as_str())
+            .map_or("All games", |g| g.name.as_str())
     }
     pub fn names(&self) -> impl Iterator<Item = &str> {
         (0..=self.games.len()).map(|i| self.title(i))
@@ -177,15 +177,32 @@ impl Library {
             .and_then(|i| self.games.get_mut(i))
             .ok_or("Choose a game profile first.".into())
     }
-    /// The pin menu already reserves Automatic and the default profile.
+    /// The pin menu already reserves Automatic and the default profile, which
+    /// older versions show as "Default profile".
     /// Older libraries with duplicate names remain readable.
     pub fn name_taken(&self, title: &str, except: Option<usize>) -> bool {
         let name = title.trim();
-        name.eq_ignore_ascii_case("Automatic")
+        ["Automatic", "Default profile"]
+            .iter()
+            .any(|used| used.eq_ignore_ascii_case(name))
             || self
                 .names()
                 .enumerate()
                 .any(|(i, other)| Some(i) != except && other.eq_ignore_ascii_case(name))
+    }
+    /// This name, or the first numbered one that no profile uses. For games
+    /// that arrive without anyone choosing their name.
+    pub fn free_name(&self, title: &str) -> String {
+        let title = title.trim();
+        let mut name = title.to_owned();
+        for n in 2.. {
+            if !self.name_taken(&name, None) {
+                break;
+            }
+            let number = format!(" ({n})");
+            name = title.chars().take(128 - number.len()).collect::<String>() + &number;
+        }
+        name
     }
     pub fn rename(&mut self, index: usize, title: &str) -> Result<(), String> {
         let title = title.trim();
@@ -358,12 +375,21 @@ pub struct DisplayOptions {
     pub reduce_motion: bool,
     pub play_on_switch: bool,
     // Keep older installations' settings readable unless the user opts out.
-    #[serde(skip_serializing_if = "protection_default")]
+    #[serde(skip_serializing_if = "on_by_default")]
     pub protect_input: bool,
+    /// Point and click in PadRelay's own window with the controller.
+    #[serde(skip_serializing_if = "pointer_by_default")]
+    pub pad_pointer: bool,
 }
 
-fn protection_default(enabled: &bool) -> bool {
+fn on_by_default(enabled: &bool) -> bool {
     *enabled
+}
+
+// Only Windows can tell that Steam already moves the pointer from this pad.
+const PAD_POINTER: bool = cfg!(windows);
+fn pointer_by_default(enabled: &bool) -> bool {
+    *enabled == PAD_POINTER
 }
 
 impl Default for DisplayOptions {
@@ -374,6 +400,7 @@ impl Default for DisplayOptions {
             reduce_motion: false,
             play_on_switch: true,
             protect_input: true,
+            pad_pointer: PAD_POINTER,
         }
     }
 }

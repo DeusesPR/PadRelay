@@ -160,9 +160,10 @@ begin
     Log('Could not write ' + Script);
     Exit;
   end;
+  // Even for a drive root: a backslash before the quote would escape it.
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + AddQuotes(Script) +
-      ' -Dir ' + AddQuotes(RemoveBackslashUnlessRoot(Dir)) + Extra, '',
+      ' -Dir ' + AddQuotes(RemoveBackslash(Dir)) + Extra, '',
       SW_HIDE, ewWaitUntilTerminated, Result) then
     Log('Could not start PowerShell to check or close PadRelay. Code=' + IntToStr(Result));
 end;
