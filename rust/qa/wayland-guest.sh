@@ -175,15 +175,18 @@ for _ in {1..100}; do
     sleep .1
 done
 check_editor
-grep -Fq '"hold":"back","toggle":false,"delay":0' "$prefs"
-grep -Fq '"l4":{"output":"x","mode":"rapid-held","rate":10}' "$prefs"
+for _ in {1..50}; do
+    if grep -Fq '"l4":{"output":"x","mode":"rapid-held"' "$prefs"; then break; fi
+    sleep .1
+done
+grep -Fq '"l4":{"output":"x","mode":"rapid-held"' "$prefs"
 grim -t png saved.png
 [[ -s saved.png && -s initial.png ]]
 if cmp -s initial.png saved.png; then echo 'Editor never redrew.'; exit 1; fi
-echo 'One Wayland window. View holds Custom. L4 repeats Xbox X at 10 Hz.'
+echo 'One Wayland window. L4 repeats Xbox X and saved itself.'
 
 # In the guest only, register the first editor's executable as our saved
-# game. An empty workspace must not start play even while it is running.
+# game.
 profile=$(sed -n 's/^{"version":2,"default":\(.*\),"games":\[\],.*/\1/p' "$prefs")
 [[ -n $profile ]]
 printf '{"version":2,"default":%s,"games":[{"name":"Test game","executables":["/usr/lib/padrelay-next/padrelay-next"],"profile":%s}]}' \
@@ -226,15 +229,12 @@ for _ in {1..150}; do
 done
 grep -q "\"pid\": $live," windows.json
 sleep 1
-swaymsg -q workspace number 3
-sleep 1
 for event in /sys/class/input/event*; do
     if [[ -f $event/device/name && $(<"$event/device/name") == "Microsoft X-Box 360 pad" ]]; then
-        echo 'A saved game behind an empty workspace started Play'
+        echo 'Games had the controller while PadRelay was in front'
         exit 1
     fi
 done
-echo 'An empty workspace left the editor paused while a saved game was running.'
 swaymsg -q workspace number 1
 for _ in {1..120}; do
     kill -0 "$live"
@@ -246,7 +246,7 @@ for _ in {1..120}; do
     done
     sleep .1
 done
-[[ -n ${pad:-} && -r $pad ]] || { echo 'No virtual controller after leaving Edit'; exit 1; }
+[[ -n ${pad:-} && -r $pad ]] || { echo 'No virtual controller after leaving PadRelay'; exit 1; }
 echo 1 >fake.cursor
 trace-wayland down "$pad"
 echo 'A reached the game. Returning to the live editor while holding A.'

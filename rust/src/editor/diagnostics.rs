@@ -21,6 +21,8 @@ pub(super) struct Tools {
     last_reading: Option<(Option<u32>, Option<padrelay::input::Frame>)>,
     new_stats: bool,
     suggestion: Option<[u8; 2]>,
+    /// Games can't see any controller until the driver is installed.
+    pub driver_missing: bool,
 }
 
 struct SetupCheck {
@@ -251,11 +253,10 @@ impl Editor {
             report: None,
         });
         w.set_checking(true);
-        w.set_setup_state(3);
         w.set_setup_summary("".into());
         w.set_setup_lines(Default::default());
         if w.get_page() == "health" && w.get_signin_error().is_empty() {
-            w.set_hint("Checking local setup…".into());
+            w.set_hint("".into());
         }
         Ok(())
     }
@@ -282,9 +283,10 @@ impl Editor {
         if let Some(check) = &mut self.tools.health {
             match check.poll(Instant::now()) {
                 Ok(Some(health)) => {
-                    let problem = health.lines.iter().find(|l| l.state == State::Warning);
-                    w.set_setup_state(if problem.is_some() { 2 } else { 1 });
-                    w.set_setup_headline(problem.map_or("", |l| l.title.as_ref()).into());
+                    self.tools.driver_missing = health
+                        .lines
+                        .iter()
+                        .any(|l| l.fix() == Some(padrelay::health::Fix::Driver));
                     w.set_setup_summary(health.summary().into());
                     w.set_setup_lines(model(health.lines.into_iter().map(|line| ReportLine {
                         fix: line.fix().map_or("", super::repair::key).into(),
@@ -299,16 +301,16 @@ impl Editor {
                     self.tools.health = None;
                     w.set_checking(false);
                     if w.get_page() == "health" && w.get_signin_error().is_empty() {
-                        w.set_hint("Check complete. The summary leaves out personal paths.".into());
+                        w.set_hint("".into());
                     }
+                    self.status(w);
                 }
                 Ok(None) => {}
                 Err(_) => {
                     self.tools.health = None;
                     w.set_checking(false);
-                    w.set_setup_state(0);
                     if w.get_page() == "health" {
-                        w.set_hint("Setup check was interrupted. Try Check again.".into());
+                        w.set_hint("The check was interrupted. Choose Check again.".into());
                     }
                 }
             }
@@ -317,7 +319,7 @@ impl Editor {
         let watch = self.snapshot.ids[self.slot]
             .filter(|_| {
                 self.client.is_some()
-                    && !w.get_playing()
+                    && !self.presence.playing
                     && !self.opening
                     && self.snapshot.devices[self.slot].puck()
             })
@@ -332,7 +334,7 @@ impl Editor {
             }
         }
         let monitor = (self.client.is_some()
-            && !w.get_playing()
+            && !self.presence.playing
             && !self.opening
             && (active || w.get_testing())
             && self.snapshot.ids[self.slot].is_some())
@@ -441,7 +443,7 @@ impl Editor {
         self.book.remember(self.layer, self.source, true, "");
         self.book.library.calibration[self.slot] = cal;
         self.restart(w);
-        w.set_hint("Calibration stays on this computer. Test it before saving.".into());
+        w.set_done("Calibration saved".into());
     }
     pub(super) fn cal_command(&mut self, w: &App, key: &str) -> Result<(), String> {
         let tab = w.get_cal_tab();
@@ -458,7 +460,7 @@ impl Editor {
                     if self.route.steam() {
                         "Steam handles calibration. Choose PadRelay input to measure your controller."
                     } else {
-                        "Calibration applies to this pad number in every game. Choose Save to keep it."
+                        "This applies to this controller in every game."
                     }.into(),
                 );
             }
@@ -720,7 +722,7 @@ mod tests {
         let pending = t.health.as_mut().unwrap();
         assert!(pending.poll(now).unwrap().is_none());
         let text = pending.poll(pending.deadline).unwrap().unwrap().summary();
-        assert!(text.contains("did not reply") && text.contains("Local result"));
+        assert!(text.contains("did not answer") && text.contains("Local result"));
 
         for local_first in [false, true] {
             let (tx, mut t) = start();

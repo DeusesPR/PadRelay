@@ -5,13 +5,7 @@ use crate::ui::Position;
 use slint::Model;
 
 const TRIGGER_BITS: u64 = 15 << 22;
-const LABELS: [&str; 5] = [
-    "Left stick",
-    "Right stick",
-    "L2 travel",
-    "R2 travel",
-    "Gyro",
-];
+const LABELS: [&str; 5] = ["Left stick", "Right stick", "L2", "R2", "Gyro"];
 
 #[derive(Default)]
 pub(super) struct Movement {
@@ -164,7 +158,7 @@ impl Preview {
 
 impl Editor {
     pub fn move_input(&mut self, w: &App, which: i32, x: i32, y: i32, active: bool) {
-        if !w.get_testing() || w.get_playing() || self.opening || !w.get_page().is_empty() {
+        if !w.get_testing() || !w.get_page().is_empty() {
             return;
         }
         let controls = match which {

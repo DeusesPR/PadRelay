@@ -223,6 +223,11 @@ impl Document {
                 .profile_mut(self.index)
                 .ok_or("The selected game is missing.")?
                 .layout = self.layout.clone();
+            // The app lists these copies under Go back to earlier controls.
+            let before = self.store.load()?;
+            if before != Library::default() {
+                self.store.keep(&before)?;
+            }
             if let Some(message) = self.store.save(&self.library)? {
                 eprintln!("Note: {message}");
             }

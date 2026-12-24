@@ -7,7 +7,7 @@ use padrelay::{
 };
 use std::time::{Duration, Instant};
 
-const HINT: &str = "Sound choices stay on this PC and don’t change your layouts.";
+const HINT: &str = "Sound choices stay on this PC and don’t change your controls.";
 
 #[derive(Default)]
 pub(super) struct Finder {
@@ -25,7 +25,7 @@ impl Finder {
         self.speaker_until.is_some()
     }
 
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.pending.is_some()
     }
     pub(super) fn reset(&mut self) {
@@ -189,7 +189,7 @@ impl Editor {
         if w.get_page() != "locator"
             || self.finder.active()
             || self.sounds.reading_for_find()
-            || w.get_playing()
+            || self.presence.playing
         {
             return Ok(());
         }

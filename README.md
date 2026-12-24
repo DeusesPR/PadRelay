@@ -4,7 +4,7 @@
 Remap every button, aim with gyro and give each game its own controls. Free for Windows and Linux.</p>
 <p align="center"><a href="https://deusespr.github.io/PadRelay/">Website</a> · <a href="rust/README.md">Guide</a> · <a href="https://github.com/DeusesPR/PadRelay/releases/latest">What’s new</a> · <a href="https://github.com/DeusesPR/PadRelay/issues/new/choose">Get help</a></p>
 
-![PadRelay with the left rear paddle mapped to repeat Xbox X](rust/docs/binding.png)
+![PadRelay with the upper left paddle set to repeat X](rust/docs/binding.png)
 
 ## Download
 
@@ -15,23 +15,25 @@ Remap every button, aim with gyro and give each game its own controls. Free for 
 | **Fedora** x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.rpm) |
 | **Other Linux** x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.tar.gz) · [How to set it up](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-Already have it? Open **Settings → Check now**. In 2.0 the button is under **Tools → Updates & startup**. Your controls stay in place.
+**PadRelay 2.2.0** saves changes automatically. Use **Undo** to take a change back.
+
+Already have it? Open **Settings → PadRelay → Check now**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
 
 ## Start playing
 
 1. **Install.** Windows may warn about an unknown publisher because Setup isn’t signed yet. Keep the **usbip-win2** driver selected. Games need it to see your controller.
 2. **Connect** your controller with USB-C, the wireless puck or Bluetooth.
-3. **Play.** Choose **Play** in PadRelay, then open your game as usual.
+3. **Play.** Open PadRelay, then switch to your game. PadRelay pauses input for all players while you edit and resumes it when you switch back.
 
 If a game reacts twice to one press, see [Prevent double input](rust/README.md#prevent-double-input).
 
 ## What you can do
 
-- **[Remap any button](rust/README.md#remap-your-first-button)** to Xbox, keyboard or mouse, and try it in **Test** before you play.
+- **[Remap any button](rust/README.md#remap-your-first-button)** to Xbox, keyboard or mouse, with one click on the picture.
 - **[Aim with gyro](rust/README.md#choose-when-gyro-is-active)** or [a touchpad](rust/README.md#aim-with-the-mouse), as a mouse or a stick.
 - **[Give each game its own controls](rust/README.md#switch-between-a-game-and-the-editor)** and [share a layout](rust/README.md#switch-computers-or-bring-over-a-layout) between Windows and Linux.
-- **Play with four controllers**, each with its own profile.
-- **Stay on the couch.** Under **Settings → Experimental features**, the controller can [work PadRelay’s window](rust/README.md#use-padrelay-with-the-controller-experimental) and [sign in to Windows](rust/README.md#windows-sign-in-and-lock-screen-experimental).
+- **Play with four controllers**, each with its own controls.
+- **Stay on the couch.** Under **Settings → Experimental**, the controller can [work PadRelay’s window](rust/README.md#use-padrelay-with-the-controller-experimental) and [sign in to Windows](rust/README.md#windows-sign-in-and-lock-screen-experimental).
 
 PadRelay leaves the controller’s firmware alone. Quit it and the controller works with Steam as before.
 
@@ -55,7 +57,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt              # Linux
 
 ## PadRelay Legacy
 
-The first Windows and Linux editions are still here. Quit Legacy before you use PadRelay 2, then choose **Guide → Legacy profiles** to copy your controls.
+The first Windows and Linux editions are still here. Quit Legacy before you use PadRelay 2, then choose **Settings → Fix a problem → Copy controls from PadRelay Legacy**.
 
 [Windows 1.2.2](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.2) · [Linux 0.3.1](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.1) · [Windows guide](docs/guide.md) · [Linux guide](linux/README.md) · [Editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Builds](docs/development.md)
 

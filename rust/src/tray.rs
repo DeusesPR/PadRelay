@@ -21,10 +21,8 @@ mod linux;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Editor,
-    Test,
     Players,
-    Input,
-    Play,
+    Power,
     Updates,
     Firmware,
     Startup,
@@ -37,7 +35,7 @@ pub(crate) const LOGIN_FLAG: &str = "--play";
 /// Shared tray state mirrored to the native icon tooltip and menu items.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TrayState {
-    pub playing: bool,
+    pub on: bool,
     pub startup: bool,
     pub update: bool,
 }
@@ -46,11 +44,11 @@ impl TrayState {
     /// Human-readable status line for tooltips and accessibility labels.
     #[cfg(any(windows, all(target_os = "linux", feature = "editor"), test))]
     pub(crate) fn status_summary(self) -> &'static str {
-        match (self.playing, self.update) {
-            (true, true) => "Playing — Update available",
-            (true, false) => "Playing",
-            (false, true) => "Idle — Update available",
-            (false, false) => "Idle",
+        match (self.on, self.update) {
+            (true, true) => "On — Update available",
+            (true, false) => "On",
+            (false, true) => "Off — Update available",
+            (false, false) => "Off",
         }
     }
 
@@ -69,12 +67,9 @@ mod menu {
 
     pub const ITEMS: &[Option<Command>] = &[
         Some(Command::Editor),
-        Some(Command::Test),
+        Some(Command::Power),
+        None,
         Some(Command::Players),
-        Some(Command::Input),
-        None,
-        Some(Command::Play),
-        None,
         Some(Command::Updates),
         Some(Command::Firmware),
         Some(Command::Startup),
@@ -90,11 +85,9 @@ mod menu {
     /// Underscore marks the mnemonic. Windows replaces it with an ampersand.
     pub fn describe(item: Command, state: TrayState) -> (&'static str, Option<bool>) {
         match item {
-            Command::Editor => ("_Open editor", None),
-            Command::Test => ("_Test controller", None),
-            Command::Players => ("P_layer profiles…", None),
-            Command::Input => ("Controller _input…", None),
-            Command::Play => ("_Play mode", Some(state.playing)),
+            Command::Editor => ("_Open PadRelay", None),
+            Command::Power => ("O_n", Some(state.on)),
+            Command::Players => ("_Who uses which controls…", None),
             Command::Updates if state.update => ("Update _available…", None),
             Command::Updates => ("Check for _updates", None),
             Command::Firmware => ("Check _firmware in Steam…", None),
@@ -108,16 +101,14 @@ mod menu {
         use Command::*;
         assert_eq!(
             ITEMS.iter().flatten().copied().collect::<Vec<_>>(),
-            [
-                Editor, Test, Players, Input, Play, Updates, Firmware, Startup, Quit
-            ]
+            [Editor, Power, Players, Updates, Firmware, Startup, Quit]
         );
         for id in [i32::MIN, -1, 0, ITEMS.len() as i32 + 1, i32::MAX] {
             assert_eq!(command(id), None);
         }
         for on in [true, false] {
             let state = TrayState {
-                playing: on,
+                on,
                 startup: !on,
                 update: on,
             };
@@ -131,7 +122,7 @@ mod menu {
                 assert_eq!(
                     checked,
                     match action {
-                        Play => Some(on),
+                        Power => Some(on),
                         Startup => Some(!on),
                         _ => None,
                     }
@@ -201,9 +192,9 @@ impl Tray {
     ///
     /// When `update` transitions from `false` to `true`, a best-effort desktop
     /// notification is posted if supported by the host.
-    pub fn status(&mut self, playing: bool, startup: bool, update: bool) {
+    pub fn status(&mut self, on: bool, startup: bool, update: bool) {
         let next = TrayState {
-            playing,
+            on,
             startup,
             update,
         };
@@ -264,30 +255,27 @@ mod tests {
     #[test]
     fn tray_state_tooltips_and_labels() {
         let idle = TrayState::default();
-        assert_eq!(idle.tooltip(), "PadRelay — Idle");
+        assert_eq!(idle.tooltip(), "PadRelay — Off");
 
         let playing = TrayState {
-            playing: true,
+            on: true,
             startup: true,
             update: false,
         };
-        assert_eq!(playing.tooltip(), "PadRelay — Playing");
+        assert_eq!(playing.tooltip(), "PadRelay — On");
 
         let playing_update = TrayState {
-            playing: true,
+            on: true,
             startup: false,
             update: true,
         };
-        assert_eq!(
-            playing_update.tooltip(),
-            "PadRelay — Playing — Update available"
-        );
+        assert_eq!(playing_update.tooltip(), "PadRelay — On — Update available");
 
         let idle_update = TrayState {
-            playing: false,
+            on: false,
             startup: false,
             update: true,
         };
-        assert_eq!(idle_update.tooltip(), "PadRelay — Idle — Update available");
+        assert_eq!(idle_update.tooltip(), "PadRelay — Off — Update available");
     }
 }

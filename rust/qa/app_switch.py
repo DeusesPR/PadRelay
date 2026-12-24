@@ -1,8 +1,11 @@
-"""Switch between a running Slint editor and a second app on a private desktop."""
+"""Switch between PadRelay and a game on a private desktop.
+
+Games have the controller whenever PadRelay is not in front."""
 
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -12,8 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from locator import ROOT, WINDOWS, Editor, Session, settings, stage
-from editor_ui import coral
-from windows_session import Xbox, advance_cursor, stage_sources, until
+from windows_session import Xbox, advance_cursor, rows, stage_sources, until
 from windows_session import build as windows_build
 
 
@@ -199,7 +201,7 @@ class LinuxSwitch:
         self.other.raise_window()
         self.desktop.sync()
 
-    def popup(self, *, resume=False):
+    def popup(self):
         from Xlib import X
         from Xlib.ext import shape
 
@@ -210,20 +212,12 @@ class LinuxSwitch:
                 box = window.get_geometry()
                 if 100 < box.width < 700 and 25 < box.height < 240:
                     region = shape.get_rectangles(window, shape.SK.Input)
-                    assert bool(region.rectangles) == resume, "Wrong popup input region"
+                    assert not region.rectangles, "A notification blocked the game"
                     return window
         return None
 
-    def click_resume(self):
-        window = self.popup(resume=True)
-        box = window.get_geometry()
-        self.app.drag(box.x + 20, box.y + 20, "press")
-        self.app.drag(box.x - 10, box.y - 10, "release")
-        assert self.popup(resume=True), "Dragging outside activated the reminder"
-        self.app.click(box.x + box.width // 2, box.y + box.height // 2)
-
     def stays_open(self):
-        assert not self.messages(self.change), "A protected panel started Play"
+        assert not self.messages(self.change), "PadRelay minimized itself"
         assert self.desktop.get_input_focus().focus.id == self.other.id
 
     def restore(self, how):
@@ -295,19 +289,13 @@ class WindowsSwitch:
         assert self.w.visible(self.other) and self.fg() in (None, self.other)
 
     def minimize(self):
-        until("Windows auto-minimize", lambda: self.iconic(self.app.h))
-
-    def focus_message(self, active):
-        # Reproduce activation ordering on the private test window without
-        # changing global input focus. WM_SETFOCUS / WM_KILLFOCUS.
-        self.app.check_target()
-        self.w.require(self.w.post(self.app.h, 0x0007 if active else 0x0008, 0, 0))
+        until("PadRelay to minimize", lambda: self.iconic(self.app.h))
 
     def restore_behind_game(self):
         self.show(self.app.h, 4)  # SW_SHOWNOACTIVATE
         until("editor restored behind game", lambda: not self.iconic(self.app.h))
 
-    def popup(self, *, resume=False):
+    def popup(self):
         w = self.w
         windows = []
         assert self.fg() in (None, self.other), "Focus stolen"
@@ -327,29 +315,8 @@ class WindowsSwitch:
         for popup in windows:
             style = self.ex_style(popup, -20)
             assert style & 0x08000000, "Popup could steal focus"
-            if resume:
-                assert not style & 0x20, "Test reminder still passes clicks to the game"
-            else:
-                assert style & 0x20, "Passive notification blocked game input"
+            assert style & 0x20, "Passive notification blocked game input"
         return windows[0] if windows else None
-
-    def click_resume(self):
-        w = self.w
-        popup = self.popup(resume=True)
-        rect = w.RECT()
-        w.require(w.outer_rect(popup, w.c.byref(rect)))
-        send = w.func(w.u, "SendMessageW", w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-        point = ((rect.left + 20) & 0xffff) | ((rect.top + 20) << 16)
-        assert send(popup, 0x84, 0, point) == 1, "Reminder is not a hit target"
-        assert send(popup, 0x21, popup, 1 | (0x201 << 16)) == 3, "Popup activated"
-        local = 20 | (20 << 16)
-        w.require(w.post(popup, 0x202, 0, local))  # A stray release is not a click.
-        w.require(w.post(popup, 0x201, 1, local))
-        w.require(w.post(popup, 0x202, 0, 0xffff))  # Release at x = -1.
-        time.sleep(0.15)
-        assert self.popup(resume=True), "A stray release or drag activated the reminder"
-        w.require(w.post(popup, 0x201, 1, local))
-        w.require(w.post(popup, 0x202, 0, local))
 
     def stays_open(self):
         assert not self.iconic(self.app.h) and self.fg() in (None, self.other)
@@ -366,12 +333,12 @@ class WindowsSwitch:
                 w.close(process.proc)
         elif how == "taskbar":
             w.require(w.post(self.app.h, 0x112, 0xF120, 0))  # SC_RESTORE
-        elif how in ("tray", "players"):
+        elif how == "tray":
             tray = int((self.app.home / "tray").read_text())
             pid = w.DWORD()
             w.require(w.getpid(tray, w.c.byref(pid)))
             assert pid.value == self.app.pid
-            w.require(w.post(tray, 0x8001, 1, 0x7B if how == "players" else 0x400))
+            w.require(w.post(tray, 0x8001, 1, 0x400))
         until("same window restored", lambda: not self.iconic(self.app.h))
         self.set_fg(self.app.h)
         self.show(self.other, 0)
@@ -405,23 +372,13 @@ class SwitchSession(Session):
         super().stop()
 
 
-def has_return_button(editor, frame):
-    # Only the button that restores PadRelay input fills this area in coral.
-    return coral(editor.region(frame, 612, 174, 180, 36)) > 1800
+A, B, X, Y = 2, 4, 8, 16  # masks from output_reader
 
 
-def input_description(editor, frame):
-    # Compare the heading and instructions relative to their first text row.
-    for y in range(92, 140):
-        if max(editor.region(frame, 611, y, 205, 1)) > 180:
-            return editor.region(frame, 604, y, 600, 48)
-    raise AssertionError("Missing controller input heading")
-
-
-def output_reader(stack, home):
+def output_reader(stack, home, attempt=0):
     """Read PadRelay button masks through USB/IP reports or mock uinput."""
     if WINDOWS:
-        pad = Xbox(stack, home, 1)
+        pad = Xbox(stack, home, 1, attempt)
 
         def expect(buttons):
             pad.expect(buttons << 11)
@@ -504,32 +461,29 @@ def launch_game(exe, home, output):
         stack.callback(app.finish)
         editor = Editor(app, SimpleNamespace(scale=1, output=output))
         app.start()
-        editor.size(1020, 640)
+        editor.size(1360, 810)
         time.sleep(0.8)
-        editor.open("tools")
-        editor.click(550, 409)  # Controller input
-        editor.click(908, 368)  # Fix double input
+        editor.settings(2, 1)  # One press does two things
         editor.park()
-        editor.frame("game-options")
-        editor.click(205, 379)  # Cancel the chooser
+        before = editor.frame("game-options")
+        editor.click(256, 396)  # Cancel the chooser
         editor.park()
-        cancelled = editor.frame("game-cancel")
+        area = (150, 370, 520, 50)
+        assert editor.region(editor.frame("game-cancel"), *area) == editor.region(before, *area)
         assert not receipt.exists()
         (home / "selection").write_text(str(game), encoding="utf8")
-        editor.click(205, 379)
+        editor.click(256, 396)
         editor.park()
         picked = editor.frame("game-picked")
-        area = (300, 355, 170, 50)
-        assert coral(editor.region(picked, *area)) > 1400
-        assert not coral(editor.region(cancelled, *area))
-        assert not receipt.exists(), "Picking a file ran it before Play & launch"
-        editor.click(380, 379)
+        assert editor.region(picked, *area) != editor.region(before, *area)
+        assert not receipt.exists(), "Picking a file ran it before Start the game"
+        editor.click(420, 396)  # Start the game
         expect = output_reader(stack, home)
         expect(0)
         until("protected game launch", receipt.exists)
         assert not (home / "PadRelay-Next/preferences.json").exists()
         wrapper(True)
-        print("Cancel, choose, Play & launch, both game filters and working directory passed.")
+        print("Cancel, choose, start, both game filters and working directory passed.")
     wrapper(False)
     print("Launcher arguments, existing SDL settings, exit code and closed-session fallback passed.")
 
@@ -554,8 +508,7 @@ def connect_in_game(exe, home, output):
         "button 11 5 1", "button 11 5 0",
         "button 11 0 1", "button 11 0 0",
     ]
-    # Discard an edit, check that it is gone on return, then save a fresh edit.
-    for button in (5, 5, 1, 5, 5, 1, 5, 5, 1, 5, 1, 5, 5, 1):
+    for button in (5, 5, 1, 5, 1, 5, 5, 1, 5, 5, 1):
         commands.extend(f"button 11 {button} {value}" for value in (1, 0))
     script = ""
     for i, command in enumerate(commands):
@@ -642,94 +595,97 @@ def connect_in_game(exe, home, output):
         print("A second Steam press opened settings and the return press resumed play.")
 
         editor = Editor(app, SimpleNamespace(scale=1, output=output))
-
-        def open_settings(index):
-            switch.leave()
-            step(index)
-            switch.restore("controller")
-            step(index + 1)
-            editor.size(1360, 810)
-            editor.park()
-            editor.frame(f"editor-{index}")
-
-        def edit_b(index):
-            open_settings(index)
-            editor.click(672, 167)  # B
-            editor.park()
-            editor.frame(f"change-{index}")
-            editor.click(1222, 300)  # Xbox X
-            editor.park()
-            editor.frame(f"draft-{index}")
-            step(index + 2)
-            step(index + 3)
-            prompt = editor.frame(f"prompt-{index}")
-            assert coral(editor.region(prompt, 398, 364, 160, 42)) > 850, "No save prompt"
-            assert saved.read_bytes() == before
-
-        def play_b(index, expected):
-            switch.minimize()
-            step(index)
-            expect(expected)
-            step(index + 1)
-            expect(0)
-
-        edit_b(17)
-        editor.size(800, 400)
-        small = editor.frame("save-small")
-        assert coral(editor.region(small, 120, 160, 150, 40)) > 800
-        editor.click(200, 296)  # Discard & play…
-        time.sleep(0.25)
-        editor.frame("discard-small")
-        editor.click(600, 266)  # Confirm
-        play_b(21, 4)  # Stock B
-        open_settings(23)
-        # A clean editor returns directly to play without another prompt.
-        step(25)
-        step(26)
-        play_b(27, 4)
-        assert saved.read_bytes() == before
-
-        edit_b(29)
-        if WINDOWS:
-            switch.focus_message(False)
-            editor.frame()
-        app.key("Right")  # Move from Cancel to Save & play
-        if WINDOWS:
-            switch.focus_message(True)
-        editor.frame("prompt-save-key")
-        app.key("Return")
-        until("Save & play to commit draft", lambda: saved.read_bytes() != before)
-        play_b(33, 8)  # New X
+        switch.leave()
+        step(17)
+        switch.restore("controller")
+        step(18)
+        editor.size(1360, 810)
+        time.sleep(0.3)
+        editor.click(428, 362)  # B
+        time.sleep(0.3)
+        editor.click(1226, 252)  # Xbox X
+        step(19)  # Straight back to the game, before the change has settled.
+        step(20)
+        switch.minimize()
+        step(21)
+        expect(X)
+        step(22)
+        expect(0)
         assert json.loads(saved.read_bytes())["default"]["base"]["b"]["output"] == "x"
-        print("Confirmed discard left no draft or disk change. Save & play committed Xbox X.")
+        print("A change saved itself on the way back to the game.")
 
         # Let activation succeed, then switch back before the helper can
-        # acknowledge Pause. This game has no profile and cannot auto-play.
+        # acknowledge Pause.
         barrier = home / "delay-pause"
         barrier.touch()
         switch.leave()
-        step(35)
+        step(23)
         switch.restore("controller")
         until("Pause after confirmed activation", (home / "paused").exists)
         switch.leave()
         barrier.unlink()
-        step(36)
-        play_b(37, 8)
+        step(24)
+        time.sleep(0.4)
+        step(25)
+        expect(X)
+        step(26)
+        expect(0)
         if not WINDOWS:
             assert not switch.messages(switch.active), "Late Pause reclaimed the game"
 
         # Another press during a denied activation cancels the request.
+        switch.restore("taskbar")
+        time.sleep(0.4)
+        app_minimize(app, switch)
         switch.leave()
-        step(39)
+        time.sleep(0.4)
+        step(27)
         if WINDOWS:
             until("pending editor", lambda: not switch.iconic(app.h))
         else:
             until("pending activation", lambda: switch.messages(switch.active))
-        step(40)
-        step(41)
-        step(42)
-        play_b(43, 8)
+        step(28)
+        step(29)
+        step(30)
+        switch.minimize()
+        step(31)
+        expect(X)
+        step(32)
+        expect(0)
         print("A late Pause reply and a cancelled activation both left the game playable.")
+
+        # The way back also works while Settings is still open.
+        switch.restore("taskbar")
+        editor.open("settings")
+        time.sleep(0.3)
+        switch.leave()
+        time.sleep(0.5)
+        step(33)
+        switch.restore("controller")
+        step(34)
+        time.sleep(0.45)
+        step(35)
+        step(36)
+        switch.minimize()
+        step(37)
+        expect(X)
+        step(38)
+        expect(0)
+        print("The same button led back to the game from Settings.")
+
+
+def app_minimize(app, switch):
+    if WINDOWS:
+        import desktop_windows as w
+
+        w.require(w.post(app.h, 0x112, 0xF020, 0))  # SC_MINIMIZE
+        until("PadRelay to minimize", lambda: switch.iconic(app.h))
+    else:
+        from Xlib import Xatom
+
+        app.win.change_property(switch.state, Xatom.ATOM, 32, [switch.hidden])
+        app.win.unmap()
+        switch.desktop.sync()
 
 
 def run(exe, home, output):
@@ -760,18 +716,21 @@ def run(exe, home, output):
     saved = json.dumps(library).encode()
     file.write_bytes(saved)
     commands = ["add 11 0x28de 0x1302\nstate 11 path first"]
-    # B, Steam (open/return), prompt choices, a second return and Test.
-    for button in (1, 1, 1, 5, 5, 5, 5, 1, 5, 5, 1, 1, 1, 1, 1):
-        commands.extend(f"button 11 {button} {value}" for value in (1, 0))
+    for _ in range(20):
+        commands.extend(f"button 11 1 {value}" for value in (1, 0))
     script = ""
     for index, command in enumerate(commands):
         clock = 1_000_000_000 + index * 100_000_000
         stamp = f" {clock}" if index else ""
         script += f"poll {clock}\n{command}{stamp}\nend\n"
     (home / "script").write_text(script, encoding="ascii")
+    at = iter(range(1, len(commands)))
 
-    def step(index):
-        advance_cursor(home, index)
+    def step():
+        advance_cursor(home, next(at))
+
+    def saved_b():
+        return json.loads(file.read_bytes())["default"]["base"]["b"]["output"]
 
     with ExitStack() as stack:
         app = SwitchSession(exe, home, 1)
@@ -784,55 +743,54 @@ def run(exe, home, output):
         if not WINDOWS:
             switch = LinuxSwitch(app, stack)
         time.sleep(1.5)
-        editor.click(672, 167)  # B
-        time.sleep(0.32)
-        editor.click(1222, 300)  # Xbox X
-        time.sleep(0.32)
-        editor.click(1303, 470)  # More
-        editor.park()
-        time.sleep(0.42)
-        draft = editor.frame("draft")
-        assert file.read_bytes() == saved
 
-        def verify_draft(name):
-            editor.park()
-            time.sleep(0.42)
-            restored = editor.frame(name)
-            area = (1012, 130, 340, 620)
-            assert editor.region(draft, *area) == editor.region(restored, *area), (
-                f"{name} reset or changed the binding inspector"
-            )
-            assert file.read_bytes() == saved, (
-                "Switching windows wrote an unsaved change"
-            )
+        def choose(x, y):
+            """Give B another action in the controls for all games."""
+            editor.open("controls")
+            time.sleep(0.2)
+            editor.click(428, 362)
+            time.sleep(0.3)
+            editor.click(x, y)
 
-        # The game process is running throughout. Selecting a different app
-        # must not start Play, even if a game was recently used or is visible.
-        switch.leave(game=False)
-        time.sleep(0.75)
-        switch.stays_open()
-        assert file.read_bytes() == saved
-        switch.restore("taskbar")
-        verify_draft("ordinary-app")
-        print("An unrelated window left Edit open while the saved game was running.")
-        switch.leave(game=False)
-        time.sleep(0.5)
-        switch.stays_open()
+        def press(value):
+            step()
+            expect(value)
+            step()
+            expect(0)
+
+        def back(how="taskbar"):
+            switch.restore(how)
+            time.sleep(0.4)
+
+        choose(1226, 252)  # X
+        until("the change to save", lambda: saved_b() == "x")
+        # A game with its own controls gets those. Anything else gets the
+        # controls for all games. PadRelay stays where it is.
         switch.leave()
-        switch.minimize()
         expect = output_reader(stack, home)
         expect(0)
-        step(1)
-        expect(1 << 4)  # Xbox Y, never the draft X.
-        until("first input corner hint", switch.popup)
-        step(2)
+        time.sleep(0.8)  # until it knows which game this is
+        press(Y)
+        switch.stays_open()
+        switch.leave(game=False)
+        time.sleep(0.8)
+        press(X)
+        print("A game used its own controls, another window the ones for all games.")
+
+        # Coming back stops the game's input at once, even with B held, and
+        # going away again must not replay it.
+        switch.leave()
+        time.sleep(0.8)
+        step()
+        expect(Y)
+        back()
         expect(0)
-        until("corner hint to disappear", lambda: not switch.popup())
-        step(3)
-        expect(1 << 4)
-        assert not switch.popup(), "Repeated hint on second press"
-        # Return while still holding B, then switch away *before* Pause
-        # replies. A late focus request used to yank the editor forward.
+        switch.leave()
+        time.sleep(0.5)
+        expect(0)
+        step()
+        press(Y)
+        # Leave again before the relay could confirm the pause.
         barrier = home / "delay-pause"
         barrier.touch()
         switch.restore("taskbar")
@@ -840,291 +798,141 @@ def run(exe, home, output):
         expect(0)
         switch.leave()
         barrier.unlink()
-        switch.minimize()
         if not WINDOWS:
             assert not switch.messages(switch.active), "Late Pause took focus"
-        expect(0)
-        step(4)
-        switch.restore("taskbar")
-        verify_draft("taskbar")
-        switch.leave()
-        switch.minimize()
-        step(5)
-        expect(1 << 4)
-        if WINDOWS:
-            # The player switcher is the one tray action designed to stay
-            # live. It must not count as returning to the binding inspector.
-            switch.restore("players")
-            time.sleep(0.5)
-            expect(1 << 4)
-            editor.click(125, 30)  # Back leaves the game in play
-            switch.minimize()
+        time.sleep(0.5)
+        press(Y)
+        # Quick visits in a row end in the right place.
+        for _ in range(6):
+            switch.restore("taskbar")
+            time.sleep(0.06)
             switch.leave()
-        step(6)
-        expect(0)
-        step(7)  # Open editor with the controller's Steam button.
-        switch.restore("controller")
-        step(8)
-        verify_draft("controller")
-        # The controller's return binding must ask rather than save by
-        # accident. Exercise dismissal with the mouse and keyboard, then
-        # resume with the actual prior mapping and recover the same draft.
-        def prompt(index, name=None):
-            step(index)
-            step(index + 1)
-            editor.park()
-            time.sleep(0.4)
-            dialog = editor.frame(name)
-            button = editor.region(dialog, 398, 364, 160, 42)
-            assert coral(button) > 850, "No save prompt"
-            assert file.read_bytes() == saved
+            time.sleep(0.06)
+        time.sleep(0.6)
+        press(Y)
+        for how in ("launcher", "tray") if WINDOWS else ("launcher",):
+            back(how)
+            step()
+            time.sleep(0.2)
             expect(0)
-
-        prompt(9, "save-prompt")
-        editor.click(480, 500)  # Discard & play asks before clearing the draft.
-        editor.park()
-        time.sleep(0.25)
-        confirmation = editor.frame("discard-confirm")
-        assert coral(editor.region(confirmation, 802, 450, 135, 43)) > 800
-        app.key("Return")  # Back has initial focus, including after a pointer click.
-        time.sleep(0.25)
-        editor.click(929, 305)  # Cancel
-        verify_draft("cancelled")
-        prompt(11)
-        editor.click(110, 160)  # The dimmed background can take keyboard focus.
-        app.key("Tab")  # Return to Cancel without committing any changes.
-        app.key("Left")  # Wrap from Cancel to Discard & play.
-        app.key("Return")
-        confirmation = editor.frame("discard-keyboard")
-        assert coral(editor.region(confirmation, 802, 450, 135, 43)) > 800, (
-            "Tab did not restore prompt navigation after clicking the background"
-        )
-        editor.click(715, 410)  # Confirmation text, outside both buttons.
-        app.key("Left")  # Return to Back without choosing Discard.
-        # Only Back and Discard are available in the confirmation.
-        app.key("Right")
-        app.key("Right")
-        app.key("Return")
-        dialog = editor.frame()
-        assert coral(editor.region(dialog, 398, 364, 160, 42)) > 850
-        print("Tab and arrows recovered Cancel and Back after clicks outside the buttons.")
-        app.key("Escape")
-        verify_draft("escaped")
-        prompt(13)
-        editor.click(470, 442)  # Keep draft & play
-        switch.minimize()
-        step(15)
-        expect(1 << 4)  # Previous Y, not draft X.
-        step(16)
-        expect(0)
-        # A delayed minimize from Keep draft & play must not reopen
-        # the prompt when the controller brings back the same draft.
-        switch.leave()
-        step(17)
-        switch.restore("controller")
-        step(18)
-        verify_draft("unsaved-return")
-        prompt(19)
-        app.key("Return")  # Cancel has initial keyboard focus.
-        verify_draft("enter-cancelled")
-        print("Controller return kept the draft open. Enter cancelled the next prompt.")
-        print(
-            "Cancel and Escape kept the draft. Keep draft & play used Y "
-            "and restored the same inspector with X."
-        )
-        switch.leave()
-        switch.minimize()
-        switch.restore("launcher")
-        verify_draft("launcher")
-        if WINDOWS:
+            step()
             switch.leave()
-            switch.minimize()
-            switch.restore("tray")
-            verify_draft("tray")
-        # If another program edits the stored layout, reject the changed
-        # file and keep the game focused. The draft must remain recoverable.
-        changed = saved + b"\n"
-        file.write_bytes(changed)
+            time.sleep(0.5)
+            press(Y)
+        print("Every way back paused the game. Leaving resumed it without replaying a held button.")
+
+        # If another program edits the controls, don't overwrite its work and
+        # don't pretend to play. The change on screen stays.
+        back()
+        ours = file.read_bytes()
+        theirs = ours + b"\n"
+        file.write_bytes(theirs)
+        choose(1066, 252)  # A
         switch.leave()
-        time.sleep(0.55)
-        switch.stays_open()
-        until("paused input warning", switch.popup)
-        assert file.read_bytes() == changed
-        file.write_bytes(saved)
-        switch.restore("taskbar")
-        verify_draft("conflict")
-        editor.click(1152, 30)  # Save
-        until("Save to commit Xbox X", lambda: file.read_bytes() != saved)
-        assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
-        editor.open("test")
-        time.sleep(0.45)
+        until("the game's notice", switch.popup)
+        assert file.read_bytes() == theirs
+        file.write_bytes(ours)
+        back()
+        until("the kept change to save", lambda: saved_b() == "a")
+        switch.leave(game=False)
+        time.sleep(0.8)
+        press(A)
+        if WINDOWS:
+            # A locked file: games get the last controls that were saved.
+            back()
+            file.chmod(stat.S_IREAD)
+            choose(1307, 252)  # Y
+            time.sleep(1)
+            editor.park()
+            editor.frame("not-saved")
+            assert saved_b() == "a"
+            switch.leave(game=False)
+            time.sleep(0.8)
+            press(A)
+            file.chmod(stat.S_IREAD | stat.S_IWRITE)
+            back()
+            until("the retry to save", lambda: saved_b() == "y")
+            switch.leave(game=False)
+            time.sleep(0.8)
+            press(Y)
+        print("Failed saves kept the change on screen, left the file alone and tried again.")
+
+        # Steam needs the controller while its setup page is open.
+        back()
+        editor.settings(2, 3)
         switch.leave()
-        time.sleep(0.4)
-        switch.stays_open()
-        until("previous hint to clear", lambda: not switch.popup())
         ready = home / "watch-ready"
-        until("first Test watch", ready.exists)
-        ready.unlink()
-        step(21)
-        until("paused Test corner hint", lambda: switch.popup(resume=True))
-        expect(0)
-        until("Test hint to expire", lambda: not switch.popup(resume=True))
-        until("next Test watch", ready.exists)
-        time.sleep(0.4)
-        assert not switch.popup(), "A held button repeated the Test reminder"
-        step(22)
-        assert not switch.popup(), "A release repeated the Test reminder"
-        step(23)
-        until("Test reminder after a new press", lambda: switch.popup(resume=True))
-        expect(0)
-        step(24)
-        switch.click_resume()
-        switch.minimize()
-        assert not switch.popup(), "Reminder stayed visible after Play"
-        step(25)
-        expect(1 << 4)  # The foreground game uses Y.
-        step(26)
-        expect(0)
-        print("Test resumed on a popup click without stealing focus or repeating on hold.")
-        switch.restore("taskbar")
-        time.sleep(0.3)
-        editor.open("controls")
-        time.sleep(0.3)
-        editor.open("tools")
-        time.sleep(0.3)
-        editor.click(720, 418)  # Controller input
-        editor.park()
-        time.sleep(0.45)
-        page = editor.frame("input")
-        switch.leave()
-        switch.minimize()
-        step(27)
-        expect(1 << 4)  # The saved game still uses Y, even after saving X in Default.
-        step(28)
-        expect(0)
-        switch.restore("taskbar")
-        time.sleep(0.5)
-        now = editor.frame("input-back")
-        body = (592, 86, 656, 380)
-        assert editor.region(page, *body) == editor.region(now, *body)
-
-        # Following the instructions in a second app pauses the demonstration.
-        # No game output or edits are allowed to escape from this screen.
-        before = file.read_bytes()
-        editor.click(1168, 419)  # Advanced
-        editor.park()
-        advanced = editor.frame("advanced")
-        switch.leave()
-        time.sleep(0.45)
-        switch.stays_open()
-        switch.restore("taskbar")
-        time.sleep(0.35)
-        editor.click(1151, 124)  # Watch setup
-        editor.park()
-        time.sleep(0.5)
-        switch.leave()
-        time.sleep(0.45)
-        switch.stays_open()
-        switch.restore("taskbar")
-        time.sleep(0.38)
-        paused = editor.frame("tutorial-paused")
-        assert editor.region(paused, *body) != editor.region(advanced, *body)
-        time.sleep(1.35)
-        assert editor.frame() == paused, "Lost focus but the lesson kept running"
-        expect(0)
-        editor.click(1261, 765)  # Back to input
-        editor.park()
-        previous = editor.frame("tutorial-back")
-        source = (190, 135, 508, 390)
-        assert editor.region(previous, *source) == editor.region(advanced, *source)
-        editor.click(125, 30)  # Back to the normal controller page
-        editor.park()
-        assert editor.region(editor.frame(), *body) == editor.region(page, *body)
-        assert file.read_bytes() == before
-        print(
-            "Following Advanced setup paused the lesson and left input and profiles alone."
-        )
-
-        editor.open("settings")
-        editor.click(1076, 387)  # Play when I switch to a saved game
-        display = profiles / "padrelay-next-display.json"
-        until("app switching preference", display.exists)
-        assert json.loads(display.read_bytes())["play_on_switch"] is False
         ready.unlink(missing_ok=True)
-        switch.leave()
-        until("manual play watch", ready.exists)
-        time.sleep(0.4)
-        switch.stays_open()
-        until("previous hint to clear", lambda: not switch.popup())
-        step(29)
-        until("manual play hint", switch.popup)
+        time.sleep(0.6)
+        until("previous notice to clear", lambda: not switch.popup())
+        step()
+        until("the Steam setup notice", switch.popup)
         expect(0)
-        step(30)
-        switch.stays_open()
-        switch.restore("taskbar")
-        time.sleep(0.35)
-        # Changing who reads the controller must keep the editor reachable,
-        # even when Steam isn't running and there is no Steam virtual pad.
-        # Keep hover out of the comparison and check the card status as well.
-        editor.open("tools")
-        editor.click(720, 418)  # Controller input
+        step()
+        back()
+        editor.click(400, 350)  # Steam Input
+        time.sleep(1.2)
         editor.park()
-        time.sleep(0.25)
-        baseline = editor.frame("manual")
-        assert not has_return_button(editor, baseline)
-        link_status = (200, 655, 350, 62)
-        for y, name in [(308, "steam"), (426, "released")]:
-            editor.click(1168, 419)  # Advanced
-            time.sleep(0.35)
-            editor.click(440, y)
-            time.sleep(0.85)
-            editor.click(125, 30)  # Back
-            editor.park()
-            waiting = editor.frame(name)
-            assert editor.region(waiting, *body) != editor.region(baseline, *body)
-            assert has_return_button(editor, waiting), f"No way back from {name}"
-            editor.click(700, 192)  # Use PadRelay input on the first page
-            editor.park()
+        steam = editor.frame("steam-input")
+        editor.click(400, 234)  # PadRelay
+        time.sleep(1.2)
+        editor.park()
+        assert editor.frame("direct-again") != steam
+        editor.open("controls")
+        switch.leave()
+        time.sleep(0.8)
+        expect = output_reader(stack, home, reconnects(home))
+        press(Y)
+        print("The Steam page paused the game and gave the controller back.")
 
-            # Returning from an Advanced screen clears keyboard focus on the
-            # checkbox. Compare the mode, connection and saved toggle instead.
-            def reconnected():
-                now = editor.frame()
-                return input_description(editor, now) == input_description(
-                    editor, baseline
-                ) and editor.region(now, *link_status) == editor.region(
-                    baseline, *link_status
-                )
-
-            until("PadRelay input after " + name, reconnected, timeout=5)
-            editor.frame("direct-after-" + name)
-        assert json.loads(display.read_bytes())["play_on_switch"] is False
-        assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
-        print(
-            "Saved Xbox Y reached Play. Taskbar, controller, and second launch preserved draft X."
-        )
-        print(
-            "Test waited for a click. Manual mode stayed paused. Switched back from Steam Input."
-        )
-        return input_description(editor, page)
+        # Off means off: nothing reaches the game, also not after a visit.
+        back()
+        editor.click(1281, 30)
+        time.sleep(1)
+        editor.park()
+        editor.frame("off")
+        switch.leave()
+        time.sleep(0.8)
+        before = reconnects(home)
+        step()
+        time.sleep(0.4)
+        step()
+        assert reconnects(home) == before, "Off still showed games a controller"
+        back()
+        editor.click(1281, 30)
+        time.sleep(1)
+        switch.leave()
+        until("a controller for the game", lambda: reconnects(home) > before or not WINDOWS)
+        time.sleep(0.8)
+        expect = output_reader(stack, home, reconnects(home))
+        press(Y)
+        print("Off kept the controller away from the game until On.")
 
 
-def game_draft(exe, home, output, preferences):
-    """The editor may be working on a different game from the one in Play."""
+def reconnects(home):
+    """The newest connection of Pad 1, for output_reader."""
+    if not WINDOWS:
+        return 0
+    return sum(name == b"1-1" for _, name in rows(home / "attached")) - 1
+
+
+def one_game(exe, home, output):
+    """Changing one game's controls leaves the others alone."""
     home.mkdir()
     profiles = settings(home, False)
     (home / "panel").touch()
-    library = json.loads(preferences.read_bytes())
-    original = library["default"]
+    env = dict(os.environ, APPDATA=str(home), LOCALAPPDATA=str(home), XDG_CONFIG_HOME=str(home), HOME=str(home))
+    subprocess.run([exe, "map", "b", "y"], env=env, cwd=home, check=True, timeout=12)
+    file = profiles / "preferences.json"
+    library = json.loads(file.read_bytes())
     library["games"] = [
         {
-            "name": "Harbor racing",
-            "executables": [str(home / "Library" / "Harbor.exe")],
-            "profile": original,
-        },
-        library["games"][0],
+            "name": name,
+            "executables": [str(home / "Library" / (name + ".exe"))],
+            "profile": library["default"],
+        }
+        for name in ("Harbor", "Circuit")
     ]
-    file = profiles / "preferences.json"
     saved = json.dumps(library).encode()
     file.write_bytes(saved)
     with ExitStack() as stack:
@@ -1138,48 +946,28 @@ def game_draft(exe, home, output, preferences):
         if not WINDOWS:
             switch = LinuxSwitch(app, stack)
         time.sleep(1.6)
-        # View > Use as a set shortcut > Edit buttons > L4 > Xbox X > Rapid.
-        for point in [
-            (314, 124),
-            (1182, 150),
-            (1222, 542),
-            (1088, 700),
-            (1222, 300),
-            (1222, 470),
-        ]:
-            editor.click(*point)
-            time.sleep(0.24)
+        editor.click(880, 470)  # L4
         editor.park()
-        draft = editor.frame("game-draft")
+        page = editor.frame("one-game")
         assert file.read_bytes() == saved
+        # A second launch brings the same page back.
         switch.leave()
-        switch.minimize()
-        if WINDOWS:
-            pad = Xbox(stack, home, 1)
-            pad.expect(0)
+        time.sleep(0.4)
         switch.restore("launcher")
-        time.sleep(0.7)
+        time.sleep(0.6)
         editor.park()
-        restored = editor.frame("game-restored")
-        for area in [(105, 8, 640, 44), (1012, 130, 340, 620)]:
-            assert editor.region(draft, *area) == editor.region(restored, *area), (
-                "Opening PadRelay reset the game, set or Rapid settings"
+        again = editor.frame("one-game-again")
+        for area in [(20, 120, 420, 44), (1024, 110, 330, 60)]:
+            assert editor.region(page, *area) == editor.region(again, *area), (
+                "Opening PadRelay again left the game or the button"
             )
-        assert file.read_bytes() == saved
-        editor.click(1152, 30)
-        until("game draft saved", lambda: file.read_bytes() != saved)
+        editor.click(1226, 252)  # X
+        until("the game to save", lambda: file.read_bytes() != saved)
         changed = json.loads(file.read_bytes())
-        assert changed["default"] == original
-        (layer,) = changed["games"][0]["profile"]["sets"]
-        assert layer["hold"] == "back"
-        assert layer["changes"]["l4"] == {
-            "output": "x",
-            "mode": "rapid-held",
-            "rate": 10,
-        }
-        print(
-            "Reopening kept the other game's draft and set. Save changed only that game."
-        )
+        assert changed["default"] == library["default"]
+        assert changed["games"][1] == library["games"][1]
+        assert changed["games"][0]["profile"]["base"]["l4"] == {"output": "x", "mode": "held"}
+        print("Only the game on screen changed, also after a second launch.")
 
 
 def launch_sources(exe, home, output):
@@ -1198,7 +986,7 @@ def launch_sources(exe, home, output):
     )
 
     def launch(label, game_id=False, metadata=False):
-        class Launch(Session):
+        class Launch(SwitchSession):
             def _session_environment(self):
                 return dict(
                     super()._session_environment(),
@@ -1206,32 +994,42 @@ def launch_sources(exe, home, output):
                     SteamVirtualGamepadInfo=str(info) if metadata else "",
                 )
 
-        app = Launch(exe, home, 1)
-        try:
+        with ExitStack() as stack:
+            app = Launch(exe, home, 1)
+            stack.callback(app.finish)
             editor = Editor(app, SimpleNamespace(scale=1, output=output))
+            if WINDOWS:
+                switch = WindowsSwitch(app, stack)
             app.start(timeout=12)
             editor.size(1360, 810)
+            if not WINDOWS:
+                switch = LinuxSwitch(app, stack)
             time.sleep(0.5)
-            editor.open("tools")
-            time.sleep(0.4)
-            editor.click(720, 418)  # Controller input
+            editor.settings(2, 3)  # Use Steam's controls instead
             editor.park()
             time.sleep(1.2)
             view = editor.frame("launch-" + label)
-            assert has_return_button(editor, view) == (game_id and metadata), label
             assert not editor.file.exists(), "Controller source leaked into the profile"
-            return (
-                editor.region(view, 200, 655, 350, 62),
-                editor.region(view, 592, 86, 656, 380),
-            )
-        finally:
-            app.finish()
+            if label in ("ordinary", "steam"):
+                # Only PadRelay's own controls leave the controller to Steam here.
+                before = len(pads())
+                switch.leave()
+                if label == "steam":
+                    until("a controller for the game", lambda: len(pads()) > before)
+                else:
+                    time.sleep(1)
+                    assert len(pads()) == before, "Steam setup did not get the controller"
+            return editor.region(view, 146, 190, 520, 260)
+
+    def pads():
+        file = home / ("attached" if WINDOWS else "pad-0")
+        return file.read_bytes() if file.exists() else b""
 
     direct = launch("ordinary")
     assert launch("metadata", metadata=True) == direct
     assert launch("game-id", game_id=True) == direct
     steam = launch("steam", game_id=True, metadata=True)
-    assert steam[0] != direct[0], "Steam never took over the controller"
+    assert steam != direct, "Steam never took over the controller"
     assert launch("after-steam") == direct
     assert info.read_bytes() == b""
     print(
@@ -1239,10 +1037,16 @@ def launch_sources(exe, home, output):
     )
 
 
-def stalled_startup(exe, home, output, expected):
+def stalled_startup(exe, home, _output):
+    """A helper that hangs at sign-in is replaced without any click."""
     home.mkdir()
     settings(home, False)
     (home / "panel").touch()
+    (home / "script").write_text(
+        "poll 1000000000\nadd 11 0x28de 0x1302\nend\n"
+        "poll 2000000000\nbutton 11 1 1 2000000000\nend\n",
+        encoding="ascii",
+    )
     marker = home / "stall"
 
     class Stalled(SwitchSession):
@@ -1255,60 +1059,43 @@ def stalled_startup(exe, home, output, expected):
         app = Stalled(exe, home, 1)
         stack.callback(app.finish)
         if WINDOWS:
-            WindowsSwitch(app, stack)
+            switch = WindowsSwitch(app, stack)
         else:
             app.env["PADRELAY_SDL_STALL_ONCE"] = str(marker)
-        editor = Editor(app, SimpleNamespace(scale=1, output=output))
         start = time.monotonic()
-        app.start(handoff=("--play", "--steam-input"), timeout=20)
-        assert 9 < time.monotonic() - start < 20 and marker.exists()
-        editor.size(1360, 810)
-        editor.open("tools")
-        time.sleep(0.45)
-        editor.click(720, 418)  # Controller input
-        time.sleep(0.45)
-        # The stalled helper has up to five seconds to exit. Do not click
-        # while it is still closing and both input sources are unavailable.
-        until(
-            "Use PadRelay input after a stall",
-            lambda: has_return_button(editor, editor.frame()),
-            timeout=9,
-        )
-        waiting = editor.frame("service-timeout")
-        editor.click(700, 192)  # Use PadRelay input
-        editor.park()
-        # The stalled helper may still be closing when the button is chosen.
-        until(
-            "PadRelay input after a stall",
-            lambda: input_description(editor, editor.frame()) == expected,
-            timeout=9,
-        )
-        direct = editor.frame("service-recovered")
-        area = (592, 86, 656, 146)
-        assert editor.region(waiting, *area) != editor.region(direct, *area)
-        assert not editor.file.exists()
-        print(
-            "A stalled sign-in helper timed out, exposed the editor and allowed PadRelay input."
-        )
+        if WINDOWS:
+            child = app._spawn(("--play",))
+            app.proc, app.pid, app.h = child.proc, child.pid, None
+            until("sign-in tray icon", (home / "tray").exists)
+        else:
+            app.start(handoff=("--play",), timeout=20)
+            switch = LinuxSwitch(app, stack)
+        switch.leave()
+        until("the notice about the stall", switch.popup, timeout=20)
+        assert time.monotonic() - start > 9 and marker.exists()
+        if WINDOWS:
+            assert not app.find(), "A failed start covered the game"
+            until("a controller for the game", lambda: reconnects(home) >= 0, timeout=25)
+        else:
+            until("a controller for the game", (home / "pad-0").exists, timeout=25)
+        expect = output_reader(stack, home)
+        expect(0)
+        advance_cursor(home, 1)
+        expect(B)
+        assert not (home / "PadRelay-Next/preferences.json").exists()
+        print("A stalled helper gave a notice and was replaced by itself.")
 
 
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser()
+    CASES = dict(launch=launch_game, connect=connect_in_game, switch=run, game=one_game, stall=stalled_startup, sources=launch_sources)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--only", choices=CASES, action="append")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="padrelay-switch-") as directory:
         root = Path(directory)
         exe = build(root, delay_pause_reply)
-        launch_game(exe, root / "game-launch", options.output)
-        connect_in_game(exe, root / "connect", options.output)
-        expected = run(exe, root / "home", options.output)
-        game_draft(
-            exe,
-            root / "game",
-            options.output,
-            root / "home/PadRelay-Next/preferences.json",
-        )
-        stalled_startup(exe, root / "stall", options.output, expected)
-        launch_sources(exe, root / "launches", options.output)
+        for name in options.only or CASES:
+            CASES[name](exe, root / ("case-" + name), options.output)

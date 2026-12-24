@@ -47,13 +47,13 @@ impl Target {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
-            Self::LeftStick => "Xbox left stick",
-            Self::RightStick => "Xbox right stick",
-            Self::LeftTrigger => "Xbox LT",
-            Self::RightTrigger => "Xbox RT",
+            Self::LeftStick => "Left stick",
+            Self::RightStick => "Right stick",
+            Self::LeftTrigger => "LT",
+            Self::RightTrigger => "RT",
             Self::DPad => "D-pad",
             Self::ClickDPad => "D-pad while clicked",
-            Self::Mouse => "Mouse movement",
+            Self::Mouse => "Mouse",
         }
     }
     pub fn directional(self) -> bool {
@@ -192,10 +192,10 @@ impl Axis {
     pub fn deadzone_text(self, index: usize) -> String {
         match (index, self.target) {
             (6, Target::Mouse) => format!(
-                "Stillness threshold {}°/s",
+                "Ignores movement slower than {}°/s",
                 f32::from(self.deadzone) * GYRO_MOUSE_STEP
             ),
-            (4 | 5, Target::Mouse) => format!("Touch noise filter {}%", self.deadzone),
+            (4 | 5, Target::Mouse) => format!("Ignores a resting finger {}%", self.deadzone),
             _ => format!("Deadzone {}%", self.deadzone),
         }
     }

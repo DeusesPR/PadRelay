@@ -23,7 +23,7 @@ img { display:block; max-width:100%; height:auto }
 .skip { position:absolute; left:12px; top:-90px; padding:10px 16px; background:var(--text); color:var(--base); z-index:1 }
 .skip:focus { top:12px }
 
-.top { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-block:20px }
+.top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding-block:20px }
 .brand { display:flex; align-items:center; gap:11px; font-size:21px; font-weight:720; letter-spacing:-.02em; text-decoration:none }
 .top nav { display:flex; align-items:center; gap:clamp(14px,2.6vw,30px) }
 .top nav a { text-decoration:none; color:var(--muted); font-weight:560 }
@@ -83,4 +83,5 @@ footer nav { display:flex; flex-wrap:wrap; gap:8px 22px }
   .top nav a[href="#features"] { display:none }
   .button { width:100% }
 }
+@media (max-width:420px) { .top { justify-content:center } }
 @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto } }

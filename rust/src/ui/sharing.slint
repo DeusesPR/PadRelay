@@ -120,7 +120,7 @@ component Report inherits ListView {
 
 component CopyName inherits TextField {
     height:38px;
-    field-label:"Layout name";
+    field-label:"Name";
     placeholder-text:"Name this copy";
     init=>{self.focus();self.select-all();}
 }
@@ -142,14 +142,14 @@ export component Sharing inherits VerticalLayout {
     HorizontalLayout {
         height:38px;spacing:6px;
         Segments {
-            dense:root.slim; current:root.data.tab;
-            items:root.data.tab==6 ? ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets", "Imported"] :
-                ["Current draft", "My layouts", "Other profiles", "Steam layouts", "From Legacy", "Presets"];
-            picked(i)=>{if i<6 {root.change("share-tab",i);}}
+            dense:root.slim; current:root.data.tab==6 ? 5 : root.data.tab;
+            items:root.data.tab==6 ? ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy", "The file"] :
+                ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy"];
+            picked(i)=>{if i<5 {root.change("share-tab",i);}}
         }
         Rectangle {horizontal-stretch:1;}
         if root.data.tab>0 && root.data.tab<5 : KeyButton {dense:root.slim;
-            title:"Refresh"; icon:@image-url("icons/update.svg"); quiet:true;
+            title:"Look again"; icon:@image-url("icons/update.svg"); quiet:true;
             enabled:!root.data.loading;
             hit=>{root.change("share-tab",root.data.tab);}
         }
@@ -166,7 +166,7 @@ export component Sharing inherits VerticalLayout {
                     padding-right:root.short ? 12px : 0px;
                     spacing:root.short?7px:root.tight?10px:18px;
                     Field {
-                        title:"Layout name";
+                        title:"Name";
                         CopyName {
                             text <=> root.copy-name;
                             accepted(s)=>{if s!="" {root.command("share-save");}}
@@ -175,7 +175,7 @@ export component Sharing inherits VerticalLayout {
                     HorizontalLayout {
                         height:40px;spacing:8px;
                         KeyButton {dense:root.slim;
-                            title:"Save to My layouts"; primary:true; icon:@image-url("icons/save.svg");
+                            title:"Save a copy"; primary:true; icon:@image-url("icons/save.svg");
                             horizontal-stretch:1;
                             enabled:root.copy-name!="" && root.data.ready;
                             hit=>{root.command("share-save");}
@@ -189,27 +189,27 @@ export component Sharing inherits VerticalLayout {
                         hit=>{root.command("share-cancel");}
                     }
                     if root.short : Muted {
-                        text: root.save ? "Export a file to share on Windows or Linux. Game paths and calibration stay private." : "This copy leaves your profile and current draft unchanged.";
+                        text: root.save ? "Or save a file to give to someone else. It never contains your game folders." : "Your own controls stay as they are.";
                         wrap:word-wrap;
                     }
-                    if !root.short : Muted {text:root.save ? "Keep this draft for another game. Your active profile won’t change." : "Save these controls for later. Your profile and current draft stay as they are.";wrap:word-wrap;}
+                    if !root.short : Muted {text:root.save ? "Keep these controls to use in another game later." : "Keep these controls for later. Your own stay as they are.";wrap:word-wrap;}
                     if !root.short && root.save : Divider {}
-                    if !root.short && root.save : Label {text:"Share with another player";font-weight:700;}
-                    if !root.short && root.save : Muted {text:root.data.extended ? "Export keeps your settings on Windows and Linux. Export for Legacy shows what will change for PadRelay Legacy." : "Choose Export and send the layout file. They can import it on Windows or Linux.";wrap:word-wrap;}
-                    if !root.short : Muted {text:"Game paths and controller calibration stay on this computer.";wrap:word-wrap;}
+                    if !root.short && root.save : Label {text:"Give them to someone else";font-weight:700;}
+                    if !root.short && root.save : Muted {text:"Choose Save as a file and send it to them. It works on Windows and Linux.";wrap:word-wrap;}
+                    if !root.short : Muted {text:"Your game folders and calibration stay on this PC.";wrap:word-wrap;}
                     Rectangle {vertical-stretch:1;}
                 }
             }
             if !root.save && !root.data.copying : VerticalLayout {
                 spacing:10px;
-                if !root.short && (root.data.tab==4 || root.data.tab==5) : Muted {
-                    text:root.data.tab==4 ? "Copy controls from PadRelay Legacy. Your original profiles stay untouched." : "Review the controls before loading a draft.";
+                if !root.short && root.data.tab==4 : Muted {
+                    text:"Your old profiles stay where they are.";
                     wrap:word-wrap;
                 }
                 TextField {
                     text <=> root.query;
-                    height:38px;field-label:"Search layouts";
-                    placeholder-text:"Search layouts";
+                    height:38px;field-label:"Find controls";
+                    placeholder-text:"Find controls";
                     edited(s)=>{root.search(s);}
                 }
                 SourceList {
@@ -220,7 +220,7 @@ export component Sharing inherits VerticalLayout {
                     height:root.short?34px:38px; spacing:5px;
                     if root.data.ready : KeyButton {dense:root.slim;
                         icon:@image-url("icons/save.svg");
-                        title:root.data.tab==1 ? "Duplicate…" : "Save a copy…";
+                        title:root.data.tab==1 ? "Copy…" : "Save a copy…";
                         horizontal-stretch:1;
                         hit=>{root.command("share-name");}
                     }
@@ -230,7 +230,7 @@ export component Sharing inherits VerticalLayout {
                     }
                     if root.data.can-add : KeyButton {dense:root.slim;
                         icon:@image-url("icons/add.svg");
-                        title:root.slim ? "Add games…" : "Add new games…";
+                        title:"Add these games…";
                         hit=>{root.command("share-games");}
                     }
                 }
@@ -245,17 +245,17 @@ export component Sharing inherits VerticalLayout {
                     height:root.save ? 28px : 34px;spacing:4px;
                     Heading {text:root.data.title;horizontal-stretch:1;font-size:19px;min-width:50px;}
                     if !root.save : Segments {
-                        height:34px; dense:true; items:["Changes","All controls"]; current:root.data.full ? 1 : 0;
+                        height:34px; dense:true; items:["What changes","Everything"]; current:root.data.full ? 1 : 0;
                         picked(i)=>{root.change("share-view",i);}
                     }
                 }
                 if root.data.ready : Report {data:root.data;outside:min(14px,parent.padding);}
                 if !root.data.ready : Muted {
                     vertical-stretch:1;horizontal-alignment:center;wrap:word-wrap;
-                    text:root.data.loading ? "Reading layouts…" : root.data.message;
+                    text:root.data.loading ? "Reading…" : root.data.message;
                 }
                 if root.data.ready && root.data.has-audio : Check {
-                    text:root.save ? "Include custom sounds in export" : root.data.copying ? "Include custom sounds in this copy" : "Use custom sounds for this layout and export";
+                    text:root.save ? "Put your own sounds in the file" : root.data.copying ? "Keep its own sounds in this copy" : "Use its own sounds too";
                     value: root.audio;
                     changed-to(on)=>{root.audio=on;root.change("share-audio",on?1:0);}
                 }
@@ -263,8 +263,7 @@ export component Sharing inherits VerticalLayout {
                 if !root.save && root.data.ready && !root.data.copying : HorizontalLayout {
                     spacing:8px;height:39px;
                     Muted {text:"For "+root.profile;horizontal-stretch:1;}
-                    KeyButton {dense:root.slim;title:"Try in Test";icon:@image-url("icons/test.svg");hit=>{root.command("share-test");}}
-                    KeyButton {dense:root.slim;title:"Use in editor";primary:true;icon:@image-url("icons/edit.svg");hit=>{root.command("share-use");}}
+                    KeyButton {dense:root.slim;title:"Use these controls";primary:true;hit=>{root.command("share-use");}}
                 }
             }
         }

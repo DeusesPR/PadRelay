@@ -1,5 +1,5 @@
 import { Choice, Ink, KeyButton, Label, Muted, Heading, Divider, Segments } from "common.slint";
-import { Highlight, Point } from "deck.slint";
+import { Highlight, Point } from "photo.slint";
 
 export struct FinderInfo {
     tones: [string], tone: int, level: int, custom: bool,
@@ -122,7 +122,7 @@ export component ControllerFinder inherits HorizontalLayout {
             }
         }
         if !root.data.streamed || !root.short : Muted {
-            text: root.steam ? "Steam Input can vibrate. Choose PadRelay input for controller sounds." :
+            text: root.steam ? "Steam handles the controller now, so it can only vibrate." :
                 root.data.streamed ? "Haptic audio is experimental. For clearer playback, try USB-C." :
                 "Choose a sound or import a recording and trim it to 30 seconds or less.";
             font-size: root.short ? 13px : 14px; wrap: word-wrap;

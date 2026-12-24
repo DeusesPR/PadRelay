@@ -45,13 +45,14 @@ pub const ERR_WAV_LENGTH: &str = "Choose a WAV sound no longer than 3 seconds.";
 pub const ERR_WAV_MISSING: &str =
     "This sound is missing or damaged. Choose it again or use the built-in chime.";
 pub const ERR_SOUND_SHARE: &str =
-    "this layout contains missing or invalid audio. Ask for a new export without sounds";
+    "a sound in this file is missing or damaged. Ask for a new file without sounds";
 pub const ERR_SOUND_MISSING: &str =
-    "a custom sound is missing. Choose it again in Feedback or export without sounds";
-pub const ERR_SOUND_SIZE: &str = "these sounds exceed the 8 MB file limit. Export without sounds";
+    "a custom sound is missing. Choose it again, or save the file without sounds";
+pub const ERR_SOUND_SIZE: &str =
+    "these sounds are over the 8 MB limit. Save the file without sounds";
 pub const ERR_EXPORT_NAME: &str = "choose a file name ending in .json";
 pub const ERR_EXPORT_RESERVED: &str =
-    "choose a different file to avoid replacing PadRelay’s settings or game profiles";
+    "choose a different file to avoid replacing PadRelay’s settings or games";
 
 const DOT: &str = "  \u{00b7}  ";
 pub const NOTICE_LABELS: [&str; 5] = [
@@ -338,7 +339,7 @@ pub fn switch_cue(cues: &[Cue], names: &[&str], previous: usize, current: usize)
         label: if entering {
             names.get(index - 1).copied().unwrap_or("").to_string()
         } else {
-            "Base controls".to_string()
+            "Main buttons".to_string()
         },
         corner: cue.notice,
         entering,
@@ -621,7 +622,7 @@ mod tests {
         let off = switch_cue(&cues, &names, 1, 0).unwrap();
         assert_eq!(
             (off.label.as_str(), off.audio_id()),
-            ("Base controls", sound.as_str())
+            ("Main buttons", sound.as_str())
         );
         assert_eq!(switch_cue(&cues, &names, 1, 2).unwrap().duration_ms, 220);
         assert_eq!(

@@ -703,16 +703,17 @@ fn experimental_signin_release_is_manual_and_can_upgrade_to_stable() {
 }
 
 #[test]
-fn upgrade_feed_offers_2_1_0_to_every_2_0_release() {
-    let tag = "padrelay-next-v2.1.0";
+fn upgrade_feed_offers_2_2_0_to_earlier_releases() {
+    let tag = "padrelay-next-v2.2.0";
     for names in [WINDOWS_FILES, LINUX_FILES] {
         let preview = "padrelay-next-v2.0.8-experimental.1";
         let body = list(vec![
             release(preview, false, true, files(preview, names[0])),
-            published("padrelay-next-v2.0.10", names[0]),
+            published("padrelay-next-v2.1.0", names[0]),
             published(tag, names[0]),
         ]);
         for current in [
+            "2.1.0",
             "2.0.10",
             "2.0.9",
             "2.0.8",
@@ -729,11 +730,11 @@ fn upgrade_feed_offers_2_1_0_to_every_2_0_release() {
             "2.0.0-rc.2",
         ] {
             let found = offer(&body, current, names).expect(current);
-            assert_eq!(found.version, "2.1.0");
+            assert_eq!(found.version, env!("CARGO_PKG_VERSION"));
             assert_eq!(found.tag, tag);
             assert_eq!(found.page, page_url(tag));
         }
-        assert!(offer(&body, "2.1.0", names).is_none());
+        assert!(offer(&body, env!("CARGO_PKG_VERSION"), names).is_none());
     }
 }
 

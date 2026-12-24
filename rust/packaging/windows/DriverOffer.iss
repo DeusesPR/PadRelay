@@ -195,7 +195,7 @@ begin
     if Done or WizardSilent then
       Exit;
   until SuppressibleMsgBox(Reason + #13#10#13#10 +
-      'Choose Retry to try again, or Cancel to continue without the driver. You can add it later from Tools -> Check setup in PadRelay.',
+      'Choose Retry to try again, or Cancel to continue without the driver. You can add it later from Settings > Fix a problem > Check everything in PadRelay.',
       mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY;
   Result := 'fail';
   Log('Setup will continue without the driver.');

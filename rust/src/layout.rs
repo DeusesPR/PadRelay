@@ -614,7 +614,7 @@ impl Layout {
             return Ok(index);
         }
         if self.layers.len() >= MAX_LAYERS {
-            return Err(format!("You can save up to {MAX_LAYERS} sets per profile."));
+            return Err(format!("One game can have up to {MAX_LAYERS} button sets."));
         }
         // Keep dormant bindings so removing a switch restores the previous controls.
         self.layers.push(LayerSpec {

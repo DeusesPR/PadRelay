@@ -1,5 +1,4 @@
 mod alerts;
-mod background;
 mod diagnostics;
 mod dialog;
 mod find;
@@ -10,12 +9,12 @@ mod live;
 mod locator;
 mod map;
 mod navigate;
-pub(crate) use map::practice;
 mod photo;
 pub(crate) use navigate::{bind as bind_arrows, keep as keep_focus};
 pub(crate) use photo::{bind_highlights, locate_live as locate};
 mod picker;
 mod pointer;
+mod presence;
 mod preview;
 mod repair;
 mod sharing;
@@ -24,14 +23,14 @@ mod sounds;
 mod tuning;
 mod version;
 pub mod workspace;
-use crate::ui::{App, Nav, Point};
+use crate::ui::{App, Nav, Pad, Point};
 #[cfg(test)]
 use padrelay::engine::Mode;
 use padrelay::games::{Matching, Players};
-use padrelay::labels::{MODE_NAMES, MODES, NAMES, binding_text, shortcut_buttons, switch_text};
+use padrelay::labels::{MODE_NAMES, MODES, NAMES, plain, shortcut_buttons, switch_text};
 use padrelay::relay::client::Client;
 use padrelay::{
-    actions::{self, EDITOR, LABELS as OUTPUT, Outputs},
+    actions::{self, EDITOR, Outputs},
     engine::Binding,
     layout::{Layout, Shortcut},
     profiles::Backup,
@@ -40,7 +39,10 @@ use padrelay::{
 };
 use picker::Picker;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::{rc::Rc, time::Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use workspace::{Workspace, confirm};
 const FRONT: [(usize, i32, i32); 18] = [
     (4, 239, 46),
@@ -95,37 +97,14 @@ fn describe(mask: u64, labels: &[&str]) -> SharedString {
         values.join(" + ").into()
     }
 }
-#[derive(Default, Clone, Copy)]
-enum AfterPause {
-    #[default]
-    Edit,
-    Controller(padrelay::relay::EditorShortcut),
-    Test,
-    Input,
-}
-
-/// What the map is for right now, once a page over it closes.
-fn map_hint(w: &App) -> &'static str {
-    if w.get_playing() {
-        "Pause to edit your controls."
-    } else if w.get_testing() {
-        "Testing only. Nothing goes to your game or desktop."
-    } else {
-        "Click any control to edit it."
-    }
-}
-
-/// The pages behind the open one. Back retraces the way here, and the places
-/// on the navigation rail start over.
+/// The pages behind the open one. Back retraces the way here, and the three
+/// tabs start over.
 #[derive(Default)]
 struct Trail(Vec<SharedString>);
 
 impl Trail {
     fn place(page: &str) -> bool {
-        matches!(
-            page,
-            "" | "tools" | "settings" | "sharing" | "manage" | "guide"
-        )
+        matches!(page, "" | "manage" | "settings")
     }
     fn moved(&mut self, from: &str, to: &str) {
         if from == to {
@@ -160,28 +139,35 @@ pub struct Editor {
     sounds: sounds::Panel,
     finder: locator::Finder,
     shell: shell::Shell,
-    background: background::Background,
+    presence: presence::Presence,
     pointer: pointer::Pointer,
     version: version::Version,
     repair: repair::Repair,
     picker: Picker,
     sharing: sharing::Sharing,
     backups: Vec<Backup>,
-    return_buttons: u64,
+    /// The controller that opened PadRelay, and its buttons that go back.
+    way_back: Option<(usize, u32, u64)>,
     game_window: focus::GameWindow,
     opening: bool,
-    after_pause: AfterPause,
     last_big_picture: Option<Instant>,
     message: Option<String>,
+    /// Windows needs a moment to list the controllers of a new connection.
+    settling: Option<Instant>,
 }
 
+/// The first button set. Another one can take over with a button.
+const MAIN_SET: &str = "Main";
+/// How long an empty list of controllers says nothing yet.
+const SETTLING: Duration = Duration::from_millis(1500);
+
 fn family(id: u8) -> i32 {
-    if actions::is_keyboard(id) {
-        1
-    } else if actions::is_mouse(id) {
+    if actions::is_mouse(id) {
         2
-    } else if actions::is_padrelay(id) {
+    } else if actions::is_padrelay(id) || matches!(id, 141..=147) {
         3
+    } else if actions::is_keyboard(id) {
+        1
     } else {
         0
     }
@@ -193,31 +179,18 @@ impl Editor {
         offline: bool,
         input: padrelay::input::Source,
         after_update: bool,
+        here: bool,
     ) -> Self {
         live::Live::initialize(w);
-        w.set_sources(strings((0..NAMES.len()).map(map::control_name)));
-        let gyro_inputs = (0..NAMES.len()).map(padrelay::axis::activation::label);
-        w.set_activators(strings(
-            std::iter::once("Always on").chain(gyro_inputs.clone()),
-        ));
         w.set_gyro_pad_choices(strings(
-            std::iter::once("Choose a controller input").chain(gyro_inputs),
+            std::iter::once("Choose a button".to_owned())
+                .chain((0..NAMES.len()).map(padrelay::axis::activation::label)),
         ));
         w.set_gyro_desktop_note(padrelay::runtime::GyroKeys::guidance().into());
-        w.set_outputs(strings(OUTPUT));
-        w.set_other_outputs(strings(
-            OUTPUT
-                .into_iter()
-                .enumerate()
-                .filter(|&(i, _)| !actions::is_padrelay(i as u8))
-                .map(|(_, s)| s),
-        ));
+        w.set_outputs(strings((0..actions::IDS.len()).map(|n| plain(n as u8))));
         w.set_key_list(strings(
-            std::iter::once("Choose a key").chain(
-                OUTPUT[actions::KEYBOARD as usize..actions::KEYBOARD_END as usize]
-                    .iter()
-                    .map(|n| n.strip_prefix("Key ").unwrap_or(n)),
-            ),
+            std::iter::once("Choose a key")
+                .chain((actions::KEYBOARD..actions::KEYBOARD_END).map(plain)),
         ));
         w.set_switch_buttons(strings(
             std::iter::once("None").chain(NAMES[..32].iter().copied()),
@@ -249,73 +222,52 @@ impl Editor {
             alerts: Default::default(),
             finder: Default::default(),
             shell: shell::Shell::new(offline),
-            background: Default::default(),
+            presence: presence::Presence::new(here),
             pointer: Default::default(),
             repair: Default::default(),
             picker: Picker::default(),
             sharing: sharing::Sharing::default(),
             backups: vec![],
-            return_buttons: 0,
+            way_back: None,
             game_window: Default::default(),
             opening: false,
-            after_pause: AfterPause::Edit,
             last_big_picture: None,
             message,
+            settling: Some(Instant::now() + SETTLING),
         };
         state.refresh(w);
         state.sync_sound_cues(w);
         state.status(w);
-        w.set_hint(
-            if state.book.recovery {
-                "Review your controls. Save to recover your profiles."
-            } else {
-                ""
-            }
-            .into(),
-        );
+        w.set_unsaved(state.book.trouble.clone().unwrap_or_default().into());
         if let Some(note) = state.version.outcome_note() {
             w.set_hint(note.into());
         }
         // Setup just added the driver or removed Legacy: show the result.
-        if state.version.outcome_check()
-            && let Err(e) = state.setup(w)
-        {
+        // Otherwise look for the driver quietly, since nothing works without it.
+        let checked = if state.version.outcome_check() {
+            state.setup(w)
+        } else if offline {
+            Ok(())
+        } else {
+            state.check_setup(w)
+        };
+        if let Err(e) = checked {
             w.set_hint(e.into());
         }
         state
     }
 
-    pub fn welcome(&mut self, w: &App) {
-        // Back from a Setup change, Check setup shows its result first.
-        if !self.book.recovery && !self.version.outcome_check() && self.book.store.needs_welcome() {
-            w.set_welcome(true);
-            self.show_guide(w);
-        }
-    }
-    fn show_guide(&mut self, w: &App) {
-        w.set_page("guide".into());
-        w.set_hint("".into());
-        // The first step reports the driver and device access by itself.
-        if let Err(e) = self.check_setup(w) {
-            w.set_hint(e.into());
-        }
-    }
     fn refresh(&self, w: &App) {
         let l = &self.book.profile().layout;
-        let mut names = l.names();
-        names[0] = if w.get_testing() {
-            "Automatic"
-        } else {
-            "Base controls"
-        }
-        .into();
-        w.set_sets(strings(&names));
+        let names = self.set_names();
+        w.set_sets(map::keep_rows(
+            w.get_sets(),
+            names.iter().map(|n| n.as_str().into()).collect(),
+        ));
         w.set_layer(self.layer as i32);
         w.set_player(self.slot as i32);
         w.set_chosen(self.source as i32);
-        w.set_dirty(self.book.dirty());
         w.set_can_undo(self.book.can_undo());
-        w.set_can_revert(self.book.can_revert());
         w.set_can_redo(self.book.can_redo());
         self.refresh_library(w);
         self.refresh_alerts(w);
@@ -324,7 +276,7 @@ impl Editor {
             switch.map_or_else(SharedString::default, |id| names[id].as_str().into()),
         );
         w.set_reserved(if let Some(n)=switch && l.reserves_button(self.source) {
-            format!("{} switches to {} immediately. Set a hold delay to keep a separate tap action.",NAMES[self.source],names[n]).into()
+            format!("{} turns on {} right away. To give it something else to do too, make {} wait for a short hold.",NAMES[self.source],names[n],names[n]).into()
         }else{"".into()});
         let b = l.digital(self.layer, self.source);
         w.set_output(b.output.into());
@@ -339,6 +291,9 @@ impl Editor {
         self.shortcut_hint(w);
         self.refresh_axis(w);
         self.map(w);
+        if !w.get_find_text().is_empty() {
+            self.filter_controls(w, &w.get_find_text());
+        }
     }
     fn shortcut_hint(&self, w: &App) {
         let layer = if w.get_testing() {
@@ -347,7 +302,7 @@ impl Editor {
             self.layer
         };
         let l = &self.book.profile().layout;
-        let names = l.names();
+        let names = self.set_names();
         let n = if layer == 0 {
             w.get_example().max(1) as usize
         } else {
@@ -356,7 +311,7 @@ impl Editor {
         w.set_shortcut(if let Some(s) = l.switch(n) {
             switch_text(s, &names[n]).into()
         } else {
-            "Base controls".into()
+            MAIN_SET.into()
         });
     }
     fn record(&mut self) {
@@ -375,11 +330,10 @@ impl Editor {
         w.set_delay_reading("".into());
         w.set_meters("".into());
         w.set_example(example as i32);
-        w.set_screen_test(false);
         w.set_simulating_switch(false);
-        w.set_live_set("Base controls".into());
         Self::test_gyro(w, &self.book.profile().layout, 0);
         w.set_count("".into());
+        w.set_log(ModelRc::default());
         w.set_result("—".into());
         w.set_input("—".into());
         self.refresh(w);
@@ -397,19 +351,20 @@ impl Editor {
         w.set_listening(false);
         w.set_pairing(false);
         w.set_capturing(false);
-        w.set_advanced(false);
+        w.set_sub(0);
+        w.set_fine(false);
         w.set_page("".into());
     }
     fn switch_panel(&self, w: &App, edit: Option<usize>, here: bool) -> Result<(), String> {
         self.close_panel(w);
         let l = &self.book.profile().layout;
         let names = l.names();
-        let mut name = "Custom".to_string();
-        for i in 2..=34 {
+        let mut name = "Second set".to_string();
+        for i in 3..=35 {
             if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
                 break;
             }
-            name = format!("Custom {i}");
+            name = format!("Set {i}");
         }
         let switch = if let Some(n) = edit {
             let s = l.switch(n).ok_or("Choose a set first.")?;
@@ -421,7 +376,7 @@ impl Editor {
         };
         w.set_switch_targets(if here && edit.is_none() && names.len() > 1 {
             let mut options = names;
-            options[0] = "Create a new set".into();
+            options[0] = "A new set".into();
             strings(&options)
         } else {
             ModelRc::default()
@@ -442,14 +397,11 @@ impl Editor {
         w.set_latch(switch.is_some_and(|s| s.toggle));
         w.set_hold(switch.map_or(0, |s| s.hold_ms as i32));
         w.set_creating(true);
-        w.set_hint("Choose a shortcut, then Edit buttons to customize the set.".into());
+        w.set_hint("".into());
         Ok(())
     }
     pub fn pick(&mut self, w: &App, id: usize) {
-        if w.get_ask_resume() || self.opening {
-            return;
-        }
-        if id >= NAMES.len() || w.get_playing() {
+        if id >= NAMES.len() {
             return;
         }
         if w.get_testing() {
@@ -466,7 +418,7 @@ impl Editor {
         }
         if w.get_creating() {
             if id >= 32 {
-                w.set_hint("Pick a button, touch or trigger as the shortcut.".into());
+                w.set_hint("Pick a button, a touch or a trigger.".into());
                 return;
             }
             if w.get_pairing() && w.get_first() >= 0 {
@@ -485,8 +437,11 @@ impl Editor {
         }
     }
     pub fn create(&mut self, w: &App, name: &str, toggle: bool, delay: u16) -> Result<(), String> {
-        let source =
-            usize::try_from(w.get_first()).map_err(|_| "Choose the first switch button.")?;
+        let source = usize::try_from(w.get_first())
+            .map_err(|_| "Choose the button that turns the set on.")?;
+        if name.trim().eq_ignore_ascii_case(MAIN_SET) {
+            return Err("Main is the first set. Choose another name.".into());
+        }
         let second = usize::try_from(w.get_second()).ok();
         let switch = Shortcut {
             source,
@@ -502,32 +457,18 @@ impl Editor {
         self.layer = n;
         self.close_panel(w);
         self.restart(w);
-        w.set_hint(
-            format!(
-                "{}  ·  Choose a control to change in this set.",
-                switch_text(switch, name.trim())
-            )
-            .into(),
-        );
+        w.set_done(switch_text(switch, name.trim()).into());
         Ok(())
     }
     pub fn change(&mut self, w: &App, key: &str, n: usize) {
-        if w.get_ask_resume() || self.opening {
-            return;
-        }
         if let Err(e) = self.change_value(w, key, n) {
             self.refresh(w);
             w.set_hint(e.into());
         }
     }
     fn change_value(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
-        if w.get_page() == "practice" && key == "practice-edit" && (15..=18).contains(&n) {
-            self.digital_page(w, n);
-            return Ok(());
-        }
         match key {
-            "maximize" | "theme" | "reduce-motion" | "play-on-switch" | "protect-input"
-            | "pad-pointer" => {
+            "maximize" | "theme" | "reduce-motion" | "protect-input" | "pad-pointer" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }
             "update-format" => {
@@ -558,14 +499,14 @@ impl Editor {
                     self.calibration_tab(w, w.get_cal_tab());
                 }
                 self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
-                self.return_buttons = 0;
                 self.reset_preview(w, w.get_example() as usize);
                 self.status(w);
                 self.refresh_locator(w);
                 self.refresh_sounds(w);
                 return Ok(());
             }
-            "manage-pick" | "manage-unlink" | "manage-relink" | "pin" | "profile" | "restore"
+            "manage-unlink" | "manage-relink" | "manage-open" | "manage-edit" | "manage-ready"
+            | "manage-share" | "manage-remove" | "pin" | "profile" | "restore" | "ready"
             | "game-row" | "game-store" | "game-file" => {
                 return self.library_change(w, key, n);
             }
@@ -603,17 +544,13 @@ impl Editor {
                     self.layer = n;
                     self.close_panel(w);
                     self.restart(w);
-                    w.set_hint(if n > 0 {
-                        w.get_shortcut()
-                    } else {
-                        "Editing Base controls.".into()
-                    });
+                    w.set_hint(if n > 0 { w.get_shortcut() } else { "".into() });
                 }
                 return Ok(());
             }
             _ => {}
         }
-        if w.get_testing() || w.get_playing() || self.opening {
+        if w.get_testing() {
             return Ok(());
         }
         if key.starts_with("gyro-") {
@@ -628,23 +565,22 @@ impl Editor {
             return Ok(());
         }
         let mut b = self.book.profile().layout.digital(self.layer, self.source);
-        let before = b;
         match key {
-            "output" if n < OUTPUT.len() => {
+            "output" if n < actions::IDS.len() => {
                 b.output = n as u8;
                 if n == 0 || actions::is_padrelay(b.output) {
                     b = Binding {
                         output: n as u8,
                         ..Default::default()
                     };
-                    w.set_advanced(false);
+                    w.set_sub(0);
                 } else if b.output == b.also {
                     b.also = 0;
                 }
             }
-            "also" if n < OUTPUT.len() && !actions::is_padrelay(n as u8) => {
+            "also" if n < actions::IDS.len() && !actions::is_padrelay(n as u8) => {
                 if n > 0 && n == b.output as usize {
-                    return Err("Choose a different second action.".into());
+                    return Err("It already does that. Choose something else.".into());
                 }
                 b.also = n as u8;
             }
@@ -657,45 +593,66 @@ impl Editor {
             "delay" => b.delay_ms = n.clamp(50, 3000) as u16,
             _ => return Ok(()),
         }
-        if b != before {
-            self.book.remember(
-                self.layer,
-                self.source,
-                false,
-                if matches!(key, "rate" | "delay") {
-                    key
-                } else {
-                    ""
-                },
-            );
-            if self
-                .book
-                .profile_mut()
-                .layout
-                .assign_action(self.layer, self.source, b)
-            {
-                self.refresh(w);
-                w.set_hint("Analog travel turned off to avoid double input. Use Analog to turn it back on.".into());
-                return Ok(());
-            }
-        }
-        self.refresh(w);
-        let b = self.book.profile().layout.digital(self.layer, self.source);
-        w.set_hint(
-            format!(
-                "{}   →   {}   ·   Try it in Test.",
-                NAMES[self.source],
-                binding_text(b)
-            )
-            .into(),
+        self.assign(
+            w,
+            b,
+            if matches!(key, "rate" | "delay") {
+                key
+            } else {
+                ""
+            },
         );
         Ok(())
     }
-    pub fn capture(&mut self, w: &App, text: &str) {
-        if w.get_ask_resume() || self.opening {
+
+    /// Give the open button something else to do, as one step to undo.
+    fn assign(&mut self, w: &App, b: Binding, merge: &str) {
+        let (layer, source) = (self.layer, self.source);
+        if b == self.book.profile().layout.digital(layer, source) {
+            self.refresh(w);
             return;
         }
+        self.book.remember(layer, source, false, merge);
+        let mixed = self
+            .book
+            .profile_mut()
+            .layout
+            .assign_action(layer, source, b);
+        self.refresh(w);
+        w.set_done(map::now(&self.book.profile().layout, layer, source).into());
+        if mixed {
+            w.set_hint("Pulling the trigger does only this now, so games don’t get both. Choose Analog to turn the usual pull back on.".into());
+        }
+    }
+
+    /// The key pressed on the keyboard, with a Ctrl, Shift or Alt held before it.
+    pub fn capture(&mut self, w: &App, text: &str, first: &str) {
         w.set_capturing(false);
+        let (Some(key), held) = (Self::key(text), Self::key(first).unwrap_or(0)) else {
+            w.set_hint("PadRelay can’t use that key. Choose one from the list.".into());
+            return;
+        };
+        if w.get_gyro_setup() {
+            self.change(w, "gyro-key", (key - actions::KEYBOARD) as usize);
+        } else if w.get_sub() == 2 {
+            self.change(w, "also", key as usize);
+        } else if held != 0 && held != key {
+            let now = self.book.profile().layout.digital(self.layer, self.source);
+            self.assign(
+                w,
+                Binding {
+                    output: key,
+                    also: held,
+                    ..now
+                },
+                "",
+            );
+        } else {
+            self.change(w, "output", key as usize);
+        }
+    }
+
+    fn key(text: &str) -> Option<u8> {
         let code = match text.chars().next().map(|c| c.to_ascii_uppercase() as u32) {
             Some(v @ (48..=57 | 65..=90 | 8 | 9 | 13 | 20 | 32)) => v as u8,
             Some(k @ 16..=19) => [160, 162, 164, 165][(k - 16) as usize],
@@ -717,62 +674,20 @@ impl Editor {
             },
             _ => 0,
         };
-        if code != 0
-            && let Some(n) = actions::VKS[..actions::KEYBOARD_END as usize]
-                .iter()
-                .position(|v| *v == code)
-        {
-            if w.get_gyro_setup() {
-                self.change(w, "gyro-key", n - actions::KEYBOARD as usize);
-            } else {
-                self.change(w, "output", n);
-            }
-        } else {
-            w.set_hint("That key couldn’t be captured. Choose a key from the list.".into());
-        }
+        actions::VKS[..actions::KEYBOARD_END as usize]
+            .iter()
+            .position(|&v| code != 0 && v == code)
+            .map(|n| n as u8)
     }
     fn send(&mut self, request: Request) -> Result<(), String> {
         self.client
             .as_mut()
-            .ok_or("Choose a source in Tools → Controller input to play.")?
+            .ok_or("PadRelay is getting the controller ready. Try again in a moment.")?
             .send(request)
     }
-    fn sync_choices(&mut self, w: &App) -> Result<(), String> {
-        if w.get_playing() {
-            self.send(Request::Switch(self.players.resolve()))?;
-            self.book.current = self.players.resolve()[self.slot];
-        }
-        Ok(())
-    }
-
-    fn pause_for_editor(&mut self, target: AfterPause) -> Result<(), String> {
-        self.send(Request::Pause)?;
-        self.route.cancel_launch();
-        self.editor_returning();
-        self.after_pause = target;
-        self.opening = true;
-        Ok(())
-    }
-
-    fn save_controls(&mut self, w: &App, play: bool) -> Result<(), String> {
-        if w.get_creating() {
-            return Err("Finish editing the shortcut before saving.".into());
-        }
-        if play && !w.get_can_play() {
-            return Err("Connect a controller to play.".into());
-        }
-        let warning = if self.book.dirty() {
-            self.book.save()?
-        } else {
-            None
-        };
-        if let Some(e) = warning {
-            w.set_hint(format!("Saved. Could not refresh backups. {e}").into());
-        } else {
-            w.set_hint("Changes saved.".into());
-        }
-        if play {
-            self.start_play(w)?;
+    fn sync_choices(&mut self) -> Result<(), String> {
+        if self.presence.playing {
+            self.send(Request::Switch(self.choices()))?;
         }
         Ok(())
     }
@@ -789,86 +704,28 @@ impl Editor {
     /// Return to the page this one was opened from. Page names double as
     /// commands, so its form is filled in again.
     fn back(&mut self, w: &App) -> Result<(), String> {
-        let from = w.get_page();
         let page = self.trail.0.pop().unwrap_or_default();
         w.set_page("".into());
+        w.set_hint("".into());
         match page.as_str() {
-            "" => {
-                if w.get_playing() && from == "players" {
-                    // The tray switcher never paused the relay. Leave the new
-                    // session choices in effect and give the player the screen.
-                    w.window().set_minimized(true);
-                }
-                w.set_hint(map_hint(w).into());
-            }
+            "" => {}
             "input-advanced" => self.show_advanced_input(w),
             "double-input" => self.show_game_launch(w),
             "release" => self.update_command(w, "update-review")?,
-            // Opening Controller input asks a running game to pause.
-            "input" if w.get_playing() => {}
             page => self.dispatch(w, page)?,
         }
         Ok(())
     }
 
     fn dispatch(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if self.opening {
-            return Ok(());
-        }
-        if w.get_ask_resume() {
-            return self.resume_choice(w, cmd);
-        }
         if w.get_page() == "sounds" && !cmd.starts_with("sound-") {
             self.leave_sounds(w);
         }
         if w.get_page() == "locator" && !cmd.starts_with("locator-") {
             self.cancel_locator()?;
             self.refresh_locator(w);
-            w.set_hint("Game input is paused while you edit.".into());
-        }
-        if cmd == "guide-help" && w.get_page() == "guide" {
-            version::Community::Help.open(self.shell.offline);
-            return Ok(());
-        }
-        if w.get_playing()
-            && !cmd.starts_with("update-")
-            && !matches!(
-                cmd,
-                "edit"
-                    | "test"
-                    | "guide"
-                    | "tools"
-                    | "input"
-                    | "health"
-                    | "fix-driver"
-                    | "fix-legacy"
-                    | "fix-signin-update"
-                    | "fix-signin-start"
-                    | "players"
-                    | "quit"
-                    | "settings"
-                    | "startup"
-                    | "close"
-                    | "map"
-                    | "automatic"
-            )
-        {
-            return Ok(());
-        }
-        if w.get_page() == "guide" && cmd != "guide" && w.get_welcome() {
-            // Failure to save this optional marker must never block editing.
-            let _ = self.book.store.dismiss_welcome();
-            w.set_welcome(false);
         }
         match cmd {
-            "test" | "edit" | "input" if w.get_playing() => {
-                self.request_editor(match cmd {
-                    "test" => AfterPause::Test,
-                    "input" => AfterPause::Input,
-                    _ => AfterPause::Edit,
-                });
-                return Ok(());
-            }
             "test" | "edit" => {
                 self.close_panel(w);
                 let example = if w.get_testing() && cmd == "test" {
@@ -878,20 +735,40 @@ impl Editor {
                 };
                 w.set_testing(cmd == "test");
                 self.reset_preview(w, example);
-                w.set_hint(
-                    if w.get_testing() {
-                        "Testing only. Nothing goes to your game or desktop."
-                    } else {
-                        "Game input is paused while you edit."
-                    }
-                    .into(),
-                );
+                w.set_hint("".into());
             }
-            "save" | "play" => self.save_controls(w, cmd == "play")?,
             "map" | "cancel-set" => {
                 self.close_panel(w);
-                w.set_hint(map_hint(w).into());
+                w.set_hint("".into());
             }
+            "power" => self.power(w)?,
+            // Something was wrong. Try again now instead of a little later.
+            "retry" => {
+                self.save_now(w);
+                self.presence.forgive();
+                self.presence.blind = [false; 4];
+                w.set_trouble("".into());
+                self.settling = Some(Instant::now() + SETTLING);
+                self.check_setup(w)?;
+                self.status(w);
+            }
+            // The next press on the controller opens that button.
+            "listen" => {
+                self.close_panel(w);
+                w.set_hint("".into());
+                self.pointer.listen(w);
+            }
+            "button" => {
+                let b = self.book.profile().layout.digital(self.layer, self.source);
+                w.set_sub(0);
+                w.set_family(family(b.output));
+            }
+            "second" => {
+                let b = self.book.profile().layout.digital(self.layer, self.source);
+                w.set_sub(2);
+                w.set_family(family(b.also));
+            }
+            "find" => self.find_controls(w),
             "new" | "new-here" => self.switch_panel(w, None, cmd == "new-here")?,
             "switch" | "shortcut" => {
                 let n = if cmd == "shortcut" {
@@ -917,13 +794,14 @@ impl Editor {
                     .layout
                     .reset_digital(self.layer, self.source);
                 self.digital_page(w, self.source);
+                w.set_done(map::now(&self.book.profile().layout, self.layer, self.source).into());
             }
             "remove" => {
                 let n = w.get_editing_switch() as usize;
                 if n > 0
                     && confirm(
-                        "Remove button set?",
-                        "Remove this shortcut and its button changes from the draft? You can choose Undo to get them back.",
+                        "Remove this button set?",
+                        "Its buttons and the button that turns it on go away. You can undo this.",
                     )
                 {
                     self.record();
@@ -931,66 +809,31 @@ impl Editor {
                     self.layer = 0;
                     self.close_panel(w);
                     self.restart(w);
-                    w.set_hint("Set removed. Choose Undo to restore it.".into());
+                    w.set_done("Removed the button set".into());
                 }
             }
             "undo" | "redo" => self.travel(w, cmd == "redo"),
-            "practice" if !w.get_creating() && !w.get_playing() => {
-                if w.get_testing() {
-                    self.command(w, "edit")?;
-                }
-                w.set_capturing(false);
-                w.set_listening(false);
-                w.set_page("practice".into());
-                w.set_hint("Practice only. Your own controls stay unchanged.".into());
-                practice(w, 16, 0, false);
-            }
-            "find" => self.find_controls(w),
-            "undo-all" if !w.get_creating() => {
-                if self.book.revert(&mut self.players, self.layer, self.source) {
-                    self.layer = 0;
-                    self.close_panel(w);
-                    self.restart(w);
-                    w.set_hint(
-                        "All profiles reset to the last save. Choose Undo to bring back the draft."
-                            .into(),
-                    );
-                }
-            }
             "close" => self.back(w)?,
             _ if cmd == "sharing" || cmd.starts_with("share-") => {
                 return self.share_command(w, cmd);
             }
-            "guide" => {
-                w.set_capturing(false);
-                w.set_listening(false);
-                self.show_guide(w);
-            }
-            "tools" | "players" | "connect" => {
-                w.set_hint(
-                    match (cmd, w.get_playing()) {
-                        ("players", true) => "Changes apply now and reset when you quit.",
-                        ("players", false) => "These choices last until you quit.",
-                        (_, true) => "Some tools open after you pause.",
-                        _ => "",
-                    }
-                    .into(),
-                );
+            "players" | "connect" => {
+                w.set_hint("".into());
                 w.set_capturing(false);
                 w.set_listening(false);
                 w.set_page(cmd.into());
             }
-            "input" => self.show_input(w),
-            "double-input" if w.get_page() == "input" => self.show_game_launch(w),
+            "double-input" => self.show_game_launch(w),
             "choose-launch" | "launch-game" if w.get_page() == "double-input" => {
                 self.game_command(w, cmd)?;
             }
-            "input-advanced" if w.get_page() == "input" => self.show_advanced_input(w),
+            "input-advanced" => self.show_advanced_input(w),
             "steam-tutorial" if w.get_page() == "input-advanced" => {
                 w.set_tutorial_running(true);
                 w.set_page("steam-tutorial".into());
             }
-            "input-direct" | "input-steam" | "input-release" => self.input_command(w, cmd)?,
+            "help" => version::Community::Help.open(self.shell.offline),
+            "input-direct" | "input-steam" => self.input_command(w, cmd)?,
             "input-library" if !self.shell.offline && w.get_page() == "input-advanced" => {
                 version::steam_library()?;
                 w.set_hint("In Steam, choose Games → Add a Non-Steam Game.".into());
@@ -1037,144 +880,23 @@ impl Editor {
                 }
             }
             Notice::Protection(status) => self.route.protection(w, status),
-            Notice::Pointing(awake) => self.pointing(awake),
+            Notice::Pointing(awake) => self.pointing(w, awake),
             Notice::FirstUse(ticket, status) => self.first_use(w, ticket, status),
             Notice::SoundPreview(ticket, status) => self.sound_status(w, ticket, status),
             Notice::Speaker(event) => self.connection_sound(w, event),
             Notice::Finder(ticket, status) => self.finder_status(w, ticket, status),
-            Notice::Started => {
-                self.opening = false;
-                self.book.play_started();
-                self.return_buttons = 0;
-                self.layer = 0;
-                self.book.current = self.players.resolve()[self.slot];
-                w.set_playing(true);
-                w.set_testing(false);
-                if self.background.parked() {
-                    self.leave_editor(w);
-                    if self.background.auto_started() {
-                        self.game_window = Default::default();
-                    } else {
-                        self.game_window.resume();
-                    }
-                    w.set_hint(
-                        "Playing with saved controls. Your editor is ready to resume.".into(),
-                    );
-                    return;
-                }
-                self.restart(w);
-                w.set_hint("Pause to edit. Tools lets you switch profiles while you play.".into());
-                if w.window().is_visible() {
-                    self.leave_editor(w);
-                }
-                if self.route.launching() {
-                    self.game_window = Default::default();
-                } else {
-                    self.game_window.resume();
-                }
-            }
-            Notice::Editing {
-                player,
-                profile,
-                layers,
-                state,
-            } => {
-                self.route.cancel_launch();
-                self.pointer = Default::default();
-                let returning = self.opening && w.get_playing();
-                self.opening = false;
-                self.players.matcher = None;
-                let target = std::mem::take(&mut self.after_pause);
-                let shortcut = match target {
-                    AfterPause::Controller(request) => Some(request),
-                    _ => None,
-                };
-                // Focus can leave again while the relay is releasing held
-                // outputs. Never leave an unseen editor blocking play.
-                if returning && !focus::ready(w) {
-                    self.game_window = Default::default();
-                    match self.play_saved_revision(w) {
-                        Ok(()) => return,
-                        Err(error) => self.input_issue(w, error),
-                    }
-                }
-                let player = shortcut.map(|s| s.player).or(player);
-                let slot = player.unwrap_or(self.slot).min(3);
-                let id = if player.is_some() {
-                    shortcut.map_or(profile, |s| s.profile)
-                } else {
-                    self.players.resolve()[slot]
-                };
-                if self.book.library.profile(id).is_some() {
-                    self.book.current = id;
-                }
-                self.slot = slot;
-                // Use the binding that actually opened the editor even if
-                // its draft maps that button to something else.
-                self.return_buttons = if state.ids[slot] == self.snapshot.ids[slot]
-                    && shortcut.is_none_or(|s| Some(s.id) == state.ids[slot])
-                {
-                    self.book
-                        .profile()
-                        .layout
-                        .return_buttons(shortcut.map_or(layers[slot], |s| s.layer))
-                } else {
-                    0
-                };
-                if shortcut.is_none() {
-                    self.game_window = Default::default();
-                }
-                w.set_playing(false);
-                w.set_testing(matches!(target, AfterPause::Test));
-                if !self.restore_view(
-                    w,
-                    matches!(target, AfterPause::Edit | AfterPause::Controller(_)),
-                ) {
-                    self.layer = self
-                        .book
-                        .unpark(&mut self.players, player.map(|_| id))
-                        .unwrap_or(0);
-                    self.close_panel(w);
-                    self.restart(w);
-                }
-                self.physical = state.frames[slot].map_or(0, |f| self.captured(&f, 0));
-                // Reactivating on a late Pause reply can steal focus back
-                // from a game the user just switched to.
-                if !returning && !self.background.away(w) {
-                    focus::show(w);
-                }
-                if matches!(target, AfterPause::Input) {
-                    self.show_input(w);
-                    self.refresh(w);
-                    return;
-                }
-                w.set_hint(
-                    if player.is_some() && self.return_buttons != 0 {
-                        "Press the same button again to return to play."
-                    } else if state.ids.iter().any(Option::is_some) {
-                        "Game input is paused while you edit."
-                    } else {
-                        "No controller connected. You can still edit and test your layout."
-                    }
-                    .into(),
-                );
-            }
+            Notice::Started => self.play_started(w),
+            Notice::Editing { layers, state, .. } => self.play_paused(w, layers, &state),
             Notice::Warning(error) => {
                 if let Some(tray) = &mut self.shell.tray {
-                    tray.notify("Check controller output", &error);
+                    tray.notify("PadRelay needs a look", &error);
                 }
                 w.set_hint(error.into());
             }
             Notice::Error(error) => {
                 self.route.cancel_launch();
                 self.message = Some(error.clone());
-                self.after_pause = AfterPause::Edit;
-                self.opening = false;
-                self.players.matcher = None;
-                self.return_buttons = 0;
-                self.recover_draft(w);
-                w.set_playing(false);
-                self.input_issue(w, error);
+                self.play_failed(w, error);
             }
             Notice::Set {
                 player,
@@ -1184,6 +906,7 @@ impl Editor {
             } => self.on_switch(w, player, profile, previous, layer, false),
             Notice::Output(ticket, report) => {
                 self.route.game_output(ticket, &report);
+                self.output_seen(w, ticket, &report);
                 self.tools.report(ticket, *report);
             }
             Notice::Signal { slot, id, reading } => self.display_signal(slot, id, reading),
@@ -1191,42 +914,89 @@ impl Editor {
             Notice::Input(_, _) => {}
         }
     }
+    /// Who has the controller, and what is in the way, in the same words on
+    /// every page.
     fn status(&self, w: &App) {
         self.input_status(w);
-        let describe = |i: usize| match self.snapshot.frames[i] {
-            Some(f) if f.battery >= 0 => format!(
-                "{}  ·  {}%",
-                self.snapshot.devices[i].connection(),
-                f.battery
-            ),
-            Some(_) => self.snapshot.devices[i].connection().into(),
-            None => "Offline".into(),
-        };
         let connected = self.snapshot.ids.iter().any(Option::is_some);
-        let device = self.snapshot.devices[self.slot];
-        let frame = self.snapshot.frames[self.slot];
-        let link = crate::ui::LinkInfo {
-            connection: frame.map_or("", |_| device.connection()).into(),
-            dbm: self.signal().dbm.unwrap_or(0),
-            battery: frame.map_or(-1, |f| f.battery),
-            charging: device.power == 3,
-            full: device.power == 4,
+        let waiting = self.route.changing() || self.settling.is_some();
+        let trouble = w.get_trouble();
+        // 1 off, 2 no controller, 3 no driver, 4 something else.
+        let view = if self.shell.offline {
+            0
+        } else if !self.route.on() {
+            1
+        } else if self.tools.driver_missing {
+            3
+        } else if !trouble.is_empty() {
+            4
+        } else if !connected && !waiting {
+            2
+        } else {
+            0
         };
-        if w.get_link_info() != link {
-            w.set_link_info(link);
-        }
-        w.set_pad_status(strings((0..4).map(describe)));
+        let blind: Vec<_> = (0..4)
+            .filter(|&i| self.presence.blind[i] && self.snapshot.ids[i].is_some())
+            .map(|i| (i + 1).to_string())
+            .collect();
+        let unsaved = self.book.trouble.is_some();
+        let (text, tone) = match view {
+            _ if self.shell.offline => ("Preview. No controller is used".to_owned(), 2),
+            1 => ("Off".into(), 2),
+            2 => ("No controller connected".into(), 1),
+            3 => ("Games can’t see your controller".into(), 1),
+            4 => ("Not working".into(), 1),
+            _ if unsaved => ("Couldn’t save your last change".into(), 1),
+            _ if !blind.is_empty() => (
+                format!("Games can’t see Pad {}", blind.join(" and Pad ")),
+                1,
+            ),
+            _ if !connected => ("Getting ready…".into(), 0),
+            _ => ("Working".into(), 0),
+        };
+        w.set_view(view);
+        w.set_on(self.route.on() && !self.shell.offline);
+        w.set_can_switch(!self.shell.offline);
+        w.set_strip_text(SharedString::from(text));
+        w.set_strip_tone(tone);
+        w.set_strip_retry(view == 0 && (unsaved || !blind.is_empty()));
+        w.set_unsaved(self.book.trouble.as_deref().unwrap_or("").into());
+        w.set_behind(self.presence.behind().into());
+        let link = |i: usize| match self.snapshot.devices[i].connection() {
+            "Puck" => "wireless puck",
+            other => other,
+        };
+        let pads = (0..4).filter_map(|i| {
+            let frame = self.snapshot.frames[i].filter(|_| self.snapshot.ids[i].is_some())?;
+            Some(Pad {
+                number: i as i32 + 1,
+                link: link(i).into(),
+                battery: frame.battery.max(-1),
+                charging: matches!(self.snapshot.devices[i].power, 3 | 4),
+            })
+        });
+        w.set_pads(map::keep_rows(w.get_pads(), pads.collect()));
+        w.set_pad_status(strings((0..4).map(|i| match self.snapshot.frames[i] {
+            Some(f) if f.battery >= 0 => format!("Connected, {}, {}%", link(i), f.battery),
+            Some(_) => format!("Connected, {}", link(i)),
+            None => "Not connected".into(),
+        })));
+        let here = self.snapshot.ids[self.slot].is_some();
+        w.set_player(self.slot as i32);
+        w.set_has_pad(here);
+        w.set_link(if here { link(self.slot) } else { "" }.into());
         w.set_can_play(connected && cfg!(any(windows, target_os = "linux")));
     }
 
     pub fn cadence(&self, w: &App) -> u64 {
         if self.opening
-            || self.shell.activating()
+            || self.presence.visiting()
+            || w.get_listening()
             || w.get_cal_running()
             || (w.get_testing() && (self.snapshot.ids[self.slot].is_some() || self.preview.busy()))
         {
             8
-        } else if w.get_playing() {
+        } else if self.presence.playing {
             60
         } else if self.snapshot.ids.iter().any(Option::is_some) {
             16
@@ -1241,6 +1011,12 @@ impl Editor {
     }
     pub fn tick(&mut self, w: &App) {
         dialog::follow(w);
+        if self.book.due() {
+            self.save_now(w);
+            if let Some(e) = self.book.warning.take() {
+                w.set_hint(format!("Couldn't keep a copy to go back to. {e}").into());
+            }
+        }
         let tick = self.version.tick(w, self.can_open_update(w));
         if let Some(ready) = tick.update {
             self.launch_update(w, ready);
@@ -1252,7 +1028,7 @@ impl Editor {
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);
-        self.background_tick(w);
+        self.presence_tick(w);
         self.pointer_tick(w);
         // Let the viewer follow a step in Steam without missing the next one.
         if w.get_page() == "steam-tutorial"
@@ -1271,14 +1047,11 @@ impl Editor {
                 self.filter_games(w, &w.get_query(), true);
             }
         }
-        if w.get_playing()
-            && let Some(next) = self.players.matcher.as_ref().and_then(Matching::latest)
-        {
-            self.players.automatic = next;
-            if let Err(e) = self.sync_choices(w) {
-                w.set_hint(e.into());
-            }
-            self.refresh_library(w);
+        self.follow_games(w);
+        self.behind_tick(w);
+        if self.settling.is_some_and(|end| Instant::now() >= end) {
+            self.settling = None;
+            self.status(w);
         }
         let inbox = self.client.as_ref().map(Client::read).unwrap_or_default();
         let mut previous = self.snapshot;
@@ -1300,38 +1073,23 @@ impl Editor {
         }
         if inbox.stopped {
             self.route.cancel_launch();
-            w.set_ask_resume(false);
-            self.recover_draft(w);
             self.retire_input();
             self.snapshot = Snapshot::default();
-            self.opening = false;
-            self.players.matcher = None;
-            w.set_playing(false);
-            let message = self.message.clone().unwrap_or_else(|| {
-                "Controller service closed. Choose a source in Tools → Controller input to retry.".into()
-            });
-            self.input_issue(w, message);
+            self.presence.stopped();
+            let message = self
+                .message
+                .take()
+                .unwrap_or_else(|| "PadRelay lost the controller for a moment.".into());
+            self.play_failed(w, message);
         }
-        if self.route.launching() && w.get_playing() {
+        if self.route.launching() && self.presence.playing {
             self.launch_tick(w);
         }
         let changed_ids = previous.ids != self.snapshot.ids;
+        self.way_back = (self.way_back).filter(|&(n, id, _)| self.snapshot.ids[n] == Some(id));
         if changed_ids && self.client.is_some() {
-            self.connection_notice(w, &previous);
-        }
-        if changed_ids
-            && self.client.is_some()
-            && !w.get_playing()
-            && matches!(w.get_page().as_str(), "input" | "input-advanced")
-        {
-            let connected = self.snapshot.ids.iter().any(Option::is_some);
-            let text = match (self.route.steam(), connected) {
-                (true, true) => "Steam Input connected. Try Test before playing.",
-                (true, false) => "Waiting for a Steam Controller mapped by Steam Input.",
-                (false, true) => "PadRelay input connected. Try Test before playing.",
-                (false, false) => "PadRelay input selected. Connect your Steam Controller.",
-            };
-            w.set_hint(text.into());
+            self.presence.forgive();
+            self.connection_notice(&previous);
         }
         if changed_ids
             || previous.devices != self.snapshot.devices
@@ -1343,7 +1101,6 @@ impl Editor {
         {
             if previous.ids[self.slot] != self.snapshot.ids[self.slot] {
                 self.physical = self.snapshot.frames[self.slot].map_or(0, |f| self.captured(&f, 0));
-                self.return_buttons = 0;
                 if w.get_testing() {
                     self.reset_preview(w, w.get_example() as usize);
                 } else {
@@ -1355,7 +1112,7 @@ impl Editor {
             self.refresh_alerts(w);
         }
         if inbox.latest.is_some() || has_event || inbox.stopped {
-            self.check_batteries(w);
+            self.check_batteries();
         }
         self.diagnostic_tick(w);
         self.sounds_tick(
@@ -1375,9 +1132,10 @@ impl Editor {
             }
             return;
         }
-        if w.get_playing() || self.opening || w.get_page() == "cal" {
+        if self.presence.playing || self.opening || w.get_page() == "cal" {
             return;
         }
+        self.follow_pad(w, &inbox.edges);
         let mut down = 0;
         let mut combo = 0;
         let mut held = self.physical;
@@ -1411,14 +1169,19 @@ impl Editor {
             self.simulate(w);
             return;
         }
+        let back = (self.way_back).is_some_and(|(n, _, back)| n == self.slot && back & down != 0);
         if !w.get_page().is_empty() || w.get_capturing() {
+            // While it rings, Steam only answers "Find my controller".
+            if back && !w.get_capturing() && !self.finder.active() && focus::active(w) {
+                self.back_to_game(w);
+            }
             return;
         }
         if self.snapshot.ids[self.slot].is_some() {
             let corrected = self.calibration().apply(&frame);
             self.show_pad(w, &corrected, down);
         }
-        if down == 0 || w.get_ask_resume() {
+        if down == 0 {
             return;
         }
         if w.get_gyro_setup() {
@@ -1434,23 +1197,67 @@ impl Editor {
             }
             return;
         }
-        if (w.get_listening() || w.get_creating()) && focus::active(w) {
-            if w.get_creating() && combo != 0 {
-                let bits = combo;
-                w.set_first(bits.trailing_zeros() as i32);
-                w.set_second(63 - bits.leading_zeros() as i32);
-            } else {
-                self.pick(w, down.trailing_zeros() as usize);
-                w.global::<Nav>().invoke_enter();
+        if !focus::active(w) {
+            return;
+        }
+        if w.get_creating() {
+            if combo != 0 {
+                w.set_first(combo.trailing_zeros() as i32);
+                w.set_second(63 - combo.leading_zeros() as i32);
+            } else if down & pointer::PRESSES != 0 {
+                self.pick(w, (down & pointer::PRESSES).trailing_zeros() as usize);
             }
-        } else if self.return_buttons & down != 0
-            && focus::active(w)
-            && let Err(e) = self.request_resume(w)
-        {
-            w.set_hint(e.into());
+        } else if w.get_listening() {
+            // Fingers rest on the grips and pads, so only a real press counts.
+            let pressed = down & pointer::PRESSES;
+            if pressed != 0 && self.pointer.hears() {
+                self.open_pressed(w, pressed);
+            }
+        } else if back {
+            self.back_to_game(w);
+        } else if down & QUICK != 0 && w.get_view() == 0 && !w.get_details() {
+            self.open_pressed(w, down & QUICK);
+        }
+    }
+
+    fn open_pressed(&mut self, w: &App, pressed: u64) {
+        self.pick(w, pressed.trailing_zeros() as usize);
+        w.global::<Nav>().invoke_enter();
+    }
+
+    /// The pictures show the controller that was pressed last.
+    fn follow_pad(&mut self, w: &App, edges: &std::collections::VecDeque<padrelay::relay::Edge>) {
+        if !w.get_page().is_empty() {
+            return;
+        }
+        let pressed = edges
+            .iter()
+            .rev()
+            .find(|e| {
+                e.slot != self.slot
+                    && self.snapshot.ids[e.slot] == Some(e.id)
+                    && e.frame.buttons & pointer::PRESSES != 0
+            })
+            .map(|e| e.slot);
+        let gone = self.snapshot.ids[self.slot].is_none();
+        let first = || self.snapshot.ids.iter().position(Option::is_some);
+        let Some(slot) = pressed.or_else(|| first().filter(|_| gone)) else {
+            return;
+        };
+        // "Press to pick" listens to every controller.
+        let listening = w.get_listening();
+        self.change(w, "player", slot);
+        w.set_listening(listening);
+        if pressed.is_some() {
+            // That press is new, not one held since before.
+            self.physical = 0;
         }
     }
 }
+
+/// Buttons that PadRelay's own window never uses, so one press on Controls
+/// opens them: the paddles, both stick clicks and full trigger pulls.
+const QUICK: u64 = 15 << 15 | 3 << 6 | 3 << 22;
 
 /// A resting finger on a grip or stick should not turn a single click into a chord.
 /// Touch-only shortcuts are still available through the two explicit pickers.
@@ -1470,13 +1277,15 @@ mod trail_tests {
             trail.moved(from, to);
             trail.0.iter().map(|p| p.to_string()).collect::<Vec<_>>()
         };
-        assert_eq!(open("", "tools"), Vec::<String>::new());
-        assert_eq!(open("tools", "input"), ["tools"]);
-        assert_eq!(open("input", "input-advanced"), ["tools", "input"]);
+        assert_eq!(open("", "settings"), Vec::<String>::new());
+        assert_eq!(open("settings", "input-advanced"), ["settings"]);
+        assert_eq!(
+            open("input-advanced", "health"),
+            ["settings", "input-advanced"]
+        );
         // The page is already on the way here, so Back must not loop.
-        assert_eq!(open("input-advanced", "input"), ["tools"]);
-        assert_eq!(open("input", "health"), ["tools", "input"]);
-        // A place on the rail starts over, even with a stale way behind it.
+        assert_eq!(open("health", "input-advanced"), ["settings"]);
+        // A tab starts over, even with a stale way behind it.
         assert_eq!(open("", "connect"), [""]);
         assert_eq!(open("connect", "health"), ["", "connect"]);
         assert_eq!(open("health", "settings"), Vec::<String>::new());

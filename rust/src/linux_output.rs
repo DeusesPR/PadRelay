@@ -1023,9 +1023,9 @@ impl Output {
     pub fn new(slot: usize) -> Result<Self, String> {
         let backend = UinputBackend::open().map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied =>
-                "Linux denied access to /dev/uinput. Open Tools → Check setup for device permissions.".to_owned(),
+                "Linux denied access to /dev/uinput. Open Settings, then Check everything, for device permissions.".to_owned(),
             io::ErrorKind::NotFound =>
-                "Linux has no uinput device. Open Tools → Check setup for installation help.".to_owned(),
+                "Linux has no uinput device. Open Settings, then Check everything, for installation help.".to_owned(),
             _ => format!("Could not open the virtual controller device. {error}"),
         })?;
         // Preserve the same port identity across upgrades and reconnects.

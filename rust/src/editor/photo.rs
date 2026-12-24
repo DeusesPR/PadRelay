@@ -10,7 +10,6 @@ mod lever;
 mod motion;
 mod stick;
 mod texture;
-mod wire;
 pub(crate) use highlight::bind_highlights;
 
 type XY = (f32, f32);

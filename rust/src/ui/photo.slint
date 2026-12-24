@@ -1,0 +1,252 @@
+import { Ink, Label, Muted } from "common.slint";
+import { Position } from "test.slint";
+export struct Cap {
+    left:float, top:float, wide:float, tall:float,
+}
+export struct Pen { width:int, height:int, weight:float, tint:color }
+export struct Overlay { graphic:image, left:float, top:float }
+export struct Paddles { r4:float, l4:float, r5:float, l5:float }
+export global Highlight {
+    in property <image> spotlight;
+    in property <bool> reduce-motion;
+    in property <bool> desktop-reduces-motion;
+    out property <bool> immediate: reduce-motion || desktop-reduces-motion;
+    pure callback outline(bool, int, Pen) -> image;
+    pure callback stick(int, Position, image, Pen) -> image;
+    pure callback press(bool, int, float, image, Pen) -> Overlay;
+}
+// The buttons and output update immediately. Only the rear levers have
+// a visible stroke, matching the original map's quadratic easing. Slint
+// reverses a quick tap from its current pose and stops at rest.
+component PaddleStroke inherits Rectangle {
+    width: 0px; height: 0px;
+    in property <bool> held;
+    private property <float> target: held ? 1 : 0;
+    private property <float> stroke: target;
+    animate stroke {
+        duration: Highlight.immediate ? 0ms : held ? 70ms : 95ms;
+        easing: cubic-bezier(0.333333, 0.666667, 0.666667, 1);
+    }
+    out property <float> depth: Highlight.immediate ? target : stroke;
+}
+
+export struct Point {
+    cap: Cap,
+    id: int, cx: float, cy: float, lit: bool,
+    changed: bool,
+    // This button turns another button set on.
+    switcher: bool,
+    // The whole sentence, for a screen reader.
+    description: string,
+    // What a changed button does now, in as few letters as possible.
+    note: string,
+}
+
+// What a changed button does, right beside it.
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <bool> shortcut;
+    width: min(112px, caption.preferred-width + 14px);
+    height: 19px; border-radius: 7px;
+    background: Ink.high ? Ink.base : shortcut ? #83b9ff : Ink.coral;
+    border-width: Ink.high ? 1px : 0px; border-color: shortcut ? Ink.mint : Ink.coral;
+    caption := Label {
+        x: 7px; width: parent.width - 14px; height: 100%;
+        text: root.text; font-size: 12px; font-weight: 700;
+        horizontal-alignment: center;
+        color: Ink.high ? Ink.main : root.shortcut ? #0b1a2c : Ink.on-accent;
+        accessible-role: none;
+    }
+}
+
+// One side of the controller. Every button on the picture can be clicked, and
+// reached with the arrow keys or the D-pad.
+export component Photo inherits Rectangle {
+    in property <image> photo;
+    in property <string> title;
+    in property <[Point]> points;
+    in property <[Position]> pose;
+    in property <int> chosen: -1;
+    in property <int> secondary: -1;
+    // The button under the pointer or the focus, on the picture or in a list.
+    in property <int> near: -1;
+    in property <bool> front;
+    in property <bool> stages;
+    in property <int> paddles;
+    // The middle of the picture without its empty sides.
+    private property <float> wide: 590;
+    private property <float> tall: 410;
+    r4 := PaddleStroke { held: mod(root.paddles, 2) == 1; }
+    l4 := PaddleStroke { held: mod(root.paddles, 4) >= 2; }
+    r5 := PaddleStroke { held: mod(root.paddles, 8) >= 4; }
+    l5 := PaddleStroke { held: root.paddles >= 8; }
+    // A soft and a full pull share one moving face and one hinge. The
+    // two stages remain separate targets while trying the controls.
+    pure function depth(id:int, lit:bool) -> float {
+        if stage.pixels > 8192 || root.photo.width == 0 { return 0; }
+        if id == 15 { return r4.depth; }
+        if id == 16 { return l4.depth; }
+        if id == 17 { return r5.depth; }
+        if id == 18 { return l5.depth; }
+        if lit && (id <= 5 || (id >= 8 && id <= 14) || id == 19) { return 1; }
+        if lit && (id == 20 || id == 21) && root.pose[id == 21 ? 2 : 3].clicked { return 1; }
+        if id >= 22 && id <= 25 {
+            let pull = root.pose[4 + mod(id,2)];
+            if pull.active && pull.dx >= 8 { return pull.dx * 0.01; }
+        }
+        return 0;
+    }
+    pure callback locate(float, float, Paddles) -> int;
+    callback pick(int);
+    callback look(int);
+    callback measured(int);
+    // A face can reappear at a different size after editing on a smaller
+    // screen. Its initial width is already set when the change handler starts.
+    init => { root.measured(stage.pixels); }
+    min-width: 200px;
+    min-height: 120px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    clip: true;
+    // OLED and contrast themes keep the background flat.
+    if !Ink.high && !Ink.oled : Image {
+        property <float> w: root.width / 1px;
+        property <float> h: root.height / 1px;
+        width: 0.76px * Math.sqrt(self.w * self.w + self.h * self.h);
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: Highlight.spotlight;
+        image-fit: fill;
+        accessible-role: none;
+    }
+    private property <length> caption: root.title != "" ? 24px : 0px;
+    if root.title != "" : Muted {
+        y: max(0px, art.y + (art.height - stage.height * root.tall / 450) / 2 - 24px);
+        height: 24px; width: 100%;
+        text: root.title; font-size: 15px; font-weight: 600; horizontal-alignment: center;
+    }
+    art := Rectangle {
+        y: root.caption; height: parent.height - self.y;
+        clip: true;
+        stage := Rectangle {
+            width: min(parent.width * 800 / root.wide, parent.height * 800 / root.tall);
+            height: self.width * 450 / 800;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            property <int> pixels: round(self.width / 1phx);
+            changed pixels => {root.measured(self.pixels);}
+            Image { source: root.photo; width: 100%; height: 100%; image-fit: contain; }
+            photo-area := TouchArea {
+                property <int> at: self.has-hover ?
+                    root.locate(self.mouse-x * 800 / max(1px,self.width), self.mouse-y * 450 / max(1px,self.height),
+                        {r4:r4.depth, l4:l4.depth, r5:r5.depth, l5:l5.depth}) : -1;
+                mouse-cursor: self.at >= 0 ? pointer : default;
+                changed at => { root.look(self.at >= 0 ? root.points[self.at].id : -1); }
+                clicked => {
+                    if self.at >= 0 && self.at < root.points.length { root.pick(root.points[self.at].id); }
+                }
+            }
+            for p[i] in root.points : pad := Rectangle {
+                private property <bool> shown: (p.id != 24 && p.id != 25) || root.stages;
+                visible: self.shown;
+                x: stage.width * p.cap.left / 800;
+                y: stage.height * p.cap.top / 450;
+                width: stage.width * p.cap.wide / 800;
+                height: stage.height * p.cap.tall / 450;
+                private property <bool> selected: root.chosen == p.id || root.secondary == p.id;
+                private property <bool> close: root.near == p.id || keys.has-focus;
+                private property <color> rim: p.lit ? Ink.mint : keys.has-focus ? (Ink.high ? Ink.mint : white) :
+                    self.selected ? Ink.coral : self.close ? (Ink.high ? Ink.main : #edf2f8) : p.switcher ? Ink.shortcut(#83b9ff) : Ink.coral;
+                private property <bool> strong: p.lit || self.selected || self.close;
+                private property <int> control: p.id == 21 ? 2 : p.id == 20 ? 3 : p.id == 6 || p.id == 7 ? p.id - 6 : p.id == 22 || p.id == 23 ? p.id - 18 : -1;
+                private property <Position> pos: root.pose[max(0, self.control)];
+                private property <bool> moving-stick: self.control >= 0 && self.control < 2 && self.pos.active;
+                private property <float> depth: root.depth(p.id,p.lit);
+                forward-focus: keys;
+                accessible-role: button;
+                accessible-label: p.description;
+                accessible-action-default => { root.pick(p.id); }
+                keys := FocusScope {
+                    width: 0px; enabled: pad.shown;
+                    focus-changed-event => { root.look(self.has-focus ? p.id : -1); }
+                    key-pressed(e) => {
+                        if e.text == Key.Space || e.text == Key.Return { root.pick(p.id); return accept; }
+                        return reject;
+                    }
+                }
+                if pad.depth > 0 && p.id < 24 : Image {
+                    property <Overlay> shot: Highlight.press(root.front,i,pad.depth,root.photo,{
+                        width:stage.pixels, height:round(stage.height / 1phx),
+                        weight:clamp(stage.width / 390,1.5px,3.5px) / 1phx, tint:p.id >= 22 ? Ink.mint : pad.strong ? pad.rim : transparent,
+                    });
+                    x:self.shot.left * 1phx; y:self.shot.top * 1phx;
+                    width:self.shot.graphic.width * 1phx; height:self.shot.graphic.height * 1phx;
+                    source:self.shot.graphic;
+                    accessible-role:none;
+                }
+                if pad.shown && (pad.strong || p.changed || p.switcher) && !pad.moving-stick && pad.depth == 0 : Image {
+                    property <length> weight: clamp(stage.width / 390,1.5px,3.5px) * (keys.has-focus ? 1.4 : 1);
+                    x: -self.weight / 2; y: -self.weight / 2;
+                    width: round((parent.width + self.weight) / 1phx) * 1phx;
+                    height: round((parent.height + self.weight) / 1phx) * 1phx;
+                    opacity: pad.strong || Ink.high ? 1 : 0.55;
+                    source:Highlight.outline(root.front, i, {
+                        width:round(self.width / 1phx), height:round(self.height / 1phx),
+                        weight:self.weight / 1phx, tint:pad.rim,
+                    });
+                    accessible-role:none;
+                }
+                if pad.moving-stick : Image {
+                    // The projected grip can pass the stationary socket.
+                    // Leave room for the full diagonal throw and the rim.
+                    width: round((stage.width * 112 / 800) / 1phx) * 1phx;
+                    height: self.width;
+                    x: (p.cx - p.cap.left) * stage.width / 800 - self.width / 2;
+                    y: (p.cy - p.cap.top) * stage.width / 800 - self.height / 2;
+                    source: Highlight.stick(i, pad.pos, root.photo, {
+                        width: min(512, round(self.width / 1phx)), height: min(512, round(self.height / 1phx)),
+                        weight:clamp(stage.width / 390, 1.5px, 3.5px) / 1phx, tint:Ink.mint,
+                    });
+                    accessible-role:none;
+                }
+                if pad.control >= 2 && pad.control < 4 && pad.pos.active : Rectangle {
+                    // The touch surfaces are rotated 9° in opposite directions.
+                    private property <float> sine: p.id==21 ? 0.156 : p.id==20 ? -0.156 : 0;
+                    private property <float> cosine: 0.988;
+                    private property <float> ax: self.cosine * pad.pos.dx - self.sine * pad.pos.dy;
+                    private property <float> ay: self.sine * pad.pos.dx + self.cosine * pad.pos.dy;
+                    private property <length> radius: stage.width * 0.058;
+                    width: clamp(parent.width * 0.17,8px,13px); height: self.width;
+                    x: (parent.width - self.width) / 2 + self.ax * self.radius / 100;
+                    y: (parent.height - self.height) / 2 + self.ay * self.radius / 100;
+                    border-width: 2px; border-color: Ink.mint; border-radius: self.width / 2;
+                    accessible-role: none;
+                }
+                if pad.control >= 4 && pad.pos.active : Rectangle {
+                    width: max(26px, parent.width * 0.7); height: 6px;
+                    x: (parent.width - self.width) / 2; y: parent.height + stage.width * 11 / 800 + 3px;
+                    border-width: 1px; border-color: Ink.surface(#101116); border-radius: 3px;
+                    background: Ink.field;
+                    Rectangle {x:1px; y:1px; width:(parent.width - 2px) * pad.pos.dx / 100;
+                        height:4px; border-radius:2px; background:Ink.mint;}
+                    accessible-role: none;
+                }
+            }
+            // Beside a paddle, below everything else. The bumpers are on both
+            // pictures and only need one tag.
+            for p in root.points : Rectangle {
+                private property <bool> paddle: p.id >= 15 && p.id <= 18;
+                visible: p.note != "" && !(p.id == 24 || p.id == 25) && (root.front || (p.id != 4 && p.id != 5));
+                x: stage.width * (p.cx + (self.paddle ? (p.cx > 400 ? -25 : 25) : 0)) / 800;
+                y: stage.width * (p.cy + (self.paddle || p.id == 20 || p.id == 21 ? 0 : 24)) / 800;
+                width: 0px; height: 0px;
+                if parent.visible : Tag {
+                    text: p.note; shortcut: p.switcher;
+                    x: !parent.paddle ? -self.width / 2 : p.cx > 400 ? -self.width : 0px;
+                    y: -self.height / 2;
+                }
+            }
+        }
+    }
+}

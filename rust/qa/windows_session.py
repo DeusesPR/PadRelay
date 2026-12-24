@@ -433,11 +433,17 @@ def startup(exe, home, arguments):
             assert pid.value == self.pid
             return hwnd
 
+        def minimize(self):
+            win.require(win.post(self.h, 0x112, 0xF020, 0))
+            until("PadRelay to minimize", self.minimized)
+            time.sleep(0.4)  # the switch back to the game
+
         def players(self):
             win.require(win.post(self.tray_handle(), 0x8001, 1, 0x7B))
             until(
-                "the live player switcher", lambda: self.find() and not self.minimized()
+                "the Players page", lambda: self.find() and not self.minimized()
             )
+            time.sleep(0.5)
 
         def remove_panel(self):
             # Simulate Explorer announcing a new taskbar, with the
@@ -578,7 +584,8 @@ def run(exe, home, arguments, *, panel=None, reader=None):
                 "Pad 3 opened the editor. All pads and the shared key returned to neutral."
             )
             if reader:
-                game_client(exe, home, reader, report, direct=False)
+                # A game that starts now gets the mapped controller only.
+                game_client(exe, home, reader, report, direct="--steam-input" not in arguments)
             step(6)
             step(7)
             step(8)
@@ -609,46 +616,46 @@ def run(exe, home, arguments, *, panel=None, reader=None):
                 "Replug and USB/IP reconnect preserved the other player's held input."
             )
 
+            neutral = [0, 2, 0, 2, 0, 2]
             if arguments == ("--play",):
-                # Opening the ordinary editor intentionally pauses play.
-                # The tray's Player profiles command must leave it running.
+                # The tray opens Players. PadRelay is in front, so all input
+                # stops, and it comes back with the player's own controls.
                 file = home / "PadRelay-Next/preferences.json"
                 before = file.read_bytes()
                 app.players()
                 app.resize(800, 400)
-                app.click(640, 117)  # Pad 1
-                app.click(640, 244)  # Circuit
+                recovered.expect()
+                replacement.expect()
+                assert keys() == neutral
+                app.click(630, 173)  # Pad 1
+                app.click(630, 304)  # Circuit
+                app.minimize()
                 step(16)
                 recovered.expect(0x8000)
-                replacement.expect(buttons_b)
+                assert keys() == neutral, "A button held since before was replayed"
                 step(17)
                 recovered.expect()
-                app.click(552, 24)  # All automatic
+                app.players()
+                app.click(218, 67)  # Everyone follows the game
+                app.minimize()
                 step(18)
                 recovered.expect(buttons_b)
-                replacement.expect(buttons_b)
                 step(19)
                 recovered.expect()
-                assert keys() == [0, 2, 0, 2, 0]
+                neutral += [0, 2]
+                assert keys() == neutral
                 assert file.read_bytes() == before
-                app.click(88, 24)  # Back minimizes without ending play
-                until("player switcher to minimize", app.minimized)
-                replacement.expect(buttons_b)
                 # Lose the tray immediately before Close. The normal editor
                 # tick need not have refreshed its cached tray state yet.
                 app.remove_panel()
-                print(
-                    "Live profile changes left Pad 4, shared keys and saved controls intact."
-                )
+                print("One player got a game's controls and gave them back. Nothing was saved.")
 
-            # Request a normal close while Pad 4 is still held. A pending read
-            # must see the release before the socket goes away.
+            # Pad 4 can still hold its button. A pending read must see the
+            # release before the socket goes away.
             win.require(win.post(app.h, 0x10, 0, 0))
             replacement.expect()
             assert win.wait(app.proc, 5000) == 0, "Editor did not shut down"
-            until(
-                "shared key release on shutdown", lambda: keys() == [0, 2, 0, 2, 0, 2]
-            )
+            until("shared key release on shutdown", lambda: keys() == neutral)
             print("Windows relay and controller shortcut checks passed.")
     finally:
         app.finish()

@@ -7,7 +7,7 @@
   <summary>Remap the 2026 Steam Controller for games and desktop use</summary>
   <description>
     <p>
-      PadRelay 2.1.0 is a native Linux controller
+      PadRelay 2.2.0 is a native Linux controller
       editor. It is a separate package from the PadRelay Legacy desktop build.
       Installing it leaves PadRelay Legacy, its menu entry and its udev rules in place.
     </p>
@@ -19,7 +19,7 @@
       Steam Controller hidraw devices.
     </p>
     <p>
-      Offline editing and the in-app Test view are available without a controller.
+      Offline editing and the Test controls screen are available without a controller.
       Try controls offline, import a Steam layout or share controls with
       Windows users. Use either trackpad as a mouse or stick and choose
       a shortcut for gyro aiming.
@@ -36,6 +36,7 @@
     <category>HardwareSettings</category>
   </categories>
   <releases>
+    <release version="2.2.0" date="2026-12-24" type="stable"/>
     <release version="2.1.0" date="2026-12-23" type="stable"/>
     <release version="2.0.10" date="2026-12-19" type="stable"/>
     <release version="2.0.9" date="2026-12-19" type="stable"/>

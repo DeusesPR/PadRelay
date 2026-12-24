@@ -186,9 +186,9 @@ impl Panel {
                 w.set_page("sounds".into());
                 self.message.clear();
                 w.set_hint(if job.finder.is_some() {
-                    "Save this clip to use it for Find. Your automatic sounds will stay the same."
+                    "Save this clip to use it for Find my controller. Your other sounds stay the same."
                 } else {
-                    "Preview your selection before saving it to the local library."
+                    "Listen to it first, then save it."
                 }.into());
             }
             Err(e) => {
@@ -243,7 +243,7 @@ impl Editor {
     fn protect_holds(&mut self, w: &App) {
         if self.client.is_none()
             || !self.sounds.settings.cue(Event::SteamHold).enabled
-            || w.get_playing()
+            || self.presence.playing
         {
             return;
         }
@@ -340,7 +340,7 @@ impl Editor {
     }
 
     pub(super) fn change_sound(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
-        if w.get_page() != "sounds" || w.get_playing() || self.sounds.loader.is_some() {
+        if w.get_page() != "sounds" || self.sounds.loader.is_some() {
             return Ok(());
         }
         if key == "sound-event" && self.sounds.trim.is_none() {
@@ -499,7 +499,7 @@ impl Editor {
                 "Choose a clearer sound. This clip didn’t produce an audible haptic signal.".into(),
             ),
             FindStatus::Disconnected => w.set_hint("The controller disconnected.".into()),
-            _ => w.set_hint("Couldn’t play that clip. Check PadRelay input or try USB-C.".into()),
+            _ => w.set_hint("Couldn’t play that clip. Try it with a USB-C cable.".into()),
         }
         self.refresh_sounds(w);
     }
@@ -597,7 +597,7 @@ impl Editor {
             self.reload_finder();
             self.leave_sounds(w);
             self.locator_command(w, "locator")?;
-            w.set_hint("Clip saved. Choose Find to ring your controller.".into());
+            w.set_done("Clip saved. Choose Find to ring your controller.".into());
             return Ok(());
         }
         self.sounds.trim = None;
@@ -632,7 +632,7 @@ impl Editor {
         let next = store.remove_clip(&self.sounds.settings, id)?;
         self.adopt_events(w, next)?;
         self.sounds.select(&self.book.store);
-        w.set_hint("Clip removed. Your original file is unchanged.".into());
+        w.set_done("Clip removed. Your own file is still there.".into());
         Ok(())
     }
 

@@ -112,7 +112,7 @@ impl Version {
         w.set_signin_action(self.signin.primary_action_label().into());
         w.set_signin_status(
             if self.offline {
-                "Sign-in controller settings are unavailable in offline preview."
+                "Signing in with the controller isn’t available in this preview."
             } else {
                 self.signin.summary()
             }
@@ -202,7 +202,6 @@ impl Version {
             reviewing: self.reviewing,
             problem: self.problem.as_str().into(),
             notes: updates.notes().into(),
-            playing: w.get_playing(),
             ..Default::default()
         };
         if let Some(p) = self.current(updates) {
@@ -357,9 +356,7 @@ impl Version {
                                 }
                             }
                         } else {
-                            self.problem = if cfg!(windows) && w.get_playing() {
-                                "Download verified. Stop playing, then choose Install & restart."
-                            } else if cfg!(windows) {
+                            self.problem = if cfg!(windows) {
                                 "Download verified. Choose Install & restart when you are ready."
                             } else {
                                 "Download verified. Choose Open package when you are ready."
@@ -373,12 +370,7 @@ impl Version {
                         ready = Some(saved);
                     } else {
                         self.saved = Some(saved);
-                        self.problem = if cfg!(windows) && w.get_playing() {
-                            "Download verified. Stop playing, then choose Install & restart."
-                        } else {
-                            "Setup was paused. Reopen it when you are ready."
-                        }
-                        .into();
+                        self.problem = "Setup was paused. Reopen it when you are ready.".into();
                     }
                 }
                 Err(e) => {
@@ -463,7 +455,7 @@ impl Editor {
             w.set_page("settings".into());
             self.version.refresh_signin_status(w);
             self.version.refresh(w);
-            w.set_hint("Changes here apply right away.".into());
+            w.set_hint("".into());
             return Ok(());
         }
         if matches!(cmd, "update-signin" | "update-signin-disable") {
@@ -514,9 +506,11 @@ impl Editor {
                 open_link(page)?;
             }
             "update-download" => {
-                // Downloading while playing is fine; installing waits.
-                if !can_open && !self.can_download_update(w) {
-                    return Err("Save or undo your edits before downloading an update.".into());
+                if !can_open {
+                    return Err(
+                        "Your last changes could not be saved yet. Fix that before you update."
+                            .into(),
+                    );
                 }
                 return self.version.begin(w, false);
             }
@@ -618,25 +612,18 @@ impl Editor {
         self.route.drain_change();
         self.client = None;
         self.pointer = Default::default();
-        w.set_playing(false);
+        self.presence.stopped();
         self.opening = false;
         self.players.matcher = None;
         self.snapshot = super::Snapshot::default();
         self.status(w);
     }
 
-    /// Installing on Windows closes PadRelay and its virtual controller, so it
-    /// also waits until the player stops playing. Downloading does not.
+    /// Installing on Windows closes PadRelay, so everything must be saved.
     pub(super) fn can_open_update(&self, w: &App) -> bool {
-        self.can_download_update(w) && !(cfg!(windows) && w.get_playing())
-    }
-
-    fn can_download_update(&self, w: &App) -> bool {
         !self.shell.offline
-            && !self.opening
             && !self.book.dirty()
-            && !w.get_creating()
-            && !w.get_ask_resume()
+            && self.presence.here()
             && w.get_page() == "release"
     }
 }
@@ -717,7 +704,7 @@ fn take_attempt(file: &Path) -> Option<Outcome> {
 fn outcome(attempt: &Attempt, running: &str) -> Outcome {
     if attempt.change.is_some() {
         return Outcome {
-            note: "Setup is done. Check setup shows the result.".into(),
+            note: "Setup is done. Here is what it changed.".into(),
             failed: false,
             log: None,
             check: true,

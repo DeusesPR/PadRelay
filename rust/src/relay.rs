@@ -362,7 +362,7 @@ impl Play {
         reset: [bool; SLOTS],
     ) -> Result<(), String> {
         if profiles.iter().any(|&n| lib.profile(n).is_none()) {
-            return Err("That game profile no longer exists. Reopen PadRelay.".into());
+            return Err("That game’s controls no longer exist. Quit PadRelay in Settings, then open it again.".into());
         }
         for (slot, &profile) in profiles.iter().enumerate() {
             let p = &mut self.players[slot];
@@ -894,7 +894,6 @@ struct Session {
 
 impl Session {
     fn pause(&mut self, player: Option<usize>, input: &mut Input) -> Result<(), String> {
-        self.direct_play = None;
         #[cfg(target_os = "linux")]
         {
             self.hotplug = None;
@@ -1037,7 +1036,7 @@ impl Session {
                     self.direct_play = crate::game_launch::mark_playing();
                     if self.direct_play.is_none() {
                         notify(Notice::Warning(
-                            "The Steam launch option couldn't detect Play. Use Tools → Controller input → Fix double input to launch an SDL game directly.".into(),
+                            "The Steam launch option can’t tell that you’re playing. Open Settings, then One press does two things, to start the game from there.".into(),
                         ))?;
                     }
                 }

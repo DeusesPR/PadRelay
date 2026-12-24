@@ -50,7 +50,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Launch, &'stati
                 let number = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .ok_or("Choose the number of a saved profile.")?;
+                    .ok_or("Choose the number of a saved game.")?;
                 launch.target = Target::Profile(number);
             }
             Some(option @ ("--review-layout" | "--review-sound")) if start => {
@@ -68,7 +68,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Launch, &'stati
                 launch.target = Target::Terminal;
                 break; // Keep subcommand flags with their original command.
             }
-            _ => return Err("Unexpected or conflicting editor option."),
+            _ => return Err("PadRelay does not know this option, or it does not fit the others."),
         }
     }
     if launch.target == Target::Play && launch.access == Access::Offline {

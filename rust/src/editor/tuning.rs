@@ -10,7 +10,7 @@ const TOUCH: [usize; 6] = [26, 27, 24, 25, 30, 31];
 
 impl Editor {
     pub(super) fn open_axis(&mut self, w: &App, index: usize) {
-        if index >= axis::N || w.get_playing() || w.get_testing() || w.get_creating() {
+        if index >= axis::N || w.get_testing() || w.get_creating() {
             return;
         }
         self.close_panel(w);
@@ -20,9 +20,8 @@ impl Editor {
         w.set_axis_index(index as i32);
         w.set_tuning(true);
         w.set_details(true);
+        w.set_hint("".into());
         self.refresh(w);
-        let a = self.book.profile().layout.axis(self.layer, index);
-        w.set_hint(format!("{}   →   {}", axis::LABELS[index], a.target.label()).into());
     }
 
     pub(super) fn digital_page(&mut self, w: &App, id: usize) {
@@ -38,11 +37,9 @@ impl Editor {
         w.set_family(family(b.output));
         self.refresh(w);
         w.set_hint(if paired_tap {
-            "Hold the other shortcut button first, then tap this one.".into()
-        } else if w.get_reserved().is_empty() {
-            format!("{}   →   {}", NAMES[id], binding_text(b)).into()
+            "Hold the other button of the set first, then tap this one.".into()
         } else {
-            "This control switches sets.".into()
+            "".into()
         });
     }
 
@@ -60,7 +57,6 @@ impl Editor {
         let l = &self.book.profile().layout;
         let a = l.axis(self.layer, index);
         let options = axis::targets(index);
-        w.set_axis_label(axis::LABELS[index].into());
         w.set_targets(strings(options.iter().map(|target| target.label())));
         w.set_axis_target(options.iter().position(|t| *t == a.target).unwrap_or(0) as i32);
         w.set_axis_active(a.target != Target::Off);
@@ -80,14 +76,14 @@ impl Editor {
             });
             w.set_gyro_pad_note(if let Some(id) = editor {
                 format!(
-                    "{} also opens PadRelay. Remove that action to aim without opening the editor.",
+                    "{} also opens PadRelay. Give it something else to do first.",
                     activation::label(id)
                 )
                 .into()
             } else if gyro.includes(10) && l.digital(self.layer, 10).output == 11 {
-                "Steam still sends Xbox Guide. Change its action if it opens an overlay.".into()
+                "Steam still presses Guide too. Change what it does if something opens.".into()
             } else {
-                "Pick a button on the diagram. It keeps its normal action.".into()
+                "Pick a button here or on the picture. It keeps doing what it does now.".into()
             });
         }
         w.set_directions(if a.target.directional() {
@@ -97,10 +93,6 @@ impl Editor {
         });
         w.set_axis_main(MAIN.get(index).map_or(-1, |&id| id as i32));
         w.set_axis_touch(TOUCH.get(index).map_or(-1, |&id| id as i32));
-        if matches!(index, 2 | 3) {
-            w.set_stage_soft(binding_text(l.digital(self.layer, TOUCH[index])).into());
-            w.set_stage_full(binding_text(l.digital(self.layer, MAIN[index])).into());
-        }
         w.set_values(model(
             [
                 a.deadzone as i32,
@@ -127,12 +119,7 @@ impl Editor {
         }
     }
     fn set_option(&mut self, w: &App, key: usize, value: i32) -> Result<(), String> {
-        if w.get_playing()
-            || w.get_testing()
-            || !w.get_details()
-            || self.opening
-            || w.get_ask_resume()
-        {
+        if w.get_testing() || !w.get_details() {
             return Ok(());
         }
         let index = w.get_axis_index() as usize;
@@ -194,26 +181,10 @@ impl Editor {
         let l = &mut self.book.profile_mut().layout;
         l.change_axis(self.layer, index, a)?;
         self.refresh(w);
-        let hint = match key {
-            0 if index == 6 && a.target == Target::Mouse => {
-                "Lower the threshold for finer aim. Raise it if the pointer drifts at rest.".into()
-            }
-            0 if matches!(index, 4 | 5) && a.target == Target::Mouse => {
-                "Raise the filter if the pointer moves when your finger is still.".into()
-            }
-            9 if a.radial && !matches!(index, 2 | 3) => {
-                "Circular response keeps your aim angle on diagonals.".into()
-            }
-            9 if a.radial => {
-                "Gentler curves make the difference from linear travel smaller.".into()
-            }
-            10 => format!(
-                "Directions start at {}% travel, outside the deadzone.",
-                a.threshold.max(a.deadzone)
-            ),
-            _ => format!("{}   →   {}", axis::LABELS[index], a.target.label()),
-        };
-        w.set_hint(hint.into());
+        // The panel already explains the sliders and shows what they do.
+        if key == 8 {
+            w.set_done(map::now_moves(index, a.target).into());
+        }
         Ok(())
     }
 
@@ -221,11 +192,8 @@ impl Editor {
         if !w.get_gyro_setup()
             || !w.get_tuning()
             || w.get_axis_index() != 6
-            || w.get_ask_resume()
             || !w.get_page().is_empty()
-            || self.opening
             || w.get_testing()
-            || w.get_playing()
         {
             return Ok(());
         }
@@ -239,7 +207,7 @@ impl Editor {
             }
             "gyro-mouse" if value < 5 => a.set(activation::MOUSE_START + value, true)?,
             "gyro-remove" => {
-                let id = a.members().nth(value).ok_or("Choose an input to remove.")?;
+                let id = a.members().nth(value).ok_or("Choose a button to remove.")?;
                 a.set(id, false)?;
             }
             "gyro-always" => *a = Default::default(),
@@ -250,10 +218,10 @@ impl Editor {
                 2 => Behavior::Pause,
                 _ => return Err("Choose how to activate the gyro.".into()),
             }),
-            _ => return Err("Choose a gyro control from the list.".into()),
+            _ => return Err("Choose a button from the list.".into()),
         }
         if before == *a {
-            w.set_hint("That input is already selected.".into());
+            w.set_hint("That one is already chosen.".into());
             return Ok(());
         }
         self.record();
@@ -262,7 +230,6 @@ impl Editor {
             .layout
             .set_axis(self.layer, 6, gyro)?;
         self.refresh(w);
-        w.set_hint(gyro.activation.summary().into());
         Ok(())
     }
 

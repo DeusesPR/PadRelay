@@ -1,4 +1,4 @@
-import { Choice, Check, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider, Segments } from "common.slint";
+import { Line, Choice, Check, Ink, Slider, Label, Muted, KeyButton, Field, Divider, Segments } from "common.slint";
 
 export component StepSlider inherits VerticalLayout {
     in property <string> title;
@@ -40,7 +40,6 @@ export component AxisTabs inherits VerticalLayout {
     callback page(int);
     spacing:5px;
     Segments {
-        dense:true;
         items:root.trigger ? ["Analog","Soft pull","Full pull"] : ["Move","Click","Touch"];
         current:root.tuning ? 0 : root.chosen==(root.trigger ? root.touch-input : root.main-input) ? 1 :
             root.chosen==(root.trigger ? root.main-input : root.touch-input) ? 2 : -1;
@@ -56,78 +55,112 @@ export component AxisTabs inherits VerticalLayout {
     }
 }
 
-export component AxisPanel inherits VerticalLayout {
-    in property <bool> tight;
+// What moving a stick, a pad, a trigger or the whole controller does.
+export component MovePanel inherits VerticalLayout {
+    in property <bool> short;
+    // 0 and 1 are the sticks, 2 and 3 the triggers, 4 and 5 the pads, 6 the gyro.
     in property <int> axis-index;
     in property <[string]> targets;
-    in property <[string]> activators;
-    in property <bool> gyro-advanced;
-    in property <string> gyro-summary;
-    callback configure-gyro();
-    in property <[int]> values;
     in property <int> target;
     in property <bool> active;
+    in property <[int]> values;
     in property <bool> mouse-output;
     in property <float> gyro-step;
-    private property <bool> gyro-mouse:mouse-output && axis-index==6;
-    private property <bool> pad-mouse:mouse-output && (axis-index==4 || axis-index==5);
-    in property <bool> base;
-    in property <string> soft-action;
-    in property <string> full-action;
-    private property <bool> trigger:axis-index==2 || axis-index==3;
-    callback adjust(int,int);
+    in property <string> gyro-summary;
+    in property <bool> gyro-advanced;
+    in property <bool> changed;
+    in property <bool> main;
+    in-out property <bool> fine;
+    private property <bool> trigger: axis-index == 2 || axis-index == 3;
+    private property <bool> gyro: axis-index == 6;
+    private property <bool> gyro-mouse: mouse-output && gyro;
+    private property <bool> pad-mouse: mouse-output && (axis-index == 4 || axis-index == 5);
+    callback adjust(int, int);
     callback reset();
-    spacing:root.tight?7px:12px;
-    Field {
-        title:root.trigger?"Analog travel":root.axis-index==6?"Gyro output":"Send movement to";
-        Choice {field-label:parent.title; model:root.targets; selection:root.target;chosen(index)=>{root.adjust(8,index);}}
+    callback choose-button();
+    spacing: root.short ? 8px : 12px;
+    if !root.fine : Label {
+        text: root.gyro ? "Tilting moves" : root.trigger ? "Pulling it moves" : root.axis-index < 2 ? "Moving it controls" : "Swiping it controls";
+        font-weight: 600;
     }
-    if root.axis-index==6 && root.active : VerticalLayout {
-        spacing:5px;
-        Muted {text:"Activate gyro";}
-        HorizontalLayout {
-            spacing:6px;
-            if !root.gyro-advanced : Choice {field-label: "Activate gyro"; model:root.activators;selection:root.values[7];chosen(index)=>{root.adjust(7,index);}}
-            if root.gyro-advanced : Label {text:root.gyro-summary;wrap:word-wrap;horizontal-stretch:1;font-size:14px;}
-            KeyButton {
-                title:root.gyro-advanced ? "Edit…" : "More…";compact:true;width:72px;
-                accessible-label:"Customize gyro activation";hit=>{root.configure-gyro();}
+    // Two in a row. The last one of an odd list stays in its own column.
+    if !root.fine : VerticalLayout {
+        spacing: 6px;
+        for _[row] in ceil(root.targets.length / 2) : HorizontalLayout {
+            height: root.short ? 34px : 42px; spacing: 6px;
+            for side in 2 : Rectangle {
+                private property <int> at: row * 2 + side;
+                horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
+                if self.at < root.targets.length : KeyButton {
+                    width: 100%; height: 100%;
+                    title: root.targets[parent.at]; primary: root.target == parent.at;
+                    hit => { root.adjust(8, parent.at); }
+                }
             }
         }
     }
-    if root.trigger : VerticalLayout {
-        spacing:9px;
-        Muted {text:"Soft   ·   "+root.soft-action+"\nFull     ·   "+root.full-action; wrap:word-wrap;}
-        StepSlider {title:"Soft pull";min-value:1;max-value:99;number:root.values[2];adjust(n)=>{root.adjust(2,n);}}
-        StepSlider {title:"Full pull";min-value:1;number:root.values[3];adjust(n)=>{root.adjust(3,n);}}
+    if !root.fine && root.active && !root.trigger : StepSlider {
+        title: "Speed"; min-value: 1; max-value: 300; number: root.values[1];
+        adjust(n) => { root.adjust(1, n); }
+    }
+    if !root.fine && root.trigger : VerticalLayout {
+        spacing: 8px;
         Divider {}
+        StepSlider { title: "Soft pull starts at"; min-value: 1; max-value: 99; number: root.values[2]; adjust(n) => { root.adjust(2, n); } }
+        StepSlider { title: "Full pull starts at"; min-value: 1; number: root.values[3]; adjust(n) => { root.adjust(3, n); } }
     }
-    if root.active : VerticalLayout {
-        spacing:root.tight?7px:11px;
-        StepSlider {
-            title:root.gyro-mouse ? "Stillness threshold" : root.pad-mouse ? "Touch noise filter" : "Deadzone";
-            unit:root.gyro-mouse ? "°/s" : "%";
-            display-scale:root.gyro-mouse ? root.gyro-step : 1;
-            max-value:95;number:root.values[0];adjust(n)=>{root.adjust(0,n);}
+    if !root.fine && root.gyro && root.active : VerticalLayout {
+        spacing: 6px;
+        Label { text: "When it works"; font-weight: 600; height: 26px; }
+        for row in [[0, 25], [32, -1]] : HorizontalLayout {
+            height: root.short ? 34px : 42px; spacing: 6px;
+            // The number is the button that turns the gyro on. 0 is always.
+            for when in row : KeyButton {
+                private property <bool> other: when < 0;
+                width: (parent.width - 6px) / 2; type-size: 13.5px;
+                title: when == 0 ? "Always" : when == 25 ? "While L2 is held" : when == 32 ? "Touching right pad" : "Choose a button…";
+                primary: self.other ? root.gyro-advanced || (root.values[7] != 0 && root.values[7] != 25 && root.values[7] != 32) :
+                    !root.gyro-advanced && root.values[7] == when;
+                hit => { if self.other { root.choose-button(); } else { root.adjust(7, when); } }
+            }
         }
-        StepSlider {title:"Sensitivity"; min-value:1;max-value:300;number:root.values[1];adjust(n)=>{root.adjust(1,n);}}
-        Field {title:"Response curve";Choice {field-label: "Response curve"; model:["Linear","Precision","Aggressive"];selection:root.values[4];chosen(index)=>{root.adjust(4,index);}}}
-        if (!root.trigger && !root.gyro-mouse && !root.pad-mouse) || root.values[4]!=0 : Check {
-            text:root.trigger?"Gentler curve":"Circular response";
-            value:root.values[8]>0;changed-to(v)=>{root.adjust(9,v?1:0);}
-        }
-        if (root.axis-index==4 || root.axis-index==5) && root.values[8]>0 && root.values[9]>0 : StepSlider {
-            title:"Direction threshold";number:root.values[3];adjust(n)=>{root.adjust(10,n);}
-        }
-        if !root.trigger : HorizontalLayout {
-            spacing:10px;
-            Check {text:"Invert X";value:root.values[5]>0;changed-to(v)=>{root.adjust(5,v?1:0);}}
-            Check {text:"Invert Y";value:root.values[6]>0;changed-to(v)=>{root.adjust(6,v?1:0);}}
+        if root.values[7] != 0 || root.gyro-advanced : Muted { text: root.gyro-summary; wrap: word-wrap; }
+    }
+    if !root.fine && root.active : Divider {}
+    if !root.fine && root.active : Line { title: "Fine tuning"; next: true; hit => { root.fine = true; } }
+
+    if root.fine : StepSlider {
+        title: root.gyro-mouse ? "Ignore movement slower than" : root.pad-mouse ? "Ignore a resting finger" : "Deadzone";
+        unit: root.gyro-mouse ? "°/s" : "%";
+        display-scale: root.gyro-mouse ? root.gyro-step : 1;
+        max-value: 95; number: root.values[0]; adjust(n) => { root.adjust(0, n); }
+    }
+    if root.fine : Muted {
+        text: root.gyro-mouse ? "Raise it if the pointer drifts while you hold still." : root.pad-mouse ? "Raise it if the pointer moves while your finger rests." :
+            "Movement smaller than this does nothing."; wrap: word-wrap;
+    }
+    if root.fine && root.trigger : StepSlider {
+        title: "Speed"; min-value: 1; max-value: 300; number: root.values[1]; adjust(n) => { root.adjust(1, n); }
+    }
+    if root.fine : Field {
+        title: "Response";
+        Segments {
+            items: ["Even", "Precise", "Fast"]; current: root.values[4];
+            picked(index) => { root.adjust(4, index); }
         }
     }
-    if !root.active : Muted {
-        text:root.trigger ? "Choose Soft pull or Full pull above to assign an action." : root.axis-index==6 ? "Choose a stick or mouse movement to aim by tilting the controller." : "Movement is off. You can still assign separate click and touch actions.";
-        wrap:word-wrap;
+    if root.fine && ((!root.trigger && !root.gyro-mouse && !root.pad-mouse) || root.values[4] != 0) : Check {
+        text: root.trigger ? "Gentler" : "Same speed in every direction";
+        value: root.values[8] > 0; changed-to(v) => { root.adjust(9, v ? 1 : 0); }
     }
-    KeyButton {compact:root.tight;title:root.base ? "Reset movement" : "Use Base movement"; quiet:true;hit=>{root.reset();}}
+    if root.fine && (root.axis-index == 4 || root.axis-index == 5) && root.values[8] > 0 && root.values[9] > 0 : StepSlider {
+        title: "Directions start at"; number: root.values[3]; adjust(n) => { root.adjust(10, n); }
+    }
+    if root.fine && !root.trigger : Check { text: "Swap left and right"; value: root.values[5] > 0; changed-to(v) => { root.adjust(5, v ? 1 : 0); } }
+    if root.fine && !root.trigger : Check { text: "Swap up and down"; value: root.values[6] > 0; changed-to(v) => { root.adjust(6, v ? 1 : 0); } }
+
+    if root.changed && !root.fine : HorizontalLayout {
+        alignment: start;
+        KeyButton { title: root.main ? "Back to normal" : "Same as Main"; hit => { root.reset(); } }
+    }
 }

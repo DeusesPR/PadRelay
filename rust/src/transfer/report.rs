@@ -2,7 +2,7 @@ mod changes;
 use super::Proposal;
 use crate::{
     axis::{self, Axis, Curve, Target},
-    labels::{NAMES, binding_text, control_name, switch_text},
+    labels::{NAMES, binding_text, switch_text},
     layout::Layout,
 };
 pub use changes::changes;
@@ -34,7 +34,7 @@ fn analog(a: Axis, index: usize) -> String {
     let mut parts = vec![a.target.label().to_string()];
     if matches!(index, 2 | 3) {
         parts.push(format!(
-            "Soft {}%, full {}%",
+            "Soft pull at {}%, full pull at {}%",
             a.soft_threshold(),
             a.threshold
         ));
@@ -44,30 +44,35 @@ fn analog(a: Axis, index: usize) -> String {
             parts.push(a.deadzone_text(index));
         }
         if a.sensitivity != 100 {
-            parts.push(format!("Sensitivity {}%", a.sensitivity));
+            parts.push(format!("Speed {}%", a.sensitivity));
         }
-        if a.curve != Curve::Linear {
-            parts.push(a.curve.label().to_string());
+        match a.curve {
+            Curve::Linear => {}
+            Curve::Precision => parts.push("Precise response".into()),
+            Curve::Aggressive => parts.push("Fast response".into()),
         }
         let relative_mouse = a.target == Target::Mouse && matches!(index, 4..=6);
         if a.radial && (!relative_mouse || a.curve != Curve::Linear) {
             parts.push(
                 if matches!(index, 2 | 3) {
-                    "Gentle curve"
+                    "Gentler"
                 } else {
-                    "Circular response"
+                    "Same speed in every direction"
                 }
                 .into(),
             );
             if a.threshold != 0 && a.target.directional() {
-                parts.push(format!("Direction at {}%", a.threshold.max(a.deadzone)));
+                parts.push(format!(
+                    "Directions start at {}%",
+                    a.threshold.max(a.deadzone)
+                ));
             }
         }
         if a.invert_x {
-            parts.push("Invert X".into());
+            parts.push("Left and right swapped".into());
         }
         if a.invert_y {
-            parts.push("Invert Y".into());
+            parts.push("Up and down swapped".into());
         }
         if !a.activation.is_always() {
             parts.push(a.activation.summary());
@@ -82,22 +87,10 @@ fn visible(layout: &Layout, layer: usize, id: usize) -> bool {
             || axis::source_axis(id).is_some_and(|a| layout.axis(layer, a).target.directional()))
 }
 
-fn button_name(id: usize) -> &'static str {
-    match id {
-        6 => "Left stick click",
-        7 => "Right stick click",
-        20 => "Right pad click",
-        21 => "Left pad click",
-        22 => "L2 full pull",
-        23 => "R2 full pull",
-        _ => control_name(id),
-    }
-}
-
 fn action(layout: &Layout, layer: usize, id: usize) -> String {
     let mut text = binding_text(layout.digital(layer, id));
     if layout.switch_for(id).is_some() && layout.digital(layer, id).output != 0 {
-        text.push_str("  ·  Short tap");
+        text.push_str("  ·  Quick tap only");
     }
     text
 }
@@ -108,38 +101,39 @@ fn preface(p: &Proposal) -> Vec<ReviewLine> {
     let mut rows = Vec::new();
     if l.uses_desktop() {
         rows.push(item(
-            "Desktop input",
-            "Sends keyboard or mouse input during play.",
+            "Keyboard and mouse",
+            "Can press keys and move the mouse while you play.",
             Note,
         ));
     }
     if l.uses_big_picture() {
         rows.push(item(
             "Steam Big Picture",
-            "Can open Steam Big Picture Mode during play.",
+            "Can open Steam Big Picture while you play.",
             Note,
         ));
     }
     for note in &p.warnings {
-        rows.push(item("Review", note, Note));
+        rows.push(item("Check this", note, Note));
     }
     if p.has_audio() {
         let detail = if p.attachments() > 0 {
             format!(
-                "{} attached. Leave custom sounds off to use the built-in chime.",
+                "{} attached. Without them you hear the built-in chime.",
                 p.attachments()
             )
         } else if p.earlier_sounds.is_some() {
-            "Turn on custom sounds to copy matching WAVs from the earlier app. Otherwise this layout uses the built-in chime.".into()
+            "They can be copied from the earlier app. Without them you hear the built-in chime."
+                .into()
         } else {
-            "Use local sound files where available, or the built-in chime.".into()
+            "Uses the sound files on this PC if they are there, or the built-in chime.".into()
         };
         rows.push(item("Custom sounds", &detail, Control));
     }
     rows
 }
 
-/// Effective overrides for each set, followed by the complete Base mapping.
+/// What each set changes, followed by everything in the main one.
 pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
     use LineKind::*;
     let mut rows = preface(p);
@@ -156,10 +150,10 @@ pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
         if let Some(shortcut) = l.switch(layer) {
             rows.push(item(&switch_text(shortcut, &names[layer]), "", Heading));
             if let Some(cue) = l.cue(layer) {
-                rows.push(item("Feedback", &cue.summary(), Control));
+                rows.push(item("When it turns on", &cue.summary(), Control));
             }
         } else {
-            rows.push(item("Base controls", "", Heading));
+            rows.push(item("Main buttons", "", Heading));
         }
         let start = rows.len();
         for (i, axis) in l.axes(layer).into_iter().enumerate() {
@@ -171,7 +165,7 @@ pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
             }
             rows.push(item(axis::LABELS[i], &analog(axis, i), Control));
         }
-        for id in 0..NAMES.len() {
+        for (id, name) in NAMES.into_iter().enumerate() {
             let b = l.digital(layer, id);
             if !visible(l, layer, id) {
                 continue;
@@ -182,12 +176,10 @@ pub fn lines(p: &Proposal) -> Vec<ReviewLine> {
             if b.output == 0 && id >= 15 && (layer == 0 || l.digital(0, id).output == 0) {
                 continue;
             }
-            let label = button_name(id);
-            let text = action(l, layer, id);
-            rows.push(item(label, &text, Control));
+            rows.push(item(name, &action(l, layer, id), Control));
         }
         if start == rows.len() {
-            rows.push(item("Controls", "Same as Base", Control));
+            rows.push(item("Buttons", "Same as Main", Control));
         }
     }
     rows
@@ -210,9 +202,9 @@ mod tests {
             ..Axis::stock(6)
         };
         let detail = analog(gyro, 6);
-        assert!(detail.contains("Stillness threshold 1.25°/s"));
-        assert!(!detail.contains("Circular"));
-        assert!(analog(gyro, 5).contains("Touch noise filter 5%"));
+        assert!(detail.contains("slower than 1.25°/s"));
+        assert!(!detail.contains("every direction"));
+        assert!(analog(gyro, 5).contains("resting finger 5%"));
         assert!(analog(gyro, 1).contains("Deadzone 5%"));
         let stick = Axis {
             target: Target::RightStick,
@@ -247,19 +239,23 @@ mod tests {
                 .iter()
                 .any(|r| r.title.contains("Driving") && r.title.contains("250 ms"))
         );
-        assert!(report.iter().any(|r| r.detail.contains("Short tap")));
+        assert!(report.iter().any(|r| r.detail.contains("Quick tap only")));
         assert_eq!(
             report
                 .iter()
-                .filter(|r| r.detail.contains("Rapid toggle 19/s"))
+                .filter(|r| r.detail.contains("turbo toggle 19/s"))
                 .count(),
             1
         );
         assert!(
             report
                 .iter()
-                .any(|r| r.title == "Steam" && r.detail.contains("editor"))
+                .any(|r| r.title == "Steam" && r.detail.contains("Open PadRelay"))
         );
-        assert!(report.iter().all(|r| r.title != "RS left"));
+        assert!(
+            report
+                .iter()
+                .all(|r| !r.title.starts_with("Right stick left"))
+        );
     }
 }

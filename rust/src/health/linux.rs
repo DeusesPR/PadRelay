@@ -241,9 +241,9 @@ fn automatic_access() -> Line {
     let detail = if !Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
         "Automatic protection needs cgroup v2. Choose only Xbox in the game or use Fix double input."
     } else if !socket {
-        "The controller access service is unavailable. Reinstall the desktop package or run the portable setup script. Play can still send mapped input."
+        "The controller access service is unavailable. Reinstall the desktop package or run the portable setup script. Your controls still work in games."
     } else {
-        "The controller access service is installed. Choose Play before opening the game. Controller input shows the last result."
+        "The controller access service is installed. Start PadRelay before the game."
     };
     Line {
         title: "Double input protection".into(),

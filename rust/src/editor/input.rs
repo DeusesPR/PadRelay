@@ -12,7 +12,9 @@ use std::{
 type Started = Result<Option<Client>, String>;
 
 pub(super) struct Route {
+    /// `None` while PadRelay is off.
     source: Option<Source>,
+    last: Source,
     change: Option<JoinHandle<Started>>,
     picked: Option<PathBuf>,
     launch: Option<GameStart>,
@@ -44,23 +46,20 @@ impl Route {
             let pads = if missed.len() == 1 { "Pad" } else { "Pads" };
             let busy = status.contains(&Busy) && !status.contains(&Unavailable);
             let reason = if busy {
-                "already in use"
+                "another app was using it"
             } else {
-                "protection unavailable"
+                "it could not be hidden from the game"
             };
             help = if busy {
-                "Close other apps using this pad, choose Play again and reopen the game."
+                "Close other apps that use this controller, then start the game again."
             } else if cfg!(target_os = "linux") {
-                "Open Tools → Check setup for controller access. If needed, select only Xbox in the game."
+                "Check everything in Settings shows what is missing. Or choose only the Xbox controller in the game."
             } else {
-                "Select only Xbox in the game or try one of the launch options below."
+                "Choose only the Xbox controller in the game, or start the game from here."
             };
-            format!("Last session · {pads} {} · {reason}", missed.join(", "))
+            format!("Last time, {pads} {}: {reason}", missed.join(", "))
         } else if protected > 0 && !status.contains(&Starting) {
-            format!(
-                "Last session · {protected} {} protected",
-                if protected == 1 { "pad" } else { "pads" }
-            )
+            "Last time, games saw only the Xbox controller.".into()
         } else {
             String::new()
         };
@@ -71,6 +70,7 @@ impl Route {
     pub(super) fn new(source: Source) -> Self {
         Self {
             source: Some(source),
+            last: source,
             change: None,
             picked: None,
             launch: None,
@@ -89,6 +89,14 @@ impl Route {
 
     pub(super) fn steam(&self) -> bool {
         self.source == Some(Source::Steam)
+    }
+
+    pub(super) fn on(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub(super) fn changing(&self) -> bool {
+        self.change.is_some()
     }
 
     pub(super) fn launching(&self) -> bool {
@@ -155,21 +163,6 @@ impl Editor {
         w.set_input_running(self.client.is_some());
     }
 
-    pub(super) fn show_input(&self, w: &App) {
-        w.set_capturing(false);
-        w.set_listening(false);
-        w.set_page("input".into());
-        w.set_hint(if self.route.change.is_some() {
-            "Waiting for the previous connection to close.".into()
-        } else if self.route.steam() || self.route.source.is_none() {
-            "You can switch back without starting Steam.".into()
-        } else if !self.shell.offline && self.client.is_none() {
-            "Select “Use PadRelay input” to reconnect.".into()
-        } else {
-            "Use Test to check the controls before playing.".into()
-        });
-    }
-
     pub(super) fn show_advanced_input(&self, w: &App) {
         w.set_input_path(
             std::env::current_exe()
@@ -179,7 +172,7 @@ impl Editor {
                 .into(),
         );
         w.set_page("input-advanced".into());
-        w.set_hint("Optional sources apply only to this session.".into());
+        w.set_hint("".into());
     }
 
     pub(super) fn show_game_launch(&self, w: &App) {
@@ -187,7 +180,7 @@ impl Editor {
         match game_launch::steam_option() {
             Ok(option) => {
                 w.set_game_option(option.into());
-                w.set_hint("If the game is open, restart it after choosing Play.".into());
+                w.set_hint("If the game is open, close it and start it again.".into());
             }
             Err(error) => {
                 w.set_game_option("".into());
@@ -202,21 +195,26 @@ impl Editor {
             || self.route.source != Some(Source::Direct)
             || self.client.is_none()
         {
-            return Err("Select PadRelay input before launching a game.".into());
+            return Err("Turn PadRelay on first, without Steam’s controls.".into());
         }
         if cmd == "choose-launch" {
             if let Some(path) = Self::choose_executable(w)? {
                 game_launch::selected(&path)?;
-                let name = path.file_name().ok_or("Select a game executable.")?;
+                let name = path
+                    .file_name()
+                    .ok_or("Choose the file that starts the game.")?;
                 w.set_game_file(name.to_string_lossy().as_ref().into());
                 self.route.picked = Some(path);
-                w.set_hint("Only this launch uses the game filter.".into());
             }
             return Ok(());
         }
         let path = self.route.picked.as_deref().ok_or("Choose a game first.")?;
         let command = game_launch::selected(path)?;
-        self.save_controls(w, true)?;
+        if !w.get_can_play() {
+            return Err("Connect a controller first.".into());
+        }
+        // The game gets the controller before it starts, so it can find it.
+        self.presence.forgive();
         let now = Instant::now();
         self.route.ticket = self.route.ticket.wrapping_sub(1);
         self.route.launch = Some(GameStart {
@@ -232,7 +230,7 @@ impl Editor {
     // Started confirms the control layout, not that the OS has attached the
     // virtual gamepads. A game that only scans at startup must wait for both.
     pub(super) fn launch_tick(&mut self, w: &App) {
-        if self.opening || self.shell.activating() {
+        if self.presence.visiting() {
             self.route.cancel_launch();
             return;
         }
@@ -241,9 +239,9 @@ impl Editor {
         };
         let now = Instant::now();
         let message = if start.controllers != self.snapshot.ids {
-            "Controllers changed. Check your connection and try again."
+            "A controller was connected or turned off. Try again."
         } else if now >= start.deadline {
-            "Xbox controller unavailable. Open Check setup."
+            "Games can't see your controller yet. Open Settings, then Check everything."
         } else if !start.ready {
             if now < start.check {
                 return;
@@ -252,7 +250,7 @@ impl Editor {
             if self.send(Request::CheckOutput(self.route.ticket)).is_ok() {
                 return;
             }
-            "Controller input stopped. Reconnect and try again."
+            "The controller was disconnected. Connect it and try again."
         } else {
             if let Ok(child) = start.command.spawn() {
                 self.route.cancel_launch();
@@ -267,7 +265,7 @@ impl Editor {
                 drop(child);
                 return;
             }
-            "Check the game file or use its launcher."
+            "Check the game file, or start it the usual way."
         };
         self.route.cancel_launch();
         self.notify("PadRelay · Game didn't open", message, 0, 4500, false);
@@ -276,27 +274,46 @@ impl Editor {
     }
 
     pub(super) fn input_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if self.shell.offline
-            || self.route.change.is_some()
-            || !(w.get_page() == "input-advanced"
-                || (w.get_page() == "input" && cmd == "input-direct"))
-            || w.get_playing()
-            || self.opening
-        {
+        if self.shell.offline || self.route.change.is_some() || w.get_page() != "input-advanced" {
             return Ok(());
         }
-        let selected = match cmd {
-            "input-direct" => Some(Source::Direct),
-            "input-steam" => Some(Source::Steam),
-            "input-release" => None,
-            _ => return Ok(()),
-        };
+        self.switch_input(
+            w,
+            Some(match cmd {
+                "input-steam" => Source::Steam,
+                _ => Source::Direct,
+            }),
+        )
+    }
+
+    /// The On/Off switch. Off lasts until PadRelay is turned on or restarted.
+    pub(super) fn power(&mut self, w: &App) -> Result<(), String> {
+        if self.shell.offline {
+            return Err("The preview does not use a controller.".into());
+        }
+        if self.route.changing() {
+            return Ok(());
+        }
+        self.save_now(w);
+        let next = (!self.route.on()).then_some(self.route.last);
+        self.switch_input(w, next)
+    }
+
+    fn switch_input(&mut self, w: &App, selected: Option<Source>) -> Result<(), String> {
         if self.route.source == selected && (selected.is_none() || self.client.is_some()) {
             return Ok(());
         }
         let current = self.client.take();
         self.pointer = Default::default();
+        self.route.cancel_launch();
         self.route.source = selected;
+        self.route.last = selected.unwrap_or(self.route.last);
+        self.presence.stopped();
+        self.presence.forgive();
+        self.presence.blind = [false; 4];
+        self.players.matcher = None;
+        self.opening = false;
+        w.set_trouble("".into());
         // Never run both readers concurrently. Driver shutdown can take a
         // moment, so keep that wait off the UI thread.
         let change = thread::Builder::new()
@@ -307,7 +324,7 @@ impl Editor {
             });
         self.message = None;
         self.snapshot = Snapshot::default();
-        self.return_buttons = 0;
+        self.way_back = None;
         self.physical = 0;
         if w.get_testing() {
             self.restart(w);
@@ -320,9 +337,8 @@ impl Editor {
         self.refresh_alerts(w);
         self.diagnostic_tick(w);
         if self.route.change.is_none() {
-            return Err("Could not switch controller input. Choose a source to retry.".into());
+            return Err("Could not switch the controller. Try again.".into());
         }
-        w.set_hint("Releasing the previous controller connection…".into());
         Ok(())
     }
 
@@ -341,7 +357,6 @@ impl Editor {
         }
     }
 
-    #[cfg(windows)]
     pub(super) fn reconnect_input(&mut self, w: &App) {
         if self.shell.offline || self.client.is_some() || self.route.change.is_some() {
             return;
@@ -367,7 +382,7 @@ impl Editor {
             return;
         }
         let result = self.route.change.take().unwrap().join();
-        let hint = match result {
+        let trouble = match result {
             Ok(Ok(None)) if self.route.source.is_some() => {
                 // An interrupted helper has finished releasing its devices.
                 // Keep the reason and retry guidance already on screen.
@@ -376,24 +391,17 @@ impl Editor {
             }
             Ok(Ok(client)) => {
                 self.client = client;
+                self.settling = Some(Instant::now() + super::SETTLING);
+                w.set_trouble("".into());
+                self.presence.forgive();
                 self.sync_sound_cues(w);
-                match self.route.source {
-                    Some(Source::Direct) => {
-                        "PadRelay input selected. Connect your Steam Controller.".into()
-                    }
-                    Some(Source::Steam) => {
-                        "Waiting for Steam. Choose PadRelay input to play without it.".into()
-                    }
-                    None => {
-                        "Controllers released. You can keep editing and testing offline.".into()
-                    }
-                }
+                self.status(w);
+                return;
             }
             Ok(Err(e)) => e,
-            Err(_) => "Controller input was interrupted. Choose a source to retry.".into(),
+            Err(_) => "The controller connection was interrupted.".into(),
         };
-        w.set_hint(hint.into());
-        self.status(w);
+        self.play_failed(w, trouble);
     }
 }
 

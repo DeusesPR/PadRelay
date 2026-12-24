@@ -2,33 +2,60 @@ mod manager;
 use super::picker::{Plan, plan};
 use super::*;
 use crate::ui::{GameInfo, ShareRow};
-use padrelay::{games::valid_executable, profiles::Library};
+use padrelay::{
+    games::valid_executable,
+    profiles::{Library, Profile},
+    transfer::presets,
+};
 
 impl Editor {
-    pub(super) fn refresh_library(&self, w: &App) {
+    /// The controls for every game without its own come first everywhere.
+    pub(super) fn game_title(&self, n: usize) -> String {
         let lib = &self.book.library;
-        // Explain where the shared controls apply. Keep the stored profile
-        // and its index unchanged, including after adding the first game.
-        let general = if lib.games.is_empty() {
-            "All games"
-        } else {
-            "All other games"
-        };
-        w.set_profiles(strings(std::iter::once(general).chain(lib.names().skip(1))));
-        w.set_profile(self.book.current as i32);
-        w.set_automatic_profile(lib.title(self.players.automatic).into());
-        w.set_pin_choices(strings(std::iter::once("Automatic").chain(lib.names())));
-        w.set_game_options(strings(
-            std::iter::once("Standard Xbox controls".to_string())
-                .chain(lib.names().map(|s| format!("Copy {s}"))),
+        match n {
+            0 if lib.games.is_empty() => "All games".into(),
+            0 => "Every other game".into(),
+            n => lib.title(n).into(),
+        }
+    }
+    fn game_titles(&self) -> impl Iterator<Item = String> {
+        (0..=self.book.library.games.len()).map(|n| self.game_title(n))
+    }
+
+    pub(super) fn refresh_library(&self, w: &App) {
+        let rows = |items: Vec<String>| items.iter().map(|s| s.as_str().into()).collect();
+        let add = std::iter::once("Add a game…".to_owned());
+        w.set_profiles(map::keep_rows(
+            w.get_profiles(),
+            rows(self.game_titles().chain(add).collect()),
         ));
-        w.set_pins(model(
+        w.set_profile(self.book.current as i32);
+        let follow = std::iter::once("Follow the game".to_owned());
+        w.set_pin_choices(map::keep_rows(
+            w.get_pin_choices(),
+            rows(follow.chain(self.game_titles()).collect()),
+        ));
+        w.set_pins(map::keep_rows(
+            w.get_pins(),
             self.players
                 .pinned
                 .into_iter()
-                .map(|n| n.map_or(0, |i| (i + 1) as i32)),
+                .map(|n| n.map_or(0, |i| (i + 1) as i32))
+                .collect(),
         ));
+        self.refresh_games(w);
     }
+
+    /// The Games page lists the game being played first.
+    pub(super) fn refresh_games(&self, w: &App) {
+        if w.get_page() == "manage" {
+            w.set_game_list(map::keep_rows(
+                w.get_game_list(),
+                self.game_list(&w.get_query()),
+            ));
+        }
+    }
+
     fn select_game(&mut self, w: &App, index: usize) {
         if self.book.library.profile(index).is_none() {
             return;
@@ -37,20 +64,14 @@ impl Editor {
         self.layer = 0;
         self.close_panel(w);
         self.restart(w);
-        w.set_hint(if index == 0 {
-            "These controls apply to every game without its own layout.".into()
-        } else {
-            format!("Changes apply only to {}.", self.book.library.title(index)).into()
-        });
+        w.set_hint("".into());
     }
 
     pub fn search(&mut self, w: &App, q: &str) {
-        if w.get_page() == "manage" {
-            self.manage_list(w, q, w.get_managed_games().game as usize);
-        } else if w.get_page() == "find" {
-            self.filter_controls(w, q);
-        } else {
-            self.filter_games(w, q, false);
+        match w.get_page().as_str() {
+            "" => self.filter_controls(w, q),
+            "manage" => self.refresh_games(w),
+            _ => self.filter_games(w, q, false),
         }
     }
     pub(super) fn filter_games(&mut self, w: &App, q: &str, keep_manual: bool) {
@@ -92,14 +113,32 @@ impl Editor {
         let paths = entry.paths(n);
         let copies = entry.multiple_stores(n);
         let action = plan(book, &paths);
-        let (button,explain)=match action {
-            Plan::New if paths.len()>16=>("Choose one file","One profile can hold up to 16 files. Choose a single file or filter by store.".into()),
-            Plan::New if copies=>("Add copies","Use one independent profile for these copies. Choose a single store to keep them separate.".into()),
-            Plan::New if paths.len()>1=>("Add game","These files will share one profile. Choose a specific file to keep its controls separate.".into()),
-            Plan::New=>("Add game","Your starting controls will be copied. Changes here will only affect this game.".into()),
-            Plan::Open(i)=>("Open profile",format!("Already uses {}. Open it to review its controls.",book.title(i))),
-            Plan::Link(i)=>(if copies{"Link copies"}else{"Link files"},format!("Use the existing {} profile for all the files below. Its controls will stay the same.",book.title(i))),
-            Plan::Separate=>("Choose one file","These files use separate profiles. Pick a store or one file to keep the profiles separate.".into()),
+        let (button, explain) = match action {
+            Plan::New if paths.len() > 16 => (
+                "Choose one file",
+                "This game has more files than PadRelay can follow. Choose the one that stays open while you play.".into(),
+            ),
+            Plan::New if copies => (
+                "Add game",
+                "You have it in more than one store. All of them will use the same controls. To keep them apart, choose one file.".into(),
+            ),
+            Plan::New if paths.len() > 1 => (
+                "Add game",
+                "All of these files belong to it and will use the same controls.".into(),
+            ),
+            Plan::New => ("Add game", String::new()),
+            Plan::Open(i) => (
+                "Change its controls",
+                format!("PadRelay already has this game as {}.", book.title(i)),
+            ),
+            Plan::Link(i) => (
+                "Add these files",
+                format!("{} will also use its controls for all of the files below.", book.title(i)),
+            ),
+            Plan::Separate => (
+                "Choose one file",
+                "These files belong to different games in PadRelay. Choose one file.".into(),
+            ),
         };
         w.set_game_info(GameInfo {
             title: entry.title.as_str().into(),
@@ -116,40 +155,66 @@ impl Editor {
         w.set_game_name(name.into());
     }
 
+    /// A new game starts like every other game, like one of the others, or
+    /// with ready-made controls.
+    fn game_options(&self) -> Vec<String> {
+        (0..=self.book.library.games.len())
+            .map(|n| match n {
+                0 => "The same controls as now".into(),
+                n => format!("The same as {}", self.book.library.title(n)),
+            })
+            .chain(presets().into_iter().map(|p| p.title))
+            .collect()
+    }
+
     fn accept_game(&mut self, w: &App) -> Result<(), String> {
-        if w.get_page() != "games" || w.get_playing() {
+        if w.get_page() != "games" {
             return Ok(());
         }
-        let entry = self
-            .picker
-            .current()
-            .ok_or("Choose an installed game or select Add manually.")?;
+        let entry = (self.picker.current()).ok_or("Choose a game first.")?;
         let files = entry.paths(self.picker.file);
         let action = plan(&self.book.library, &files);
         if !matches!(action, Plan::Open(_)) && files.iter().any(|p| !valid_executable(p)) {
             return Err(
-                "A selected file is no longer available. Check again or add the file manually."
+                "One of its files is gone. Choose Look again, or choose the game file yourself."
                     .into(),
             );
         }
         let title = w.get_game_name();
         if action == Plan::New && self.book.library.name_taken(&title, None) {
-            return Err("Choose a different profile name to tell the two games apart.".into());
+            return Err("Another game already has that name. Choose a different one.".into());
         }
-        let start = usize::try_from(w.get_game_source() - 1).ok();
+        let start = usize::try_from(w.get_game_source()).unwrap_or(0);
+        let copied = Some(start).filter(|&n| n <= self.book.library.games.len());
+        let ready = copied
+            .is_none()
+            .then(|| {
+                presets()
+                    .into_iter()
+                    .nth(start - self.book.library.games.len() - 1)
+            })
+            .flatten();
         self.book
-            .add(&title, &files, start, self.layer, self.source)?;
+            .add(&title, &files, copied, self.layer, self.source)?;
+        if action == Plan::New
+            && let Some(ready) = ready
+        {
+            self.book.profile_mut().layout = ready.layout;
+        }
         self.select_game(w, self.book.current);
         if !matches!(action, Plan::Open(_)) {
-            w.set_hint(
-                format!(
-                    "{} is ready to edit. Choose Save to use these controls in game.",
-                    self.book.library.title(self.book.current)
-                )
-                .into(),
-            );
+            w.set_done(format!("Added {}", self.game_title(self.book.current)).into());
         }
         Ok(())
+    }
+
+    /// Swap in whole new controls for the open game. Undo brings them back.
+    fn replace_controls(&mut self, w: &App, profile: Profile, done: &str) {
+        self.book.replace(profile, self.layer, self.source);
+        self.layer = 0;
+        self.close_panel(w);
+        self.restart(w);
+        w.set_done(done.into());
     }
 
     pub(super) fn library_change(&mut self, w: &App, key: &str, n: usize) -> Result<(), String> {
@@ -161,17 +226,29 @@ impl Editor {
                     return Ok(());
                 }
                 self.players.pinned[player] = next.checked_sub(1);
-                self.sync_choices(w)?;
+                self.sync_choices()?;
             }
-            _ if key.starts_with("manage-") && !w.get_playing() => {
+            _ if key.starts_with("manage-") => {
                 self.manage_action(w, key, Some(n))?;
                 self.refresh(w);
                 return Ok(());
             }
-            "profile" if !w.get_playing() => self.select_game(w, n),
-            "game-row" | "game-store" | "game-file"
-                if w.get_page() == "games" && !w.get_playing() =>
-            {
+            "profile" => self.select_game(w, n),
+            "ready" if w.get_page() == "ready" => {
+                let ready = presets().into_iter().nth(n).ok_or("Choose one first.")?;
+                let profile = Profile {
+                    layout: ready.layout,
+                    ..self.book.profile().clone()
+                };
+                let done = format!(
+                    "{} now uses {}",
+                    self.game_title(self.book.current),
+                    ready.title
+                );
+                self.replace_controls(w, profile, &done);
+                return Ok(());
+            }
+            "game-row" | "game-store" | "game-file" if w.get_page() == "games" => {
                 match key {
                     "game-store" if n <= self.picker.stores.len() => {
                         self.picker.store = n;
@@ -185,19 +262,20 @@ impl Editor {
                 self.review_game(w);
                 return Ok(());
             }
-            "restore" if !w.get_playing() => {
-                let item = self.backups.get(n).ok_or("Select a backup first.")?;
+            "restore" => {
+                let item = self.backups.get(n).ok_or("Choose a copy first.")?;
+                let when = age(item.date);
                 if confirm(
-                    "Review saved controls?",
-                    "Replace all profiles in the draft with this backup? You can undo the restore before saving.",
+                    "Open this copy?",
+                    &format!(
+                        "All of your games go back to the controls they had {when}. You can undo this."
+                    ),
                 ) {
                     let old = self.book.library.clone();
                     self.book.restore(item, self.layer, self.source)?;
                     self.players.rebind(&old, &self.book.library);
                     self.select_game(w, 0);
-                    w.set_hint(
-                        "Backup loaded. Review it in Test, then choose Save or Undo.".into(),
-                    );
+                    w.set_done(format!("Opened the copy from {when}").into());
                 }
             }
             _ => {}
@@ -207,11 +285,14 @@ impl Editor {
     }
 
     pub(super) fn choose_executable(w: &App) -> Result<Option<std::path::PathBuf>, String> {
-        let dialog = rfd::FileDialog::new().set_title("Choose the game executable");
+        let dialog =
+            rfd::FileDialog::new().set_title("Choose the file that stays open while you play");
         #[cfg(windows)]
-        let dialog = dialog.add_filter("Game executable", &["exe"]);
+        let dialog = dialog.add_filter("Game file", &["exe"]);
         match super::focus::pick_file(w, dialog) {
-            Some(p) if !valid_executable(&p) => Err("Select a local game executable.".into()),
+            Some(p) if !valid_executable(&p) => {
+                Err("That isn’t a game file on this computer.".into())
+            }
             choice => Ok(choice),
         }
     }
@@ -224,10 +305,11 @@ impl Editor {
                 if key == "games" {
                     w.set_query("".into());
                     self.picker.reset();
-                    w.set_game_source(self.book.current as i32 + 1);
+                    w.set_game_options(strings(self.game_options()));
+                    w.set_game_source(0);
                 }
                 w.set_page("games".into());
-                w.set_hint("Choose a game and review its files. Controls stay in your draft until you save.".into());
+                w.set_hint("".into());
                 if key == "games" {
                     self.search(w, &w.get_query());
                 }
@@ -243,39 +325,65 @@ impl Editor {
                     self.review_game(w);
                 }
             }
-            "manage" if !w.get_creating() => {
+            "manage" => {
                 self.close_panel(w);
                 w.set_testing(false);
                 w.set_query("".into());
                 w.set_page("manage".into());
-                self.manage_list(w, "", self.book.current);
-                w.set_hint("Only your profile changes. Game files stay on this computer.".into());
+                w.set_hint("".into());
             }
+            "game" => self.show_one_game(w, w.get_game() as usize),
             _ if key.starts_with("manage-") => self.manage_action(w, key, None)?,
-            "backups" => {
-                self.backups = self.book.store.list();
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                w.set_backup_rows(strings(self.backups.iter().enumerate().map(|(i, b)| {
-                    let age = padrelay::labels::age(now.saturating_sub(b.date / 1000));
-                    let games = match b.games {
-                        0 => "All games".into(),
-                        1 => "All games + 1 game".into(),
-                        n => format!("All games + {n} games"),
-                    };
-                    format!(
-                        "{}  ·  {age}  ·  {games}",
-                        ["Newest", "Previous", "Older"].get(i).unwrap_or(&"Older"),
-                    )
+            "ready" => {
+                self.close_panel(w);
+                w.set_ready_rows(model(presets().into_iter().map(|p| ShareRow {
+                    title: p.title.into(),
+                    detail: p.description.unwrap_or_default().into(),
+                    ..Default::default()
                 })));
                 w.set_page(key.into());
-                w.set_hint("A backup opens as a draft. Nothing changes until you save.".into());
+                w.set_hint("".into());
+            }
+            "earlier" => {
+                let title = self.game_title(self.book.current);
+                let Some((date, profile)) = self.book.earlier() else {
+                    w.set_hint("PadRelay has no older copy of these controls yet.".into());
+                    return Ok(());
+                };
+                let when = age(date);
+                if confirm(
+                    "Go back to how it was?",
+                    &format!("{title} gets back the controls it had {when}. You can undo this."),
+                ) {
+                    let done = format!("Back to the controls from {when}");
+                    self.replace_controls(w, profile, &done);
+                }
+            }
+            "wipe" => {
+                let title = self.game_title(self.book.current);
+                if confirm(
+                    "Put every button back to normal?",
+                    &format!("{title} will work like a normal Xbox controller. You can undo this."),
+                ) {
+                    self.replace_controls(w, Profile::default(), "Every button is back to normal");
+                }
+            }
+            "backups" => {
+                self.backups = self.book.store.list();
+                w.set_backup_rows(strings(self.backups.iter().map(|b| {
+                    let when = age(b.date);
+                    match b.games {
+                        0 => when,
+                        1 => format!("{when}, with 1 game"),
+                        n => format!("{when}, with {n} games"),
+                    }
+                })));
+                w.set_page(key.into());
+                w.set_hint("".into());
             }
             "automatic" => {
                 self.players.pinned = [None; 4];
-                self.sync_choices(w)?;
+                self.sync_choices()?;
             }
             _ => {}
         }
@@ -283,45 +391,38 @@ impl Editor {
     }
     pub(super) fn travel(&mut self, w: &App, redo: bool) {
         use workspace::Destination;
-        if let Some(destination) =
-            self.book
-                .travel(&mut self.players, redo, self.layer, self.source)
-        {
-            let (layer, source, structural) = match destination {
-                Destination::Control(layer, source) => (layer, source, false),
-                Destination::Library(layer, source) => (layer, source, true),
-                Destination::GameLinks(index) => {
-                    self.close_panel(w);
-                    w.set_testing(false);
-                    w.set_query("".into());
-                    w.set_page("manage".into());
-                    self.manage_list(w, "", index);
-                    w.set_hint(
-                        format!(
-                            "{} for {}.",
-                            if redo { "Redid change" } else { "Undid change" },
-                            self.book.library.title(index)
-                        )
-                        .into(),
-                    );
-                    return;
-                }
-            };
-            self.layer = layer.min(self.book.profile().layout.names().len() - 1);
-            self.source = source;
-            self.close_panel(w);
-            self.restart(w);
-            if !structural && !w.get_testing() {
-                self.pick(w, source);
-            }
-            w.set_hint(
-                format!(
-                    "{} in {}.",
-                    if redo { "Redid change" } else { "Undid change" },
-                    self.book.library.title(self.book.current)
-                )
-                .into(),
-            );
+        let page = w.get_page();
+        let open = w.get_details();
+        let Some(destination) = self
+            .book
+            .travel(&mut self.players, redo, self.layer, self.source)
+        else {
+            return;
+        };
+        let (layer, source, control) = match destination {
+            Destination::Control(layer, source) => (layer, source, true),
+            Destination::Library(layer, source) => (layer, source, false),
+            Destination::GameLinks(_) => (self.layer, self.source, false),
+        };
+        self.layer = layer.min(self.book.profile().layout.layer_count() - 1);
+        self.source = source;
+        self.close_panel(w);
+        self.restart(w);
+        if page == "manage" || page == "game" {
+            // A game that came back or went away is on this list.
+            w.set_page("manage".into());
+        } else if control && open {
+            self.pick(w, source);
         }
+        w.set_done(if redo { "Done again" } else { "Undone" }.into());
     }
+}
+
+/// How long ago a copy was made, from its date in milliseconds.
+fn age(date: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    padrelay::labels::age(now.saturating_sub(date / 1000))
 }

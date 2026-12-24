@@ -43,7 +43,7 @@ struct Side {
 }
 impl Side {
     fn put(&mut self, width: u32, image: Image) {
-        // Two common views (map and inspector) per side, capped for HiDPI.
+        // Two sizes per side, such as Controls and a guide, capped for HiDPI.
         let max = if width > 1600 { 1 } else { 2 };
         while self.cache.len() >= max {
             self.cache.pop_back();
@@ -133,17 +133,11 @@ impl Art {
     }
     pub fn tick(&mut self, app: &App) {
         let hidden = app.window().is_minimized() || !app.window().is_visible();
-        let guide = matches!(
-            app.get_page().as_str(),
-            "guide" | "connect" | "locator" | "input"
-        );
-        let practice = app.get_page() == "practice";
+        let guide = matches!(app.get_page().as_str(), "connect" | "locator");
         let desired = if hidden {
             [0; 2]
         } else if guide {
             [app.get_guide_width().clamp(0, MASTER as i32) as u32, 0]
-        } else if practice {
-            [0, app.get_rear_width().clamp(0, MASTER as i32) as u32]
         } else {
             [app.get_front_width(), app.get_rear_width()].map(|w| (w.max(1) as u32).min(MASTER))
         };
@@ -176,10 +170,7 @@ impl Art {
         }
         let mut missing = [0; 2];
         for (i, &width) in desired.iter().enumerate() {
-            if (guide && i == 1)
-                || (practice && i == 0)
-                || (!guide && !practice && app.get_side() == 2 - i as i32)
-            {
+            if guide && i == 1 {
                 continue;
             }
             if self.sides[i].current == 0 {

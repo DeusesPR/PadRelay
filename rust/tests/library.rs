@@ -122,7 +122,7 @@ fn delayed_editor_tap_and_paired_set_are_independent() {
 }
 
 #[test]
-fn game_alias_copy_and_three_known_good_saves() {
+fn game_alias_copy_and_dated_copies() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
     let mut lib = store.load().unwrap();
@@ -144,12 +144,24 @@ fn game_alias_copy_and_three_known_good_saves() {
         lib.profile_mut(game).unwrap().tuning.deadzone = n;
         assert_eq!(store.save(&lib).unwrap(), None);
         assert_eq!(store.load().unwrap(), lib);
+        // Saving alone leaves no dated copy. An unchanged library adds none.
+        assert_eq!(store.list().len(), n as usize - 4);
+        store.keep(&lib).unwrap();
+        store.keep(&lib).unwrap();
     }
-    assert_eq!(store.save(&lib).unwrap(), None);
     let list = store.list();
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.len(), 5);
     let prior = store.restore(&list[2]).unwrap();
     assert_eq!(prior.profile(game).unwrap().tuning.deadzone, 6);
+    let (date, earlier) = store.earlier(&lib, game).unwrap();
+    assert_eq!((date, earlier.tuning.deadzone), (list[1].date, 7));
+    assert!(store.earlier(&lib, beta).is_none());
+    for n in 0..40 {
+        lib.profile_mut(beta).unwrap().tuning.deadzone = n;
+        store.keep(&lib).unwrap();
+    }
+    assert_eq!(store.list().len(), 30);
+    assert!(store.save(&lib).unwrap().is_none());
     assert_eq!(store.load().unwrap(), lib);
     assert_eq!(prior.games[0].executables[0], original);
     let export = dir.path().join("share.json");
@@ -178,7 +190,7 @@ fn migration_corrupt_recovery_and_external_edits() {
     assert!(store.save(&Library::default()).is_err());
     let mut damaged = Store::open(dir.path()).unwrap();
     assert!(damaged.load().is_err());
-    let recover = damaged.restore(&damaged.list()[0]).unwrap();
+    let recover = damaged.newest().unwrap();
     assert_eq!(recover, lib);
     assert_eq!(fs::read(&path).unwrap(), b"broken settings");
     assert!(damaged.save(&recover).unwrap().is_none());
@@ -189,6 +201,34 @@ fn migration_corrupt_recovery_and_external_edits() {
             .flatten()
             .any(|f| fs::read(f.path()).unwrap() == b"broken settings")
     );
+}
+
+#[test]
+fn two_copies_saving_at_once_never_overwrite_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    for round in 0..40u8 {
+        let start = std::sync::Barrier::new(2);
+        let saved = std::thread::scope(|s| {
+            let copies = [0, 1].map(|who| {
+                let (start, path) = (&start, dir.path());
+                s.spawn(move || {
+                    let mut store = Store::open(path).unwrap();
+                    let mut lib = Library::default();
+                    // Never the same controls as in the round before.
+                    let output = 1 + (round * 2 + who) % 12;
+                    lib.default.layout.set_binding(0, 0, button(output));
+                    start.wait();
+                    store.save(&lib).is_ok().then_some(lib)
+                })
+            });
+            copies.map(|copy| copy.join().unwrap())
+        });
+        let winner = match saved {
+            [Some(lib), None] | [None, Some(lib)] => lib,
+            other => panic!("{} copies saved", other.iter().flatten().count()),
+        };
+        assert_eq!(Store::open(dir.path()).unwrap().load().unwrap(), winner);
+    }
 }
 
 #[test]
@@ -312,29 +352,6 @@ fn a_different_saved_library_never_goes_live_without_review() {
 }
 
 #[test]
-fn first_run_is_private_and_dismissal_does_not_touch_profiles() {
-    let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join("new-user");
-    let store = Store::open(&dir).unwrap();
-    assert!(store.needs_welcome());
-    assert!(!dir.exists());
-    store.dismiss_welcome().unwrap();
-    assert!(!Store::open(&dir).unwrap().needs_welcome());
-    assert!(!dir.join("preferences.json").exists());
-    assert!(!dir.join("backups").exists());
-
-    let marker = dir.join("welcome.seen");
-    fs::write(&marker, "keep this file").unwrap();
-    store.dismiss_welcome().unwrap();
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "keep this file");
-    let active = home.path().join("returning-user");
-    let mut returning = Store::open(&active).unwrap();
-    returning.save(&Library::default()).unwrap();
-    assert!(!Store::open(&active).unwrap().needs_welcome());
-    assert!(!active.join("welcome.seen").exists());
-}
-
-#[test]
 fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     use padrelay::profiles::DisplayOptions;
     let tmp = tempfile::tempdir().unwrap();
@@ -351,13 +368,13 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
         pad_pointer: !cfg!(windows),
     };
     store.save_display_options(&next).unwrap();
-    assert!(store.needs_welcome());
     let settings = dir.join("padrelay-next-display.json");
     assert!(settings.is_file());
     assert!(!dir.join("preferences.json").exists());
     assert!(store.list().is_empty());
     let library = Library::default();
     store.save(&library).unwrap();
+    store.keep(&library).unwrap();
     let count = store.list().len();
     let revision = store.revision();
     let restored = Store::open(&dir).unwrap();

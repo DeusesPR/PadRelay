@@ -2,8 +2,7 @@
 //!
 //! Displays compact dark action-set and low-battery overlays in a chosen screen
 //! corner inside the active monitor's work area without stealing focus,
-//! with clicks passing through to the game. Only a Test reminder explicitly
-//! offering to resume accepts a click.
+//! grabbing input, or interrupting fullscreen games or clicks.
 //!
 //! - **Windows**: Native Win32 layered `WS_POPUP` window (`WS_EX_NOACTIVATE |
 //!   WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW`)
@@ -122,65 +121,14 @@ impl Rect {
     }
 }
 
-/// A soft pointer confined to the Test reminder. Games may hide or lock
-/// the desktop cursor, so no controller event is injected into the OS.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pointer {
-    #[default]
-    Hidden,
-    Point {
-        x: u8,
-        y: u8,
-        down: bool,
-    },
-    Click,
-}
-
-impl Pointer {
-    /// Keep a clean copy on first touch. Motion reuses the already rendered
-    /// text and chrome and never changes window position or expiry.
-    fn paint(self, bgra: &mut [u8], base: &mut Vec<u8>, width: i32, height: i32) {
-        if base.is_empty() {
-            base.extend_from_slice(bgra);
-        } else {
-            bgra.copy_from_slice(base);
-        }
-        let Self::Point { x, y, down } = self else {
-            return;
-        };
-        let radius = (height / 10).max(3);
-        let margin = radius * 2;
-        let coord = |v, size| margin + i32::from(v) * (size - 2 * margin - 1) / 255;
-        let (cx, cy) = (coord(x, width), coord(y, height));
-        let outline = (radius / 3).max(1);
-        for dy in -radius - outline..=radius + outline {
-            for dx in -radius - outline..=radius + outline {
-                let d = dx * dx + dy * dy;
-                let color = if d > (radius + outline).pow(2) {
-                    continue;
-                } else if d > radius * radius {
-                    COLOR_PANEL
-                } else if down || d >= (radius - outline).pow(2) {
-                    COLOR_MINT
-                } else {
-                    COLOR_TEXT_MAIN
-                };
-                let i = (((cy + dy) * width + cx + dx) * 4) as usize;
-                bgra[i..i + 4].copy_from_slice(&[color[2], color[1], color[0], 255]);
-            }
-        }
-    }
-}
-
 /// Sanitized popup request sent to the platform backend.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PopupRequest {
     pub caption: String,
     pub primary: String,
     pub corner: Corner,
     pub duration_ms: u32,
     pub battery: bool,
-    resume: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// Scales a 96-DPI logical pixel count to physical pixels for `dpi`.
@@ -259,7 +207,6 @@ pub(crate) fn build_request(
         corner,
         duration_ms: normalize_duration_ms(duration_ms, battery),
         battery,
-        resume: None,
     })
 }
 
@@ -460,9 +407,6 @@ fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 /// Dropping `Popup` cleanly hides any visible overlay and joins its lazy
 /// background worker thread (if one was started).
 pub struct Popup {
-    // Each reminder owns a separate one-shot reply. Dropping this end on
-    // replacement or return to Edit also invalidates queued mouse events.
-    resume: Option<std::sync::mpsc::Receiver<()>>,
     #[cfg(windows)]
     inner: windows::WindowsPopup,
     #[cfg(target_os = "linux")]
@@ -484,45 +428,23 @@ impl Popup {
     /// Creates a new popup controller without spawning any OS threads or
     /// windows until the first non-disabled [`Popup::show`] call.
     pub fn new() -> Self {
-        Self {
-            resume: None,
-            #[cfg(windows)]
-            inner: windows::WindowsPopup::new(),
-            #[cfg(target_os = "linux")]
-            inner: linux::LinuxPopup::new(),
-            #[cfg(not(any(windows, target_os = "linux")))]
-            inner: UnsupportedPopup,
-        }
-    }
-
-    pub fn show_resume(&mut self, title: &str, body: &str, duration_ms: u32) -> bool {
-        #[cfg(any(windows, target_os = "linux"))]
-        if let Some(mut req) = build_request(title, body, Corner::TopRight, duration_ms, false) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            req.resume = Some(tx);
-            if self.inner.show(req) {
-                self.resume = Some(rx);
-                return true;
+        #[cfg(windows)]
+        {
+            Self {
+                inner: windows::WindowsPopup::new(),
             }
         }
-        false
-    }
-
-    pub fn pointer(&self, pointer: Pointer) {
-        #[cfg(any(windows, target_os = "linux"))]
-        if self.resume.is_some() {
-            self.inner.pointer(pointer);
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                inner: linux::LinuxPopup::new(),
+            }
         }
-    }
-
-    pub fn resume_clicked(&self) -> bool {
-        self.resume.as_ref().is_some_and(|rx| rx.try_recv().is_ok())
-    }
-
-    pub fn cancel_resume(&mut self) {
-        if self.resume.take().is_some() {
-            #[cfg(any(windows, target_os = "linux"))]
-            self.inner.hide_slot(false);
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            Self {
+                inner: UnsupportedPopup,
+            }
         }
     }
 
@@ -552,9 +474,6 @@ impl Popup {
         battery: bool,
     ) -> bool {
         let corner = Corner::from_u8(corner);
-        if !battery || corner == Corner::Disabled {
-            self.resume = None;
-        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             if corner == Corner::Disabled {
@@ -578,23 +497,6 @@ impl Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn moving_or_lifting_the_pointer_restores_the_card() {
-        for dpi in [48, 96, 168, 768] {
-            let (w, h) = (scale_px(BASE_MIN_WIDTH, dpi), scale_px(BASE_HEIGHT, dpi));
-            let mut pixels = vec![0; (w * h * 4) as usize];
-            paint_card_chrome_bgra(&mut pixels, w, h, dpi, false);
-            let clean = pixels.clone();
-            let mut base = Vec::new();
-            for (x, y, down) in [(0, 0, false), (255, 255, true), (120, 75, false)] {
-                Pointer::Point { x, y, down }.paint(&mut pixels, &mut base, w, h);
-                assert!(pixels != clean && base == clean);
-            }
-            Pointer::Hidden.paint(&mut pixels, &mut base, w, h);
-            assert!(pixels == clean);
-        }
-    }
 
     #[test]
     fn corner_mapping_and_placement_match_legacy_negative_coords() {

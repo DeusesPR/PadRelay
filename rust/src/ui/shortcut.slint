@@ -1,8 +1,8 @@
-import { TextField, Choice, Ink, Muted, Heading, KeyButton, Field, Segments } from "common.slint";
+import { TextField, Choice, Ink, Muted, KeyButton, Field, Segments } from "common.slint";
 import { StepSlider } from "tuning.slint";
 
 // Selecting an existing set only changes this proposal. The saved layout and
-// the previously chosen shortcut stay intact until Edit buttons is pressed.
+// the previously chosen shortcut stay intact until the last button is pressed.
 export component ShortcutPanel inherits VerticalLayout {
     in property <[string]> targets;
     in property <[string]> buttons;
@@ -21,29 +21,28 @@ export component ShortcutPanel inherits VerticalLayout {
     private property <bool> replacing: root.choose && root.selection > 0;
     spacing: 11px;
 
-    Heading { text: root.choose ? "Switch sets" : root.selection > 0 ? "Edit switch shortcut" : "New button set"; }
     if root.choose : Field {
-        title: "Switch to";
+        title: "Button set";
         Choice {
-            field-label: "Switch to"; model: root.targets; selection: root.selection;
+            field-label: "Button set"; model: root.targets; selection: root.selection;
             chosen(i) => { root.change("switch-target", i); }
         }
     }
     if root.replacing : Muted {
-        text: "Replaces " + root.previous + ". Mappings and alerts stay the same.";
+        text: "This button replaces " + root.previous + ". The set itself stays the same.";
         color: Ink.mint; wrap: word-wrap;
     }
     if !root.choose : Muted {
         text: root.latch ? (root.hold > 0 ?
             "Hold for " + root.hold + " ms to stay in this set. Hold again to go back." :
-            "Press the shortcut once to switch buttons. Press again to go back.") :
+            "Press the button once to change to this set. Press it again to go back.") :
             root.hold > 0 ?
-            "Active only while held after " + root.hold + " ms. Release to go back." :
-            "Hold the shortcut to use this set of controls. Release to go back.";
+            "Works while held, after " + root.hold + " ms. Let go to go back." :
+            "Hold the button to use this set. Let go to go back.";
         wrap: word-wrap;
     }
     if !root.replacing : Field {
-        title: "Set name"; TextField { field-label: "Set name"; text <=> root.name; }
+        title: "Name"; TextField { field-label: "Name"; text <=> root.name; }
     }
     Segments {
         items: ["First button", "Second (optional)"]; current: root.pairing ? 1 : 0;
@@ -61,14 +60,14 @@ export component ShortcutPanel inherits VerticalLayout {
         }
     }
     Field {
-        title: "How to switch";
+        title: "How it turns on";
         Segments {
-            items: ["While held", "Toggle on / off"]; current: root.latch ? 1 : 0;
+            items: ["While held", "Press for on and off"]; current: root.latch ? 1 : 0;
             picked(i) => { root.latch = i == 1; }
         }
     }
     StepSlider {
-        title: root.hold > 0 ? "Hold delay" : "Hold delay  ·  Instant"; unit: " ms";
+        title: root.hold > 0 ? "Hold for" : "Right away"; unit: " ms";
         max-value: 3000; step: 10; number: root.hold;
         adjust(v) => { root.hold = v; }
     }
@@ -95,7 +94,7 @@ export component ShortcutPanel inherits VerticalLayout {
         spacing: 6px;
         KeyButton { title: "Cancel"; hit => { root.command("cancel-set"); } }
         KeyButton {
-            icon: @image-url("icons/right.svg"); title: "Edit buttons"; primary: true; horizontal-stretch: 1;
+            icon: @image-url("icons/right.svg"); title: root.selection > 0 && !root.choose ? "Save" : "Choose its buttons"; primary: true; horizontal-stretch: 1;
             enabled: root.first >= 0 && root.first != root.second;
             hit => { root.apply(root.replacing ? root.targets[root.selection] : root.name, root.latch, root.hold); }
         }

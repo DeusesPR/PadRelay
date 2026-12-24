@@ -175,9 +175,9 @@ fn session() {
     let menu =
         zbus::blocking::Proxy::new(&client, name.as_str(), "/MenuBar", "com.canonical.dbusmenu")
             .unwrap();
-    let label: OwnedValue = menu.call("GetProperty", &(8i32, "label")).unwrap();
+    let label: OwnedValue = menu.call("GetProperty", &(5i32, "label")).unwrap();
     assert_eq!(String::try_from(label).unwrap(), "Update _available…");
-    menu.call::<_, _, ()>("Event", &(9i32, "clicked", OwnedValue::from(0i32), 0u32))
+    menu.call::<_, _, ()>("Event", &(6i32, "clicked", OwnedValue::from(0i32), 0u32))
         .unwrap();
     eventually(|| tray.poll() == Some(Command::Firmware));
 

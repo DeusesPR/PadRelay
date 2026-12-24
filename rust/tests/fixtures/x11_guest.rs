@@ -435,10 +435,9 @@ fn controller_round_trip() {
     let editor_id = game.expect_editor(&editor);
     step(21);
     game.expect_maximized(editor_id);
-    println!("Switching from Edit to the game without using Minimize.");
+    println!("Switching to the game without minimizing PadRelay.");
     game.activate(game.id);
     game.expect_game();
-    game.expect_minimized(editor_id);
     step(22);
     pad.event(1, 0x131, 1);
     pad.confirm_held(0x131);
@@ -451,7 +450,6 @@ fn controller_round_trip() {
     println!("Switching straight back to the game with A still held.");
     game.activate(game.id);
     game.expect_game();
-    game.expect_minimized(editor_id);
     assert!(!pad.held(0x131), "Resuming replayed the previous hold");
     step(23);
     game_action(&mut pad, 24);

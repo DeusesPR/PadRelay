@@ -1,8 +1,8 @@
-# PadRelay 2.1.0
+# PadRelay 2.2.0
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
 
-**Modified 23 December 2026 for PadRelay 2.1.0 by the PadRelay contributors.** The editor has a navigation rail, one Settings page, a shorter Setup and an OLED theme. The controller can move through PadRelay's own window with its D-pad or right trackpad. Closing the window keeps input running from the system tray.
+**Modified 24 December 2026 for PadRelay 2.2.0 by the PadRelay contributors.** The editor opens on Controls, with Games and Settings alongside it. Changes save automatically and can be undone. One switch turns PadRelay on or off. PadRelay pauses game input while you edit and resumes it when you return to your game.
 
 **Modified 19 December 2026 for PadRelay 2.0.10 by the PadRelay contributors.** The Test mode reminder can resume saved controls with a mouse click or the right trackpad and R2 on Windows and X11.
 
@@ -42,7 +42,7 @@ In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks 
 
 ## Source for this release
 
-Download [PadRelay-v2.1.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.1.0/PadRelay-v2.1.0-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.1.0). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.1.0), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
+Download [PadRelay-v2.2.0-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.2.0/PadRelay-v2.2.0-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.2.0). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.2.0), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See the [build instructions](rust/README.md#build-from-source), `rust/Cargo.lock` and `dependency-sources/SHA256SUMS.txt` in the source ZIP. The release packages include the GPL text and third-party notices under `licenses`.
 

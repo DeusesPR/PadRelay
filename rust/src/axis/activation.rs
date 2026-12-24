@@ -22,20 +22,11 @@ fn name(index: usize) -> &'static str {
     desktop_action(index).map_or_else(|| INPUTS[index], |a| actions::IDS[a])
 }
 
-pub fn label(index: usize) -> &'static str {
-    match index {
-        6 => "LS click",
-        7 => "RS click",
-        20 => "R pad click",
-        21 => "L pad click",
-        22 => "L2 full pull",
-        23 => "R2 full pull",
-        24 => "L2 soft pull",
-        25 => "R2 soft pull",
-        28 => "Left grip touch",
-        29 => "Right grip touch",
-        _ => desktop_action(index).map_or_else(|| labels::NAMES[index], |a| actions::LABELS[a]),
-    }
+pub fn label(index: usize) -> String {
+    desktop_action(index).map_or_else(
+        || labels::NAMES[index].into(),
+        |a| labels::output_text(a as u8, 0),
+    )
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

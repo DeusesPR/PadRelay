@@ -1,6 +1,6 @@
 //! Curated, editable starter layouts for couch, desktop, and standard play.
 //! All presets produce ordinary `Layout` values that users can preview, test,
-//! customize freely, save to My layouts, or revert with Undo.
+//! change freely, keep as a copy, or undo.
 use super::Proposal;
 use crate::{
     actions,
@@ -20,32 +20,26 @@ struct Spec {
 const SPECS: [Spec; 4] = [
     Spec {
         slug: "couch-hybrid",
-        title: "Couch + Xbox (Hybrid)",
-        #[cfg(windows)]
-        description: "Xbox 360 + Right Trackpad mouse, scroll, Alt+Tab, Start, volume, OSK & Big Picture",
-        #[cfg(not(windows))]
-        description: "Xbox 360 + Right Trackpad mouse, scroll, Alt+Tab, Super, volume, Play/Pause & Big Picture",
+        title: "Xbox and mouse",
+        description: "Play as usual. The right trackpad moves the mouse, and the back buttons do things like volume and switching windows.",
         build: couch_hybrid,
     },
     Spec {
         slug: "couch-toggle",
-        title: "Couch Mode (Toggle Set)",
-        description: "Pure Xbox 360 in games; tap Quick (…) to toggle full Couch Desktop & Big Picture",
+        title: "Game and PC in one",
+        description: "Normal Xbox buttons. Press Quick (…) for mouse and keyboard, and again to go back.",
         build: couch_toggle,
     },
     Spec {
         slug: "desktop",
-        title: "Desktop & Media Remote",
-        #[cfg(windows)]
-        description: "Trackpad mouse, scroll, arrows, volume, media keys, OSK & Steam Big Picture",
-        #[cfg(not(windows))]
-        description: "Trackpad mouse, scroll, arrows, volume, media keys & Steam Big Picture",
+        title: "Mouse and media remote",
+        description: "For using the PC from the couch. Trackpad mouse, arrows, volume, and play or pause.",
         build: desktop_remote,
     },
     Spec {
         slug: "xbox",
-        title: "Xbox 360 (Stock)",
-        description: "Clean 1:1 Xbox 360 controls with no desktop input",
+        title: "Plain Xbox controller",
+        description: "Every button where games expect it.",
         build: Layout::default,
     },
 ];
@@ -231,7 +225,7 @@ fn couch_toggle() -> Layout {
     let layer = layout
         .configure_set(
             None,
-            "Couch Desktop",
+            "Mouse and keyboard",
             Shortcut {
                 source: input("quick"),
                 second: None,
@@ -353,7 +347,7 @@ mod tests {
         assert!(s0.actions.desktop().keys == [0; 4]);
         mapper.update(&Frame::default(), 0, 20);
 
-        // Tap Quick (...) to toggle into Couch Desktop set.
+        // Tap Quick (...) to toggle into the mouse and keyboard set.
         let quick = 1 << input("quick");
         assert_eq!(mapper.update(&Frame::default(), quick, 30).layer, 1);
         assert_eq!(mapper.update(&Frame::default(), 0, 40).layer, 1);

@@ -36,7 +36,7 @@ export component Setup inherits VerticalLayout {
     spacing:14px;
     HorizontalLayout {
         spacing:10px; height:40px;
-        Muted {text:"Checks the driver, controller access and other mapping apps. Nothing is uploaded.";wrap:word-wrap;horizontal-stretch:1;}
+        Muted {text:"Looks at the driver, the controller and what games can see. Nothing leaves this PC.";wrap:word-wrap;horizontal-stretch:1;}
         CopyButton {data:root.summary;}
         KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking && !root.signin-busy;hit=>{root.again();}}
     }

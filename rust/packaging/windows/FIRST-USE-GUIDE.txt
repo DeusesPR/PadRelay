@@ -1,54 +1,53 @@
-PadRelay 2.1.0 - First-Use Guide
+PadRelay 2.2.0 - First-Use Guide
 ===================================================
 
 Start playing
 -------------
 1. Open PadRelay from Start. Quit PadRelay Legacy if it is running.
 2. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
-3. Choose Play and open your game. Steam can stay closed.
+3. When PadRelay says Working, open your game. Steam can stay closed.
 
-Guide lists the steps that are left. If something is missing, choose
-Tools > Check setup.
+The switch at the top turns PadRelay on or off. If something is wrong, the
+line under the tabs says what. Settings > Fix a problem > Check everything
+looks at the driver, the controller and what games can see.
 
 Change a button
 ---------------
-Controls shows both sides of your controller. To make L4 press A, click L4,
-then choose Xbox > A. Try it in Test. Choose Save & play to use it in
-your game. Guide > Try a remap lets you practice without changing anything.
+Click a button on the picture, or choose Press to pick and press it. Then
+choose what it should do. To make L4 press A, click L4, then A. Changes save
+themselves, and Undo takes them back one at a time. Test controls shows each
+press without sending it to a game.
 
-Use Add game to give one game its own controls. A new button set is a
-second group of controls that you switch to with a button.
+Games > Add a game gives one game its own controls. A button set is a second
+group of controls that you switch to with a button. Find it under the ...
+button next to Test controls, with ready-made controls and sharing.
 
 Use the controller in PadRelay
 ------------------------------
 With PadRelay in front, the D-pad moves between buttons, A selects and B goes
 back. You can also aim with the right pad, click with R2 and scroll with the
-left pad. The ... button opens the on-screen keyboard. In Test, hold B to
-leave. If Steam already does this, PadRelay leaves it to Steam. Turn this off
-in Settings > Experimental features.
+left pad. The ... button opens the on-screen keyboard. While testing, hold B
+to leave. If Steam already does this, PadRelay leaves it to Steam. Turn this
+off in Settings > Experimental.
 
 While you play
 --------------
+Your controls pause while PadRelay is in front and continue when you go back
+to the game. A game you added gets its own controls. Every other game gets
+the ones for All games.
+
 PadRelay tries to keep the game from reading the original button as well as
 the mapped one. If another app already has the controller, close that app
-and choose Play again. Pausing releases the controller.
+and turn PadRelay off and on again.
 
-If a press still does two things, select only Xbox 360 Controller in the
-game. Tools > Controller input > Fix double input can also launch an SDL game
-for you, or give you an option to paste into Steam. Remove that option
+If a press still does two things, choose only Xbox 360 Controller in the
+game. Settings > Fix a problem > One press does two things can also start a
+game for you, or give you a text to paste into Steam. Remove that text
 before moving or uninstalling PadRelay.
 
-Switching from PadRelay to a game you added starts play with its saved
-controls. Turn this off in Settings > Play when I switch to a saved game.
-Test stays paused until you choose Play. Click the Test mode reminder, or
-aim inside it with the right pad and squeeze R2, to play with saved controls.
-
-If asked to save, Save & play uses your edits. Keep draft & play uses saved
-controls and keeps your edits until you quit. Discard & play asks before
-clearing unsaved edits across all profiles. Cancel returns to editing.
-
 The Steam button sends Xbox Guide, which can open Game Bar. To open PadRelay
-with it instead, choose Controls > Steam > PadRelay > Open PadRelay editor.
+with it instead, click Steam on the picture, then PC > Open PadRelay. The
+same button takes you back to the game.
 
 Closing the window keeps PadRelay in the notification area, with your
 controller still working. To stop it, choose Quit there or in Settings.
@@ -56,24 +55,22 @@ Without its icon there, closing the window quits PadRelay.
 
 Aim with a trackpad or gyro
 ---------------------------
-In Controls, select L pad or R pad, then Move. Choose Mouse movement,
-either Xbox stick or a D-pad. Try Linear at 100% for mouse movement.
+Click a trackpad or Gyro and choose Mouse, a stick or the D-pad.
 
-In Gyro, choose the output and then Activate gyro. Use More to combine
-controls, keys and mouse buttons. You can hold, toggle or pause with a
-shortcut. The selected controls keep their usual actions. Use Test
-to check when gyro turns on, then Play to move the system pointer.
+For the gyro, When it works decides when tilting counts: always, while L2 is
+held, while you touch the right pad, or with any other button, key or mouse
+button. Those buttons keep doing what they did before.
 
 Find a controller
 -----------------
-Choose Tools > Find controller and click Find. Press Steam on that pad to stop
-the sound. The search stops after 30 seconds. Steam Input uses vibration.
+Choose Settings > Controller > Find my controller. Press Steam on that pad to
+stop the sound. The search stops after 30 seconds.
 
 Choose Import audio to trim a local WAV, MP3, FLAC, Ogg Vorbis, M4A or AIFF
 to 30 seconds or less. Playback through the controller motors is
 experimental. Try USB-C first.
 
-Tools > Controller sounds offers optional connection and disconnection
+Settings > Controller > Sounds offers optional connection and disconnection
 sounds. A three-second Steam hold can play a 1.5-second goodbye if the
 button is free. Your Steam mappings take priority. Factory startup and
 shutdown sounds stay unchanged. Controller sounds stay on this PC.
@@ -95,12 +92,12 @@ library and backups stay in %APPDATA%\PadRelay-Next. Updating keeps them.
 
 If Setup finds PadRelay Legacy, it offers to remove it. Its profiles in
 %APPDATA%\PadRelay and usbip-win2 are kept. To remove it later, run Setup
-again and select Remove Legacy. Guide > Legacy profiles copies older controls.
+again and select Remove Legacy. Settings > Fix a problem copies older controls.
 
 Virtual controller driver (usbip-win2)
 --------------------------------------
-Games need usbip-win2 to see an Xbox controller. Editing and Test work
-without it.
+Games need usbip-win2 to see an Xbox controller. You can change and test
+controls without it.
 
 If the driver is missing, Setup offers to install it. Leave Install selected
 unless you want to add it yourself. Setup never repairs, upgrades or removes
@@ -116,25 +113,25 @@ also install the Visual C++ runtime it needs. PadRelay itself does not ask
 for administrator permission.
 
 If you cancel the download or decline the permission prompt, PadRelay is still
-installed. Choose Tools > Check setup > Install driver to try again.
+installed. Choose Settings > Fix a problem > Check everything to try again.
 
 Silent Setup does not download the driver and does not start it.
 
 Sign in with the controller (experimental)
 ------------------------------------------
-Settings > Experimental features can turn on the controller at the Windows
-sign-in and lock screens. It needs usbip-win2 and administrator permission.
+Settings > Experimental can turn on the controller at the Windows sign-in
+and lock screens. It needs usbip-win2 and administrator permission.
 Keep a physical keyboard nearby for your first test.
 
 - Point with the right pad, left stick or D-pad. Click with A, R2, R4 or the
   right pad. The first click requests the Windows On-Screen Keyboard.
   The ... button toggles it. Left pad click switches to direct PIN entry.
-- To keep using the pads on the desktop, also turn on Start with your computer.
+- To keep using the pads on the desktop, also turn on Start with this PC.
   The stock All games layout then keeps right pad mouse, pad click or R4 for
   left click, left pad scroll and right click, and ... for typing. Custom
   profiles keep their saved controls.
-- Check setup can update or start the service, and shows whether Windows can
-  wake from the puck, USB-C or Bluetooth.
+- Check everything can update or start the service. It also shows whether
+  Windows can wake from the puck, USB-C or Bluetooth.
 - Turn it off in PadRelay, or run "PadRelay-Next-CLI.exe sign-in disable",
   before uninstalling.
 

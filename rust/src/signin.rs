@@ -69,10 +69,10 @@ impl Status {
         match self {
             Self::Unsupported => "Windows sign-in controller support is available on Windows only.",
             Self::DriverMissing => {
-                "Install the usbip-win2 driver first (Setup or Check setup) before enabling sign-in support."
+                "This needs the controller driver first. Install it from Check everything."
             }
             Self::Disabled => {
-                "Use your controller to unlock Windows. Turn on Start with your computer to keep using the trackpads on the desktop with the default All games layout."
+                "Use your controller to unlock Windows. Turn on Start with your computer to keep using the trackpads on the desktop with normal controls."
             }
             Self::Stopped => {
                 "Sign-in service is installed, but not running. Start it to use your controller before signing in."
@@ -81,7 +81,7 @@ impl Status {
                 "Choose Update service to use the new keyboard and trackpad controls. Windows will ask for permission."
             }
             Self::Enabled => {
-                "Click with A, R2, R4 or the right pad to open the keyboard. Quick toggles it. Click the left pad for PIN entry. After sign-in, use the right pad as a mouse with the default All games layout."
+                "Click with A, R2, R4 or the right pad to open the keyboard. Quick toggles it. Click the left pad for PIN entry. After sign-in, use the right trackpad as a mouse with normal controls."
             }
         }
     }

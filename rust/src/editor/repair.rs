@@ -59,28 +59,22 @@ impl Editor {
                 return self.version.start_signin_change(w, true);
             }
         };
-        self.can_fix(w)?;
+        self.can_fix()?;
         if !super::confirm(title, text) {
             return Ok(());
         }
         self.start_fix(w, fix)
     }
 
-    fn can_fix(&self, w: &App) -> Result<(), String> {
+    fn can_fix(&self) -> Result<(), String> {
         if !cfg!(windows) {
             return Err("PadRelay Setup runs on Windows only.".into());
         }
         if self.shell.offline {
-            return Err("Setup changes are unavailable in offline preview.".into());
-        }
-        if w.get_playing() {
-            return Err("Stop playing first. PadRelay closes while Setup runs.".into());
+            return Err("Setup isn’t available in this preview.".into());
         }
         if self.book.dirty() {
-            return Err("Save or undo your edits first. PadRelay closes while Setup runs.".into());
-        }
-        if self.opening || w.get_creating() || w.get_ask_resume() {
-            return Err("Finish what you are doing first, then try again.".into());
+            return Err("Your last changes could not be saved yet. PadRelay closes while Setup runs, so fix that first.".into());
         }
         Ok(())
     }
@@ -149,8 +143,8 @@ impl Editor {
         };
         let fix = *fix;
         // Like an update download, leaving the page cancels: Setup never
-        // opens behind the player's back.
-        if w.get_page() != "health" {
+        // opens behind the player's back. Controls offers the driver too.
+        if w.get_page() != "health" && !(w.get_page().is_empty() && fix == Fix::Driver) {
             self.repair.task = None;
             self.show_fix(w);
             return;
@@ -194,7 +188,7 @@ impl Editor {
     }
 
     fn open_fix(&mut self, w: &App, fix: Fix, checked: Downloaded) {
-        if let Err(e) = self.can_fix(w) {
+        if let Err(e) = self.can_fix() {
             let action = match fix {
                 Fix::Driver => "Install driver",
                 Fix::Legacy => "Remove Legacy",
@@ -242,7 +236,7 @@ impl Editor {
     }
 
     /// Once per PadRelay profile folder: offer to remove a PadRelay Legacy
-    /// copy that is still installed. Never while playing or mid-edit, and
+    /// copy that is still installed. Never in the middle of something, and
     /// only once the editor has been on screen for a moment.
     fn legacy_question(&mut self, w: &App) {
         if self.repair.asked || !cfg!(windows) || self.shell.offline {
@@ -254,10 +248,10 @@ impl Editor {
         }
         let shown = *self.repair.shown.get_or_insert_with(Instant::now);
         if shown.elapsed() < Duration::from_millis(1500)
-            || w.get_welcome()
-            || self.book.recovery
+            || w.get_creating()
+            || w.get_cal_running()
             || self.repair.task.is_some()
-            || self.can_fix(w).is_err()
+            || self.can_fix().is_err()
         {
             return;
         }
@@ -268,14 +262,14 @@ impl Editor {
         }
         let remove = super::confirm(
             "PadRelay Legacy is still installed",
-            "PadRelay Legacy can start at sign-in and compete with PadRelay for your controller.\n\nRemove PadRelay Legacy now? PadRelay downloads its Setup from GitHub and checks it. Setup removes Legacy, keeps your Legacy profiles and the usbip-win2 driver, and reopens PadRelay.\n\nChoose No to keep both. PadRelay will not ask again. You can remove Legacy later in Tools → Check setup.",
+            "PadRelay Legacy can start at sign-in and compete with PadRelay for your controller.\n\nRemove PadRelay Legacy now? PadRelay downloads its Setup from GitHub and checks it. Setup removes Legacy, keeps your Legacy profiles and the usbip-win2 driver, and reopens PadRelay.\n\nChoose No to keep both. PadRelay will not ask again. You can remove Legacy later in Settings → Fix a problem → Check everything.",
         );
         // Failing to save this optional marker must never block editing.
         let _ = std::fs::File::create_new(&seen);
         if remove {
             let started = self
                 .setup(w)
-                .and_then(|()| self.can_fix(w))
+                .and_then(|()| self.can_fix())
                 .and_then(|()| self.start_fix(w, Fix::Legacy));
             if let Err(e) = started {
                 w.set_hint(e.into());

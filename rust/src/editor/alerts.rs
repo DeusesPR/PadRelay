@@ -166,25 +166,21 @@ fn edit(cue: &mut Cue, key: &str, n: usize) {
 }
 
 impl Editor {
-    pub(super) fn connection_notice(&mut self, w: &App, previous: &Snapshot) {
-        use slint::ComponentHandle;
-        let title = if w.get_playing() || (self.opening && !w.window().is_visible()) {
-            "PadRelay"
-        } else if self.background.away(w) {
-            "PadRelay · Input paused"
-        } else {
+    pub(super) fn connection_notice(&mut self, previous: &Snapshot) {
+        // The window itself shows what is connected.
+        if self.presence.here() {
             return;
-        };
+        }
         if let Some(text) = arrivals(previous, &self.snapshot) {
-            self.notify(title, &text, 0, 2400, false);
+            self.notify("PadRelay", &text, 0, 2400, false);
         }
     }
 
-    pub(super) fn check_batteries(&mut self, w: &App) {
+    pub(super) fn check_batteries(&mut self) {
         if let Some(text) = self.alerts.observe(
             &self.snapshot,
             self.book.library.battery_alert,
-            w.get_playing(),
+            self.presence.playing,
         ) {
             self.notify(
                 "Low controller battery",
@@ -229,10 +225,7 @@ impl Editor {
         // A simulated press in offline mode must have no system effects.
         if self.shell.offline {
             if w.get_page() == "alerts" {
-                w.set_hint(
-                    format!("Previewing {label}. Sound and vibration are silent in offline mode.")
-                        .into(),
-                );
+                w.set_hint(format!("{label}. Sound and vibration are off in this preview.").into());
             }
             return;
         }
@@ -273,7 +266,7 @@ impl Editor {
             w.set_listening(false);
             w.set_capturing(false);
             w.set_page("alerts".into());
-            w.set_hint("Test uses your changes immediately. Save to keep them.".into());
+            w.set_hint("".into());
         } else if cmd == "alert-game-sample" {
             if self.snapshot.ids[self.slot].is_none() {
                 return Err("Connect a controller to try game vibration.".into());

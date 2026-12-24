@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from editor_ui import Editor, Window, read_change, require
+from editor_ui import Editor, Window, require, until
 
 
 def x11_keys(window):
@@ -46,23 +46,24 @@ def check(options):
             window.start(timeout=15)
             editor.size(1360, 810)
             editor.frame()
-            editor.click(285, 785)  # Gyro
-            editor.click(1305, 249)  # More
+            editor.click(581, 772)  # Gyro
+            editor.park()
             editor.frame("gyro-controls")
-            editor.click(1181, 312)  # Keyboard
-            editor.click(1182, 406)  # Press a key
+            editor.click(1267, 475)  # Choose a button
+            editor.park()
+            editor.frame("gyro-members")
+            editor.click(1187, 365)  # Keyboard
+            editor.click(1187, 455)  # Press a key
             window.key("Right")
+            editor.click(880, 470)  # Add L4 from the picture of the back.
+            until(
+                "the gyro shortcut to save",
+                lambda: '"l4+rpad-touch+key-39"' in json.dumps(editor.saved()),
+            )
+            editor.park()
             editor.frame("gyro-chord")
-            editor.click(811, 700)  # Add L4 directly from the back of the controller.
-            editor.click(1296, 100)  # Done
-            editor.frame("gyro-summary")
-            previous = json.loads(editor.file.read_bytes())
-            editor.click(1152, 30)  # Save
-            saved = read_change(editor.file, previous, "Saving the gyro shortcut")["default"]
-            require('"l4+rpad-touch+key-39"' in json.dumps(saved), "The shortcut wasn't saved")
-            editor.click(1305, 249)  # Edit
-            editor.size(1130, 670)
-            editor.frame("gyro-compact")
+            editor.size(800, 400)
+            editor.frame("gyro-small")
             if options.x11:
                 require(sys.platform.startswith("linux"), "--x11 requires Linux")
                 window.stop()

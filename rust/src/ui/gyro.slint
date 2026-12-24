@@ -16,23 +16,23 @@ export component GyroControls inherits VerticalLayout {
     spacing:10px;
 
     if root.members.length==0 : Muted {
-        text:"Gyro is always on. Add an input to choose when you aim.";
+        text:"The gyro always works. Add a button to choose when.";
         wrap:word-wrap;
     }
     if root.members.length>0 : Field {
-        title:"Activate gyro";
+        title:"When it works";
         Choice {
             field-label:parent.title;
-            model:["Hold to aim", "Press to toggle", "Pause while held"];
+            model:["While held", "Press for on and off", "Pause while held"];
             selection:root.behavior;
             chosen(n)=>{root.change("gyro-behavior",n);}
         }
     }
     if root.members.length>1 : Field {
-        title:root.behavior==2 ? "When to pause" : root.behavior==1 ? "When to toggle" : "When to activate";
+        title:"With more than one button";
         Choice {
             field-label:parent.title;
-            model:["All inputs together", "Any one input"];
+            model:["All of them together", "Any one of them"];
             selection:root.any ? 1 : 0;
             chosen(n)=>{root.change("gyro-any",n);}
         }
@@ -56,12 +56,12 @@ export component GyroControls inherits VerticalLayout {
     HorizontalLayout {
         spacing:4px;
         Label {
-            text:root.members.length==0 ? "Add an input" : "Add another input";
+            text:root.members.length==0 ? "Add a button" : "Add another button";
             font-size:14px;font-weight:600;horizontal-stretch:1;
         }
         if root.members.length>0 : KeyButton {
-            title:"Clear inputs";compact:true;quiet:true;width:110px;
-            accessible-label:"Clear all inputs and keep gyro always on";
+            title:"Always on";compact:true;quiet:true;width:110px;
+            accessible-label:"Remove these buttons, so the gyro always works";
             hit=>{root.listening=false;root.capturing=false;root.change("gyro-always",0);}
         }
     }
@@ -73,11 +73,11 @@ export component GyroControls inherits VerticalLayout {
         }
     }
     if root.family==0 : Choice {
-        field-label:"Add controller input";model:root.pad-choices;selection:0;
+        field-label:"Controller button";model:root.pad-choices;selection:0;
         chosen(n)=>{root.listening=false;if n>0 {root.change("gyro-pad",n - 1);}}
     }
     if root.family==0 : KeyButton {
-        title:root.listening ? "Press a control  ·  Cancel" : "Use a controller press…";
+        title:root.listening ? "Press a button now  ·  Cancel" : "Press it on the controller…";
         icon:@image-url("icons/press.svg");compact:true;selected:root.listening;
         hit=>{root.listening=!root.listening;}
     }

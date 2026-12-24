@@ -1,7 +1,4 @@
-use super::super::{
-    Point, Region,
-    motion::{Motion, render},
-};
+use super::super::motion::render;
 use super::*;
 use crate::editor::photo::{locate, locate_live};
 use crate::ui::Pen;
@@ -209,42 +206,4 @@ fn movement_tints_only_the_projected_rim_and_stays_inside_a_small_patch() {
             }
         }
     });
-}
-
-#[test]
-fn line_meets_the_first_moving_edge_at_partial_and_full_travel() {
-    SHAPES.with(|sides| {
-        for (id, x, y) in REAR {
-            if !matches!(id,15..=18|22..=25) {
-                continue;
-            }
-            // Each trigger has two simulation labels and one physical rim.
-            let real = if id >= 24 { id - 2 } else { id };
-            let region = &sides[0][REAR.iter().position(|p| p.0 == real).unwrap()];
-            let center = Point::new(x as f32, y as f32);
-            for amount in [0.08, 0.25, 0.42, 0.7, 1.] {
-                let lever = Lever::new(id, amount).unwrap();
-                let shape = Motion::Lever(lever).outline(region);
-                for angle in (0..360).step_by(10) {
-                    let (dy, dx) = (angle as f32).to_radians().sin_cos();
-                    let ray = Point::new(dx, dy);
-                    let mut path = [center + ray * 128., center];
-                    assert_eq!(
-                        Region::trim(&shape, &mut path, Point::ZERO, 1.),
-                        Some(2),
-                        "{id}: depth {amount}, angle {angle}"
-                    );
-                    let dist = |pt: Point| {
-                        let (u, v) = lever.source(pt.x, pt.y);
-                        region.distance(u, v)
-                    };
-                    assert!(
-                        dist(path[1]).abs().sqrt() < 0.025,
-                        "{id}: off target at {amount}, angle {angle}"
-                    );
-                    assert!(dist(path[1] + ray * 0.1) > 0., "line entered {id}");
-                }
-            }
-        }
-    })
 }

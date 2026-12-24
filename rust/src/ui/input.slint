@@ -1,6 +1,5 @@
 import { Ink, Label, Muted, Heading, KeyButton, Divider, Switch, Card, SettingRow } from "common.slint";
 import { CopyButton } from "service.slint";
-import { ControllerCard } from "guide.slint";
 
 component InputOption inherits Rectangle {
     in property <string> title;
@@ -62,7 +61,6 @@ export component GameLaunch inherits VerticalLayout {
     in property <bool> direct;
     in property <bool> offline;
     in property <bool> connected;
-    in property <bool> dirty;
     in property <bool> slim;
     in property <bool> short;
     in property <string> game-file;
@@ -74,20 +72,20 @@ export component GameLaunch inherits VerticalLayout {
     Card {
         inset: root.short ? 14px : 18px;
         SettingRow {
-            title: "Prevent double input";
-            detail: !root.protect-input ? "Other apps can read the physical controller while PadRelay is playing." :
-                !root.direct && !root.offline ? "This setting applies when you use PadRelay input." :
+            title: "Keep other apps off the controller";
+            detail: !root.protect-input ? "Other apps can read the controller too, so one press can count twice." :
+                !root.direct && !root.offline ? "This works when PadRelay handles the controller instead of Steam." :
                 root.direct && root.protection-help != "" ? root.protection-help :
-                "PadRelay asks for exclusive access to the physical controller, so games receive only the mapped Xbox controls. Choose Play before you open the game.";
+                "Games see only the controls you set in PadRelay.";
             Switch {
-                text: "Prevent double input"; value: root.protect-input;
+                text: "Keep other apps off the controller"; value: root.protect-input;
                 changed-to(b) => { root.protect(b); }
             }
         }
         if root.protect-input && root.direct && root.protection-status != "" : Muted { text: root.protection-status; wrap: word-wrap; }
     }
     Label {
-        text: "Still seeing two? Select only Xbox 360 Controller in the game, or try one of these.";
+        text: "Still twice? Choose only “Xbox 360 Controller” in the game’s settings, or start the game one of these ways.";
         wrap: word-wrap; color: Ink.muted;
     }
     HorizontalLayout {
@@ -95,9 +93,9 @@ export component GameLaunch inherits VerticalLayout {
         Card {
             // Both buttons stay in view in the smallest window.
             width: (root.width - parent.spacing) / 2; gap: root.short ? 8px : 12px; inset: root.short ? 14px : 18px;
-            Heading { text: "Game outside Steam"; font-size: 17px; }
+            Heading { text: "A game without Steam"; font-size: 17px; }
             Label {
-                text: "Close the game. Choose its file here, then click " + (root.dirty ? "Save & launch." : "Play & launch.");
+                text: "Close the game, then choose its file and start it from here.";
                 wrap: word-wrap;
             }
             if !root.short || root.game-file != "" : Muted {
@@ -109,12 +107,12 @@ export component GameLaunch inherits VerticalLayout {
             HorizontalLayout {
                 alignment: start; spacing: 10px;
                 KeyButton {
-                    title: root.game-file == "" ? "Choose game…" : "Change game…";
+                    title: root.game-file == "" ? "Choose the game…" : "Change the game…";
                     icon: @image-url("icons/folder.svg"); enabled: root.direct;
                     dense: root.slim; hit => { root.command("choose-launch"); }
                 }
                 if root.game-file != "" : KeyButton {
-                    title: root.dirty ? "Save & launch" : "Play & launch";
+                    title: "Start the game";
                     enabled: root.direct && root.connected; primary: true;
                     dense: root.slim; hit => { root.command("launch-game"); }
                 }
@@ -123,24 +121,24 @@ export component GameLaunch inherits VerticalLayout {
         Card {
             // Both buttons stay in view in the smallest window.
             width: (root.width - parent.spacing) / 2; gap: root.short ? 8px : 12px; inset: root.short ? 14px : 18px;
-            Heading { text: "Steam game"; font-size: 17px; }
+            Heading { text: "A Steam game"; font-size: 17px; }
             Label {
-                text: "Paste the option into Properties → General → Launch Options. Choose Play here, then start the game in Steam.";
+                text: "Copy this text. In Steam, open the game’s Properties → General and paste it into Launch Options. Then start the game in Steam.";
                 wrap: word-wrap;
             }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 alignment: start;
-                CopyButton { action: "Copy option"; data: root.option; }
+                CopyButton { action: "Copy the text"; data: root.option; }
             }
         }
     }
     Muted {
         wrap: word-wrap;
-        text: root.offline ? "Open PadRelay normally to launch a game." :
-              !root.direct ? "Select PadRelay input to use this feature." :
-              !root.connected ? "Connect your Steam Controller to play." :
-              "The Steam option applies only during Play. Remove it before moving or uninstalling PadRelay.";
+        text: root.offline ? "Open PadRelay normally to start a game." :
+              !root.direct ? "PadRelay has to be on and handle the controller for this." :
+              !root.connected ? "Connect your controller first." :
+              "Remove the text from Steam again before you move or uninstall PadRelay.";
     }
 }
 
@@ -153,7 +151,6 @@ export component AdvancedInput inherits HorizontalLayout {
     in property <bool> small;
     in property <bool> slim;
     in property <bool> connected;
-    in property <bool> creating;
     in property <string> path;
     callback command(string);
     spacing: root.slim ? 14px : root.small ? 24px : 30px;
@@ -161,27 +158,26 @@ export component AdvancedInput inherits HorizontalLayout {
         width: (root.width - root.spacing) * (root.slim ? 0.475 : 0.49);
         spacing:root.small || root.slim ? 10px : 14px;
         alignment:start;
-        Heading { text: "Input source"; font-size:18px; height:36px; }
+        Heading { text: "Who handles the controller"; font-size:18px; height:36px; }
         for mode[i] in [
-            {name: "PadRelay input", description: "The default for all games. Use the buttons, touch sensors and gyro with Steam closed.", action: "input-direct"},
-            {name: "Steam Input", description: "Let Steam apply a layout while you play. Steam handles calibration and extra buttons.", action:"input-steam"},
-            {name: "Release controllers", description: "Let Steam or another app use the controller. Keep editing and testing layouts offline.", action:"input-release"},
+            {name: "PadRelay", description: "The normal choice. Your controls work in every game, and Steam can be closed.", action: "input-direct"},
+            {name: "Steam Input", description: "Steam applies its own layout. It also handles calibration and the extra buttons.", action: "input-steam"},
         ] : InputOption {
             title:mode.name; detail:mode.description;
-            selected:root.mode==i && !root.offline && (root.running || root.busy || i==2);
+            selected:root.mode==i && !root.offline && (root.running || root.busy);
             enabled:!root.offline && !root.busy;
             small:root.small; slim:root.slim;
             choose => {root.command(mode.action);}
         }
         Label {
             font-weight: 500; wrap: word-wrap;
-            color:root.offline || root.busy ? Ink.muted : root.connected || root.mode==2 ? Ink.mint : Ink.coral;
-            text:root.offline ? "Input is disabled in offline preview."
-                : root.busy ? "Switching input…"
-                : root.mode==2 ? "Controllers released"
-                : !root.running ? "Select an input source to reconnect."
+            color:root.offline || root.busy ? Ink.muted : root.connected ? Ink.mint : Ink.amber;
+            text:root.offline ? "Not available in the offline preview."
+                : root.busy ? "Switching…"
+                : root.mode==2 ? "PadRelay is off."
+                : !root.running ? "Not connected. Choose one to try again."
                 : root.connected ? "Connected"
-                : root.mode==1 ? "Waiting for Steam Input" : "Waiting for a Steam Controller";
+                : root.mode==1 ? "Waiting for Steam" : "Waiting for a controller";
         }
     }
     Card {
@@ -189,7 +185,7 @@ export component AdvancedInput inherits HorizontalLayout {
         inset:root.slim ? 14px : 18px; gap:root.small || root.slim ? 13px : 18px;
         HorizontalLayout {
             spacing: 8px; height: 36px;
-            Heading { text: "Use a Steam layout"; font-size: root.slim ? 16px : 18px; horizontal-stretch: 1; }
+            Heading { text: "Set it up in Steam"; font-size: root.slim ? 16px : 18px; horizontal-stretch: 1; }
             KeyButton {
                 title: root.resume-tutorial ? "Resume setup" : "Watch setup"; icon: @image-url("icons/play.svg");
                 width: root.slim ? 146px : 159px; type-size: root.slim ? 13px : 14px;
@@ -202,105 +198,14 @@ export component AdvancedInput inherits HorizontalLayout {
             CopyButton {width:root.slim?130px:148px; dense:root.slim; action:"Copy app path"; data:root.path;}
             KeyButton {width:root.slim?152px:180px; dense:root.slim; title:"Open Steam Library";enabled:!root.offline;hit=>{root.command("input-library");}}
         }
-        Step { number:2; text:"Enable Steam Input for the shortcut and choose a gamepad layout. Save your edits. Quit PadRelay from Settings, then launch it from Steam."; }
-        Step { number:3; text:"Check that Steam Input is selected here. Try your buttons in Test, then choose Play."; }
+        Step { number:2; text:"Turn on Steam Input for the shortcut and choose a gamepad layout. Quit PadRelay in Settings, then open it from Steam."; }
+        Step { number:3; text:"Check that Steam Input is chosen here, then open your game."; }
         Divider {}
-        Muted {text:"Prefer to play without Steam? Import a saved layout and review the controls before saving.";wrap:word-wrap;}
+        Muted {text:"You can also copy a Steam layout into PadRelay and play without Steam.";wrap:word-wrap;}
         HorizontalLayout {
             alignment:start; height:36px;
-            KeyButton {title:"Browse Steam layouts";enabled:!root.creating;icon:@image-url("icons/import.svg");hit=>{root.command("share-steam");}}
+            KeyButton {title:"Copy a Steam layout";icon:@image-url("icons/import.svg");hit=>{root.command("share-steam");}}
         }
         Rectangle {vertical-stretch:1;}
-    }
-}
-
-// Everyday play has no Steam setup step. Keep recovery on the first page
-// even if the Steam session ended or a previous connection failed.
-export component ControllerInput inherits HorizontalLayout {
-    in property <bool> protect-input;
-    in property <string> protection-status;
-    in property <bool> protection-incomplete;
-    in property <int> mode;
-    in property <bool> offline;
-    in property <bool> busy;
-    in property <bool> running;
-    in property <bool> short;
-    in property <bool> slim;
-    in property <bool> connected;
-    in property <string> connection;
-    in property <int> pad;
-    in property <image> photo;
-    in property <bool> dirty;
-    callback command(string);
-    callback protect(bool);
-    callback measured(int);
-    private property <bool> recover: !offline && !busy && (!running || mode != 0);
-    spacing: slim ? 18px : 32px;
-    if !root.slim : ControllerCard {
-        width: 36%; photo: root.photo; measured(w) => { root.measured(w); }
-        connected: root.connected; connection: root.connection; pad: root.pad;
-        short: root.short; slim: root.slim;
-        status: root.busy ? "Switching input…" : root.offline ? "Offline preview" :
-            root.mode == 2 ? "Controllers released" : !root.running ? "Controller input stopped" :
-            root.mode == 1 ? "Waiting for Steam Input" : "Waiting for a controller";
-    }
-    VerticalLayout {
-        horizontal-stretch: 1; alignment: start; spacing: root.short ? 10px : 14px;
-        Card {
-            inset: root.short ? 14px : 18px; gap: root.short ? 10px : 14px;
-            VerticalLayout {
-                spacing: 6px;
-                Heading {
-                    text:root.busy ? "Switching input…" : root.mode == 2 ? "Controllers released" :
-                        root.mode == 1 ? "Steam Input" : "PadRelay input";
-                }
-                Label {
-                    wrap: word-wrap; color: Ink.muted;
-                    text:root.offline ? "You can edit and test offline. Open PadRelay normally to play without Steam." :
-                        root.busy ? "Wait a moment while PadRelay reconnects." :
-                        root.mode == 2 ? "Another app can use the controller. Switch back here to play with PadRelay." :
-                        !root.running ? "The controller service stopped. Reconnect to play without Steam." :
-                        root.mode == 1 && !root.connected ? "Waiting for a controller from Steam. Switch back here to play with Steam closed." :
-                        root.mode == 1 ? "Steam handles your layout for this session. You can switch back here at any time." :
-                        (root.connected ? "Choose " : "Connect your controller, choose ") +
-                        (root.dirty ? "Save & play" : "Play") + ", then open your game. Steam can stay closed.";
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px; alignment: start;
-                if root.recover : KeyButton {
-                    title: "Use PadRelay input"; primary: true; icon: @image-url("icons/input.svg"); dense: root.slim;
-                    hit => { root.command("input-direct"); }
-                }
-                KeyButton { title: "How to connect"; dense: root.slim; hit => { root.command("connect"); } }
-                KeyButton { title: "Check setup"; icon: @image-url("icons/health.svg"); dense: root.slim; hit => { root.command("health"); } }
-            }
-        }
-        Card {
-            inset: root.short ? 14px : 18px;
-            SettingRow {
-                title: "Prevent double input";
-                detail: !root.protect-input ? "Other apps can also read the physical controller." :
-                    root.mode == 0 && root.running && !root.busy && root.protection-status != "" ? root.protection-status :
-                    "Games receive only the mapped Xbox controls.";
-                detail-color: root.protection-incomplete && root.protect-input ? Ink.amber : Ink.muted;
-                Switch {
-                    text: "Prevent double input"; value: root.protect-input;
-                    changed-to(on) => { root.protect(on); }
-                }
-            }
-            Divider {}
-            SettingRow {
-                title: "A game sees two controllers?";
-                detail: "Launch options for games that ignore the setting above.";
-                KeyButton { title: "Fix double input"; dense: root.slim; hit => { root.command("double-input"); } }
-            }
-            Divider {}
-            SettingRow {
-                title: "Steam Input and other apps";
-                detail: "Play with a Steam layout, or let another app use the controller.";
-                KeyButton { title: "Advanced"; icon: @image-url("icons/tools.svg"); dense: root.slim; hit => { root.command("input-advanced"); } }
-            }
-        }
     }
 }

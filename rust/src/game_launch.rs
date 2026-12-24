@@ -13,9 +13,10 @@ const PLAY_LOCK: &str = "direct-play.lock";
 const GAMEPADS: &str = "SDL_GAMECONTROLLER_IGNORE_DEVICES";
 const HID: &str = "SDL_HIDAPI_IGNORE_DEVICES";
 
-// A persistent launcher option must be harmless when the relay is closed,
-// paused or using Steam Input. The OS releases the lock even on a crash.
-// The relay only touches it on entry to / exit from direct play.
+// A persistent launcher option must be harmless when PadRelay is off or Steam
+// Input has the controller. The relay takes the lock when it first plays and
+// keeps it while PadRelay is in front, because a game can start behind it.
+// The OS releases the lock when the relay closes, even on a crash.
 pub(crate) fn mark_playing() -> Option<File> {
     mark(&profiles::root().ok()?)
 }

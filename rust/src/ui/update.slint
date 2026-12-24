@@ -15,8 +15,6 @@ export struct ReleaseInfo {
     problem: string,
     // What changed in the offered release, as plain text.
     notes: string,
-    // Installing closes PadRelay and its virtual controller: never mid-game.
-    playing: bool,
 }
 
 export component ReleasePanel inherits VerticalLayout {
@@ -25,7 +23,6 @@ export component ReleasePanel inherits VerticalLayout {
     in property <string> status;
     in property <bool> checking;
     in property <bool> small;
-    in property <bool> unsaved;
     in property <bool> active: root.info.progress>=0;
     in property <bool> offered: root.info.available!="";
     callback command(string);
@@ -56,7 +53,7 @@ export component ReleasePanel inherits VerticalLayout {
                         primary: true;
                         title: root.info.saved ? (root.info.auto-quit ? "Install & restart" : "Open package") :
                             (root.info.auto-quit ? "Update & restart" : "Download & open");
-                        enabled: !root.checking && !root.unsaved && !(root.info.saved && root.info.playing && root.info.auto-quit);
+                        enabled: !root.checking;
                         hit => { root.command(root.info.saved ? "update-open" : "update-download"); }
                     }
                 }
@@ -77,9 +74,7 @@ export component ReleasePanel inherits VerticalLayout {
         if root.offered : Muted {
             wrap: word-wrap;
             text: root.active ? "Stay here until verification finishes. Leaving this screen cancels the update." :
-                root.unsaved ? "Save or undo your edits before downloading an update." :
-                root.info.playing && root.info.auto-quit ? "Stop playing to install: updating closes PadRelay and its virtual controller. You can download now." :
-                root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens; your profiles are kept. Setup asks first if a game is running." :
+                root.info.saved ? (root.info.auto-quit ? "Verified and ready. PadRelay closes, updates and reopens; your controls are kept. Setup asks first if a game is running." :
                     "Verified and ready. Install the package, then restart PadRelay.") :
                 root.info.formats.length>0 ? (root.info.auto-quit ? "PadRelay downloads and verifies the update, then closes, updates and reopens. Setup asks first if a game is running." :
                     "PadRelay downloads and verifies the package, then opens it or its folder.") :

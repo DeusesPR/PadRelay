@@ -94,10 +94,10 @@ def startup_toggle(app, proc, menu):
     entry = app.home / "autostart/padrelay-next.desktop"
 
     def enabled():
-        return int(menu.GetProperty(10, "toggle-state", timeout=2)) == 1
+        return int(menu.GetProperty(7, "toggle-state", timeout=2)) == 1
 
     def toggle():
-        menu.Event(10, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=2)
+        menu.Event(7, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=2)
 
     if enabled() or entry.exists():
         raise AssertionError("Sign-in was enabled by default")
@@ -153,11 +153,11 @@ def run(app, bus, action):
         name = until(proc, "panel registration", lambda: panel.item)
         menu = dbus.Interface(bus.get_object(name, "/MenuBar"), MENU)
 
-        def playing():
-            return int(menu.GetProperty(6, "toggle-state", timeout=2)) == 1
+        def on():
+            return int(menu.GetProperty(2, "toggle-state", timeout=2)) == 1
 
         if action != "input failure":
-            until(proc, "Play mode", playing)
+            until(proc, "PadRelay to turn on", on)
             # Catch even a brief flash during startup or a redundant login launch.
             subprocess.run(
                 [app.exe, "--play"], cwd=home, env=app.env, check=True, timeout=8
@@ -184,6 +184,19 @@ def run(app, bus, action):
                 subprocess.run([app.exe], cwd=home, env=app.env, check=True, timeout=8)
             else:
                 panel.StatusNotifierHostUnregistered()
+        else:
+            # A small notice says so. The window waits until it is asked for.
+            def notice():
+                for w in app.root.query_tree().children:
+                    a = w.get_attributes()
+                    if a.map_state == X.IsViewable:
+                        if not a.override_redirect:
+                            raise AssertionError("A failed start covered the screen")
+                        return w
+                return None
+
+            until(proc, "a notice about the failed start", notice)
+            subprocess.run([app.exe], cwd=home, env=app.env, check=True, timeout=8)
 
         def mapped():
             for w in app.root.query_tree().children:
@@ -197,12 +210,9 @@ def run(app, bus, action):
         window = until(proc, f"an editor window after {action}", mapped)
         if action in ("tray", "shortcut"):
             # Xvfb has no window manager to focus the mapped window.
-            # Keep the editor in the background first, then grant focus.
-            time.sleep(0.25)
-            if not playing():
-                raise AssertionError(f"{action} paused input before gaining focus")
             window.set_input_focus(X.RevertToParent, X.CurrentTime)
             app.d.sync()
+            time.sleep(0.25)
         if action == "panel loss":
             # Xvfb has no window manager. Observe the native minimize request.
             atom = app.d.intern_atom("WM_CHANGE_STATE")
@@ -219,11 +229,9 @@ def run(app, bus, action):
                 return False
 
             until(proc, "minimized taskbar fallback", minimize_requested)
-            if not playing():
-                raise AssertionError("Panel loss interrupted game input")
-        else:
-            until(proc, "paused editor", lambda: not playing())
-        menu.Event(12, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=2)
+        if not on():
+            raise AssertionError(f"{action} turned PadRelay off")
+        menu.Event(9, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=2)
         if proc.wait(timeout=6):
             raise AssertionError("Tray Quit failed")
         app.app = None

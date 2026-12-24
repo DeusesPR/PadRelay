@@ -73,8 +73,7 @@ fn sample_pose(f: &Frame, previous: u64) -> (Pose, u64) {
 impl Live {
     pub(super) fn initialize(w: &App) {
         w.set_pose(model((0..6).map(|_| Position::default())));
-        w.set_front_live(-1);
-        w.set_rear_live(-1);
+        w.set_live(-1);
     }
     pub(super) fn draw(&mut self, w: &App, frame: &Frame, pressed: u64) {
         let (positions, motion) = sample_pose(frame, self.motion);
@@ -118,19 +117,20 @@ impl Live {
     pub(super) fn clear(&mut self, w: &App) {
         self.draw(w, &Frame::default(), 0);
         *self = Self::default();
-        w.set_front_live(-1);
-        w.set_rear_live(-1);
+        w.set_live(-1);
     }
 }
 
-fn active_row(items: &[(usize, i32, i32)], lit: u64, separated: bool) -> i32 {
+/// The one button the line under the pictures talks about.
+fn active(lit: u64) -> i32 {
     // Resting fingers often touch several pads. Give deliberate clicks
-    // priority so the caption follows the button the player actually used.
+    // priority so the line follows the button the player actually used.
     for bits in [lit & ((1 << 26) - 1), lit] {
-        if let Some(i) = items.iter().position(|&(id, _, _)| {
-            (separated || !matches!(id, 24 | 25)) && super::map::members(id, separated) & bits != 0
-        }) {
-            return i as i32;
+        let found = REAR.iter().chain(&FRONT).find(|&&(id, _, _)| {
+            !matches!(id, 24 | 25) && super::map::members(id, false) & bits != 0
+        });
+        if let Some(&(id, _, _)) = found {
+            return id as i32;
         }
     }
     -1
@@ -138,13 +138,13 @@ fn active_row(items: &[(usize, i32, i32)], lit: u64, separated: bool) -> i32 {
 
 impl Editor {
     pub(super) fn point_live(&self, w: &App) {
-        let active = if w.get_testing() || w.get_playing() {
-            0
+        w.set_live(if self.presence.playing {
+            -1
+        } else if w.get_testing() {
+            active(self.preview.lights())
         } else {
-            self.live.lit
-        };
-        w.set_front_live(active_row(&FRONT, active, false));
-        w.set_rear_live(active_row(&REAR, active, w.get_creating()));
+            active(self.live.lit)
+        });
     }
     pub(super) fn show_pad(&mut self, w: &App, frame: &Frame, down: u64) {
         self.live.draw(w, frame, self.physical | down);
@@ -217,12 +217,11 @@ mod tests {
         let press = 1 << 15;
         let touch = (1 << 29) | (1 << 30);
         assert_eq!(view.observe(touch, press, now), press | touch);
-        assert_eq!(REAR[active_row(&REAR, view.lit, false) as usize].0, 15);
-        assert_eq!(FRONT[active_row(&FRONT, view.lit, false) as usize].0, 21);
+        assert_eq!(active(view.lit), 15);
         assert_eq!(view.observe(touch, 0, now + MIN_VISIBLE), press);
-        assert_eq!(REAR[active_row(&REAR, view.lit, false) as usize].0, 29);
+        assert_eq!(active(view.lit), 29);
         assert_eq!(view.observe(0, 0, now + MIN_VISIBLE), touch);
-        assert_eq!(active_row(&REAR, view.lit, false), -1);
+        assert_eq!(active(view.lit), -1);
     }
 
     #[test]
@@ -233,7 +232,6 @@ mod tests {
         };
         view.observe(1 << 24, 0, Instant::now());
         assert_eq!(view.lit, 1 << 24);
-        assert_eq!(REAR[active_row(&REAR, view.lit, true) as usize].0, 24);
-        assert_eq!(REAR[active_row(&REAR, view.lit, false) as usize].0, 22);
+        assert_eq!(active(view.lit), 22);
     }
 }

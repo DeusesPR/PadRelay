@@ -19,7 +19,6 @@ fn apply(app: &App, settings: DisplayOptions) {
     };
     app.global::<Ink>().set_preference(pref);
     app.set_open_maximized(settings.open_maximized);
-    app.set_play_on_switch(settings.play_on_switch);
     app.set_protect_input(settings.protect_input);
     app.set_pad_pointer(settings.pad_pointer);
     app.global::<Highlight>()
@@ -62,7 +61,7 @@ fn follow_window_events(app: &App) {
 
     // Wayland accepts a minimize request but cannot report the inverse
     // transition. Without this, Slint keeps its last requested value and
-    // the editor can stay in Play even after it gets keyboard focus back.
+    // PadRelay looks minimized even after it gets keyboard focus back.
     let weak = app.as_weak();
     app.window().on_winit_window_event(move |window, event| {
         match event {
@@ -114,49 +113,41 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
                 2 => Some(true),
                 _ => None,
             };
-            "Theme changed."
+            ["Follows the computer", "Dark", "OLED black"][value]
         }
         ("reduce-motion", 0..=1) => {
             next.reduce_motion = value != 0;
             if next.reduce_motion {
-                "Paddles will move straight to the pressed or released position."
+                "Paddles now move without animation"
             } else {
-                "Paddles will show their press and return in the editor."
+                "Paddles now move with animation"
             }
         }
         ("protect-input", 0..=1) => {
             next.protect_input = value != 0;
             if next.protect_input {
-                "Automatic protection starts when you choose Play."
+                "Games now get each press once"
             } else {
-                "Other apps can read the physical controller during Play."
+                "Other apps can read the controller too now"
             }
         }
         ("pad-pointer", 0..=1) => {
             next.pad_pointer = value != 0;
             if next.pad_pointer {
-                "Right pad points, R2 or A selects and B goes back."
+                "The controller works as a mouse in this window"
             } else {
-                "The controller no longer moves the pointer in this window."
-            }
-        }
-        ("play-on-switch", 0..=1) => {
-            next.play_on_switch = value != 0;
-            if next.play_on_switch {
-                "Switch from PadRelay to a game you’ve added and saved to play."
-            } else {
-                "Use Play or minimize the editor to resume game input."
+                "The controller no longer moves the pointer in this window"
             }
         }
         ("maximize", 0..=1) => {
             next.open_maximized = value != 0;
             if next.open_maximized {
-                "The editor will open maximized next time."
+                "PadRelay opens full size next time"
             } else {
-                "The editor will use its usual size next time."
+                "PadRelay opens at its usual size next time"
             }
         }
-        _ => return Err("Choose an available display option.".into()),
+        _ => return Err("That setting isn’t available.".into()),
     };
     store.save_display_options(&next)?;
     if key == "protect-input" {
@@ -164,7 +155,8 @@ pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), S
         app.set_protection_help("".into());
     }
     apply(app, next);
-    app.set_hint(message.into());
+    app.set_hint("".into());
+    app.set_done(message.into());
     Ok(())
 }
 

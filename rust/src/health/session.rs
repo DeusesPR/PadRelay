@@ -52,10 +52,10 @@ impl Health {
     pub fn add_session(&mut self, session: Session, report: Option<OutputReport>) {
         let mut lines = vec![];
         match session {
-            Session::Released => lines.push(report_line("Controllers released", State::Info,
-                "Choose Tools → Controller input to connect again. Your layouts are still available.")),
+            Session::Released => lines.push(report_line("PadRelay let go of the controller", State::Info,
+                "Choose Try again on the Controls page to connect it. Your controls are safe.")),
             Session::Offline => lines.push(report_line("Offline preview", State::Info,
-                "This session has no controller reader. Play and desktop input are disabled.")),
+                "PadRelay was started without controllers. Games and the desktop get nothing from it.")),
             Session::Reader(source) => {
                 let title = match source {
                     Source::Steam => "Steam Input",
@@ -66,7 +66,7 @@ impl Health {
                     if count == 0 {
                         let hint = match source {
                             Source::Direct => "Connect a 2026 Steam Controller over USB-C, the puck or Bluetooth.",
-                            Source::Steam => "Launch PadRelay from Steam with a gamepad layout. Steam must identify the physical Steam Controller.",
+                            Source::Steam => "Start PadRelay from Steam and pick a gamepad layout there. Steam has to see the Steam Controller.",
                         };
                         lines.push(report_line(title, State::Info, format!("Waiting for a controller. {hint}")));
                     } else {
@@ -90,9 +90,9 @@ impl Health {
                         if d.failures > 0 {
                             let title = format!("Pad {} · Xbox output", slot+1);
                             let hint = if cfg!(windows) {
-                                "Check the virtual controller driver below, then try Play again."
+                                "Look at the virtual controller driver below, then start the game again."
                             } else {
-                                "Check uinput access below, then try Play again."
+                                "Look at uinput access below, then start the game again."
                             };
                             lines.push(failures(&title, *d, hint));
                         }
@@ -108,11 +108,11 @@ impl Health {
                     } else if r.desktop_used {
                         report_line(desktop, State::Good, "The system accepted mapped desktop input during this session.")
                     } else {
-                        report_line(desktop, State::Info, "No desktop actions sent this session. Test only previews mappings.")
+                        report_line(desktop, State::Info, "Nothing sent yet. Trying buttons in PadRelay sends nothing.")
                     });
                 } else {
                     lines.push(report_line(title, State::Warning,
-                        "The controller service did not reply. Reconnect it in Tools → Controller input."));
+                        "The controller service did not answer. Choose Try again on the Controls page."));
                 }
             }
         }
@@ -130,8 +130,8 @@ mod tests {
     fn distinguishes_offline_waiting_failed_and_delivered() {
         for (source, text) in [
             (Session::Offline, "Offline preview"),
-            (Session::Released, "Controllers released"),
-            (Session::Reader(Source::Direct), "service did not reply"),
+            (Session::Released, "PadRelay let go of the controller"),
+            (Session::Reader(Source::Direct), "service did not answer"),
         ] {
             let mut h = Health { lines: vec![] };
             h.add_session(source, None);
@@ -143,7 +143,7 @@ mod tests {
             h
         };
         let mut r = OutputReport::default();
-        assert!(view(r).summary().contains("Launch PadRelay from Steam"));
+        assert!(view(r).summary().contains("Start PadRelay from Steam"));
         r.connected[2] = true;
         r.playing = true;
         r.pads[2] = Delivery {

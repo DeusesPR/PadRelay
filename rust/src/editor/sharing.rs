@@ -14,7 +14,6 @@ const COPIES: usize = 1;
 const PROFILES: usize = 2;
 const STEAM: usize = 3;
 const EARLIER: usize = 4;
-const PRESETS: usize = 5;
 const IMPORT: usize = 6;
 
 enum Load {
@@ -52,13 +51,12 @@ fn filter(title: &str, detail: &str, text: &str) -> bool {
 
 fn instructions(tab: usize) -> &'static str {
     match tab {
-        COPIES => "Choose a layout to preview the controls or try them in Test.",
-        PROFILES => "Reuse controls from another profile without changing the original.",
-        STEAM => "Review Steam conversion notes before applying a layout.",
-        EARLIER => "Add new games or copy just the controls. Your existing links stay in place.",
-        PRESETS => "Built-in starter layouts. Review changes, try in Test, then customize freely.",
-        IMPORT => "Save a copy for later or try these controls in an unsaved draft.",
-        _ => "Save a copy here or export a file to share with another player.",
+        COPIES => "Copies you saved on this computer.",
+        PROFILES => "Copy the controls of another game. That game keeps its own.",
+        STEAM => "Read the notes first. Some Steam controls work differently here.",
+        EARLIER => "Add your old games, or copy just the controls of one.",
+        IMPORT => "Use these controls now, or save a copy for later.",
+        _ => "",
     }
 }
 
@@ -109,7 +107,7 @@ impl Sharing {
             .is_err()
         {
             self.pending = None;
-            self.error(w, "Could not start the layout reader.".into());
+            self.error(w, "Could not read the controls. Try again.".into());
         }
     }
     fn error(&self, w: &App, error: String) {
@@ -133,7 +131,9 @@ impl Sharing {
         let loaded = match rx.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("Could not finish reading the layout.".into()),
+            Err(TryRecvError::Disconnected) => {
+                Err("Could not finish reading the controls. Try again.".into())
+            }
         };
         self.pending = None;
         match loaded {
@@ -181,15 +181,11 @@ impl Sharing {
                     .parent()
                     .map(std::path::Path::to_owned);
                 self.load(w, move || {
-                    transfer::earlier_profiles(
-                        &parent.ok_or("Choose an earlier profile with Import.")?,
-                    )
+                    transfer::earlier_profiles(&parent.ok_or(
+                        "PadRelay Legacy’s folder wasn’t found. Choose Open a file… instead.",
+                    )?)
                     .map(Load::Profiles)
                 });
-            }
-            PRESETS => {
-                self.profiles = transfer::presets();
-                self.search(w, "");
             }
             _ => {}
         }
@@ -216,9 +212,9 @@ impl Sharing {
             } else {
                 let sets = p.layout.layer_count() - 1;
                 match sets {
-                    0 => "Base controls".into(),
-                    1 => "Base + 1 button set".into(),
-                    _ => format!("Base + {sets} button sets"),
+                    0 => "One button set".into(),
+                    1 => "Two button sets".into(),
+                    _ => format!("{} button sets", sets + 1),
                 }
             };
             add(i, &p.title, &detail);
@@ -232,10 +228,10 @@ impl Sharing {
                 "No matches. Try a different search."
             } else {
                 match self.tab {
-                    COPIES => "Nothing saved yet. Open Current draft to save a copy here.",
-                    PROFILES => "Add a game profile to reuse its controls here.",
-                    STEAM => "No local Steam layouts found. You can still import a .vdf file.",
-                    _ => "No layouts found in this file.",
+                    COPIES => "Nothing saved yet. Open Your controls to save a copy here.",
+                    PROFILES => "Add another game first. Its controls show up here.",
+                    STEAM => "No Steam layouts found on this PC. You can still open a .vdf file.",
+                    _ => "No controls found in this file.",
                 }
             }
         } else {
@@ -279,7 +275,9 @@ impl Sharing {
             self.load(w, move || {
                 let mut options = transfer::from_file(&file)?;
                 if options.len() != 1 {
-                    return Err("Use Import to open a collection of profiles.".into());
+                    return Err(
+                        "This file holds several games. Choose Open a file… to see them.".into(),
+                    );
                 }
                 Ok(Load::File(Box::new(options.remove(0))))
             });
@@ -340,7 +338,7 @@ impl Editor {
             return;
         }
         match key {
-            "share-tab" if n <= PRESETS => self.sharing.tab(w, &self.book, n),
+            "share-tab" if n <= EARLIER => self.sharing.tab(w, &self.book, n),
             "share-pick" if n < self.sharing.visible.len() => self.sharing.pick(w, n),
             "share-view" if self.sharing.tab != SAVE => {
                 self.sharing.report(w, n != 0, w.get_use_audio())
@@ -352,12 +350,9 @@ impl Editor {
         }
     }
     pub(super) fn share_command(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if matches!(
-            cmd,
-            "sharing" | "share-earlier" | "share-steam" | "share-presets"
-        ) {
+        if matches!(cmd, "sharing" | "share-earlier" | "share-steam") {
             if w.get_creating() {
-                return Err("Finish or cancel the shortcut before opening layouts.".into());
+                return Err("Finish the new button set first, or cancel it.".into());
             }
             w.set_capturing(false);
             w.set_listening(false);
@@ -368,7 +363,6 @@ impl Editor {
                 match cmd {
                     "share-earlier" => EARLIER,
                     "share-steam" => STEAM,
-                    "share-presets" => PRESETS,
                     _ => SAVE,
                 },
             );
@@ -377,7 +371,7 @@ impl Editor {
         if w.get_page() != "sharing" {
             return Ok(());
         }
-        let selected = || self.sharing.selection().ok_or("Choose a layout first.");
+        let selected = || self.sharing.selection().ok_or("Choose one first.");
         let store = &self.book.store;
         match cmd {
             "share-community" => version::Community::Layouts.open(self.shell.offline),
@@ -385,8 +379,7 @@ impl Editor {
                 version::Community::Share.open(self.shell.offline);
                 if !self.shell.offline {
                     w.set_hint(
-                        "Attach only the layout you want to share publicly. Nothing was uploaded."
-                            .into(),
+                        "Add only the file you want everyone to see. Nothing was sent yet.".into(),
                     );
                 }
             }
@@ -394,8 +387,8 @@ impl Editor {
                 let Some(path) = super::focus::pick_file(
                     w,
                     rfd::FileDialog::new()
-                        .set_title("Import controls")
-                        .add_filter("Controller layouts", &["json", "vdf", "conf"]),
+                        .set_title("Open controls from a file")
+                        .add_filter("Controls", &["json", "vdf", "conf"]),
                 ) else {
                     return Ok(());
                 };
@@ -415,7 +408,7 @@ impl Editor {
                     let name =
                         transfer::suggested_name(&selected()?.title, self.sharing.tab == COPIES);
                     w.set_copy_name(name.into());
-                    w.set_hint("Choose a new name. Existing layouts are kept.".into());
+                    w.set_hint("".into());
                 } else {
                     w.set_hint(instructions(self.sharing.tab).into());
                 }
@@ -425,13 +418,13 @@ impl Editor {
                 let item = selected()?;
                 if !item.warnings.is_empty()
                     && !confirm(
-                        "Save the converted controls?",
-                        "Check the notes in the preview for controls that changed or were skipped. This copy will contain the converted controls only. Your original file stays untouched.",
+                        "Save these controls?",
+                        "Some buttons work differently here or were left out. The notes in the list say which. Your original file stays as it is.",
                     )
                 {
                     return Ok(());
                 }
-                // Preserve the owner's own sounds for local draft copies. For
+                // Preserve the owner's own sounds for local copies. For
                 // incoming layouts include audio only after an explicit choice.
                 let sounds = self.sharing.tab == SAVE || w.get_use_audio();
                 let path = transfer::save_copy(store, &w.get_copy_name(), item, sounds)?;
@@ -445,53 +438,49 @@ impl Editor {
                     data.copying = false;
                     w.set_share_data(data);
                 }
-                w.set_hint("Saved in My layouts. Your active profile is unchanged.".into());
+                w.set_hint("".into());
+                w.set_done("Copy saved".into());
             }
             "share-remove" if self.sharing.tab == COPIES => {
-                let index = self
-                    .sharing
-                    .selected
-                    .ok_or("Choose a local layout first.")?;
+                let index = self.sharing.selected.ok_or("Choose a copy first.")?;
                 let file = &self.sharing.files[index];
                 if confirm(
                     "Delete this saved copy?",
                     &format!(
-                        "Remove “{}” from My layouts? Your game profiles will stay as they are.",
+                        "“{}” goes away for good. The controls of your games stay as they are.",
                         file.title
                     ),
                 ) {
                     file.remove(store)?;
                     self.sharing.tab(w, &self.book, COPIES);
-                    w.set_hint("Removed the saved copy.".into());
+                    w.set_done("Copy deleted".into());
                 }
             }
             "share-games" => self.add_earlier(w)?,
-            "share-use" | "share-test" => self.apply_selection(w, cmd == "share-test")?,
+            "share-use" => self.apply_selection(w)?,
             _ => {}
         }
         Ok(())
     }
 
-    fn apply_selection(&mut self, w: &App, test: bool) -> Result<(), String> {
-        let item = self.sharing.selection().ok_or("Choose a layout first.")?;
-        let title = self.book.library.title(self.book.current);
+    fn apply_selection(&mut self, w: &App) -> Result<(), String> {
+        let item = self.sharing.selection().ok_or("Choose one first.")?;
+        let title = self.game_title(self.book.current);
         let mut notes = Vec::new();
         if item.layout.uses_desktop() {
-            notes.push(
-                "This layout can send keyboard or mouse input to the active window during Play.",
-            );
+            notes.push("These controls can press keys and move the mouse.");
         }
         if !item.warnings.is_empty() {
-            notes.push("Some controls may work differently. Review the notes in the preview before you continue.");
+            notes.push("Some buttons work differently here. The notes in the list say which.");
         }
         if item.has_audio() && w.get_use_audio() && item.offers_sound_copy() {
-            notes.push("PadRelay will copy available custom sounds for this layout. Missing sounds use the built-in chime.");
+            notes.push("Their own sounds are copied too. A missing one plays the built-in chime.");
         }
         if !notes.is_empty()
             && !confirm(
-                "Review these controls",
+                "Use these controls?",
                 &format!(
-                    "{}\n\nLoad this draft for {title}? It stays in PadRelay until you save and play.",
+                    "{title} gets these controls. You can undo this.\n\n{}",
                     notes.join("\n\n")
                 ),
             )
@@ -501,21 +490,13 @@ impl Editor {
         let mut profile = self.book.profile().clone();
         profile.layout = item.install(&self.book.store, w.get_use_audio())?;
         if self.book.profile() != &profile {
-            self.record();
-            *self.book.profile_mut() = profile;
+            self.book.replace(profile, self.layer, self.source);
         }
         self.layer = 0;
         self.close_panel(w);
-        w.set_testing(test);
+        w.set_testing(false);
         self.restart(w);
-        w.set_hint(
-            if test {
-                "Testing the draft only. Save to keep it or Undo to restore your previous controls."
-            } else {
-                "Layout loaded into the draft. Test before saving, or choose Undo to go back."
-            }
-            .into(),
-        );
+        w.set_done(format!("{title} has new controls").into());
         Ok(())
     }
 
@@ -524,31 +505,31 @@ impl Editor {
             transfer::plan_games(&self.book.library, &self.sharing.profiles, &self.book.store)?;
         if plan.added == 0 {
             return Err(
-                "No new local games matched. Select a layout to reuse it in the current profile."
+                "All of these games are already here, or aren’t on this PC. You can still copy the controls of one."
                     .into(),
             );
         }
         let mut text = format!(
-            "Add {} game profiles to the draft? {} already linked or missing. All games and the games you already have stay as they are.",
+            "{} games come with their own controls. {} are already here or aren’t on this PC. Your other controls stay as they are.",
             plan.added, plan.skipped
         );
         if plan.desktop {
-            text.push_str("\n\nSome profiles can send keyboard or mouse input to the active window during Play.");
+            text.push_str("\n\nSome of them can press keys and move the mouse.");
         }
         for note in plan.warnings.iter().take(4) {
             text.push_str("\n\n");
             text.push_str(note);
         }
         if plan.warnings.len() > 4 {
-            text.push_str("\n\nReview the individual previews for all conversion notes.");
+            text.push_str("\n\nOpen a game in the list to see all of its notes.");
         }
-        if !confirm("Add new games from this collection?", &text) {
+        if !confirm("Add these games?", &text) {
             return Ok(());
         }
         if plan.offers_sound_copy() {
             let copy = confirm(
-                "Copy custom sounds for these games?",
-                "Yes copies verified WAVs from your PadRelay Legacy folder. No uses built-in chimes instead. Missing files also use the chime.",
+                "Copy their sounds too?",
+                "Yes copies the sounds from your PadRelay Legacy folder. No plays the built-in chime instead.",
             );
             plan.choose_sounds(&self.book.store, copy)?;
         }
@@ -558,13 +539,7 @@ impl Editor {
         self.close_panel(w);
         w.set_testing(false);
         self.restart(w);
-        w.set_hint(
-            format!(
-                "Added {} game profiles to the draft. Choose Save to keep them.",
-                plan.added
-            )
-            .into(),
-        );
+        w.set_done(format!("Added {} games", plan.added).into());
         Ok(())
     }
 }
@@ -583,9 +558,9 @@ fn export(
     };
     if !changes.is_empty()
         && !confirm(
-            "Export for PadRelay Legacy?",
+            "Save a file for PadRelay Legacy?",
             &format!(
-                "{}\n\nYour current layout stays the same.",
+                "{}\n\nYour own controls stay the same.",
                 changes.join("\n\n")
             ),
         )
@@ -595,8 +570,8 @@ fn export(
     let sounds = selection.has_audio() && include;
     if sounds
         && !confirm(
-            "Include custom sounds?",
-            "The file will contain a copy of your custom audio. Only share recordings you want the recipient to have.",
+            "Put your sounds in the file?",
+            "Whoever gets the file can play them. Only include recordings you want to share.",
         )
     {
         return Ok(());
@@ -604,9 +579,9 @@ fn export(
     let Some(mut dest) = super::focus::save_file(
         w,
         rfd::FileDialog::new()
-            .set_title("Export layout for Windows and Linux")
-            .add_filter("PadRelay layout", &["json"])
-            .set_file_name("PadRelay-layout.json"),
+            .set_title("Save controls as a file")
+            .add_filter("PadRelay controls", &["json"])
+            .set_file_name("PadRelay-controls.json"),
     ) else {
         return Ok(());
     };
@@ -618,11 +593,12 @@ fn export(
     } else {
         selection.export(store, &dest, sounds)?;
     }
-    w.set_hint(
+    w.set_hint("".into());
+    w.set_done(
         if sounds {
-            "Exported a layout with custom sounds. Game paths and calibration stayed here."
+            "File saved, with your sounds"
         } else {
-            "Exported a layout for Windows and Linux without private paths or recordings."
+            "File saved"
         }
         .into(),
     );

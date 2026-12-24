@@ -2,7 +2,7 @@
 //! D-pad sends the same keys, so every page works without a pointer.
 use crate::ui::{App, Nav};
 use i_slint_core::{
-    accessibility::AccessibleStringProperty::Checked,
+    accessibility::AccessibleStringProperty::{Checked, Id},
     item_tree::{ItemRc, ItemWeak, ParentItemTraversalMode::StopAtPopups},
     items::{Clip, Flickable, FocusReason, FocusScope, TextInput},
     window::WindowInner,
@@ -17,8 +17,9 @@ use std::{
 thread_local! {
     /// Where the focus was, for when its control goes away.
     static LAST: Cell<Option<Area>> = const { Cell::new(None) };
-    /// What opened the panel beside the map.
-    static OPENER: RefCell<Option<ItemWeak>> = const { RefCell::new(None) };
+    /// What opened the panel beside the pictures, and where it was. A list
+    /// comes back with new rows in the same places.
+    static OPENER: RefCell<Option<(ItemWeak, Area)>> = const { RefCell::new(None) };
 }
 
 /// Left, top, right and bottom edge.
@@ -100,18 +101,16 @@ fn distance(from: Area, to: Area, way: i32) -> Option<(bool, f32)> {
 }
 
 /// Finish a list before moving on to the page around it, and that page before
-/// the bars around it. `work` is what lies between those: its left edge, where
-/// the rail ends, then its top and bottom.
+/// the two bars at the top, which end at `bars`.
 fn next<'a>(
     stops: &'a [Stop],
     mut from: Area,
     lists: &[ItemRc],
-    work: [f32; 3],
+    bars: f32,
     way: i32,
 ) -> Option<&'a Stop> {
     let sideways = way < 2;
-    let bar = |[_, top, _, bottom]: Area| bottom <= work[1] || top >= work[2];
-    let rail = |[_, _, right, _]: Area| right <= work[0];
+    let bar = |[_, _, _, bottom]: Area| bottom <= bars;
     for n in 0..=lists.len() {
         let (inner, scope) = (n.checked_sub(1).map(|n| &lists[n]), lists.get(n));
         if let Some(list) = inner {
@@ -130,11 +129,9 @@ fn next<'a>(
             .filter(|s| inner.is_none_or(|list| !s.lists.contains(list)))
             // Only this list itself can scroll to more.
             .filter(|s| s.shown || (scope.is_some() && s.lists.first() == scope))
-            // The rail is beside everything else.
-            .filter(|s| sideways || rail(from) == rail(s.area))
             .filter_map(|s| Some((distance(from, s.area, way)?, s)))
             // Leaving a row sideways must not end in another row, and the
-            // bars are above and below, not beside.
+            // bars are above, not beside.
             .filter(|((aside, _), s)| {
                 !(sideways && *aside) || !((n == 0 && scope.is_some()) || bar(from) || bar(s.area))
             })
@@ -180,6 +177,10 @@ pub fn keep(app: &App) {
         }
         return;
     }
+    refocus(app);
+}
+
+fn refocus(app: &App) {
     let same = |a: Area| {
         LAST.get()
             .is_some_and(|b| (0..4).all(|i| (a[i] - b[i]).abs() < 1.0))
@@ -190,7 +191,17 @@ pub fn keep(app: &App) {
     }
 }
 
-/// Continue in the panel beside the map. It is the only part there that scrolls.
+/// A new page starts where the player most likely wants to go.
+fn home(stops: &[Stop]) -> Option<&Stop> {
+    stops.iter().find(|s| {
+        s.shown
+            && (s.item.parent_item(StopAtPopups))
+                .and_then(|item| item.accessible_string_property(Id))
+                .is_some_and(|id| id == "home")
+    })
+}
+
+/// Continue in the panel beside the pictures. It is the only part there that scrolls.
 fn enter(app: &App) {
     let stops = stops(app);
     let mut panel = stops.iter().filter(|s| !s.lists.is_empty());
@@ -219,16 +230,12 @@ pub fn bind(app: &App) {
         let stops = stops(&app);
         let focused = focused(&app);
         let at = focused.and_then(|item| stops.iter().find(|s| s.item == item));
-        let any = || stops.iter().find(|s| at.is_none() && s.shown);
+        let any = || home(&stops).or_else(|| stops.iter().find(|s| at.is_none() && s.shown));
         let to = match at.map(|s| s.area).or(LAST.get()) {
             Some(from) => {
-                let bottom = app.window().size().height as f32 / app.window().scale_factor();
-                let work = [
-                    app.get_rail_width(),
-                    app.get_bar_height(),
-                    bottom - app.get_foot_height(),
-                ];
-                next(&stops, from, at.map_or(&[], |s| &s.lists), work, way).or_else(any)
+                let lists = at.map_or(&[][..], |s| &s.lists);
+                next(&stops, from, lists, app.get_bar_height(), way)
+                    .or_else(|| any().filter(|_| at.is_none()))
             }
             None => any(),
         };
@@ -240,10 +247,10 @@ pub fn bind(app: &App) {
     nav.on_enter(move || {
         let Some(app) = weak.upgrade() else { return };
         // After a click with the mouse, the focus isn't on a control.
-        let Some(opener) = focused(&app).filter(|item| stop(item).is_some()) else {
+        let Some(opener) = focused(&app).and_then(|item| stop(&item)) else {
             return;
         };
-        OPENER.set(Some(opener.downgrade()));
+        OPENER.set(Some((opener.item.downgrade(), opener.area)));
         let weak = weak.clone();
         Timer::single_shot(Duration::ZERO, move || {
             if let Some(app) = weak.upgrade() {
@@ -253,13 +260,24 @@ pub fn bind(app: &App) {
     });
     let weak = app.as_weak();
     nav.on_leave(move || {
-        let opener = OPENER.take().and_then(|item| item.upgrade());
-        if let Some(app) = weak.upgrade()
-            && focused(&app).is_none()
-            && let Some(to) = opener.as_ref().and_then(stop)
-        {
-            focus(&app, &to);
-        }
+        let Some((item, area)) = OPENER.take() else {
+            return;
+        };
+        let weak = weak.clone();
+        // The list or picture that comes back isn't there yet.
+        Timer::single_shot(Duration::ZERO, move || {
+            let Some(app) = weak.upgrade() else { return };
+            if focused(&app).is_some_and(|item| stop(&item).is_some()) {
+                return;
+            }
+            match item.upgrade().as_ref().and_then(stop) {
+                Some(to) => focus(&app, &to),
+                None => {
+                    LAST.set(Some(area));
+                    refocus(&app);
+                }
+            }
+        });
     });
 }
 

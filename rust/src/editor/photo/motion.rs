@@ -1,5 +1,4 @@
-//! Share the press transform between the visible surface and the line
-//! endpoint. Geometry is relative to the 800 × 450 reference photo.
+//! The press transform of the visible surface. Geometry is relative to the 800 × 450 reference photo.
 use super::{
     Command, Control, FRONT, Point, REAR, Region, SHAPES, XY,
     highlight::arm_alpha,
@@ -57,10 +56,6 @@ impl Motion {
                 travel,
             } => (u + (x - u) / scale, v + (y - v - travel) / scale),
         }
-    }
-
-    pub(super) fn outline(self, region: &Region) -> Vec<XY> {
-        region.polygon.iter().map(|&p| self.project(p)).collect()
     }
 }
 
@@ -218,7 +213,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn buttons_sink_along_their_own_axis_and_lines_stop_at_the_new_edge() {
+    fn buttons_sink_along_their_own_axis() {
         let mut tested = 0;
         for (front, controls) in [(true, FRONT.as_slice()), (false, REAR.as_slice())] {
             for &control in controls {
@@ -238,23 +233,10 @@ mod tests {
                     _ => 1.4,
                 };
                 assert!((moved.1 - center.1 - travel).abs() < 0.001);
-                let rim = press.outline(&region);
-                for (&(x, y), &(u, v)) in rim.iter().zip(&region.polygon) {
+                for &(u, v) in &region.polygon {
+                    let (x, y) = press.project((u, v));
                     let (a, b) = press.source(x, y);
                     assert!((a - u).hypot(b - v) < 0.001);
-                }
-                let goal = Point::new(center.0, center.1);
-                for angle in (0..360).step_by(10) {
-                    let (dy, dx) = (angle as f32).to_radians().sin_cos();
-                    let ray = Point::new(dx, dy);
-                    let mut path = [goal + ray * 128., goal];
-                    assert_eq!(Region::trim(&rim, &mut path, Point::ZERO, 1.), Some(2));
-                    let distance = |p: Point| {
-                        let (u, v) = press.source(p.x, p.y);
-                        region.distance(u, v)
-                    };
-                    assert!(distance(path[1]).abs().sqrt() < 0.01, "{id} at {angle}");
-                    assert!(distance(path[1] + ray * 0.1) > 0., "{id} at {angle}");
                 }
             }
         }

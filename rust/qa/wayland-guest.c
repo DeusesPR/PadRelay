@@ -118,10 +118,9 @@ int main(int argc, char **argv) {
     struct zwlr_virtual_pointer_v1 *mouse =
         zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager, NULL);
     flush(display, mouse);
-    // View, Use as a set shortcut, Edit buttons, L4, Xbox X, Rapid, Save.
     const uint32_t points[][2] = {
-        {314,124}, {1182,150}, {1222,542}, {1088,700},
-        {1222,300}, {1222,470}, {1152,30}
+        // L4 on the back, X, How it presses, Turbo.
+        {880,470}, {1226,252}, {1180,513}, {1180,268}
     };
     for (size_t i = 0; i < sizeof points / sizeof points[0]; i++) {
         zwlr_virtual_pointer_v1_motion_absolute(mouse, ms(), points[i][0], points[i][1], 1360, 810);

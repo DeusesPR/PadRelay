@@ -96,7 +96,6 @@ def stage(folder, binary):
 def settings(home, custom):
     folder = home / "PadRelay-Next"
     folder.mkdir()
-    (folder / "welcome.seen").touch()
     (home / "script").write_text(SCRIPT, encoding="ascii")
     (home / "cursor").write_bytes(b"0\n")
     if custom:
@@ -159,35 +158,32 @@ def run(exe, home, options, custom=False):
         time.sleep(1.4)
         if not custom:
             capture("-home")
-        editor.open("tools")
-        if not custom:
-            capture("-tools")
-        editor.click(365, 275)  # Find controller
+        editor.settings(0, 3)  # Find my controller
         if options.scale > 1.5:
             time.sleep(0.9)
         capture("-ready")
         editor.size(800, 400)
         compact = capture("-compact")
         if custom:
-            editor.click(453, 270)
+            editor.click(413, 308)
             wait("11 86020208")
             step(1)
             wait("11 881f")
             step(2)
             wait("11 86010200")
             capture("-found")
-            editor.click(453, 270)
+            editor.click(413, 308)
             wait("11 86020208")
             step(3)
             wait("11 881f")
             capture("-preview")
-            editor.click(651, 270)
+            editor.click(628, 308)
             wait("11 86010200")
-            editor.click(651, 270)
+            editor.click(628, 308)
             wait("11 86020208")
             step(4)
             wait("11 881f")
-            editor.click(99, 24)  # Back
+            editor.back()
             wait("11 86010200")
             transitions = [p for p in packets() if not p.startswith("11 881f")]
             require(
@@ -195,7 +191,7 @@ def run(exe, home, options, custom=False):
                 f"Three streams did not end cleanly: {transitions}",
             )
         else:
-            editor.click(651, 270)
+            editor.click(628, 308)
             wait("11 85020cfa")
             step(1)
             active = capture("-active")
@@ -203,30 +199,29 @@ def run(exe, home, options, custom=False):
                 packets() == ["11 85020cfa"], "Other player's Steam stopped the search"
             )
             require(
-                editor.region(compact, 79, 61, 302, 287)
-                != editor.region(active, 79, 61, 302, 287),
+                editor.region(compact, 20, 104, 315, 250)
+                != editor.region(active, 20, 104, 315, 250),
                 "Missing active panel",
             )
             step(2)
             wait("11 82020000")
             found = capture("-found")
             require(
-                editor.region(compact, 90, 308, 280, 36)
-                != editor.region(found, 90, 308, 280, 36),
+                editor.region(compact, 30, 355, 300, 34)
+                != editor.region(found, 30, 355, 300, 34),
                 "Missing found message",
             )
             editor.size(1360, 810)
-            editor.open("tools")
-            editor.click(365, 275)  # Find controller
+            editor.settings(0, 3)  # Find my controller
             capture("-again")
-            editor.click(887, 331)
+            editor.click(845, 380)
             # Selection highlight follows the system accent and is not a parity frame.
             time.sleep(0.3)
-            editor.click(887, 540)  # Beacon
+            editor.click(845, 588)  # Beacon
             capture("-melody")
             editor.size(800, 400)
-            editor.click(733, 223)  # Strong
-            editor.click(651, 270)
+            editor.click(722, 262)  # Strong
+            editor.click(628, 308)
             wait("11 86020208")
             step(3)
             wait("11 881f")

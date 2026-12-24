@@ -309,8 +309,9 @@ pub(crate) fn normalize_windows_path(path: &Path) -> String {
     }
 }
 
+/// The process that owns the window in front.
 #[cfg(windows)]
-pub(crate) fn foreground_pid() -> Option<u32> {
+pub fn foreground_pid() -> Option<u32> {
     type Hwnd = *mut std::ffi::c_void;
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -327,6 +328,11 @@ pub(crate) fn foreground_pid() -> Option<u32> {
         GetWindowThreadProcessId(hwnd, &mut pid);
     }
     (pid != 0).then_some(pid)
+}
+
+#[cfg(windows)]
+pub fn process_open(pid: u32) -> bool {
+    win_executable(pid).is_some()
 }
 
 #[cfg(windows)]

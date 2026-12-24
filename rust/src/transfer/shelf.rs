@@ -37,7 +37,7 @@ impl CopyFile {
             || self.path.parent() != Some(dir.as_path())
             || self.path.extension().is_none_or(|s| s != "json")
         {
-            return Err("Only copies in My layouts can be removed.".into());
+            return Err("Only saved copies can be removed.".into());
         }
         platform::verify_regular_save_target(&self.path)?;
         fs::remove_file(&self.path).map_err(|e| e.to_string())
@@ -59,7 +59,7 @@ pub fn list_copies(dir: &Path) -> Result<Vec<CopyFile>, String> {
         return Ok(Vec::new());
     }
     if !regular_folder(&dir) {
-        return Err("My layouts needs a local folder.".into());
+        return Err("Saved copies need a folder on this PC.".into());
     }
     let mut copies = Vec::new();
     for entry in fs::read_dir(&dir)
@@ -150,7 +150,7 @@ pub fn save_copy(
         return Err(e.to_string());
     }
     if !regular_folder(&dir) {
-        return Err("My layouts needs a local folder.".into());
+        return Err("Saved copies need a folder on this PC.".into());
     }
     let path = dir.join(filename);
     item.export(store, &path, include_sounds)?;

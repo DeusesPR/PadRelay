@@ -302,12 +302,12 @@ mod tests {
             ..drift
         };
         read(&mut p, &d, Some(paddle), 807);
-        assert_eq!(p.rapid(), "Rapid  ·  10/s     Presses  9");
+        assert_eq!(p.rapid(), "Turbo 10/s   ·   Presses 9");
         read(&mut p, &d, Some(neutral), 810);
         p.begin_diagram(&d, 0);
         read(&mut p, &d, Some(neutral), 820);
         assert_eq!(p.action(), "—");
         read(&mut p, &d, Some(paddle), 900);
-        assert_eq!(p.rapid(), "Rapid  ·  10/s     Presses  1");
+        assert_eq!(p.rapid(), "Turbo 10/s   ·   Presses 1");
     }
 }

@@ -17,9 +17,9 @@ export global SteamLesson {
     out property <int> step-ms: 6000;
     out property <int> length-ms: step-ms * shots.length;
     out property <[Shot]> shots: [
-        {heading: "Copy the app path", location: "Controller input", steam: false,
-         caption: "To let Steam apply your layout, open Tools → Controller input → Advanced. Click Copy app path.",
-         first:{label:"Advanced", x:273, y:82, wide:194}, last:{label:"Copy app path", x:28, y:211, wide:218}},
+        {heading: "Copy the app path", location: "Fix a problem", steam: false,
+         caption: "In PadRelay, open Settings, then Fix a problem. Choose Use Steam’s controls instead and click Copy app path.",
+         first:{label:"Use Steam’s controls instead", x:28, y:82, wide:420}, last:{label:"Copy app path", x:28, y:211, wide:218}},
         {heading: "Add a shortcut", location: "Steam", steam: true,
          caption: "In the Steam desktop app, open Games. Choose Add a Non-Steam Game.",
          first:{label:"Games", x:216, y:76, wide:112}, last:{label:"Add a Non-Steam Game to My Library…", x:27, y:207, wide:446}},
@@ -42,23 +42,23 @@ export global SteamLesson {
          caption: "Under Templates, select Gamepad or a layout that sends gamepad buttons. Choose Apply Layout.",
          first:{label:"Gamepad", x:29, y:133, wide:442}, last:{label:"Apply Layout", x:238, y:220, wide:233}},
         {heading: "Quit and reopen", location: "PadRelay", steam: false,
-         caption: "Save your edits. Quit from Settings. Then open PadRelay from your Steam Library.",
-         first:{label:"Settings", x:28, y:112, wide:166}, last:{label:"Quit PadRelay", x:182, y:222, wide:290}},
+         caption: "In Settings, choose PadRelay, then Quit. After that, open PadRelay from your Steam Library.",
+         first:{label:"Settings", x:28, y:112, wide:166}, last:{label:"Quit", x:302, y:222, wide:170}},
         {heading: "Launch from Steam", location: "Steam Library", steam: true,
          caption: "Select PadRelay in your Steam Library and click Play. Steam can now apply the shortcut’s layout.",
          first:{label:"PadRelay", x:26, y:83, wide:221}, last:{label:"PLAY", x:276, y:191, wide:190}},
-        {heading: "Check the source", location: "Controller input", steam: false,
-         caption: "In Tools → Controller input, open Advanced. Select Steam Input if needed. Look for Connected.",
-         first:{label:"Advanced", x:273, y:82, wide:194}, last:{label:"Steam Input", x:28, y:211, wide:255}},
+        {heading: "Check the source", location: "Fix a problem", steam: false,
+         caption: "Open the same page in PadRelay again. Choose Steam Input if it isn’t chosen yet, and look for Connected.",
+         first:{label:"Use Steam’s controls instead", x:28, y:82, wide:420}, last:{label:"Steam Input", x:28, y:211, wide:255}},
         {heading: "Try a button", location: "PadRelay", steam: false,
-         caption: "Open Test. Press A. With the default mapping, you should see Xbox A.",
-         first:{label:"Test", x:29, y:84, wide:150}, last:{label:"A", x:68, y:209, wide:82}},
+         caption: "In Controls, choose Test controls and press A. With normal buttons, you should see Xbox A.",
+         first:{label:"Test controls", x:29, y:84, wide:210}, last:{label:"A", x:68, y:209, wide:82}},
         {heading: "Start playing", location: "PadRelay", steam: false,
-         caption: "Choose Controls, then Play. PadRelay minimizes. Open your game and leave PadRelay running.",
-         first:{label:"Controls", x:28, y:82, wide:166}, last:{label:"Play", x:303, y:221, wide:169}},
-        {heading: "Switch back", location: "PadRelay  /  Tools", steam: false,
-         caption: "In Tools → Controller input, click “Use PadRelay input”. Next time, open PadRelay outside Steam.",
-         first:{label:"Controller input", x:28, y:82, wide:244}, last:{label:"Use PadRelay input", x:28, y:211, wide:264}},
+         caption: "Open your game and leave PadRelay running. It pauses only while its window is in front.",
+         first:{label:"Your game", x:28, y:82, wide:200}, last:{label:"Playing", x:303, y:221, wide:169}},
+        {heading: "Switch back", location: "Fix a problem", steam: false,
+         caption: "To stop using Steam’s controls, open this page again and choose PadRelay. Next time, open PadRelay outside Steam.",
+         first:{label:"Use Steam’s controls instead", x:28, y:82, wide:420}, last:{label:"PadRelay", x:28, y:211, wide:255}},
     ];
 }
 
@@ -174,7 +174,7 @@ component Diagram inherits Rectangle {
     }
     if step == 0 || step == 10 || step == 13 : Label {
         x: 28 * root.u; y: 158 * root.u; height: 38 * root.u;
-        text: root.step == 0 ? "Use a Steam layout" : root.step == 10 ? "Input source" : "Steam Input";
+        text: root.step == 0 ? "Set it up in Steam" : "Who handles the controller";
         font-size: 20 * root.u; color: Ink.muted;
     }
     if step == 0 && done : Label {
@@ -214,7 +214,7 @@ component Diagram inherits Rectangle {
         Label { x: 177 * root.u; y: 68 * root.u; height: 52 * root.u; text: "Community Layouts"; font-size: 20 * root.u; color: Ink.muted; }
     }
     if step == 8 : Rectangle {
-        Label { x: 28 * root.u; y: 63 * root.u; height: 41 * root.u; text:"Tools"; font-size: 22 * root.u; font-weight: 650; }
+        Label { x: 28 * root.u; y: 63 * root.u; height: 41 * root.u; text:"PadRelay"; font-size: 22 * root.u; font-weight: 650; }
         Rectangle { x:28 * root.u; y:194 * root.u; width:444 * root.u; height:root.u; background:Ink.hairline; }
     }
     if step == 9 : Rectangle {
@@ -243,7 +243,7 @@ component Diagram inherits Rectangle {
         icon: root.step == 0 || root.step == 10 ? @image-url("icons/tools.svg")
              : root.step == 6 || root.step == 7 ? @image-url("icons/tutorial-pad.svg")
              : root.step == 8 ? @image-url("icons/update.svg") : root.step == 11 ? @image-url("icons/test.svg")
-             : root.step == 12 ? @image-url("icons/edit.svg") : root.blank;
+             : root.step == 12 ? @image-url("icons/games.svg") : root.blank;
     }
     last := ExampleButton {
         u: root.u; steam: root.scene.steam;
@@ -251,7 +251,7 @@ component Diagram inherits Rectangle {
         visible: root.ms >= 1030 || root.step == 3 || root.step == 9 || root.step == 12;
         text: root.step == 2 && root.done ? "App path pasted" : root.scene.last.label;
         lit: root.second; small: root.step == 1; play: root.step == 9;
-        selected: root.step == 10; checked: self.selected && root.done;
+        selected: root.step == 10 || root.step == 13; checked: self.selected && root.done;
         icon: root.step == 9 || root.step == 12 ? @image-url("icons/play.svg") : root.blank;
     }
     // A button press in Test is physical. Highlight the virtual A button

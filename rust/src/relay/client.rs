@@ -51,7 +51,7 @@ impl Inbox {
             } else {
                 batch.stopped = true;
                 batch.events.push_back(Notice::Error(
-                    "Controller service timed out. Choose a source in Tools → Controller input to retry.".into(),
+                    "The controller service stopped answering. Choose Try again.".into(),
                 ));
             }
         }
@@ -231,7 +231,7 @@ mod tests {
             let batch = inbox.drain();
             assert!(batch.stopped);
             assert!(
-                matches!(batch.events.back(), Some(Notice::Error(s)) if s.contains("Controller input"))
+                matches!(batch.events.back(), Some(Notice::Error(s)) if s.contains("Try again"))
             );
         }
         inbox.expect(Reply::Initial);

@@ -22,7 +22,6 @@ class TaskbarClose(unittest.TestCase):
             controller = Timeline(home, False)
             app = startup(exe, home, ())
             stack.callback(app.finish)
-            (home / "PadRelay-Next/welcome.seen").touch()
             (home / "panel").touch()
             app.start()
             until("tray registration", (home / "tray").exists)

@@ -54,7 +54,7 @@ fn inputs(rows: &mut Vec<ReviewLine>, current: Set, next: Set) {
             difference(rows, label, &analog(from, id), &analog(to, id));
         }
     }
-    for id in 0..NAMES.len() {
+    for (id, name) in NAMES.into_iter().enumerate() {
         if next.index > 0 && current.inherited_button(id) && next.inherited_button(id) {
             continue;
         }
@@ -64,14 +64,14 @@ fn inputs(rows: &mut Vec<ReviewLine>, current: Set, next: Set) {
         }
         let inactive = |layout: &Layout| {
             if layout.reserves_button(id) {
-                "Switch button"
+                "Turns on a set"
             } else {
-                "Unassigned"
+                "Off"
             }
         };
         difference(
             rows,
-            button_name(id),
+            name,
             from.as_deref().unwrap_or_else(|| inactive(current.layout)),
             to.as_deref().unwrap_or_else(|| inactive(next.layout)),
         );
@@ -107,7 +107,7 @@ fn alerts(rows: &mut Vec<ReviewLine>, from: Option<&Cue>, to: &Cue, custom: bool
     let from = from.unwrap_or(&off);
     difference(
         rows,
-        "Pop-up",
+        "Message on screen",
         feedback::NOTICE_LABELS[from.notice as usize],
         feedback::NOTICE_LABELS[to.notice as usize],
     );
@@ -151,7 +151,7 @@ pub fn changes(before: &Layout, proposal: &Proposal, custom: bool) -> Vec<Review
         );
     }
     inputs(&mut base, Set::base(before), Set::base(after));
-    group(&mut rows, "Base controls", base);
+    group(&mut rows, "Main buttons", base);
     let previous = |name: &str| {
         old.iter()
             .enumerate()
@@ -172,18 +172,13 @@ pub fn changes(before: &Layout, proposal: &Proposal, custom: bool) -> Vec<Review
             };
             difference(&mut section, "Name", &old[i], title);
             if reordered && i != layer {
-                difference(
-                    &mut section,
-                    "Set order",
-                    &i.to_string(),
-                    &layer.to_string(),
-                );
+                difference(&mut section, "Order", &i.to_string(), &layer.to_string());
             }
         }
         let shortcut = |l: &Layout, i: usize| switch_text(l.switch(i).unwrap(), "this set");
         difference(
             &mut section,
-            "Switch shortcut",
+            "Turns on with",
             &index.map_or_else(|| "No set".to_owned(), |i| shortcut(before, i)),
             &shortcut(after, layer),
         );
@@ -212,15 +207,15 @@ pub fn changes(before: &Layout, proposal: &Proposal, custom: bool) -> Vec<Review
             &mut removed,
             "Button set",
             &switch_text(before.switch(i).unwrap(), "this set"),
-            "Remove this set",
+            "Removed",
         );
         group(&mut rows, title, removed);
     }
     if rows.len() == preamble {
-        rows.push(item("No changes to active controls", "", LineKind::Heading));
+        rows.push(item("Nothing changes", "", LineKind::Heading));
         rows.push(item(
-            "Layout",
-            "The active controls already match this draft.",
+            "Buttons",
+            "Your controls are already the same.",
             LineKind::Control,
         ));
     }
@@ -254,13 +249,10 @@ mod tests {
         p.layout.set_digital(0, 46, button(3)); // directional while stick is analog
         p.layout.set_digital(0, 16, button(4)); // consumed switch
         let report = changes(&draft, &p, false);
-        assert_eq!(pairs(&report), [("A", "Xbox B", "Xbox X")]);
+        assert_eq!(pairs(&report), [("A", "B", "X")]);
         p.layout.set_digital(1, 1, button(4));
         let report = changes(&draft, &p, false);
-        assert_eq!(
-            pairs(&report),
-            [("A", "Xbox B", "Xbox X"), ("B", "Xbox B", "Xbox Y")]
-        );
+        assert_eq!(pairs(&report), [("A", "B", "X"), ("B", "B", "Y")]);
         assert_eq!(pairs(&changes(&p.layout, &p, false)).len(), 0);
     }
     #[test]
@@ -275,21 +267,21 @@ mod tests {
         p.layout.set_reduction(47).unwrap();
         let report = changes(&draft, &p, false);
         assert_eq!(report[0].kind, LineKind::Note);
-        assert!(report[0].detail.contains("keyboard"));
+        assert!(report[0].detail.contains("press keys"));
         assert_eq!(report[1].detail, "Check calibration");
         assert!(report.iter().any(|r| r.title == "Photo"));
         assert!(report.iter().any(|r| r.title == "Aim"));
         let result = pairs(&report);
         assert!(result.contains(&("Game vibration", "100%", "53%")));
-        assert!(result.iter().any(|(t, prev, after)| *t == "Switch shortcut"
+        assert!(result.iter().any(|(t, prev, after)| *t == "Turns on with"
             && *prev == "No set"
             && after.contains("250 ms")));
         assert!(
             result
                 .iter()
-                .any(|(t, _, v)| *t == "Button set" && v.contains("Remove"))
+                .any(|(t, _, v)| *t == "Button set" && *v == "Removed")
         );
-        assert!(result.iter().any(|(t, _, _)| *t == "Right paddle R4"));
+        assert!(result.iter().any(|(t, _, _)| *t == "R4"));
     }
     #[test]
     fn consent_changes_sound_comparison_without_exposing_paths_or_hashes() {

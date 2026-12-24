@@ -74,8 +74,9 @@ def measure_motion(win, scale):
     """Measure steady motion independently of pointer-down and screenshot costs."""
     app = Editor(win, argparse.Namespace(output=None, scale=scale))
     app.size(1360, 810)
-    app.open("test")
-    app.click(1184, 141)  # Movement
+    app.click(870, 142)  # Test controls
+    time.sleep(0.4)
+    app.click(1190, 216)  # Movement
     time.sleep(0.75)
     result = {}
     # Three full revolutions plus a partial turn. Ending away from the
@@ -83,17 +84,17 @@ def measure_motion(win, scale):
     rate = 60
     count = 3 * rate + 17
     for name, box in (
-        ("stick", (205, 320, 110, 96)),
-        ("trigger", (850, 280, 100, 64)),
+        ("stick", (150, 340, 90, 90)),
+        ("trigger", (850, 285, 100, 70)),
     ):
 
         def position(index, control=name):
             phase = math.tau * index / rate
             if control == "stick":
-                return app.px(1078 + 42 * math.cos(phase)), app.px(
-                    224 + 42 * math.sin(phase)
+                return app.px(1086 + 42 * math.cos(phase)), app.px(
+                    304 + 42 * math.sin(phase)
                 )
-            return app.px(1170 + 88 * math.sin(phase)), app.px(302)
+            return app.px(1176 + 88 * math.sin(phase)), app.px(382)
 
         spots = [position(i + 1) for i in range(count)]
         win.drag(*position(0), "press")
@@ -121,7 +122,7 @@ def measure_motion(win, scale):
                 raise RuntimeError(f"The {name} did not follow the drag")
         finally:
             win.drag(*spots[-1], "release")
-        app.click(1182, 508)  # Release all & reset
+        app.click(1112, 527)  # Let go of everything
     return result
 
 
@@ -158,7 +159,7 @@ def run(win, seconds, resize=None, sweeps=0, scale=1, motion=False):
             resized_peak_mib=peak / 2**20,
         )
     if sweeps:
-        from photo import CONTROLS, highlight
+        from photo import CONTROLS
 
         size = (round(1360 * scale), round(810 * scale))
         if win.size() != size:
@@ -166,14 +167,13 @@ def run(win, seconds, resize=None, sweeps=0, scale=1, motion=False):
             time.sleep(1.5)
         if win.size() != size:
             raise RuntimeError(f"Expected a {size} window for the hover test")
-        points = [(round(x * scale), round(y * scale)) for _, x, y, *_ in CONTROLS]
+        points = [(round(x * scale), round(y * scale)) for _, x, y, _ in CONTROLS]
         before = stats(win)[0]
         if sys.platform == "win32":
             first_cycle = process_cycles(win)
         for _ in range(sweeps):
             for point in points:
-                with highlight(win, *point, scale):
-                    pass
+                win.hover(*point)
         time.sleep(0.15)
         after, _, peak = stats(win)
         if sys.platform == "win32":
@@ -209,7 +209,7 @@ def main():
         "--sweeps",
         type=int,
         default=0,
-        help="Move over every callout this many times and measure process CPU per target",
+        help="Move over every button this many times and measure process CPU per target",
     )
     parser.add_argument(
         "--motion",

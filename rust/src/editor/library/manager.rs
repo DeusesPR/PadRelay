@@ -1,75 +1,75 @@
-//! Inspect and repair private game associations without switching the editor
-//! to the selected game or touching the game files.
+//! The list of games, and one game's name and files. None of this touches the
+//! game files or changes which controls are open.
 use super::*;
-use crate::ui::ManagedGames;
+use crate::ui::{GameFile, GameRow};
 
-fn managed_games(lib: &Library, query: &str, prefer: usize) -> ManagedGames {
+/// `playing` is the game that is open right now, by name.
+fn games(lib: &Library, query: &str, playing: &str) -> Vec<GameRow> {
     let needle = query.trim().to_lowercase();
-    let mut rows = Vec::new();
-    let mut selected = 0;
-    for (i, entry) in lib.games.iter().enumerate() {
-        if !needle.is_empty()
-            && !entry.name.to_lowercase().contains(&needle)
-            && !entry
-                .executables
-                .iter()
-                .any(|p| p.to_string_lossy().to_lowercase().contains(&needle))
-        {
-            continue;
-        }
-        if i + 1 == prefer {
-            selected = rows.len();
-        }
-        let name = entry
-            .executables
-            .first()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("Game file");
-        rows.push(ShareRow {
-            kind: (i + 1) as i32,
-            title: entry.name.as_str().into(),
-            detail: if entry.executables.len() > 1 {
-                format!("{name}  ·  +{} more", entry.executables.len() - 1).into()
-            } else {
-                name.into()
-            },
-            ..Default::default()
-        });
-    }
-    let Some(row) = rows.get(selected) else {
-        return ManagedGames::default();
-    };
-    let game = row.kind;
-    let files = model(lib.games[game as usize - 1].executables.iter().map(|path| {
-        ShareRow {
-            title: path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Game file")
-                .into(),
-            detail: path
-                .parent()
-                .unwrap_or(path)
-                .to_string_lossy()
-                .as_ref()
-                .into(),
-            ..Default::default()
-        }
-    }));
-    ManagedGames {
-        selected: selected as i32,
-        game,
-        files,
-        title: row.title.clone(),
-        rows: model(rows.into_iter()),
-    }
+    let mut rows: Vec<_> = lib
+        .games
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            needle.is_empty()
+                || entry.name.to_lowercase().contains(&needle)
+                || entry
+                    .executables
+                    .iter()
+                    .any(|p| p.to_string_lossy().to_lowercase().contains(&needle))
+        })
+        .map(|(i, entry)| GameRow {
+            id: i as i32 + 1,
+            name: entry.name.as_str().into(),
+            detail: map::changes(&entry.profile.layout).into(),
+            playing: entry.name == playing,
+        })
+        .collect();
+    rows.sort_by_key(|row| !row.playing);
+    rows
 }
 
 impl Editor {
-    pub(super) fn manage_list(&self, w: &App, query: &str, prefer: usize) {
-        w.set_renaming_game(false);
-        w.set_managed_games(managed_games(&self.book.library, query, prefer));
+    pub(super) fn game_list(&self, query: &str) -> Vec<GameRow> {
+        let mut rows = games(&self.book.library, query, self.presence.behind());
+        let name = self.game_title(0);
+        if name.to_lowercase().contains(&query.trim().to_lowercase()) {
+            rows.push(GameRow {
+                id: 0,
+                name: name.into(),
+                detail: map::changes(&self.book.library.default.layout).into(),
+                playing: false,
+            });
+        }
+        rows
+    }
+
+    pub(super) fn show_one_game(&self, w: &App, game: usize) {
+        let Some(entry) = game
+            .checked_sub(1)
+            .and_then(|i| self.book.library.games.get(i))
+        else {
+            w.set_page("manage".into());
+            return;
+        };
+        w.set_game(game as i32);
+        w.set_game_name(entry.name.as_str().into());
+        w.set_game_files(model(entry.executables.iter().map(|path| {
+            GameFile {
+                name: path
+                    .file_name()
+                    .map_or_else(|| "Game file".into(), |n| n.to_string_lossy())
+                    .as_ref()
+                    .into(),
+                folder: path
+                    .parent()
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .as_ref()
+                    .into(),
+            }
+        })));
+        w.set_page("game".into());
     }
 
     pub(super) fn manage_action(
@@ -78,70 +78,69 @@ impl Editor {
         action: &str,
         value: Option<usize>,
     ) -> Result<(), String> {
-        if w.get_page() != "manage" || w.get_playing() || w.get_creating() {
+        let page = w.get_page();
+        if page != "manage" && page != "game" {
             return Ok(());
         }
-        if action == "manage-pick" {
-            self.manage_list(w, &w.get_query(), value.unwrap_or(0));
-            return Ok(());
-        }
-        let index = w.get_managed_games().game as usize;
-        if index == 0 || index > self.book.library.games.len() {
-            return Err("Select a game profile first.".into());
-        }
-        if action == "manage-open" {
-            self.select_game(w, index);
-            return Ok(());
-        }
-        let (hint, changed) = match action {
-            "manage-rename" => {
-                let changed = self
-                    .book
-                    .edit_links(index, |lib| lib.rename(index, &w.get_game_name()))?;
-                w.set_renaming_game(false);
-                ("Renamed the profile.", changed)
+        w.set_hint("".into());
+        let named = value.unwrap_or(0);
+        match action {
+            "manage-open" => {
+                self.select_game(w, named);
+                return Ok(());
             }
+            "manage-ready" | "manage-share" => {
+                if self.book.library.profile(named).is_some() {
+                    self.book.current = named;
+                    self.layer = 0;
+                    self.restart(w);
+                    let next = action.strip_prefix("manage-").unwrap_or_default();
+                    self.command(w, if next == "share" { "sharing" } else { next })?;
+                }
+                return Ok(());
+            }
+            "manage-edit" => {
+                self.show_one_game(w, named);
+                self.trail.moved(&page, &w.get_page());
+                return Ok(());
+            }
+            _ => {}
+        }
+        let index = if action == "manage-remove" {
+            named
+        } else {
+            w.get_game() as usize
+        };
+        if index == 0 || index > self.book.library.games.len() {
+            return Err("Choose a game first.".into());
+        }
+        let title = self.game_title(index);
+        let (done, changed) = match action {
+            "manage-rename" => (
+                "Renamed",
+                self.book
+                    .edit_links(index, |lib| lib.rename(index, &w.get_game_name()))?,
+            ),
             "manage-link" | "manage-relink" => {
                 let Some(path) = Self::choose_executable(w)? else {
                     return Ok(());
                 };
-                if let Some(file) = value {
-                    (
-                        "Updated the game file location.",
-                        self.book
-                            .edit_links(index, |lib| lib.relink(index, file, path))?,
-                    )
-                } else {
-                    if !confirm(
-                        "Link another game file?",
-                        &format!(
-                            "Use {} when you play {}?",
-                            self.book.library.title(index),
-                            path.display()
-                        ),
-                    ) {
-                        return Ok(());
-                    }
-                    (
-                        "Linked another game file.",
-                        self.book.edit_links(index, |lib| lib.link(index, path))?,
-                    )
-                }
+                self.book
+                    .edit_links(index, |lib| match value {
+                        Some(file) => lib.relink(index, file, path),
+                        None => lib.link(index, path),
+                    })
+                    .map(|changed| ("Game file added", changed))?
             }
-            "manage-unlink" => {
-                let file = value.ok_or("Choose a linked game file.")?;
-                (
-                    "Unlinked the file. It stays on this computer.",
-                    self.book.edit_links(index, |lib| lib.unlink(index, file))?,
-                )
-            }
+            "manage-unlink" => (
+                "Game file removed from PadRelay",
+                self.book
+                    .edit_links(index, |lib| lib.unlink(index, named))?,
+            ),
             "manage-remove" => {
                 if !confirm(
-                    "Remove game profile?",
-                    &format!(
-                        "Remove {} and all its links from the draft? Your game files stay on this computer.",
-                        self.book.library.title(index)
-                    ),
+                    &format!("Remove {title}?"),
+                    "It goes back to the controls of every other game. The game itself stays on this computer, and you can undo this.",
                 ) {
                     return Ok(());
                 }
@@ -156,18 +155,18 @@ impl Editor {
                     self.book.current -= 1;
                 }
                 self.restart(w);
-                ("Removed the profile from your draft.", true)
+                self.trail = Trail::default();
+                w.set_query("".into());
+                w.set_page("manage".into());
+                w.set_done(format!("Removed {title}").into());
+                return Ok(());
             }
             _ => return Ok(()),
         };
-        if !changed {
-            return Ok(());
+        if changed {
+            w.set_done(done.into());
         }
-        // A search for the old file or title may no longer match. Show
-        // the changed profile instead of silently selecting a different one.
-        w.set_query("".into());
-        self.manage_list(w, "", index.min(self.book.library.games.len()));
-        w.set_hint(format!("{hint} Save to keep the change or Undo to restore it.").into());
+        self.show_one_game(w, index);
         Ok(())
     }
 }
@@ -175,40 +174,24 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slint::Model;
 
     #[test]
-    fn search_and_preview_keep_library_ids_and_show_all_links() {
+    fn games_keep_their_numbers_and_the_open_one_comes_first() {
         let root = tempfile::tempdir().unwrap();
         let file = |name| root.path().join(name);
         let mut lib = Library::default();
-        assert_eq!(managed_games(&lib, "", 0).game, 0);
+        assert!(games(&lib, "", "").is_empty());
         lib.add("Circuit", file("circuit.exe"), None).unwrap();
-        lib.add("Circuit", file("test.exe"), None).unwrap();
+        lib.add("Orbit", file("test.exe"), None).unwrap();
         lib.link(2, file("Proton copy.exe")).unwrap();
-        let old = lib.clone();
-        let selection = managed_games(&lib, "  PROTON ", 1);
-        assert_eq!((selection.selected, selection.game), (0, 2));
-        assert_eq!(selection.rows.row_count(), 1);
-        assert_eq!(selection.files.row_count(), 2);
-        assert_eq!(
-            selection.files.row_data(1).unwrap().title,
-            "Proton copy.exe"
-        );
-        assert!(
-            selection
-                .files
-                .row_data(0)
-                .unwrap()
-                .detail
-                .ends_with(root.path().file_name().unwrap().to_str().unwrap())
-        );
-        let all = managed_games(&lib, "cIrcuit", 2);
-        assert_eq!((all.selected, all.game), (1, 2));
-        assert_eq!(all.rows.row_data(0).unwrap().kind, 1);
-        let none = managed_games(&lib, "Not a real profile", 2);
-        assert_eq!(none.game, 0);
-        assert_eq!(none.files.row_count(), 0);
-        assert_eq!(lib, old);
+        let ids = |rows: Vec<GameRow>| rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(games(&lib, "", "")), [1, 2]);
+        assert_eq!(ids(games(&lib, "", "Orbit")), [2, 1]);
+        assert_eq!(ids(games(&lib, "  PROTON ", "")), [2]);
+        assert_eq!(ids(games(&lib, "cIrcuit", "")), [1]);
+        assert!(games(&lib, "Not a game", "").is_empty());
+        let rows = games(&lib, "", "Orbit");
+        assert!(rows[0].playing && !rows[1].playing);
+        assert_eq!(rows[0].detail, "Nothing changed yet");
     }
 }

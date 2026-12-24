@@ -1,110 +1,144 @@
-import { Choice, Ink, Slider, Label, Muted, Heading, KeyButton, Field, Divider, Segments } from "common.slint";
+import { Line, Choice, Ink, Slider, Label, Muted, KeyButton, Divider, Segments } from "common.slint";
 import { StepSlider } from "tuning.slint";
 
-// Each row fits a group of related actions. The ids are independent of the
-// display order so the same choice works on a short screen or a large one.
-export component TileGrid inherits VerticalLayout {
+component Grid inherits VerticalLayout {
     in property <[string]> names;
     in property <[[int]]> rows;
-    in property <int> first;
     in property <int> current;
-    callback clicked(int);
-    spacing:5px;
-    for row in root.rows : HorizontalLayout {
-        height:34px;
-        spacing:5px;
-        for id in row : KeyButton {
-            horizontal-stretch:1;
-            compact:true;
-            title:root.names[id - root.first]; type-size:13px;
-            selected:root.current == id;
-            hit => {root.clicked(id);}
-        }
-    }
-}
-component PressChoice inherits VerticalLayout {
-    in property <string> title;
-    in property <bool> inline;
-    in property <[string]> choices;
-    in property <int> current;
-    callback changed(int);
+    in property <bool> short;
+    callback choose(int);
     spacing: 6px;
-    if !root.inline : Muted { text:root.title; }
-    HorizontalLayout {
-        spacing: 8px;
-        if root.inline : Muted { text:root.title; width:86px; }
-        Choice {
-            field-label:root.title; model:root.choices; selection:root.current;
-            chosen(index)=>{root.changed(index);}
+    for row in root.rows : HorizontalLayout {
+        height: root.short ? 34px : 42px; spacing: 6px;
+        for id in row : KeyButton {
+            horizontal-stretch: 1; preferred-width: 0px; min-width: 20px;
+            title: root.names[id]; type-size: 14px;
+            primary: root.current == id; tint: id >= 1 && id <= 4 ? Ink.button(id - 1) : Ink.main;
+            hit => { root.choose(id); }
         }
     }
 }
 
-// Reuse the inspector width for timing and secondary actions so opening
-// More never pushes the requested settings underneath the window footer.
-component PressPanel inherits VerticalLayout {
-    in property <string> action;
-    in property <[string]> other-outputs;
+// Everything one press can do. The numbers are the shared action list.
+export component ActionPicker inherits VerticalLayout {
+    in property <[string]> outputs;
+    in property <[string]> key-list;
+    in property <int> current;
+    // The second action can't open an app.
+    in property <bool> second;
+    in property <bool> short;
+    in-out property <int> family;
+    in-out property <bool> capturing;
+    callback choose(int);
+    callback capture(string, string);
+    spacing: root.short ? 8px : 12px;
+    Segments {
+        items: ["Xbox", "Keyboard", "Mouse", "PC"]; current: root.family; dense: root.short;
+        picked(i) => { root.capturing = false; root.family = i; }
+    }
+    if root.family == 0 : Grid {
+        names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
+        rows: [[1, 2, 3, 4], [5, 6, 16, 17], [7, 8, 9, 10], [12, 13, 14, 15], [11, 0]];
+    }
+    if root.family == 0 && root.current == 11 : Muted {
+        text: "Guide can open the Windows Game Bar. To open PadRelay, choose it under PC."; wrap: word-wrap;
+    }
+    if root.family == 1 : KeyButton {
+        height: root.short ? 40px : 54px; selected: root.capturing;
+        title: root.capturing ? "Press a key or shortcut now…" : "Click, then press a key";
+        hit => { root.capturing = true; listener.focus(); }
+    }
+    listener := FocusScope {
+        // Ctrl, Shift and Alt wait to see whether another key follows.
+        private property <string> first;
+        height: 0px; enabled: root.capturing;
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.capturing = false; }
+            else if e.text == Key.Control || e.text == Key.Shift || e.text == Key.Alt || e.text == Key.Meta { self.first = e.text; }
+            else { root.capture(e.text, self.first); self.first = ""; }
+            return accept;
+        }
+        key-released(e) => {
+            if self.first != "" && e.text == self.first { root.capture(e.text, ""); self.first = ""; }
+            return accept;
+        }
+        focus-changed-event => {
+            self.first = "";
+            if !self.has-focus { root.capturing = false; }
+        }
+    }
+    if root.family == 1 : Grid {
+        names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
+        rows: root.short ? [[26, 27, 28, 29], [31, 33, 35, 51], [74, 75, 76, 77]] :
+            [[26, 27, 28, 29], [31, 33, 35, 51], [52, 53, 63, 64], [49, 68, 59, 74], [75, 76, 77, 87]];
+    }
+    if root.family == 1 : Choice {
+        field-label: "Every key"; model: root.key-list;
+        selection: root.current >= 26 && root.current < 148 ? root.current - 25 : 0;
+        chosen(index) => { if index > 0 { root.choose(index + 25); } }
+    }
+    if root.family == 2 : Grid {
+        names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
+        rows: [[19, 20], [21, 24], [22, 25], [23, 0]];
+    }
+    if root.family == 3 : Grid {
+        names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
+        rows: root.second ? [[147, 144], [143, 142], [141, 145]] : [[18, 149], [148, 147], [144, 143], [142, 141], [145, 0]];
+    }
+    if root.family == 3 && root.current == 18 : Muted {
+        text: "Press it in a game to open PadRelay. Press it again to go back."; wrap: word-wrap;
+    }
+    if root.family == 3 && root.current == 148 && Platform.os != OperatingSystemType.windows : Muted {
+        text: "The on-screen keyboard only opens on Windows."; wrap: word-wrap;
+    }
+}
+
+// How a press behaves. `mode` is the number in the layout.
+export component PressStyles inherits VerticalLayout {
     in property <[string]> modes;
-    in property <int> also;
     in property <int> mode;
     in property <int> rate;
     in property <int> delay;
-    in property <bool> short;
-    in property <bool> low;
-    callback back();
-    callback change(string,int);
-    spacing:root.low ? 6px : root.short ? 10px : 16px;
-    HorizontalLayout {
-        spacing:10px;
-        KeyButton {
-            icon:@image-url("icons/left.svg"); title:"Actions"; width:102px;
-            compact:true; hit=>{root.back();}
+    callback change(string, int);
+    spacing: 2px;
+    for id in [0, 2, 1, 5, 4, 6, 3, 7, 8, 9] : VerticalLayout {
+        Line {
+            title: root.modes[id]; tick: root.mode == id;
+            detail: [
+                "Stays pressed for as long as you hold it",
+                "Press once for on, again for off",
+                "Repeats while you hold it",
+                "Press once to start repeating, again to stop",
+                "Only works when you let go quickly",
+                "Only works after you hold it a moment",
+                "One press sends two",
+                "One short press when it goes down",
+                "One short press when you let go",
+                "A short press both times"
+            ][id];
+            hit => { root.change("mode", id); }
         }
-        Heading {
-            font-size:root.short ? 16px : 18px; text:root.action; horizontal-stretch:1;
-            horizontal-alignment:right;
+        if root.mode == id && (id == 2 || id == 3) : VerticalLayout {
+            padding: 10px;
+            StepSlider {
+                title: "Presses per second"; unit: ""; min-value: 1; max-value: 25; number: root.rate;
+                adjust(v) => { root.change("rate", v); }
+            }
+        }
+        if root.mode == id && id >= 4 && id <= 6 : VerticalLayout {
+            padding: 10px;
+            StepSlider {
+                title: id == 4 ? "Let go within" : id == 5 ? "Hold for" : "Time between the two";
+                unit: " ms"; min-value: 50; max-value: 3000; step: 10; number: root.delay;
+                adjust(v) => { root.change("delay", v); }
+            }
         }
     }
-    if !root.short : Divider {}
-    PressChoice {
-        title:"Press style"; choices:root.modes; current:root.mode;
-        inline:root.short; changed(n)=>{root.change("mode",n);}
-    }
-    if !root.low : Muted {
-        text:[
-            "Keep the action held until you let go.",
-            "Press once to hold the action. Press again to release it.",
-            "Repeat the action while you hold the button.",
-            "Press once to start repeating. Press again to stop.",
-            "Release within the time limit to send one press.",
-            "Hold for the set time to start the action. Release to stop.",
-            "One press sends two. Set the time between them below.",
-            "Send one short press when the button goes down.",
-            "Send one short press when you let go.",
-            "Send one press when you push the button and one when you let go."
-        ][root.mode]; wrap:word-wrap;
-    }
-    if root.mode==2 || root.mode==3 : StepSlider {
-        title:"Presses per second"; unit:""; min-value:1; max-value:25; number:root.rate;
-        adjust(v)=>{root.change("rate",v);}
-    }
-    if root.mode>=4 && root.mode<=6 : StepSlider {
-        title:root.mode==4 ? "Tap within" : root.mode==5 ? "Hold for" : "Time between presses";
-        unit:" ms"; min-value:50; max-value:3000; step:10; number:root.delay;
-        adjust(v)=>{root.change("delay",v);}
-    }
-    if !root.short : Divider {}
-    PressChoice {
-        title:"Also press"; choices:root.other-outputs; current:root.also>18 ? root.also - 1 : root.also;
-        inline:root.short; changed(n)=>{root.change("also",n>=18?n+1:n);}
-    }
-    if !root.short : Muted {text:"An optional second action follows the same press style.";wrap:word-wrap;}
 }
 
-export component BindingPanel inherits VerticalLayout {
+// What one button does.
+export component ButtonPanel inherits VerticalLayout {
     in property <[string]> outputs;
-    in property <[string]> other-outputs;
     in property <[string]> key-list;
     in property <[string]> modes;
     in property <int> output;
@@ -112,124 +146,55 @@ export component BindingPanel inherits VerticalLayout {
     in property <int> mode;
     in property <int> rate;
     in property <int> delay;
-    in property <int> layer;
+    // Another button set can turn on with this button.
     in property <string> reserved;
     in property <string> switch-name;
-    in property <bool> shortcut-eligible;
-    in property <bool> compact;
-    in property <bool> low;
+    in property <bool> sets;
+    in property <bool> changed;
+    in property <bool> main;
     in property <bool> short;
     in-out property <int> family;
-    in-out property <bool> advanced;
+    // 0 the button itself, 1 how it presses, 2 the second action.
+    in-out property <int> sub;
     in-out property <bool> capturing;
-    callback change(string,int);
+    callback change(string, int);
     callback command(string);
-    callback capture(string);
-    spacing: 11px;
-    if root.advanced : PressPanel {
-        action:root.outputs[root.output]; modes:root.modes; other-outputs:root.other-outputs;
-        mode:root.mode; rate:root.rate; delay:root.delay; also:root.also;
-        short:root.short; low:root.low;
-        change(k,v)=>{root.change(k,v);}
-        back=>{root.advanced=false;}
+    callback capture(string, string);
+    private property <bool> opens: output == 18 || output == 148 || output == 149;
+    spacing: root.short ? 8px : 12px;
+    if root.sub == 1 : PressStyles {
+        modes: root.modes; mode: root.mode; rate: root.rate; delay: root.delay;
+        change(k, n) => { root.change(k, n); }
     }
-    if !root.advanced && root.switch-name != "" : KeyButton { title: "Edit switch shortcut"; hit => {root.command("switch");} }
-    if root.reserved != "" : Label {text: root.reserved; wrap: word-wrap; color:Ink.mint;}
-    if !root.advanced && root.reserved == "" : VerticalLayout {
-        spacing:root.compact ? 8px : 10px;
-        if !root.compact && root.shortcut-eligible && root.switch-name == "" : KeyButton {
-            title: "Use as a set shortcut"; quiet:true; icon:@image-url("icons/press.svg");
-            hit => {root.command("new-here");}
+    if root.sub == 2 : Muted { text: "Happens together with " + root.outputs[root.output] + "."; wrap: word-wrap; }
+    if root.sub == 2 && root.also != 0 : KeyButton { title: "No second action"; hit => { root.change("also", 0); } }
+    if root.reserved != "" && root.sub == 0 : Label { text: root.reserved; wrap: word-wrap; }
+    if (root.sub == 0 && root.reserved == "") || root.sub == 2 : ActionPicker {
+        outputs: root.outputs; key-list: root.key-list; short: root.short;
+        current: root.sub == 2 ? root.also : root.output; second: root.sub == 2;
+        family <=> root.family; capturing <=> root.capturing;
+        choose(n) => { root.change(root.sub == 2 ? "also" : "output", n); }
+        capture(key, first) => { root.capture(key, first); }
+    }
+    if root.sub == 0 : VerticalLayout {
+        spacing: 2px;
+        Divider {}
+        if root.reserved == "" && root.output != 0 && !root.opens : Line {
+            title: "How it presses"; next: true;
+            value: root.modes[root.mode] + (root.mode == 2 || root.mode == 3 ? ", " + root.rate + " a second" : root.mode >= 4 && root.mode <= 6 ? ", " + root.delay + " ms" : "");
+            hit => { root.sub = 1; }
         }
-        if !root.compact : Divider {}
-        HorizontalLayout {
-            spacing:root.compact ? 4px : 0px;
-            Label {text: root.outputs[root.output];font-weight:700; font-size:16px;horizontal-stretch:1;min-width:60px;}
-            if root.low && root.output!=0 && root.output!=18 && root.output!=148 && root.output!=149 : KeyButton {
-                dense:true; height:32px; title:"More…"; selected:root.mode>2 || root.also!=0;
-                hit=>{root.advanced=true;}
-            }
-            if root.compact && root.shortcut-eligible && root.switch-name=="" : KeyButton {
-                dense:true;height:32px;title:"Set shortcut";hit=>{root.command("new-here");}
-            }
-            KeyButton {title:"Clear";dense:root.low;height:root.compact ? 32px : 38px;quiet:true;enabled:root.output != 0; hit=>{root.change("output",0);}}
+        if root.reserved == "" && root.output != 0 && !root.opens : Line {
+            title: "Second action"; next: true; value: root.also == 0 ? "None" : root.outputs[root.also];
+            hit => { root.command("second"); }
         }
-        Segments {
-            dense:true; items:["Xbox","Keyboard","Mouse","PadRelay"]; current:root.family;
-            picked(i)=>{root.family=i;root.capturing=false;}
+        if root.switch-name != "" || root.sets : Line {
+            title: "Turns on a button set"; next: true; value: root.switch-name == "" ? "No" : root.switch-name;
+            hit => { root.command(root.switch-name == "" ? "new-here" : "switch"); }
         }
-        if root.family==0 : TileGrid {
-            names:["A","B","X","Y","LB","RB","LS","RS","View","Menu","Guide","↑","↓","←","→","LT","RT"];
-            rows:root.short ? [[1,2,3,4,5,6],[7,8,9,10,11],[12,13,14,15,16,17]] :
-                [[1,2,3,4],[5,6,16,17],[7,8,9,10,11],[12,13,14,15]];
-            first:1;current:root.output;clicked(n)=>{root.change("output",n);}
-        }
-        if root.family==0 && (root.output==11 || root.also==11) : Muted {
-            text:"Xbox Guide can open Game Bar on Windows. Choose PadRelay to open this editor instead.";
-            wrap:word-wrap;
-        }
-        if root.family==1 : VerticalLayout {
-            spacing:6px;
-            Choice {
-                field-label: "Keyboard output"; model:root.key-list;
-                selection:root.output>=26 && root.output<148 ? root.output - 25 : 0;
-                chosen(index)=>{if index>0 {root.change("output",index+25);}}
-            }
-            KeyButton {
-                title: root.capturing ? "Press a key  ·  Esc cancels" : "Press a key…";
-                selected:root.capturing;
-                hit=>{root.capturing=true;capture-scope.focus();}
-            }
-            capture-scope := FocusScope {
-                height:0px; enabled:root.capturing;
-                key-pressed(e)=>{
-                    if (e.text==Key.Escape) {root.capturing=false;}
-                    else {root.capture(e.text);}
-                    return accept;
-                }
-                focus-changed-event=>{
-                    if !self.has-focus {root.capturing=false;}
-                }
-            }
-        }
-        if root.family==2 : TileGrid {
-            names:["Left","Right","Middle","Back","Forward","Wheel up","Wheel down"];
-            rows:[[19,20,21],[22,23],[24,25]];first:19;current:root.output;clicked(n)=>{root.change("output",n);}
-        }
-        if root.family==3 : VerticalLayout {
-            spacing:8px;
-            KeyButton {title:"Open PadRelay editor";selected:root.output==18;hit=>{root.change("output",18);}}
-            KeyButton {title:"On-Screen Keyboard (Windows)";selected:root.output==148;hit=>{root.change("output",148);}}
-            KeyButton {title:"Open Steam Big Picture";selected:root.output==149;hit=>{root.change("output",149);}}
-            Muted {
-                text: root.output==148 ? "Toggles Windows On-Screen Keyboard (Win+Ctrl+O) during Play. Not available on Linux." :
-                    root.output==149 ? "Opens Steam Big Picture Mode during Play." :
-                    "A press opens your controls. Press again to return to play when your edits are saved.";
-                wrap:word-wrap;
-            }
-        }
-        if root.output!=0 && root.output!=18 && root.output!=148 && root.output!=149 : VerticalLayout {
-            spacing:8px;
-            Divider {}
-            HorizontalLayout {
-                spacing:4px;
-                for style[i] in ["Normal","Toggle","Rapid"] : KeyButton {
-                    title:style; selected:root.mode==i;compact:true;type-size:13px;
-                    hit=>{root.change("mode",i);}
-                }
-                if !root.low : KeyButton {title:"More…"; compact:true;type-size:13px;selected:root.mode>2 || root.also!=0;
-                    hit=>{root.advanced=true;}}
-            }
-            if root.mode>2 : Label {
-                text:root.modes[root.mode] + (root.mode==3 ? "  ·  "+root.rate+"/s" :
-                    root.mode<=6 ? "  ·  "+root.delay+" ms" : ""); color:Ink.mint;
-            }
-            if root.mode==2 : Field {
-                title:"Rapid  ·  "+root.rate+" presses per second";
-                Slider {accessible-label:"Presses per second";minimum:1;maximum:25;value:root.rate;changed(v)=>{root.change("rate",round(v));}}
-            }
-            if root.also!=0 : Label {text:"Also press  ·  "+root.outputs[root.also]; wrap:word-wrap;}
-        }
-        KeyButton {title:root.layer==0 ? "Reset this control" : "Use Base controls";quiet:true;hit=>{root.command("reset");}}
+    }
+    if root.sub == 0 && root.changed && root.reserved == "" : HorizontalLayout {
+        alignment: start;
+        KeyButton { title: root.main ? "Back to normal" : "Same as Main"; hit => { root.command("reset"); } }
     }
 }

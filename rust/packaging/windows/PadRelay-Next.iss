@@ -8,10 +8,10 @@
   #define RepoRoot "..\..\.."
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "2.2.0"
 #endif
 #ifndef VersionInfoVersion
-  #define VersionInfoVersion "2.1.0.0"
+  #define VersionInfoVersion "2.2.0.0"
 #endif
 
 [Setup]
@@ -244,21 +244,21 @@ end;
 function FinishedText(): String;
 begin
   if (DriverOutcome = 'success') or (DriverOutcome = 'unchanged') then
-    Result := 'Connect your controller, open PadRelay and choose Play.'
+    Result := 'Connect your controller, open PadRelay and switch to your game.'
   else if DriverOutcome = 'skip-choice' then
-    Result := 'You can set up and test your controls now. To play, add the driver from Tools -> Check setup in PadRelay.'
+    Result := 'You can set up and test your controls now. To play, add the driver from Settings > Fix a problem > Check everything in PadRelay.'
   else if DriverOutcome = 'canceled' then
-    Result := 'The driver was not added, because you canceled it or Windows was not given permission. To play, add it from Tools -> Check setup in PadRelay.'
+    Result := 'The driver was not added, because you canceled it or Windows was not given permission. To play, add it from Settings > Fix a problem > Check everything in PadRelay.'
   else
-    Result := 'The driver setup did not finish. To play, try again from Tools -> Check setup in PadRelay.';
+    Result := 'The driver setup did not finish. To play, try again from Settings > Fix a problem > Check everything in PadRelay.';
   if (DriverOutcome = 'unchanged') and (DriverVersionAtStart <> '') and (not DriverIsCurrent(DriverVersionAtStart)) then
     Result := Result + #13#10#13#10 + 'Your usbip-win2 ' + DriverVersionAtStart + ' is older than ' + USBIPVersion +
       ' and was left as it is. If games do not see the controller, update that driver.';
   if LegacyOutcome = 'removed' then
-    Result := Result + #13#10#13#10 + 'PadRelay Legacy was removed. Bring its profiles over from the Guide in PadRelay.'
+    Result := Result + #13#10#13#10 + 'PadRelay Legacy was removed. Copy its controls from Settings > Fix a problem in PadRelay.'
   else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
     Result := Result + #13#10#13#10 +
-      'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Tools -> Check setup.';
+      'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Settings > Fix a problem > Check everything.';
   if RestartRequired then
     Result := Result + #13#10#13#10 + 'Windows needs to restart before games can use the driver.';
 end;
@@ -273,18 +273,18 @@ begin
     else if DriverOutcome = 'unchanged' then
       Result := 'The driver is already installed. Setup left it unchanged.'
     else if DriverOutcome = 'skip-choice' then
-      Result := 'The driver was not installed. You can add it later from Tools -> Check setup in PadRelay.'
+      Result := 'The driver was not installed. You can add it later from Settings > Fix a problem > Check everything in PadRelay.'
     else if DriverOutcome = 'canceled' then
-      Result := 'The driver was not installed, because you canceled it or Windows was not given permission. You can try again from Tools -> Check setup in PadRelay.'
+      Result := 'The driver was not installed, because you canceled it or Windows was not given permission. You can try again from Settings > Fix a problem > Check everything in PadRelay.'
     else
-      Result := 'The driver setup did not finish. You can try again from Tools -> Check setup in PadRelay.';
+      Result := 'The driver setup did not finish. You can try again from Settings > Fix a problem > Check everything in PadRelay.';
   end
   else if LegacyOutcome = 'removed' then
-    Result := 'PadRelay Legacy was removed. Bring its profiles over from the Guide in PadRelay.'
+    Result := 'PadRelay Legacy was removed. Copy its controls from Settings > Fix a problem in PadRelay.'
   else if LegacyOutcome = 'keep' then
     Result := 'PadRelay Legacy stays installed.'
   else if (LegacyOutcome = 'busy') or (LegacyOutcome = 'failed') then
-    Result := 'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Tools -> Check setup again.'
+    Result := 'PadRelay Legacy was not removed. Quit it from the tray icon near the clock, then choose Remove Legacy in Settings > Fix a problem > Check everything again.'
   else
     Result := 'PadRelay Legacy is no longer installed.';
   if RestartRequired then
@@ -532,7 +532,7 @@ begin
   LegacyChoicePage := CreateInputOptionPage(DriverChoicePage.ID,
     'PadRelay Legacy is installed',
     'Two copies can compete for the same controller.',
-    'Your Legacy profiles and sounds stay either way. The Guide in PadRelay brings them over. The usbip-win2 driver stays too.',
+    'Your Legacy profiles and sounds stay either way. You can copy them from Settings > Fix a problem. The usbip-win2 driver stays too.',
     True, False);
   LegacyChoicePage.Add('Remove PadRelay Legacy (recommended)');
   LegacyChoicePage.Add('Keep both');

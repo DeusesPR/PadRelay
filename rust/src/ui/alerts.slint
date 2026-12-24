@@ -45,7 +45,7 @@ export component Alerts inherits HorizontalLayout {
                 adjust(n) => { root.change("alert-game",n); }
             }
             Muted {
-                text: root.data.connected ? "Changes rumble from games. Button sets have their own vibration." : "Connect a controller to try it. You can still change it while offline.";
+                text: root.data.connected ? "How strong games make it rumble." : "Connect a controller to try it.";
                 wrap: word-wrap;
             }
             KeyButton {
@@ -62,7 +62,7 @@ export component Alerts inherits HorizontalLayout {
                 value: root.data.battery;
                 choose(n) => { root.change("alert-battery",n); }
             }
-            Muted { text: "One warning per wireless controller while you play, on every profile."; wrap: word-wrap; }
+            Muted { text: "One warning for each wireless controller while you play."; wrap: word-wrap; }
         }
     }
     VerticalLayout {
@@ -70,12 +70,12 @@ export component Alerts inherits HorizontalLayout {
         Card {
             Heading { text: "When you switch button sets"; font-size: 17px; }
             if root.data.layer < 0 : Muted {
-                text: "Add a button set to get a pop-up, sound or vibration when you switch controls during a game.";
+                text: "A second button set can show a pop-up, play a sound or vibrate when it turns on during a game.";
                 wrap: word-wrap;
             }
             if root.data.layer < 0 && !root.creating : HorizontalLayout {
                 alignment: start;
-                KeyButton { icon: @image-url("icons/add.svg"); title: "New button set"; hit => { root.command("new"); } }
+                KeyButton { icon: @image-url("icons/add.svg"); title: "Add a button set"; hit => { root.command("new"); } }
             }
             if root.data.layer >= 0 : VerticalLayout {
                 spacing: 12px;
@@ -84,8 +84,8 @@ export component Alerts inherits HorizontalLayout {
                     Option { title: "Pop-up"; choices: root.data.corners; value: root.data.corner; choose(n) => { root.change("alert-corner",n); } }
                 }
                 Pair {
-                    Option { title: "Haptic preset"; choices: root.data.presets; value: root.data.preset; choose(n) => { root.change("alert-preset",n); } }
-                    Option { title: "Motor balance"; available: root.data.strength != 0; choices: root.data.balances; value: root.data.balance; choose(n) => { root.change("alert-balance",n); } }
+                    Option { title: "Ready-made vibration"; choices: root.data.presets; value: root.data.preset; choose(n) => { root.change("alert-preset",n); } }
+                    Option { title: "Left or right side"; available: root.data.strength != 0; choices: root.data.balances; value: root.data.balance; choose(n) => { root.change("alert-balance",n); } }
                 }
                 Pair {
                     Option { title: "Vibration"; choices: root.data.strengths; value: root.data.strength; choose(n) => { root.change("alert-strength",n); } }
@@ -93,12 +93,12 @@ export component Alerts inherits HorizontalLayout {
                 }
                 Divider {}
                 Pair {
-                    Option { title: "Sound when entering"; choices: root.data.on; value: root.data.on-index; choose(n) => { root.change("alert-on",n); } }
-                    Option { title: "Sound when leaving"; choices: root.data.off; value: root.data.off-index; choose(n) => { root.change("alert-off",n); } }
+                    Option { title: "Sound when it turns on"; choices: root.data.on; value: root.data.on-index; choose(n) => { root.change("alert-on",n); } }
+                    Option { title: "Sound when it turns off"; choices: root.data.off; value: root.data.off-index; choose(n) => { root.change("alert-off",n); } }
                 }
                 Pair {
-                    KeyButton { title: "Try entering"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-on"); } }
-                    KeyButton { title: "Try leaving"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-off"); } }
+                    KeyButton { title: "Try turning on"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-on"); } }
+                    KeyButton { title: "Try turning off"; icon: @image-url("icons/test.svg"); horizontal-stretch: 1; hit => { root.command("alert-preview-off"); } }
                 }
                 Muted { text: "Your own sound can be a WAV file of up to 3 seconds."; wrap: word-wrap; }
             }

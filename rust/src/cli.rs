@@ -58,7 +58,7 @@ or | for any. Hold is the default. Quote combinations in your shell.
   --activation "lt+rpad-touch"    --activation "toggle:lb|rb"
   --activation "pause:key-162+mouse-right"
 
-Choose Play with PadRelay input first. The launch command then keeps SDL
+Turn on PadRelay and use direct input. The launch command then keeps SDL
 games from also reading the physical Steam Controller. Outside direct play
 it runs the game unchanged. Close and relaunch the game to change this.
 

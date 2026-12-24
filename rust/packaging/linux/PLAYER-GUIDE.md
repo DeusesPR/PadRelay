@@ -1,4 +1,4 @@
-# PadRelay for Linux · 2.1.0
+# PadRelay for Linux · 2.2.0
 
 PadRelay maps a 2026 Steam Controller to Xbox controls, a keyboard or a mouse on x86-64 Linux. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
@@ -10,31 +10,25 @@ The program runs as your desktop user. It is not an elevated app. It loads `libS
 - Portable archive: run `./padrelay-next` from the extracted folder.
 - Offline editor, without opening a controller: `padrelay-next --offline`.
 
-Quit any other controller relay before choosing **Play**. Test keeps game, keyboard, and mouse output paused. With a controller and `/dev/uinput` available, **Save & play** starts the relay.
+Quit any other controller relay first.
 
 Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME` (usually `~/.config`). The PadRelay Legacy profile directory is left alone.
 
-**PadRelay input** is the default. Connect your controller, choose **Play** and open your game. Steam can stay closed. If another source is active, choose **Tools → Controller input → Use PadRelay input**. The optional Steam guide is under **Advanced → Watch setup**.
+Connect your controller. When PadRelay says **Working**, open your game. Steam can stay closed. The switch at the top turns PadRelay **On** or **Off**.
 
-Choose **Play** before opening the game normally. **Prevent double input automatically** is on by default. PadRelay prepares the Xbox controller and asks its local service to keep other apps in your desktop session from opening the physical pad. It waits for this check before showing the Xbox controller to games, including after a reconnect. If the service is unavailable, play continues with shared access. Returning to the editor, disconnecting the controller or quitting the relay releases access. A game that already opened the controller may need a restart. Open **Tools → Controller input → Fix double input** to check the last session or turn this off.
+Your controls work in every game and app. They pause while PadRelay is in front and continue as soon as you go back. Changes save themselves. On X11 and Sway, a game you added under **Games** gets its own controls when it is in front. Other desktops can’t say which window that is, so PadRelay looks for a running native, Wine or Proton game.
 
-If one press still triggers two actions, select only **Xbox 360 Controller** in the game. If that isn’t enough, the same panel offers **Play & launch** for a native executable. For Steam and Proton games, use **Copy option** and follow the steps there. Remove the option before moving or uninstalling PadRelay.
+PadRelay prepares the Xbox controller and asks its local service to keep other apps in your desktop session from opening the physical one. It waits for this check before showing the Xbox controller to games, including after a reconnect. If the service is unavailable, play continues with shared access. Turning PadRelay off, disconnecting the controller or quitting releases access. A game that already opened the controller may need a restart. **Settings → Fix a problem → One press does two things** shows the last session and can turn this off.
 
-Choose **Guide → Try a remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
+If one press still does two things, choose only **Xbox 360 Controller** in the game. If that isn’t enough, the same page can start a native game for you. For Steam and Proton games, choose **Copy the text** and follow the steps there. Remove the text before moving or uninstalling PadRelay.
 
-**Play** works on any supported desktop. On X11 and Sway, switching from PadRelay to a game you added and saved can start play automatically. Other apps leave the editor open. On desktops that cannot identify the focused game, choose **Play**. To switch manually every time, turn off **Play when I switch to a saved game** in **Settings**.
-
-A corner message such as **Pad 1 connected** identifies a controller that joins during play. If you map **Steam → PadRelay → Open PadRelay editor**, tap Steam to edit and tap it again to return. If your game stays in front, keep playing or switch to PadRelay with **Alt+Tab**.
-
-If asked to save, **Cancel** returns to editing. **Keep draft & play** uses saved controls and keeps your edits until you quit. **Discard & play…** asks before clearing unsaved edits and undo history across all profiles. **Save & play** applies your edits.
-
-**Test** stays paused when you switch apps. On X11, click the Test mode reminder to resume with saved controls and keep your draft. You can also touch the right trackpad to aim inside the reminder and keep your finger there while you squeeze and release R2. Press a controller button again to bring back a missed reminder. On Wayland, choose **Play** in PadRelay.
+A corner message such as **Pad 1 connected** identifies a controller that joins during play. To open PadRelay with the Steam button, choose **Steam → PC → Open PadRelay**. The same button goes back to the game. If your game stays in front, keep playing or switch with **Alt+Tab**.
 
 ## Device permissions
 
 The `.deb` and `.rpm` packages install the udev rule, `uinput` module-load snippet and socket-activated `padrelay-access` helper. The portable archive includes `packaging/setup-udev.sh`. Run that script once as root to install those files under `/etc` and `/usr/local/lib`. Run the editor as your normal desktop user.
 
-Automatic protection needs systemd, a regular user session and a cgroup v2 kernel that supports temporary device rules. If the helper is unavailable, Play still sends mapped controls. Use the in-game controller selector or the SDL options above if needed.
+Automatic protection needs systemd, a regular user session and a cgroup v2 kernel that supports temporary device rules. If the helper is unavailable, your mapped controls still work. Choose the Xbox controller in the game, or use the options above, if needed.
 
 The rule grants the active desktop session access to `/dev/uinput` and the 2026 Steam Controller hidraw interfaces: USB-C `28de:1302`, wireless puck `28de:1304` and `28de:1305`, and Bluetooth LE `28de:1303`. Install it only on a computer where you trust the local applications. If the controller was already plugged in, unplug it and connect it again. You can still edit with `--offline` before the rule is installed.
 
@@ -43,26 +37,26 @@ A per-user `./install.sh` copies the editor into your account and does not chang
 ## Try your controls
 
 1. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
-2. Choose **Test** and press a button. Try **Movement** for both sticks and triggers, or **Timing** for live events.
-3. In **Controls**, click a control on the picture or choose **Press to edit**. Use **Save & play** to save and minimize. Reopen PadRelay to make changes.
-4. In **Layouts**, try a Windows or Linux layout, a Steam file or a profile from a previous release. Check the review before you save. Test keeps keyboard, mouse and Xbox output inside the editor.
-5. **Tools** includes player profiles, calibration, backups and setup checks. **Settings** has startup, display options and optional daily update checks.
+2. Choose **Test controls** and press a button. **Movement** shows the sticks and triggers, and **Speed** shows live events. Games don’t get these presses.
+3. Click a button on the picture, or choose **Press to pick** and press it. Choose what it should do. **Undo** takes back one step at a time.
+4. The **…** menu next to **Test controls** has button sets, ready-made controls and sharing. You can open a Windows or Linux layout or a Steam file and see what changes before you use it.
+5. **Settings** has calibration, sounds, players, themes, updates, starting with your PC and a check of the whole setup.
 
-If you turn on **Start with your computer**, turn it off before removing the app. Your personal profiles remain on this computer.
+If you turn on **Start with this PC**, turn it off before removing the app. Your controls remain on this computer.
 
 ## Find a controller
 
-Choose the connected pad in the editor, then **Tools → Find controller → Find**. Press **Steam** on that pad to return to the editor. The search stops after 30 seconds. Steam Input uses vibration. If Steam handles the button, click **Stop** in PadRelay.
+Open **Settings → Controller → Find my controller** and choose **Find**. Press **Steam** on that controller to stop. The search stops after 30 seconds. If Steam handles the button, choose **Stop** in PadRelay.
 
 Use **Preview once** to compare sounds. Choose **Import audio…** to trim a local WAV, MP3, FLAC, Ogg Vorbis, M4A or AIFF recording to 30 seconds or less. **Listen on PC** plays the clip through the computer. Custom playback through the controller motors is experimental. Try USB-C first.
 
-**Tools → Controller sounds** offers optional connection and disconnection sounds. A three-second Steam hold can play a 1.5-second goodbye if the button is free. Your Steam mappings take priority. Factory startup and shutdown sounds stay unchanged. Controller sounds stay on this PC.
+**Settings → Controller → Sounds** offers optional connection and disconnection sounds. A three-second Steam hold can play a 1.5-second goodbye if the button is free. Your Steam mappings take priority. Factory startup and shutdown sounds stay unchanged. Controller sounds stay on this PC.
 
 ## Mouse and gyro
 
-In **Controls**, choose **L pad** or **R pad**, then **Move**. Choose either Xbox stick, mouse movement or a D-pad. For mouse movement, try **Linear** at **100%**. Lift your finger before repositioning it.
+Click a trackpad and choose either stick, the mouse or the D-pad. Lift your finger to start again from another place.
 
-Choose **Gyro** and an output. Under **Activate gyro**, use **More…** for shortcuts. Hold, toggle or pause with a single input, all inputs together or any one input. Physical keys and mouse buttons require a local X11 session. Controller controls and the keys and mouse buttons they send work on Wayland too.
+Click **Gyro** and choose what tilting moves. Under **When it works**, choose always, while L2 is held, while you touch the right pad, or any other button. Physical keys and mouse buttons require a local X11 session. Controller buttons and the keys and mouse buttons they send work on Wayland too.
 
 ## Test coverage
 
@@ -70,7 +64,7 @@ The Linux kernel tests exercise four virtual controllers, keyboard, mouse and th
 
 ## Source and licenses
 
-`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.1.0`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
+`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.2.0`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
 
 This binary is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
 

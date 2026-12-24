@@ -1,0 +1,603 @@
+import { Line, Choice, Ink, Nav, Label, Muted, Heading, KeyButton, Divider, Segments, ScrollView, TextField, Card } from "common.slint";
+import { Pad, PadKey, Battery } from "shell.slint";
+import { Photo, Point, Highlight, Paddles } from "photo.slint";
+import { Position, TestPanel, Press } from "test.slint";
+import { ButtonPanel } from "binding.slint";
+import { AxisTabs, MovePanel } from "tuning.slint";
+import { GyroControls } from "gyro.slint";
+import { ShortcutPanel } from "shortcut.slint";
+
+// Everything about one button of the controller, by its number.
+export struct Control { name: string, about: string, does: string, changed: bool }
+// A search result can be one part of a button, such as a soft pull.
+export struct Found { id: int, title: string, does: string, changed: bool }
+
+component Mark inherits VerticalLayout {
+    // 0 working, 1 needs attention, 2 off.
+    in property <int> tone;
+    alignment: center; horizontal-stretch: 0;
+    Rectangle {
+        width: 9px; height: 9px; border-radius: 5px;
+        background: root.tone == 0 ? Ink.mint : root.tone == 1 ? Ink.amber : Ink.muted;
+    }
+}
+
+// What just happened, or what went wrong. It has its own place, so it never
+// covers a button.
+export component Message inherits HorizontalLayout {
+    in property <string> done;
+    in property <string> hint;
+    spacing: 7px; horizontal-stretch: 1;
+    if root.done != "" : HorizontalLayout {
+        spacing: 7px; alignment: end;
+        accessible-role: text; accessible-label: root.done;
+        Image { width: 16px; source: @image-url("icons/save.svg"); image-fit: contain; colorize: Ink.mint; accessible-role: none; }
+        Label { text: root.done; color: Ink.mint; font-size: 14px; font-weight: 600; min-width: 20px; }
+    }
+    if root.done == "" : Label {
+        text: root.hint; font-size: 14px; color: Ink.text(#d7dbe8);
+        horizontal-alignment: right; horizontal-stretch: 1; min-width: 20px;
+        wrap: word-wrap; accessible-role: text;
+    }
+}
+
+component Strip inherits Rectangle {
+    in property <string> text;
+    in property <int> tone;
+    in property <bool> retry;
+    in property <[Pad]> pads;
+    in property <string> behind;
+    in property <string> done;
+    in property <string> hint;
+    callback command(string);
+    private property <bool> quiet: done == "" && hint == "";
+    background: Ink.base;
+    HorizontalLayout {
+        padding-left: 20px; padding-right: 18px; spacing: 13px;
+        HorizontalLayout {
+            spacing: 8px; horizontal-stretch: 0;
+            Mark { tone: root.tone; }
+            Label { text: root.text; font-size: 14px; font-weight: 600; min-width: self.preferred-width; }
+        }
+        if root.retry : VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            KeyButton { height: 32px; title: "Try again"; type-size: 13.5px; hit => { root.command("retry"); } }
+        }
+        if root.tone == 0 && root.pads.length == 1 : Muted { text: "Pad " + root.pads[0].number + ", " + root.pads[0].link; min-width: self.preferred-width; }
+        if root.pads.length == 1 && root.tone != 2 : VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            KeyButton { height: 32px; title: "Find it"; type-size: 13.5px; icon: @image-url("icons/ring.svg"); icon-size: 15px; hit => { root.command("locator"); } }
+        }
+        if root.pads.length > 1 && root.tone != 2 : HorizontalLayout {
+            spacing: 8px; horizontal-stretch: 0;
+            for pad in root.pads : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 32px; border-radius: 9px; background: hover.has-hover || keys.has-focus ? Ink.raised : Ink.panel;
+                    border-width: keys.has-focus ? 2px : 1px; border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.edge;
+                    forward-focus: keys;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 10px; spacing: 7px;
+                        Label { text: "Pad " + pad.number; font-size: 13.5px; font-weight: 600; accessible-role: none; }
+                        if pad.battery >= 0 : Battery { level: pad.battery; charging: pad.charging; }
+                        if pad.battery >= 0 && root.width >= 900px : Label { text: pad.battery + "%"; font-size: 13.5px; font-weight: 600; accessible-role: none; }
+                    }
+                    hover := TouchArea { mouse-cursor: pointer; clicked => { root.command("players"); } }
+                    keys := FocusScope {
+                        width: 0px;
+                        key-pressed(e) => {
+                            if e.text == Key.Space || e.text == Key.Return { root.command("players"); return accept; }
+                            return reject;
+                        }
+                    }
+                    accessible-role: button;
+                    accessible-label: "Pad " + pad.number + ", " + pad.link + (pad.battery >= 0 ? ", " + pad.battery + " percent" : "") + ". Who uses which controls";
+                    accessible-action-default => { root.command("players"); }
+                }
+            }
+        }
+        if root.quiet && root.behind != "" && root.width >= 900px : Muted {
+            text: root.behind + " gets no presses while you’re here"; min-width: 60px; horizontal-stretch: 1;
+        }
+        if root.quiet && !(root.behind != "" && root.width >= 900px) : Rectangle { horizontal-stretch: 1; }
+        if !root.quiet : Message { done: root.done; hint: root.hint; }
+    }
+    Divider { y: parent.height - self.height; }
+}
+
+component Way inherits Card {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> short;
+    inset: root.short ? 11px : 15px; gap: 0px;
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start; horizontal-stretch: 0;
+            Image { width: 22px; height: 22px; source: root.icon; colorize: Ink.coral; accessible-role: none; }
+        }
+        VerticalLayout {
+            spacing: 3px; horizontal-stretch: 1;
+            Label { text: root.title; font-weight: 600; }
+            Muted { text: root.detail; wrap: word-wrap; }
+        }
+    }
+}
+
+export component Ways inherits VerticalLayout {
+    in property <bool> short;
+    spacing: root.short ? 7px : 10px;
+    Way {
+        short: root.short; icon: @image-url("icons/cable.svg"); title: "USB-C cable";
+        detail: "Plug it into this PC. Use a cable that carries data. A charging-only cable won’t work.";
+    }
+    Way {
+        short: root.short; icon: @image-url("icons/puck.svg"); title: "Wireless puck";
+        detail: "Plug in the puck, then hold A + R1 + Steam on the controller.";
+    }
+    Way {
+        short: root.short; icon: @image-url("icons/bluetooth.svg"); title: "Bluetooth";
+        detail: "Hold B + R1 + Steam until the light flashes blue, then choose Steam Ctrl in your Bluetooth settings.";
+    }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> good;
+    spacing: 11px;
+    VerticalLayout {
+        alignment: center; horizontal-stretch: 0;
+        Rectangle {
+            width: 22px; height: 22px; border-radius: 11px; background: root.good ? Ink.mint-tint : Ink.amber-tint;
+            if root.good : Image { width: 13px; height: 13px; source: @image-url("icons/save.svg"); colorize: Ink.mint; accessible-role: none; }
+            if !root.good : Label { text: "!"; font-weight: 700; color: Ink.amber; horizontal-alignment: center; accessible-role: none; }
+        }
+    }
+    Label { text: root.text; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+// Something is in the way. It takes the place of the pictures, with the one
+// thing that fixes it. The buttons beside it can still be changed.
+component Trouble inherits ScrollView {
+    // 1 off, 2 no controller, 3 no driver, 4 something else.
+    in property <int> kind;
+    in property <string> why;
+    in property <[Pad]> pads;
+    in property <string> fixing;
+    in property <int> fix-progress;
+    in property <bool> short;
+    callback command(string);
+    content-height: max(self.visible-height, form.preferred-height);
+    form := VerticalLayout {
+        width: min(root.visible-width, 640px); height: root.content-height;
+        padding-left: root.short ? 22px : 44px; padding-right: 22px; padding-top: 14px; padding-bottom: 18px;
+        alignment: center; spacing: root.short ? 10px : 14px;
+        Heading {
+            text: root.kind == 1 ? "PadRelay is off" : root.kind == 2 ? "Connect your controller" :
+                root.kind == 3 ? "Games can’t see your controller yet" : "PadRelay isn’t working";
+            font-size: root.short ? 24px : 31px; wrap: word-wrap;
+        }
+        Muted {
+            text: root.kind == 1 ? "Steam and other apps can use your controller. Your controls are safe and come back when you turn it on." :
+                root.kind == 2 ? "Pick one way. It works as soon as it’s connected." :
+                root.kind == 3 ? "Windows is missing a small driver. PadRelay can install it for you. Windows will ask for permission." : root.why;
+            font-size: root.short ? 15px : 17px; wrap: word-wrap;
+        }
+        if root.kind == 2 : Ways { short: root.short; }
+        if root.kind == 3 : VerticalLayout {
+            spacing: 9px;
+            if root.pads.length > 0 : Fact { good: true; text: "Connected with " + (root.pads[0].link == "wireless puck" ? "the wireless puck" : root.pads[0].link); }
+            Fact { text: "Driver not installed"; }
+        }
+        if root.kind != 2 : HorizontalLayout {
+            alignment: start; spacing: 10px;
+            KeyButton {
+                height: root.short ? 42px : 50px; primary: true; type-size: 16px;
+                enabled: root.fixing == "";
+                title: root.kind == 1 ? "Turn on" : root.kind != 3 ? "Try again" :
+                    root.fixing == "" ? "Install the driver" : root.fix-progress < 0 ? "Getting it ready…" : "Downloading… " + root.fix-progress + "%";
+                hit => { root.command(root.kind == 1 ? "power" : root.kind == 3 ? "fix-driver" : "retry"); }
+            }
+            if root.kind != 1 : KeyButton { height: root.short ? 42px : 50px; title: "Check everything"; hit => { root.command("health"); } }
+        }
+    }
+}
+
+export component ControlsPage inherits Rectangle {
+    // The strip.
+    in property <string> state-text;
+    in property <int> state-tone;
+    in property <bool> state-retry;
+    in property <[Pad]> pads;
+    in property <string> behind;
+    in property <string> done;
+    in property <string> hint;
+    in property <int> trouble;
+    in property <string> trouble-text;
+    in property <string> fixing;
+    in property <int> fix-progress;
+    in property <bool> has-pad;
+    // The game and its button sets.
+    in property <[string]> games;
+    in property <int> game;
+    in property <[string]> sets;
+    in property <int> layer;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    // The pictures.
+    in property <image> front-photo;
+    in property <image> rear-photo;
+    in property <[Point]> front;
+    in property <[Point]> rear;
+    in property <[Position]> pose;
+    in property <int> paddles;
+    in property <int> live;
+    in property <[Control]> controls;
+    in property <[int]> changed-rows;
+    in property <[int]> every-row;
+    in property <[Found]> found;
+    in-out property <string> query;
+    in-out property <int> list;
+    // One button.
+    in property <bool> details;
+    in property <bool> tuning;
+    in property <bool> testing;
+    in property <bool> creating;
+    in property <int> chosen;
+    in property <bool> can-reset;
+    in property <[string]> outputs;
+    in property <[string]> key-list;
+    in property <[string]> modes;
+    in property <int> output;
+    in property <int> also;
+    in property <int> mode;
+    in property <int> rate;
+    in property <int> delay;
+    in property <string> reserved;
+    in property <string> switch-name;
+    in-out property <int> family;
+    in-out property <int> sub;
+    in-out property <bool> fine;
+    in-out property <bool> capturing;
+    in-out property <bool> listening;
+    in property <int> countdown;
+    in property <int> axis-index;
+    in property <int> axis-target;
+    in property <int> axis-main;
+    in property <int> axis-touch;
+    in property <int> directions;
+    in property <bool> axis-active;
+    in property <bool> axis-mouse;
+    in property <[int]> values;
+    in property <[string]> targets;
+    in property <float> gyro-step;
+    in-out property <bool> gyro-setup;
+    in property <[string]> gyro-pad-choices;
+    in property <[string]> gyro-members;
+    in property <string> gyro-summary;
+    in property <string> gyro-desktop-note;
+    in property <string> gyro-pad-note;
+    in property <bool> gyro-advanced;
+    in property <int> gyro-behavior;
+    in property <bool> gyro-any;
+    in property <bool> gyro-on;
+    // A button set.
+    in property <[string]> switch-targets;
+    in property <[string]> switch-buttons;
+    in property <int> editing-switch;
+    in property <string> previous-switch;
+    in-out property <string> new-name;
+    in-out property <bool> pairing;
+    in-out property <bool> latch;
+    in-out property <int> first;
+    in-out property <int> second;
+    in-out property <int> hold;
+    // Trying the controls.
+    in property <int> example;
+    in property <bool> trying;
+    in property <string> shortcut;
+    in property <string> held;
+    in property <string> result;
+    in property <string> count;
+    in property <string> meters;
+    in property <string> timing;
+    in property <string> diagnostic;
+    in property <[Press]> log;
+    in property <[Position]> positions;
+    in property <int> left-pull;
+    in property <int> right-pull;
+    in property <string> gyro-shortcut;
+    in property <bool> gyro-enabled;
+    in-out property <int> test-tab;
+    in property <int> pad-count;
+
+    callback front-measured(int);
+    callback rear-measured(int);
+    pure callback locate(bool, float, float, Paddles) -> int;
+    callback pick(int);
+    callback command(string);
+    callback change(string, int);
+    callback adjust(int, int);
+    callback create(string, bool, int);
+    callback capture(string, string);
+    callback gesture(int, int, int, bool);
+    callback search(string);
+    callback back();
+
+    private property <bool> slim: self.width < 960px;
+    private property <bool> short: self.height < 560px;
+    private property <bool> low: self.height < 470px;
+    private property <bool> both: self.width >= 1040px;
+    // Only one picture fits. 0 is the front.
+    private property <int> face;
+    private property <int> near: -1;
+    private property <bool> stages: testing || creating || gyro-setup;
+    private property <int> picked: testing || listening ? -1 : creating ? first : !details ? -1 : axis-index == 6 && tuning ? 54 : axis-index >= 0 && axis-main >= 0 ? axis-main : chosen;
+    private property <int> told: near >= 0 ? near : picked >= 0 ? picked : live;
+    private property <bool> asking: listening && !gyro-setup && !creating;
+    private property <bool> working: testing || asking || creating || details;
+    private property <string> say: testing ? "Games don’t get these presses" : asking ? "Listening…" :
+        creating ? "Press the button that turns the set on, or choose it here" : gyro-setup ? "Press a button for the gyro, or choose it here" :
+        "Press a button, or choose one on the picture";
+    changed picked => {
+        if picked >= 0 && picked < 32 && picked != 4 && picked != 5 {
+            self.face = (picked >= 15 && picked <= 18) || (picked >= 22 && picked <= 25) || picked == 28 || picked == 29 ? 1 : 0;
+        }
+    }
+    function open(id: int) {
+        if id == 54 { root.change("axis", 6); } else { root.pick(id); }
+        Nav.enter();
+    }
+    function look(id: int) { root.near = id; }
+    background: Ink.base;
+
+    strip := Strip {
+        x: 0px; y: 0px; width: 100%; height: root.low ? 38px : 46px;
+        text: root.state-text; tone: root.state-tone; retry: root.state-retry; pads: root.pads; behind: root.behind;
+        done: root.done; hint: root.hint; command(k) => { root.command(k); }
+    }
+    work := VerticalLayout {
+        x: 0px; y: strip.height; width: parent.width - side.width; height: parent.height - self.y;
+        spacing: 0px;
+        HorizontalLayout {
+            padding-left: root.slim ? 8px : 12px; padding-right: root.slim ? 12px : 18px; padding-top: root.low ? 6px : root.short ? 9px : 14px; spacing: 9px;
+            height: self.padding-top + (root.low ? 36px : 44px);
+            Choice {
+                look: 1; field-label: "Controls for"; prefix: root.slim ? "" : "Controls for";
+                model: root.games; selection: root.game; enabled: !root.creating;
+                horizontal-stretch: 0; preferred-width: min(430px, work.width - (root.slim ? 270px : 360px)); min-width: 120px; max-width: self.preferred-width;
+                chosen(i) => { if i == root.games.length - 1 { root.command("games"); } else { root.change("profile", i); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.testing : KeyButton {
+                title: "Undo"; icon: root.slim ? @image-url("") : @image-url("icons/undo.svg"); enabled: root.can-undo && !root.creating;
+                hit => { root.command("undo"); }
+            }
+            if root.trouble == 0 && !root.creating : KeyButton {
+                title: root.testing ? "Done" : root.slim ? "Test" : "Test controls"; primary: root.testing;
+                icon: root.slim || root.testing ? @image-url("") : @image-url("icons/test.svg");
+                hit => { root.command(root.testing ? "edit" : "test"); }
+            }
+            if !root.testing : Choice {
+                look: 2; field-label: "More"; width: 44px; preferred-width: 44px; horizontal-stretch: 0; enabled: !root.creating;
+                model: root.can-redo ? [
+                    root.sets.length > 1 ? "Add another button set…" : "Add a second button set…", "Choose ready-made controls…", "Share or copy controls…",
+                    "Go back to how it was…", "Put every button back to normal", "Redo"] : [
+                    root.sets.length > 1 ? "Add another button set…" : "Add a second button set…", "Choose ready-made controls…", "Share or copy controls…",
+                    "Go back to how it was…", "Put every button back to normal"];
+                chosen(i) => { root.command(["new", "ready", "sharing", "earlier", "wipe", "redo"][i]); }
+            }
+        }
+        if root.sets.length > 1 && !root.testing && root.trouble == 0 : HorizontalLayout {
+            padding-left: 20px; padding-right: 18px; padding-top: root.low ? 4px : 9px; spacing: 9px; height: self.padding-top + (root.low ? 32px : 36px);
+            Muted { text: "Button set"; min-width: self.preferred-width; }
+            if root.sets.length <= 4 : Segments {
+                dense: true; height: root.low ? 32px : 36px; items: root.sets; current: root.layer; enabled: !root.creating;
+                picked(i) => { root.change("set", i); }
+            }
+            if root.sets.length > 4 : Choice {
+                field-label: "Button set"; model: root.sets; selection: root.layer; enabled: !root.creating; max-width: 220px;
+                chosen(i) => { root.change("set", i); }
+            }
+            if root.layer > 0 : KeyButton { dense: true; title: "How it turns on…"; enabled: !root.creating; hit => { root.command("shortcut"); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if root.trouble > 0 && !root.testing : Trouble {
+            vertical-stretch: 1; kind: root.trouble; why: root.trouble-text; pads: root.pads; short: root.short;
+            fixing: root.fixing; fix-progress: root.fix-progress; command(k) => { root.command(k); }
+        }
+        if root.trouble == 0 || root.testing : HorizontalLayout {
+            vertical-stretch: 1; padding-left: 12px; padding-right: 12px; padding-top: root.short ? 2px : 6px; spacing: 6px;
+            if root.both || root.face == 0 : Photo {
+                front: true; title: root.both && !root.short ? "Front" : ""; photo: root.front-photo; points: root.front; pose: root.pose;
+                chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
+                measured(w) => { root.front-measured(w); } locate(x, y, d) => { return root.locate(true, x, y, d); }
+                look(id) => { root.look(id); } pick(id) => { root.open(id); }
+            }
+            if root.both || root.face == 1 : Photo {
+                front: false; title: root.both && !root.short ? "Back" : ""; photo: root.rear-photo; points: root.rear; pose: root.pose; paddles: root.paddles;
+                chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
+                measured(w) => { root.rear-measured(w); } locate(x, y, d) => { return root.locate(false, x, y, d); }
+                look(id) => { root.look(id); } pick(id) => { root.open(id); }
+            }
+        }
+        if root.trouble == 0 || root.testing : saying := HorizontalLayout {
+            private property <bool> named: root.told >= 0 && root.told < root.controls.length && !root.asking;
+            private property <length> size: root.short ? 17px : 21px;
+            private property <Control> control: root.controls[max(0, root.told)];
+            height: root.low ? 26px : root.short ? 30px : 40px; alignment: center; spacing: 12px;
+            padding-left: 14px; padding-right: 14px;
+            accessible-role: text;
+            accessible-label: self.named ? saying.control.name + ", " + saying.control.does : root.say;
+            if saying.named : Label { text: saying.control.name; font-size: saying.size; font-weight: 700; accessible-role: none; }
+            if saying.named : Image { width: 20px; source: @image-url("icons/arrow.svg"); image-fit: contain; colorize: Ink.muted; accessible-role: none; }
+            if saying.named : Label {
+                text: saying.control.does; font-size: saying.size; font-weight: 700; min-width: 40px;
+                color: saying.control.changed ? Ink.coral : Ink.main; accessible-role: none;
+            }
+            if !saying.named : Muted { text: root.say; font-size: saying.size - 2px; min-width: 40px; accessible-role: none; }
+        }
+        if root.trouble == 0 || root.testing : HorizontalLayout {
+            height: (root.low ? 34px : root.short ? 38px : 44px) + self.padding-bottom; padding-bottom: root.low ? 6px : root.short ? 9px : 16px;
+            alignment: center; spacing: 10px;
+            if !root.both : Segments {
+                height: parent.height - parent.padding-bottom; items: ["Front", "Back"]; current: root.face; picked(i) => { root.face = i; }
+            }
+            if !root.testing && !root.creating && !root.gyro-setup : KeyButton {
+                title: root.asking ? "Cancel" : "Press to pick"; accessible-id: "home"; icon: @image-url("icons/press.svg");
+                hit => { if root.asking { root.command("map"); } else { root.command("listen"); } }
+            }
+            if !root.testing && !root.creating : KeyButton {
+                title: root.gyro-on ? "Gyro" : "Gyro off"; icon: @image-url("icons/gyro.svg"); round-key: true;
+                selected: root.gyro-on || root.picked == 54;
+                hit => { root.open(54); }
+            }
+        }
+    }
+    side := Rectangle {
+        x: parent.width - self.width; y: strip.height; width: root.width < 900px ? 300px : 348px; height: parent.height - self.y;
+        background: Ink.chrome; clip: true;
+        Rectangle { x: 0px; width: 1px; background: Ink.hairline; }
+        private property <length> inset: root.short ? 13px : 18px;
+        VerticalLayout {
+            padding-top: root.short ? 10px : 16px;
+            // What this column is about right now stays put above the scrolling part.
+            if !root.working : VerticalLayout {
+                padding-left: side.inset; padding-right: side.inset; spacing: 9px; padding-bottom: 8px;
+                Segments {
+                    items: [root.changed-rows.length == 0 ? "Changed" : "Changed " + root.changed-rows.length, "All buttons"]; current: root.list;
+                    picked(i) => { root.list = i; root.query = ""; }
+                }
+                if root.list == 1 : TextField {
+                    field-label: "Find a button or what it does"; placeholder-text: "Find a button or what it does"; text <=> root.query;
+                    edited(s) => { root.search(s); }
+                }
+            }
+            if root.working : HorizontalLayout {
+                padding-left: root.details && !root.testing && !root.asking ? side.inset - 5px : side.inset; padding-right: side.inset; spacing: 10px; padding-bottom: 10px;
+                if root.details && !root.testing && !root.asking && !root.creating : VerticalLayout {
+                    alignment: start; horizontal-stretch: 0;
+                    KeyButton {
+                        width: 42px; height: 42px; title: ""; accessible-label: "Back"; icon: @image-url("icons/left.svg");
+                        hit => { root.back(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Heading {
+                        text: root.testing ? "Press anything" : root.asking ? "Press the button you want to change" :
+                            root.creating ? (root.editing-switch > 0 ? "How this set turns on" : "Add a button set") :
+                            root.gyro-setup ? "When the gyro works" : root.fine ? "Fine tuning" : root.sub == 1 ? "How it presses" : root.sub == 2 ? "Second action" :
+                            root.controls[max(0, root.picked)].name;
+                        font-size: root.short ? 18px : 21px; wrap: word-wrap;
+                    }
+                    if !root.short || root.testing : Muted {
+                        text: root.testing ? "Games don’t get these presses. Hold B or choose Done to finish." : root.asking ? "Any button works, even A, B and the D-pad." :
+                            root.creating ? "A set is a second layer of controls for the same buttons." :
+                            root.gyro-setup || root.fine || root.sub > 0 ? root.controls[max(0, root.picked)].name : root.controls[max(0, root.picked)].about;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if !root.working : list-view := ScrollView {
+                vertical-stretch: 1;
+                private property <bool> searching: root.list == 1 && root.query != "";
+                private property <int> which: self.searching ? 2 : root.list;
+                changed which => { self.content-y = 0px; }
+                private property <length> need: rows.preferred-height;
+                init => { self.content-height = self.need; }
+                changed need => { self.content-height = self.need; }
+                rows := VerticalLayout {
+                    width: list-view.visible-width; height: self.preferred-height;
+                    padding-left: side.inset - 8px; padding-right: 14px; padding-bottom: 14px; spacing: 1px;
+                    if !list-view.searching : VerticalLayout {
+                        spacing: 1px;
+                        for id in root.list == 0 ? root.changed-rows : root.every-row : Line {
+                            title: root.controls[id].name; value: root.controls[id].does; accent: root.controls[id].changed;
+                            changed near => { root.look(self.near ? id : -1); }
+                            hit => { root.open(id); }
+                        }
+                    }
+                    if list-view.searching : VerticalLayout {
+                        spacing: 1px;
+                        for row in root.found : Line {
+                            title: row.title; value: row.does; accent: row.changed;
+                            hit => {
+                                if row.id >= 48 { root.change("axis", row.id - 48); } else { root.change("digital", row.id); }
+                                Nav.enter();
+                            }
+                        }
+                    }
+                    if root.list == 0 || (list-view.searching && root.found.length == 0) : HorizontalLayout { padding-left: 10px; padding-top: 8px; Muted {
+                        text: list-view.searching ? "Nothing matches. Try a name like L4, or what it does, like Enter." :
+                            root.changed-rows.length == 0 ? "Nothing changed yet. Every button works like a normal Xbox controller." :
+                            root.trouble > 0 ? "Everything else works like a normal Xbox controller. Choose All buttons to change another one." :
+                            "Everything else works like a normal Xbox controller. Choose any button on the picture to change it.";
+                        wrap: word-wrap;
+                    } }
+                }
+            }
+            if root.working : panel-view := ScrollView {
+                vertical-stretch: 1;
+                // Keep the scroll bar out of live redraws. Measuring text
+                // on a new sample rarely changes the height of the form.
+                private property <length> need: panel.preferred-height;
+                init => { self.content-height = self.need; }
+                changed need => { self.content-height = self.need; }
+                private property <int> what: root.testing ? -2 : root.asking ? -4 : root.creating ? -1 : root.gyro-setup ? -3 :
+                    root.chosen + (root.tuning ? 64 * (root.axis-index + 1) : 0) + 1000 * root.sub + (root.fine ? 9000 : 0);
+                changed what => { self.content-y = 0px; }
+                panel := VerticalLayout {
+                    width: panel-view.visible-width; height: self.preferred-height;
+                    padding-left: side.inset; padding-right: 16px; padding-bottom: 16px; padding-top: 2px; spacing: root.short ? 9px : 13px;
+                    if root.testing : TestPanel {
+                        gyro-shortcut: root.gyro-shortcut; gyro-enabled: root.gyro-enabled; short: root.short;
+                        connected: root.has-pad; sets: root.sets; example: root.example; trying: root.trying; shortcut: root.shortcut;
+                        held: root.held; output: root.result; count: root.count; meters: root.meters; timing: root.timing; diagnostic: root.diagnostic;
+                        log: root.log; points: root.positions; left-pull: root.left-pull; right-pull: root.right-pull; tab <=> root.test-tab;
+                        choose(n) => { root.change("example", n); } command(k) => { root.command(k); }
+                        gesture(i, x, y, active) => { root.gesture(i, x, y, active); }
+                    }
+                    if root.asking : Label {
+                        text: root.countdown; font-size: root.short ? 60px : 84px; font-weight: 700; horizontal-alignment: center;
+                        height: root.short ? 90px : 150px;
+                    }
+                    if root.asking && root.pad-count == 0 : Muted { text: "Connect a controller first, or choose a button on the picture."; wrap: word-wrap; }
+                    if root.creating : ShortcutPanel {
+                        targets: root.switch-targets; selection: root.editing-switch; previous: root.previous-switch;
+                        buttons: root.switch-buttons; name <=> root.new-name; pairing <=> root.pairing; latch <=> root.latch;
+                        first <=> root.first; second <=> root.second; hold <=> root.hold;
+                        change(k, n) => { root.change(k, n); } command(k) => { root.command(k); }
+                        apply(name, latch, ms) => { root.create(name, latch, ms); }
+                    }
+                    if root.details && !root.testing && !root.asking && !root.creating && root.axis-index >= 0 && root.axis-index < 6 && root.sub == 0 && !root.fine : AxisTabs {
+                        axis-index: root.axis-index; main-input: root.axis-main; touch-input: root.axis-touch;
+                        chosen: root.chosen; directions: root.directions; tuning: root.tuning;
+                        page(id) => { if id < 0 { root.change("axis", root.axis-index); } else { root.change("digital", id); } }
+                    }
+                    if root.details && !root.testing && !root.asking && !root.creating && root.gyro-setup : GyroControls {
+                        pad-note: root.gyro-pad-note; pad-choices: root.gyro-pad-choices; key-choices: root.key-list; members: root.gyro-members;
+                        behavior: root.gyro-behavior; any: root.gyro-any; desktop-note: root.gyro-desktop-note;
+                        listening <=> root.listening; capturing <=> root.capturing;
+                        capture(s) => { root.capture(s, ""); } change(k, n) => { root.change(k, n); }
+                    }
+                    if root.details && !root.testing && !root.asking && !root.creating && root.tuning && !root.gyro-setup : MovePanel {
+                        short: root.short; axis-index: root.axis-index; targets: root.targets; target: root.axis-target; active: root.axis-active;
+                        values: root.values; mouse-output: root.axis-mouse; gyro-step: root.gyro-step; gyro-summary: root.gyro-summary; gyro-advanced: root.gyro-advanced;
+                        changed: root.can-reset; main: root.layer == 0; fine <=> root.fine;
+                        adjust(k, v) => { root.adjust(k, v); } reset => { root.command("reset-axis"); }
+                        choose-button => { root.listening = false; root.capturing = false; root.gyro-setup = true; }
+                    }
+                    if root.details && !root.testing && !root.asking && !root.creating && !root.tuning : ButtonPanel {
+                        outputs: root.outputs; key-list: root.key-list; modes: root.modes; output: root.output; also: root.also;
+                        mode: root.mode; rate: root.rate; delay: root.delay; reserved: root.reserved; switch-name: root.switch-name;
+                        sets: root.sets.length > 1 && root.chosen < 32; changed: root.can-reset; main: root.layer == 0; short: root.short;
+                        family <=> root.family; sub <=> root.sub; capturing <=> root.capturing;
+                        change(k, n) => { root.change(k, n); } command(k) => { root.command(k); } capture(s, m) => { root.capture(s, m); }
+                    }
+                }
+            }
+        }
+    }
+}

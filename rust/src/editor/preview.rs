@@ -2,7 +2,17 @@ mod diagram;
 mod movement;
 mod timing;
 use super::*;
-use padrelay::{input::Frame, profiles::Profile, runtime::Sample};
+use crate::ui::Press;
+use padrelay::{
+    axis::Target,
+    input::Frame,
+    labels::{binding_name, control_name, output_text, shortcut_buttons},
+    profiles::Profile,
+    runtime::Sample,
+};
+
+/// How many presses the list shows.
+const LOG: usize = 6;
 
 pub(super) struct Preview {
     mapper: Mapper,
@@ -33,6 +43,8 @@ pub(super) struct Preview {
     rate_mask: u32,
     first_count: u64,
     held_repeats: Outputs,
+    /// Each press and what it does, the newest first.
+    log: Vec<Press>,
 }
 
 impl Preview {
@@ -66,6 +78,29 @@ impl Preview {
             rate_mask: 0,
             first_count: 0,
             held_repeats: Outputs::default(),
+            log: vec![],
+        }
+    }
+    fn note(&mut self, button: &str, does: String) {
+        self.log.insert(
+            0,
+            Press {
+                button: button.into(),
+                does: does.into(),
+            },
+        );
+        self.log.truncate(LOG);
+    }
+    /// Add the inputs that just went down, before `view` remembers them.
+    fn note_presses(&mut self, layout: &Layout, s: &Sample) {
+        let before = if self.new_source { 0 } else { self.last };
+        let mut fresh = s.pressed & !before;
+        while fresh != 0 {
+            let id = fresh.trailing_zeros() as usize;
+            fresh &= fresh - 1;
+            if let Some((name, does)) = press(layout, s.layer, id) {
+                self.note(name, does);
+            }
         }
     }
     pub(super) fn toggle_input(&mut self, id: usize) {
@@ -208,13 +243,13 @@ impl Preview {
         let [lx, ly, rx, ry, lt, rt] = self.axes;
         let pull = |v: i16| {
             if v < 0 {
-                "Rapid".to_owned()
+                "turbo".to_owned()
             } else {
                 format!("{v}%")
             }
         };
         format!(
-            "L2 {}   ·   R2 {}\nLS {lx}, {ly}   ·   RS {rx}, {ry}",
+            "L2 {}   ·   R2 {}\nLeft stick {lx}, {ly}   ·   Right stick {rx}, {ry}",
             pull(lt),
             pull(rt)
         )
@@ -226,10 +261,10 @@ impl Preview {
         let hz = if self.rate_mask.count_ones() == 1 {
             format!("{}/s", self.rate_mask.trailing_zeros())
         } else {
-            "mixed rates".into()
+            "at different speeds".into()
         };
         format!(
-            "Rapid  ·  {hz}     Presses  {}",
+            "Turbo {hz}   ·   Presses {}",
             self.count.saturating_sub(self.first_count)
         )
     }
@@ -245,16 +280,16 @@ impl Preview {
         let mut names = self
             .visible
             .iter()
-            .map(|n| OUTPUT[n as usize])
+            .map(|n| output_text(n, 0))
             .collect::<Vec<_>>();
         if self.axes[0] != 0 || self.axes[1] != 0 {
-            names.push("Xbox left stick");
+            names.push("Left stick".into());
         }
         if self.axes[2] != 0 || self.axes[3] != 0 {
-            names.push("Xbox right stick");
+            names.push("Right stick".into());
         }
         if self.recent_motion.is_some() {
-            names.push("Mouse movement");
+            names.push("Mouse".into());
         }
         if names.is_empty() {
             "—".into()
@@ -331,15 +366,14 @@ impl Editor {
         if (connected || p.diagram.is_some()) && w.get_gyro_enabled() != sample.gyro_enabled {
             w.set_gyro_enabled(sample.gyro_enabled);
         }
-        if switched {
-            w.set_screen_test(p.diagram.is_some());
-        }
         if edge_ms.is_none() {
             p.timing.mapped(self.snapshot.observation, self.slot, now);
             if w.get_page().is_empty() {
                 self.live.draw(w, &frame, sample.pressed);
             }
         }
+        let mut noted = sample.pressed & !p.last != 0;
+        p.note_presses(layout, &sample);
         let changed = p.view(sample, now);
         p.sense_motion(&frame, sample.gyro_active);
         if switched || labels.2 != p.travel {
@@ -362,31 +396,53 @@ impl Editor {
             w.set_input(p.describe_input());
         }
         if layer_before != p.layer {
-            let layer = p.layer;
-            let title = if layer == 0 {
-                "Base controls".to_owned()
-            } else {
-                self.book.profile().layout.names()[layer].clone()
-            };
-            w.set_live_set(title.into());
             self.shortcut_hint(w);
         }
-        if previous != self.preview.layer {
-            self.on_switch(
-                w,
-                self.slot,
-                self.book.current,
-                previous,
-                self.preview.layer,
-                true,
-            );
+        let layer = self.preview.layer;
+        if previous != layer {
+            // The set that came on, or the switch that was pressed to leave one.
+            let switch = layout.switch(layer.max(previous));
+            if let Some(s) = switch.filter(|s| layer != 0 || s.toggle) {
+                let does = if layer == 0 {
+                    "Back to the main buttons".into()
+                } else {
+                    format!("Turns on {}", layout.names()[layer])
+                };
+                self.preview.note(&shortcut_buttons(s), does);
+                noted = true;
+            }
+            self.on_switch(w, self.slot, self.book.current, previous, layer, true);
+        }
+        if noted {
+            w.set_log(map::keep_rows(w.get_log(), self.preview.log.clone()));
         }
         if layer_before != self.preview.layer {
             self.map(w);
         } else if lights != self.preview.lights() {
             self.light(w, lights ^ self.preview.lights(), self.preview.lights());
         }
+        self.point_live(w);
     }
+}
+
+/// What one press does, for the list. A stage or a touch without a job stays out.
+fn press(l: &Layout, layer: usize, id: usize) -> Option<(&'static str, String)> {
+    if l.reserves_button(id) {
+        return None;
+    }
+    let b = l.digital(layer, id);
+    let trigger = matches!(id, 22 | 23);
+    let pull = (trigger.then(|| l.axis(layer, id - 20).target)).filter(|t| *t != Target::Off);
+    Some(match pull {
+        Some(t) if b.output == 0 => (control_name(id), t.label().into()),
+        Some(t) => (
+            control_name(id),
+            format!("{} + {}", t.label(), binding_name(b)),
+        ),
+        None if b.output != 0 => (NAMES[id], binding_name(b)),
+        None if id < 24 || matches!(id, 28 | 29) => (NAMES[id], "Nothing".into()),
+        None => return None,
+    })
 }
 
 #[cfg(test)]
@@ -444,9 +500,8 @@ mod tests {
             let s = p.mapper.update(&Frame::default(), mask, ms);
             p.view(s, ms);
         }
-        assert!(p.action().contains("Xbox X"));
-        assert!(p.action().contains("Key '"));
-        assert_eq!(p.rapid(), "Rapid  ·  1/s     Presses  1");
+        assert_eq!(p.action(), "X + ' key");
+        assert_eq!(p.rapid(), "Turbo 1/s   ·   Presses 1");
         let s = p.mapper.update(&Frame::default(), 1 << 16, 800);
         p.view(s, 800);
         assert_eq!(p.layer, 0);
@@ -478,7 +533,7 @@ mod tests {
         assert_eq!(p.axes, [0; 6]);
         raw.buttons = 1 << 27;
         update(&mut p, &raw, 8);
-        assert_eq!(p.action(), "Xbox right stick");
+        assert_eq!(p.action(), "Right stick");
         raw.buttons = 0;
         update(&mut p, &raw, 300);
         assert_eq!(p.action(), "—");
@@ -493,7 +548,7 @@ mod tests {
         raw.gyro_ns = Some(125_000_000);
         update(&mut p, &raw, 5);
         assert!(p.describe_input().contains("Gyro"));
-        assert!(p.action().contains("Xbox right stick"));
+        assert!(p.action().contains("Right stick"));
         update(&mut p, &raw, 90);
         assert!(!p.describe_input().contains("Gyro"));
         assert!(!p.action().contains("stick"));
@@ -509,7 +564,7 @@ mod tests {
         assert!(up.actions.is_empty());
         assert_eq!(p.last, 0);
         assert_eq!(p.describe_input(), "A");
-        assert_eq!(p.action(), "Xbox A");
+        assert_eq!(p.action(), "A");
         p.view(up, 300);
         assert_eq!(p.describe_input(), "—");
         assert_eq!(p.action(), "—");
@@ -520,9 +575,46 @@ mod tests {
             },
             400,
         );
-        assert_eq!(p.action(), "Mouse movement");
+        assert_eq!(p.action(), "Mouse");
         p.view(Sample::default(), 610);
         assert_eq!(p.action(), "—");
+    }
+
+    #[test]
+    fn the_list_names_each_press_once_and_leaves_idle_touches_out() {
+        let mut draft = Profile::default();
+        let n = draft.layout.add_layer("Mouse", 19, true, 0).unwrap();
+        draft.layout.set_digital(
+            0,
+            16,
+            Binding {
+                output: actions::index("key-67").unwrap(),
+                also: actions::index("key-162").unwrap(),
+                ..Default::default()
+            },
+        );
+        let l = &draft.layout;
+        assert_eq!(press(l, 0, 0), Some(("A", "A".into())));
+        assert_eq!(press(l, 0, 16), Some(("L4", "Ctrl + C".into())));
+        assert_eq!(press(l, 0, 15), Some(("R4", "Nothing".into())));
+        assert_eq!(press(l, 0, 22), Some(("L2", "LT".into())));
+        // The switch is noted when its set comes on. A resting finger never is.
+        for id in [19, 24, 26, 30, 40] {
+            assert_eq!(press(l, 0, id), None, "{}", NAMES[id]);
+        }
+        assert_eq!(l.switch(n).map(shortcut_buttons), Some("Quick".into()));
+        let mut p = Preview::new(&draft);
+        for (ms, mask) in [(0, 1), (10, 1), (20, 0), (30, 1 | 1 << 16)] {
+            let s = p.mapper.update(&Frame::default(), mask, ms);
+            p.note_presses(l, &s);
+            p.view(s, ms);
+        }
+        let names: Vec<_> = p.log.iter().map(|row| row.button.as_str()).collect();
+        assert_eq!(names, ["L4", "A", "A"]);
+        for _ in 0..9 {
+            p.note("A", "A".into());
+        }
+        assert_eq!(p.log.len(), LOG);
     }
 
     #[test]
@@ -562,7 +654,7 @@ mod tests {
             assert_eq!(s.axes[4] != 0, ms % 1000 < 500);
             p.view(s, ms);
             assert!(p.action().contains("LT"), "{}", p.action());
-            assert!(p.meters().contains("L2 Rapid"));
+            assert!(p.meters().contains("L2 turbo"));
             assert!(p.rapid().ends_with(if ms < 1000 { "1" } else { "2" }));
         }
         p.toggle_input(22);

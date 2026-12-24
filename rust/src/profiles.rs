@@ -22,7 +22,9 @@ pub struct Profile {
 
 const MAX_PRIVATE: u64 = 12 * 1024 * 1024;
 const MAX_GAMES: usize = 256;
-const KEEP_BACKUPS: usize = 3;
+const KEEP_BACKUPS: usize = 30;
+/// The newest good file. Recovery reads it before the dated copies.
+const NEWEST: &str = "current.bak";
 const VERSION: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -175,7 +177,7 @@ impl Library {
         index
             .checked_sub(1)
             .and_then(|i| self.games.get_mut(i))
-            .ok_or("Choose a game profile first.".into())
+            .ok_or("Choose a game first.".into())
     }
     /// The pin menu already reserves Automatic and the default profile, which
     /// older versions show as "Default profile".
@@ -208,7 +210,7 @@ impl Library {
         let title = title.trim();
         validate_title(title)?;
         if self.title(index) != title && self.name_taken(title, Some(index)) {
-            return Err("That name is in use. Choose another profile name.".into());
+            return Err("Another game already has that name. Choose a different one.".into());
         }
         self.game_mut(index)?.name = title.to_owned();
         Ok(())
@@ -225,7 +227,7 @@ impl Library {
             return Ok(());
         }
         if self.find(&path).is_some() {
-            return Err("This file already has a game profile.".into());
+            return Err("PadRelay already has that game.".into());
         }
         self.game_mut(index)?.executables[file] = path;
         Ok(())
@@ -236,7 +238,7 @@ impl Library {
             return Err("Choose a linked game file.".into());
         }
         if files.len() == 1 {
-            return Err("Keep one game file linked or remove the profile.".into());
+            return Err("A game needs at least one file. Remove the game instead.".into());
         }
         files.remove(file);
         Ok(())
@@ -244,7 +246,7 @@ impl Library {
     pub fn link(&mut self, game: usize, path: PathBuf) -> Result<(), String> {
         path_key(&path)?;
         if self.find(&path).is_some() {
-            return Err("This file already has a game profile.".into());
+            return Err("PadRelay already has that game.".into());
         }
         let g = self.game_mut(game)?;
         if g.executables.len() >= 16 {
@@ -356,6 +358,34 @@ pub(crate) fn write_bytes(path: &Path, data: &[u8], replace: bool) -> Result<(),
     Ok(())
 }
 
+/// The editor and the command line can save at the same time. Only one of them
+/// may compare and replace the file, or the slower one would silently win.
+fn saving(dir: &Path) -> Result<Option<fs::File>, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if !regular_folder(dir) {
+        return Err("Choose a local settings folder.".into());
+    }
+    let path = dir.join("saving.lock");
+    let file = match fs::File::create_new(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            platform::open_regular_read(&path)?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    for _ in 0..50 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // Some network folders have no locks. Saving there still works.
+            Err(fs::TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+    Err("Another PadRelay is saving. Try again.".into())
+}
+
 #[derive(Debug, Clone)]
 pub struct Backup {
     pub path: PathBuf,
@@ -375,6 +405,7 @@ pub struct DisplayOptions {
     pub oled: Option<bool>,
     pub open_maximized: bool,
     pub reduce_motion: bool,
+    /// No longer a setting. Older versions still read it from this file.
     pub play_on_switch: bool,
     // Keep older installations' settings readable unless the user opts out.
     #[serde(skip_serializing_if = "on_by_default")]
@@ -435,27 +466,6 @@ impl Store {
         };
         Ok(Self { path, original })
     }
-    /// A saved profile implies the user already knows this editor. Opening
-    /// the guide should never create or touch the preferences file.
-    pub fn needs_welcome(&self) -> bool {
-        self.original.is_none()
-            && matches!(fs::symlink_metadata(self.directory().join("welcome.seen")),
-               Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-    }
-
-    pub fn dismiss_welcome(&self) -> std::io::Result<()> {
-        let dir = self.directory();
-        fs::create_dir_all(dir)?;
-        if !regular_folder(dir) {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        match fs::File::create_new(dir.join("welcome.seen")) {
-            Ok(_) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
     pub fn load(&self) -> Result<Library, String> {
         self.original
             .as_deref()
@@ -472,7 +482,7 @@ impl Store {
 
     pub fn load_reviewed(&self, expected: [u8; 32]) -> Result<Library, String> {
         if self.revision() != expected {
-            return Err("Your saved profiles changed outside this window. Reopen PadRelay to review them before playing.".into());
+            return Err("Something else changed your saved controls. Quit PadRelay in Settings, then open it again.".into());
         }
         self.load()
     }
@@ -543,7 +553,8 @@ impl Store {
     fn backup_dir(&self) -> PathBuf {
         self.path.with_file_name("backups")
     }
-    pub fn list(&self) -> Vec<Backup> {
+    /// Dated copies, newest first, without opening them.
+    fn copies(&self) -> Vec<(u64, PathBuf)> {
         let dir = self.backup_dir();
         if !regular_folder(&dir) {
             return vec![];
@@ -563,14 +574,16 @@ impl Store {
                 if stamp.len() != 20 {
                     return None;
                 }
-                let date = stamp.parse::<u64>().ok()?;
-                Some((date, file.path()))
+                Some((stamp.parse().ok()?, file.path()))
             })
             .collect();
         names.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
         names
+    }
+    pub fn list(&self) -> Vec<Backup> {
+        self.copies()
             .into_iter()
-            .take(32)
+            .take(KEEP_BACKUPS)
             .filter_map(|(date, path)| {
                 let lib = Library::parse(&read_bytes(&path).ok()?).ok()?;
                 Some(Backup {
@@ -587,16 +600,46 @@ impl Store {
         }
         Library::parse(&read_bytes(&b.path)?)
     }
+    /// The newest copy that still opens, for a damaged settings file.
+    pub fn newest(&self) -> Option<Library> {
+        let dir = self.backup_dir();
+        if !regular_folder(&dir) {
+            return None;
+        }
+        std::iter::once(dir.join(NEWEST))
+            .chain(self.copies().into_iter().map(|(_, path)| path))
+            .find_map(|path| Library::parse(&read_bytes(&path).ok()?).ok())
+    }
+    /// The newest copy in which this game had other controls, with its date.
+    pub fn earlier(&self, now: &Library, game: usize) -> Option<(u64, Profile)> {
+        let current = now.profile(game)?;
+        self.copies()
+            .into_iter()
+            .take(KEEP_BACKUPS)
+            .find_map(|(date, path)| {
+                let old = Library::parse(&read_bytes(&path).ok()?).ok()?;
+                let profile = old.profile(old.corresponding(now, game)?)?;
+                (profile != current).then(|| (date, profile.clone()))
+            })
+    }
+    /// Keep a dated copy of these controls, including unsaved changes.
+    pub fn keep(&self, lib: &Library) -> Result<(), String> {
+        self.backup(&serde_json::to_vec(lib).map_err(|e| e.to_string())?)?;
+        for (_, path) in self.copies().into_iter().skip(KEEP_BACKUPS) {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
+    }
     fn backup(&self, bytes: &[u8]) -> Result<(), String> {
         let dir = self.backup_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         if !regular_folder(&dir) {
             return Err("Choose a regular backup folder.".into());
         }
-        let prior = self.list();
+        let prior = self.copies().into_iter().next();
         if prior
-            .first()
-            .is_some_and(|b| read_bytes(&b.path).is_ok_and(|last| last == bytes))
+            .as_ref()
+            .is_some_and(|(_, path)| read_bytes(path).is_ok_and(|last| last == bytes))
         {
             return Ok(());
         }
@@ -609,7 +652,7 @@ impl Store {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let stamp = now.max(prior.first().map_or(0, |b| b.date.saturating_add(1)));
+        let stamp = now.max(prior.map_or(0, |(date, _)| date.saturating_add(1)));
         for n in 0..64 {
             let path = dir.join(format!("{prefix}-{:020}.bak", stamp.saturating_add(n)));
             if !path.try_exists().map_err(|e| e.to_string())? {
@@ -618,35 +661,38 @@ impl Store {
         }
         Err("Could not preserve the previous profile database.".into())
     }
-    /// Save atomically, preserving both the previous file and the newest good version.
-    /// A returned warning only concerns backup maintenance after a successful save.
+    /// Save atomically. A damaged file is set aside first, and the newest good
+    /// version is copied for recovery. Dated copies are the caller's decision.
+    /// A returned warning only concerns that copy after a successful save.
     pub fn save(&mut self, lib: &Library) -> Result<Option<String>, String> {
         lib.validate()?;
         let bytes = serde_json::to_vec(lib).map_err(|e| e.to_string())?;
         if Library::parse(&bytes)? != *lib {
             return Err("Profile verification failed.".into());
         }
-        let current = Self::open(self.path.parent().ok_or("Missing profile folder.")?)?;
+        let dir = self.path.parent().ok_or("Missing profile folder.")?;
+        let _saving = saving(dir)?;
+        let current = Self::open(dir)?;
         if current.original != self.original {
             return Err(
-                "The settings file changed outside PadRelay. Reopen the editor before saving."
+                "Something else changed your saved controls. Quit PadRelay in Settings, then open it again."
                     .into(),
             );
         }
         if self.original.as_ref() == Some(&bytes) {
             return Ok(None);
         }
-        if let Some(old) = self.original.as_deref() {
+        if let Some(old) = self.original.as_deref()
+            && Library::parse(old).is_err()
+        {
             self.backup(old)?;
         }
         write_bytes(&self.path, &bytes, self.original.is_some())?;
+        let warning = fs::create_dir_all(self.backup_dir())
+            .map_err(|e| e.to_string())
+            .and_then(|()| write_bytes(&self.backup_dir().join(NEWEST), &bytes, true))
+            .err();
         self.original = Some(bytes);
-        let warning = self.backup(self.original.as_deref().unwrap()).err();
-        if warning.is_none() {
-            for b in self.list().into_iter().skip(KEEP_BACKUPS) {
-                let _ = fs::remove_file(b.path);
-            }
-        }
         Ok(warning)
     }
 }

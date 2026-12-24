@@ -138,7 +138,7 @@ expect_set Base
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("keyboard")
+            .contains("press keys")
     );
     assert!(!h.cmd(&["show"]).contains("key-65"));
     h.cmd(&["import", "Trip.json", "--apply"]);
@@ -374,13 +374,13 @@ fn importing_a_game_requires_a_choice_and_never_exports_associations() {
     let selected = h.run(&["import", file, "--index", "2"], "", true);
     let text = String::from_utf8(selected.stderr).unwrap();
     assert!(
-        text.contains("Left paddle L5") && text.contains("Xbox X") && !text.contains("Racer.exe"),
+        text.contains("L5  ·  X") && !text.contains("Racer.exe"),
         "{text}"
     );
     let compared = h.run(&["import", file, "--index", "2", "--changes"], "", true);
     let text = String::from_utf8(compared.stderr).unwrap();
-    assert!(text.contains("Left paddle L5") && text.contains("Unassigned  →  Xbox X"));
-    assert!(!text.contains("Xbox A") && !text.contains("Secret"));
+    assert!(text.contains("L5  ·  Off  →  X"));
+    assert!(!text.contains("A  ·") && !text.contains("Secret"));
     h.error(&["import", file, "--changes"]);
     h.error(&["import", file, "--apply", "--changes", "--index", "2"]);
     h.error(&["import", file, "--index", "8"]);
@@ -451,15 +451,25 @@ fn starter_presets_and_couch_actions_work_from_cli() {
 
     let preview = h.run(&["preset", "couch-toggle"], "", true);
     let stderr = String::from_utf8(preview.stderr).unwrap();
-    assert!(stderr.contains("Couch Desktop"), "{stderr}");
+    assert!(stderr.contains("Mouse and keyboard"), "{stderr}");
     assert!(h.unsaved());
 
     h.cmd(&["preset", "couch-toggle", "--apply"]);
     let shown = h.cmd(&["show"]);
     #[cfg(windows)]
-    let expected = ["Couch Desktop", "open-big-picture", "toggle-osk", "key-175"];
+    let expected = [
+        "Mouse and keyboard",
+        "open-big-picture",
+        "toggle-osk",
+        "key-175",
+    ];
     #[cfg(not(windows))]
-    let expected = ["Couch Desktop", "open-big-picture", "key-176", "key-175"];
+    let expected = [
+        "Mouse and keyboard",
+        "open-big-picture",
+        "key-176",
+        "key-175",
+    ];
     for needle in expected {
         assert!(shown.contains(needle), "missing {needle} in:\n{shown}");
     }
@@ -471,7 +481,7 @@ fn starter_presets_and_couch_actions_work_from_cli() {
 expect_btn a 1
 release a
 press quick
-expect_set Couch Desktop
+expect_set Mouse and keyboard
 press r4
 expect_action key-175 1
 release r4
@@ -483,6 +493,18 @@ press quick
 expect_set Base
 ",
     );
+
+    // Replacing saved controls keeps a dated copy of the old ones.
+    let copies = || {
+        fs::read_dir(h.0.path().join("PadRelay-Next/backups"))
+            .unwrap()
+            .flatten()
+            .filter(|f| f.file_name() != "current.bak")
+            .count()
+    };
+    assert_eq!(copies(), 0);
+    h.cmd(&["preset", "desktop", "--apply"]);
+    assert_eq!(copies(), 1);
 
     let custom = "custom-couch.json";
     h.cmd(&["map", "l4", "key-91", "--profile", custom]);

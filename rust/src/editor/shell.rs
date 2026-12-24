@@ -1,31 +1,10 @@
-//! Sign-in and tray actions share the same pause/save path as the editor.
-use super::workspace::DraftChoice;
-use super::{AfterPause, App, Editor, Matching, Request, confirm, focus};
-use padrelay::relay::EditorShortcut;
+//! The tray, the window's close button and starting with the computer.
+use super::{App, Editor, confirm, focus};
 use padrelay::tray::{self, Command, Tray};
 use slint::ComponentHandle;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
-
-// Fullscreen games sometimes reclaim focus while their window manager
-// is still restoring the editor. Wait for a short, continuous visit.
-struct Activation {
-    target: AfterPause,
-    deadline: Instant,
-    focused_since: Option<Instant>,
-}
-
-impl Activation {
-    fn confirmed(&mut self, now: Instant, focused: bool) -> bool {
-        if !focused {
-            self.focused_since = None;
-            return false;
-        }
-        now.saturating_duration_since(*self.focused_since.get_or_insert(now))
-            >= Duration::from_millis(50)
-    }
-}
 
 pub(super) struct Shell {
     pub offline: bool,
@@ -33,13 +12,7 @@ pub(super) struct Shell {
     pub(super) popup: crate::popup::Popup,
     initializing: Option<Receiver<(Option<Tray>, bool)>>,
     panel_deadline: Instant,
-    deferred: Option<Command>,
     startup: bool,
-    minimized: bool,
-    close_to_tray: bool,
-    // Requesting activation and receiving focus are separate desktop events.
-    // Until the latter arrives the relay must stay in Play, even at sign-in.
-    activation: Option<Activation>,
     status: Option<(bool, bool, bool)>,
 }
 
@@ -64,16 +37,9 @@ impl Shell {
             popup: crate::popup::Popup::new(),
             initializing,
             panel_deadline: Instant::now() + Duration::from_secs(4),
-            deferred: None,
             startup: false,
-            minimized: false,
-            close_to_tray: false,
-            activation: None,
             status: None,
         }
-    }
-    pub(super) fn activating(&self) -> bool {
-        self.activation.is_some()
     }
     fn ready(&mut self, w: &App) {
         let Some(rx) = &self.initializing else { return };
@@ -93,7 +59,7 @@ impl Shell {
     fn attached(&self) -> bool {
         self.tray.as_ref().is_some_and(Tray::is_active)
     }
-    fn sync(&mut self, w: &App) {
+    fn sync(&mut self, w: &App, on: bool) {
         #[cfg(target_os = "linux")]
         if let Some(high) = self.tray.as_ref().and_then(Tray::take_contrast) {
             crate::display::desktop_contrast(w, high);
@@ -107,7 +73,7 @@ impl Shell {
         if w.get_has_tray() != attached {
             w.set_has_tray(attached);
         }
-        let state = (w.get_playing(), self.startup, w.get_update_ready());
+        let state = (on, self.startup, w.get_update_ready());
         if self.status != Some(state) {
             if let Some(tray) = &mut self.tray {
                 tray.status(state.0, state.1, state.2);
@@ -117,16 +83,16 @@ impl Shell {
     }
     pub fn toggle_startup(&mut self, w: &App) -> Result<(), String> {
         if self.offline || !w.get_can_startup() {
-            return Err("Sign-in startup is unavailable in this session.".into());
+            return Err("Starting with your computer isn't available here.".into());
         }
         tray::set_startup(!self.startup)?;
         self.startup = tray::startup_enabled();
         w.set_startup(self.startup);
-        w.set_hint(
+        w.set_done(
             if self.startup {
-                "PadRelay will start in Play mode at sign-in."
+                "PadRelay starts with your computer"
             } else {
-                "PadRelay will start only when you open it."
+                "PadRelay starts only when you open it"
             }
             .into(),
         );
@@ -135,71 +101,6 @@ impl Shell {
 }
 
 impl Editor {
-    // Taskbar, tray, launcher and controller all go through the same
-    // foreground check. A restore event by itself is never a pause.
-    pub(super) fn request_editor(&mut self, target: AfterPause) {
-        self.shell.activation = Some(Activation {
-            target,
-            deadline: Instant::now() + Duration::from_millis(1500),
-            focused_since: None,
-        });
-    }
-
-    pub(super) fn open_from_controller(&mut self, w: &App, shortcut: EditorShortcut) {
-        if !w.get_playing() || self.opening || shortcut.player >= self.snapshot.ids.len() {
-            return;
-        }
-        if let Some(activation) = &self.shell.activation {
-            if let AfterPause::Controller(first) = activation.target
-                && first.player == shortcut.player
-                && first.id == shortcut.id
-            {
-                // A second tap cancels a slow switch without pausing the game.
-                self.shell.activation = None;
-                self.game_window = Default::default();
-                w.window().set_minimized(true);
-            }
-            return;
-        }
-        self.game_window.remember();
-        self.request_editor(AfterPause::Controller(shortcut));
-        focus::show(w);
-        w.window().request_redraw();
-    }
-
-    fn activation_tick(&mut self, w: &App, minimized: bool) {
-        let Some(activation) = &mut self.shell.activation else {
-            return;
-        };
-        self.shell.minimized = minimized;
-        let now = Instant::now();
-        let focused = focus::ready(w);
-        if !w.get_playing() || self.opening {
-            self.shell.activation = None;
-            self.game_window = Default::default();
-        } else if activation.confirmed(now, focused) {
-            let target = activation.target;
-            self.shell.activation = None;
-            if let Err(error) = self.pause_for_editor(target) {
-                self.game_window = Default::default();
-                w.set_hint(error.into());
-            }
-        } else if !focused && now >= activation.deadline {
-            // A game or compositor may refuse the request entirely. Do not
-            // steal focus on a retry, flash a taskbar loop or send Pause.
-            self.shell.activation = None;
-            self.game_window = Default::default();
-            w.window().set_minimized(true);
-            self.notify(
-                "PadRelay · Still playing",
-                "Alt+Tab to PadRelay to edit",
-                0,
-                3000,
-                false,
-            );
-        }
-    }
-
     pub(super) fn notify(&mut self, title: &str, body: &str, corner: u8, ms: u32, battery: bool) {
         if self.shell.offline {
             return;
@@ -210,313 +111,120 @@ impl Editor {
             tray.notify(title, body);
         }
     }
-    pub(super) fn start_play(&mut self, w: &App) -> Result<(), String> {
-        // Plain Play and sign-in never save a draft as a side effect.
-        if w.get_creating() || self.book.dirty() {
-            return Err("Finish your edits and choose Save & play first.".into());
-        }
-        self.play_saved_revision(w)
+    /// At sign-in PadRelay works from the tray, without opening its window.
+    /// A failed start gives a notice instead and is tried again.
+    pub fn login(&self) -> bool {
+        !self.shell.offline
     }
 
-    pub(super) fn play_saved_revision(&mut self, w: &App) -> Result<(), String> {
-        // Keep the game's current profile until focus returns from the
-        // editor. A transient switch to Default would reset held inputs.
-        self.send(Request::PlayWithEditor(
-            self.players.resolve(),
-            self.book.store.revision(),
-        ))?;
-        self.players.matcher = Matching::start(&self.book.library, self.players.automatic);
-        if !self.background.parked() {
-            self.close_panel(w);
+    /// Write what is on screen. The page keeps saying so when that fails.
+    pub(super) fn save_now(&mut self, w: &App) -> bool {
+        let before = self.book.trouble.is_some();
+        let saved = self.book.flush();
+        if before || saved.is_err() {
+            self.status(w);
         }
-        self.opening = true;
-        self.after_pause = super::AfterPause::Edit;
-        w.set_hint("Starting game input…".into());
-        Ok(())
-    }
-    /// Only defer showing the window once a Play request is in flight.
-    pub fn login(&mut self, w: &App) -> bool {
-        match self.start_play(w) {
-            Ok(()) => true,
-            Err(message) => {
-                w.set_hint(message.into());
-                false
+        match saved {
+            Ok(None) => true,
+            Ok(Some(warning)) => {
+                w.set_hint(
+                    format!("Saved, but the spare copy could not be written. {warning}").into(),
+                );
+                true
             }
-        }
-    }
-    /// Used by the window manager and the controller return binding. An
-    /// incomplete draft must not slip into a running game.
-    pub(super) fn request_resume(&mut self, w: &App) -> Result<(), String> {
-        if self.opening || w.get_playing() {
-            return Ok(());
-        }
-        if w.get_creating() || w.get_cal_running() {
-            super::focus::show(w);
-            return Err("Finish or cancel the current step before returning to play.".into());
-        }
-        if !self.book.dirty() {
-            return self.start_play(w);
-        }
-        super::focus::show(w);
-        w.set_capturing(false);
-        w.set_resume_allowed(!self.book.recovery);
-        w.set_ask_resume(true);
-        Ok(())
-    }
-
-    pub(super) fn resume_choice(&mut self, w: &App, cmd: &str) -> Result<(), String> {
-        if !matches!(
-            cmd,
-            "resume-cancel" | "resume-save" | "resume-saved" | "resume-discard"
-        ) {
-            return Ok(());
-        }
-        w.set_ask_resume(false);
-        match cmd {
-            "resume-save" => {
-                let warning = self.book.save()?;
-                self.refresh(w);
-                if let Some(e) = warning {
-                    return Err(format!("Saved. Backup failed. {e}"));
-                }
-                self.start_play(w)
-            }
-            "resume-saved" if w.get_page().is_empty() && !w.get_testing() => {
-                self.play_preserving_view(w, None)
-            }
-            "resume-saved" | "resume-discard" => {
-                let choice = if cmd == "resume-discard" {
-                    DraftChoice::Discard
-                } else {
-                    DraftChoice::Keep
-                };
-                self.book.park(&mut self.players, self.layer, choice)?;
-                self.layer = 0;
-                if let Err(err) = self.play_saved_revision(w) {
-                    self.recover_draft(w);
-                    return Err(err);
-                }
-                self.refresh(w);
-                Ok(())
-            }
-            _ => Ok(()),
+            Err(_) => false,
         }
     }
 
-    pub(super) fn recover_draft(&mut self, w: &App) {
-        if !self.restore_view(w, true)
-            && let Some(layer) = self.book.unpark(&mut self.players, None)
-        {
-            self.layer = layer;
-            self.restart(w);
+    /// Only changes that could not be saved are worth a question.
+    fn may_quit(&mut self, w: &App) -> bool {
+        self.save_now(w) || {
+            focus::show(w);
+            let why = self.book.trouble.clone().unwrap_or_default();
+            confirm(
+                "Quit without your last changes?",
+                &format!("PadRelay could not save your last changes. {why}\n\nQuit and lose them?"),
+            )
         }
     }
 
-    pub(super) fn leave_editor(&mut self, w: &App) {
-        let closing = std::mem::take(&mut self.shell.close_to_tray);
-        // An automatic switch must not minimize over a quick return to Edit.
-        if !closing && self.background.auto_started() && focus::editor_focus(w) == Some(true) {
-            return;
-        }
-        // Explorer can restart while a draft prompt or Play request is pending.
-        if closing && self.shell.attached() {
-            match w.hide() {
-                Ok(()) => return,
-                Err(e) => eprintln!("Could not hide the controller editor. {e}"),
-            }
-        }
-        w.window().set_minimized(true);
-    }
-
-    /// Never leave a hidden editor behind without a way to reach it.
+    /// The close button leaves PadRelay working in the tray. Without a tray
+    /// there would be no way back to a hidden window, so it quits.
     pub fn close_requested(&mut self, w: &App) -> bool {
-        if w.get_ask_resume() {
-            self.shell.close_to_tray = false;
-            w.set_ask_resume(false);
-            return false;
-        }
-        if self.shell.attached() && self.client.is_some() {
-            if let Err(e) = self.request_resume(w) {
-                w.set_hint(e.into());
-            } else {
-                self.shell.close_to_tray = true;
-                if w.get_playing() {
-                    self.shell.activation = None;
-                    self.game_window = Default::default();
-                    self.leave_editor(w);
-                }
+        if self.shell.attached() {
+            self.save_now(w);
+            match w.hide() {
+                Ok(()) => return false,
+                Err(e) => eprintln!("Could not hide PadRelay. {e}"),
             }
-            return false;
         }
-        !(self.book.dirty() || w.get_creating())
-            || confirm("Quit PadRelay?", "Discard the unsaved changes and quit?")
+        self.may_quit(w)
     }
 
     pub(super) fn quit(&mut self, w: &App) -> Result<(), String> {
-        self.tray_command(w, Command::Quit)
+        if self.may_quit(w) {
+            slint::quit_event_loop().map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        }
     }
 
     fn tray_command(&mut self, w: &App, cmd: Command) -> Result<(), String> {
-        if w.get_ask_resume() {
-            if cmd != Command::Quit {
-                super::focus::show(w);
-                return Ok(());
-            }
-            w.set_ask_resume(false);
-        }
         match cmd {
-            Command::Input => {
-                super::focus::show(w);
-                self.command(w, "input")
-            }
-            Command::Play if self.client.is_none() => {
-                super::focus::show(w);
-                self.command(w, "input")
-            }
-            Command::Play if !w.get_playing() => self.request_resume(w),
-            Command::Play | Command::Editor | Command::Test => {
-                super::focus::show(w);
-                if w.get_playing() || (cmd == Command::Test && !w.get_testing()) {
-                    if cmd == Command::Test && w.get_creating() {
-                        return Err("Finish the switch shortcut before testing.".into());
-                    }
-                    self.command(w, if cmd == Command::Test { "test" } else { "edit" })?;
-                }
+            Command::Power => self.command(w, "power"),
+            Command::Editor => {
+                self.visit(w, None);
                 Ok(())
             }
             Command::Players => {
-                super::focus::show(w);
+                self.visit(w, None);
                 self.command(w, "players")
             }
             Command::Updates | Command::Firmware => {
-                super::focus::show(w);
+                self.visit(w, None);
                 self.updates_from_tray(w, cmd == Command::Firmware)
             }
             Command::Startup => self.shell.toggle_startup(w),
-            Command::Quit => {
-                if self.book.dirty() || w.get_creating() {
-                    super::focus::show(w);
-                    if !confirm("Quit PadRelay?", "Discard the unsaved changes and quit?") {
-                        return Ok(());
-                    }
-                }
-                slint::quit_event_loop().map_err(|e| e.to_string())
-            }
+            Command::Quit => self.quit(w),
         }
     }
-    /// Launching the desktop shortcut again follows the tray's Open editor path.
-    /// Leave the request queued until any in-flight Play/Pause has settled.
+
+    /// Launching the desktop shortcut again opens the running PadRelay.
     pub fn activate(&mut self, w: &App, instance: &crate::instance::Instance) {
         if instance.quit_requested() {
-            // Setup is replacing PadRelay's files. Never discard edits for it:
-            // show them instead and let the player choose Try again in Setup.
-            if self.book.dirty() || w.get_creating() || w.get_cal_running() || w.get_listening() {
-                super::focus::show(w);
-                w.set_hint(
-                    "Setup is waiting to update PadRelay. Finish or cancel what you are doing, save or undo your changes, then choose Try again in Setup."
-                        .into(),
-                );
-            } else {
+            // Setup is replacing PadRelay's files. Never lose changes for it.
+            if self.save_now(w) {
                 // Returning from the event loop drops the relay child too.
                 let _ = slint::quit_event_loop();
+            } else {
+                focus::show(w);
+                w.set_hint("Setup is waiting, but your last changes could not be saved. Fix that, then choose Try again in Setup.".into());
             }
             return;
         }
-        if !self.opening
-            && instance.requested()
-            && let Err(e) = self.tray_command(w, Command::Editor)
-        {
-            w.set_hint(e.into());
+        if instance.requested() {
+            self.visit(w, None);
         }
     }
 
     pub(super) fn shell_tick(&mut self, w: &App) {
         self.shell.ready(w);
-        // Cancelled prompts and failed starts must not affect a later Play.
-        if self.shell.close_to_tray && !self.opening && !w.get_ask_resume() {
-            self.shell.close_to_tray = false;
-        }
-        let minimized = w.window().is_minimized();
-        self.activation_tick(w, minimized);
-        // A late restore can arrive even after an activation timed out.
-        // Leave it pending until the player actually switches to the editor.
-        // Players and Updates can still be opened during play without pausing.
-        let restored =
-            !minimized && self.shell.minimized && w.get_playing() && self.background.resume_here(w);
-        if !self.opening && minimized != self.shell.minimized && (!restored || focus::ready(w)) {
-            self.shell.minimized = minimized;
-            if self.client.is_some() {
-                let result = if minimized
-                    && !w.get_playing()
-                    && !matches!(w.get_page().as_str(), "input-advanced" | "steam-tutorial")
-                    && (w.get_can_play() || self.book.dirty() || w.get_creating())
-                {
-                    self.request_resume(w)
-                } else if restored {
-                    self.command(w, "edit")
-                } else {
-                    Ok(())
-                };
-                if let Err(e) = result {
-                    super::focus::show(w);
-                    w.set_hint(e.into());
-                }
-            }
-        }
-        if !self.opening
-            && let Some(cmd) = self.shell.deferred.take()
-            && let Err(e) = self.tray_command(w, cmd)
-        {
-            super::focus::show(w);
-            w.set_hint(e.into());
-        }
         while let Some(cmd) = self.shell.tray.as_mut().and_then(Tray::poll) {
-            if self.opening && cmd != Command::Quit {
-                // Opening the editor from the tray during sign-in is a real
-                // request. Keep it until Play or Pause has replied.
-                if cmd != Command::Play {
-                    self.shell.deferred = Some(cmd);
-                }
-                continue;
-            }
             if let Err(e) = self.tray_command(w, cmd) {
-                super::focus::show(w);
+                focus::show(w);
                 w.set_hint(e.into());
             }
         }
-        self.shell.sync(w);
+        self.shell.sync(w, self.route.on());
         // On desktops without a panel, or when the panel goes away, leave a
         // taskbar entry. A second shortcut launch can always reach the editor.
-        if w.get_playing()
-            && !w.window().is_visible()
+        if !w.window().is_visible()
+            && !self.shell.offline
             && (self.shell.initializing.is_none() || Instant::now() >= self.shell.panel_deadline)
             && !w.get_has_tray()
-            && super::focus::ensure_visible(w)
+            && focus::ensure_visible(w)
         {
             w.window().set_minimized(true);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_fleeting_focus_change_is_not_a_visit_to_the_editor() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let mut activation = Activation {
-            target: AfterPause::Edit,
-            deadline: at(1500),
-            focused_since: None,
-        };
-        assert!(!activation.confirmed(start, false));
-        assert!(!activation.confirmed(at(16), true));
-        assert!(!activation.confirmed(at(48), true));
-        assert!(!activation.confirmed(at(64), false));
-        assert!(!activation.confirmed(at(100), true));
-        assert!(!activation.confirmed(at(149), true));
-        assert!(activation.confirmed(at(150), true));
     }
 }

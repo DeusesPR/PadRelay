@@ -103,7 +103,7 @@ export component SteamPlayer inherits Rectangle {
                     changed copied => { if self.copied { root.running = false; } }
                 }
                 KeyButton {
-                    title: "Back to input"; icon: @image-url("icons/close.svg"); width: 157px;
+                    title: "Close"; icon: @image-url("icons/close.svg"); width: 157px;
                     hit => {root.leave();}
                 }
             }

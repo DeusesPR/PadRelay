@@ -247,7 +247,7 @@ mod impl_sni {
         }
 
         fn secondary_activate(&self, _x: i32, _y: i32) {
-            let _ = self.shared.tx.send(Command::Play);
+            let _ = self.shared.tx.send(Command::Power);
         }
 
         fn context_menu(&self, _x: i32, _y: i32) {}
@@ -758,7 +758,7 @@ mod impl_sni {
             let (tx, rx) = mpsc::channel();
             let shared = Arc::new(Shared {
                 state: Mutex::new(TrayState {
-                    playing: true,
+                    on: true,
                     startup: true,
                     update: true,
                 }),
@@ -777,9 +777,9 @@ mod impl_sni {
             assert_eq!(children.len(), menu::ITEMS.len());
 
             // Verify toggle-state and dynamic update label.
-            let play_state = menu.get_property(6, "toggle-state".into()).unwrap();
-            assert_eq!(i32::try_from(play_state).unwrap(), 1);
-            let update_label = menu.get_property(8, "label".into()).unwrap();
+            let on_state = menu.get_property(2, "toggle-state".into()).unwrap();
+            assert_eq!(i32::try_from(on_state).unwrap(), 1);
+            let update_label = menu.get_property(5, "label".into()).unwrap();
             assert_eq!(
                 String::try_from(update_label).unwrap(),
                 "Update _available…"
@@ -792,7 +792,7 @@ mod impl_sni {
                 assert_eq!(rx.try_recv().ok(), expected);
             }
             // Non-click events are ignored.
-            menu.event(12, "hovered", dummy, 0);
+            menu.event(9, "hovered", dummy, 0);
             assert_eq!(rx.try_recv().ok(), None);
         }
 
@@ -812,10 +812,10 @@ mod impl_sni {
             sni.activate(0, 0);
             assert_eq!(rx.try_recv().ok(), Some(Command::Editor));
             sni.secondary_activate(0, 0);
-            assert_eq!(rx.try_recv().ok(), Some(Command::Play));
+            assert_eq!(rx.try_recv().ok(), Some(Command::Power));
             let (_, _, title, desc) = sni.tool_tip();
             assert_eq!(title, APP_NAME);
-            assert_eq!(desc, "Idle");
+            assert_eq!(desc, "Off");
         }
     }
 }

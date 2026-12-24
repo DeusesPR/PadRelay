@@ -1,51 +1,34 @@
 import "../../assets/fonts/Inter.ttf";
-import { ReleasePanel, ReleaseInfo } from "update.slint";
-import { ControlRow, FindControl } from "find.slint";
-import { ResumePrompt } from "resume.slint";
-import { ShortcutPanel } from "shortcut.slint";
 import { Palette } from "std-widgets.slint";
-import { Choice, Ink, ContrastStyle, Nav, Label, Muted, Heading, KeyButton, Divider, Segments, Badge, ScrollView } from "common.slint";
-import { Rail, PadLegend } from "shell.slint";
+import { Ink, ContrastStyle, Nav, Heading, KeyButton, Choice, Divider, ScrollView } from "common.slint";
+import { TopBar, Pad } from "shell.slint";
+import { Cap, Point, Highlight, Pen, Overlay, Paddles } from "photo.slint";
+import { ControlsPage, Control, Found, Message } from "controls.slint";
+import { Position, Press } from "test.slint";
 import { Settings } from "settings.slint";
-import { Tools } from "tools.slint";
-import { Cap, Point, Deck, Highlight, Pen, Trace, Overlay, Paddles } from "deck.slint";
-import { AxisTabs, AxisPanel } from "tuning.slint";
-import { GyroControls } from "gyro.slint";
-import { BindingPanel } from "binding.slint";
-import { MappingLesson } from "practice.slint";
-
+import { GamesList, GameRow, OneGame, GameFile, GamePicker, GameInfo, ReadyMade } from "games.slint";
+import { PlayerControls, EarlierControls } from "profiles.slint";
 import { Calibrate, Setup, ReportLine } from "service.slint";
 import { ControllerSounds, SoundForm } from "sounds.slint";
 import { ControllerFinder, FinderInfo } from "locator.slint";
 import { Alerts, AlertForm } from "alerts.slint";
 import { Sharing, ShareData, ShareRow } from "sharing.slint";
-import { TestPanel, Position } from "test.slint";
-import { ControllerInput, AdvancedInput, GameLaunch } from "input.slint";
+import { AdvancedInput, GameLaunch } from "input.slint";
 import { SteamPlayer } from "steam-player.slint";
 import { SteamLesson } from "steam-movie.slint";
-import { Connection, LinkInfo } from "connection.slint";
-import { Guide, ConnectGuide } from "guide.slint";
-import { GamePicker, GameInfo } from "games.slint";
-import { GameProfiles, ManagedGames, PlayerProfiles, Backups } from "profiles.slint";
-export { Ink, ContrastStyle, Nav, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
+import { ReleasePanel, ReleaseInfo } from "update.slint";
+import { ConnectGuide } from "guide.slint";
+export { Ink, ContrastStyle, Nav, Highlight, Pen, Overlay, Paddles, ReleaseInfo, Cap, GameInfo, GameRow, GameFile, Point, Position, Press, Pad, Control, Found, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
 
-// Keep both dividers on one continuous surface. A separate one-pixel
-// rectangle can get clipped during a partial repaint at fractional scale.
-component MapStage inherits Rectangle {
-    background: Ink.hairline;
-    vertical-stretch: 1;
-    HorizontalLayout { padding-top: 1px; @children }
-}
-
-// The section title and navigation stay on screen when a form is taller
-// than the work area. Search results have their own scrolling viewport.
+// The title and its buttons stay on screen when a form is taller than the
+// window. Lists have their own scrolling part.
 component PageBody inherits ScrollView {
     in property <string> section;
     in property <length> form-height;
     in property <length> scrollbar-gutter;
     in property <length> inset;
     out property <length> measured-height: form.preferred-height;
-    changed section => {self.content-y = 0px;}
+    changed section => { self.content-y = 0px; }
     vertical-stretch: 1;
     content-height: max(self.visible-height, self.form-height);
     form := VerticalLayout {
@@ -60,11 +43,6 @@ export component App inherits Window {
     private property <bool> light-contrast: Ink.light;
     init => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
     changed light-contrast => { Palette.color-scheme = light-contrast ? ColorScheme.light : ColorScheme.dark; }
-    in property <bool> open-maximized;
-    in property <bool> play-on-switch: true;
-    in property <bool> protect-input: true;
-    in property <string> protection-status;
-    in property <string> protection-help;
     title: "PadRelay";
     default-font-family: "Inter";
     default-font-size: 15px;
@@ -74,32 +52,50 @@ export component App inherits Window {
     min-width: 800px;
     min-height: 400px;
     background: Ink.chrome;
-    in property <ShareData> share-data;
-    in-out property <string> copy-name;
-    in-out property <string> share-query;
-    in-out property <bool> use-audio;
-    callback layout-search(string);
-    in property <AlertForm> alert-form;
-    in property <FinderInfo> finder-info;
-    in property <int> locator-seconds;
-    in property <SoundForm> sound-form;
-    in property <float> sound-progress;
-    in-out property <string> sound-name;
-    in property <bool> welcome;
-    in property <[Point]> practice-points;
-    in property <string> practice-result;
-    in property <bool> has-tray;
+
+    // An empty page is Controls. The other two places are "manage" and "settings".
+    in-out property <string> page;
+    // What just happened, what to know, and what could not be saved.
+    in-out property <string> done;
+    in-out property <string> hint;
+    in property <string> unsaved;
+
+    // Who has the controller, and what is in the way.
+    in property <bool> on: true;
+    in property <bool> can-switch: true;
+    in property <string> strip-text;
+    in property <int> strip-tone;
+    in property <bool> strip-retry;
+    in property <int> view;
+    in property <string> trouble;
+    in property <[Pad]> pads;
+    in property <string> behind;
+    in-out property <bool> couch;
     // The controller can point and select in this window, and does right now.
     in property <bool> pad-pointer: true;
     in property <bool> pad-pointing;
+    // The chosen controller, and how it is connected.
+    in property <int> player;
+    in property <bool> has-pad;
+    in property <string> link;
+    in property <[string]> pad-status;
+    in property <bool> can-play;
+
+    // Settings
+    in-out property <int> section;
+    in property <bool> open-maximized;
+    in property <bool> has-tray;
     in property <bool> can-startup;
     in property <bool> startup;
+    in property <bool> protect-input: true;
+    in property <string> protection-status;
+    in property <string> protection-help;
     in property <bool> show-signin;
     in property <bool> signin-enabled;
     in property <bool> signin-busy;
     in property <bool> signin-can-change;
     in property <bool> signin-removable;
-    in property <string> signin-action: "Enable sign-in";
+    in property <string> signin-action: "Turn on";
     in property <string> signin-status;
     in property <string> signin-error;
     in property <ReleaseInfo> release-info;
@@ -114,6 +110,8 @@ export component App inherits Window {
     in property <bool> update-note-failed;
     in property <bool> update-log-ready;
     in property <string> schedule;
+
+    // Controls
     in property <image> front-photo;
     in property <image> rear-photo;
     in-out property <int> guide-width;
@@ -121,52 +119,124 @@ export component App inherits Window {
     in-out property <int> rear-width;
     in property <[Position]> pose;
     in property <int> paddles;
-    in property <int> front-live: -1;
-    in property <int> rear-live: -1;
+    in property <int> live: -1;
     in property <[Point]> front;
     in property <[Point]> rear;
-    in property <string> front-summary;
-    in property <string> rear-summary;
-    in property <[string]> sources;
-    in property <[string]> outputs;
-    in property <[string]> other-outputs;
-    in property <[string]> key-list;
-    in property <[string]> sets;
-    in property <[string]> modes;
-    in property <[string]> switch-buttons;
+    in property <[Control]> controls;
+    in property <[int]> changed-rows;
+    in property <[int]> every-row;
+    in property <[Found]> found;
+    in-out property <string> find-text;
+    in-out property <int> list;
     in property <[string]> profiles;
-    in property <[string]> pin-choices;
-    in property <string> automatic-profile;
-    in property <[string]> game-options;
-    in property <[ShareRow]> game-rows;
-    in property <[string]> game-stores;
-    in property <int> game-store;
-    in property <GameInfo> game-info;
-    in-out property <string> game-name;
-    in property <[string]> backup-rows;
-    in property <[int]> pins;
-    in property <[string]> pad-status;
-    in property <ManagedGames> managed-games;
-    in-out property <bool> renaming-game;
-    in-out property <string> query;
-    in-out property <string> page;
-    in-out property <int> game-source;
     in property <int> profile;
+    in property <[string]> sets;
     in property <int> layer;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <[string]> outputs;
+    in property <[string]> key-list;
+    in property <[string]> modes;
     in property <int> chosen;
     in property <int> output;
     in property <int> also;
     in property <int> mode;
     in property <int> rate;
     in property <int> delay;
-    in property <LinkInfo> link-info;
-    in property <string> hint;
+    in property <string> reserved;
+    in property <string> switch-name;
+    in property <bool> can-reset;
+    in-out property <bool> listening;
+    in property <int> countdown;
+    in-out property <bool> creating;
+    in-out property <bool> tuning;
+    in-out property <bool> details;
+    in-out property <int> family;
+    // 0 the button, 1 how it presses, 2 its second action.
+    in-out property <int> sub;
+    in-out property <bool> fine;
+    in-out property <bool> capturing;
+    in property <[string]> switch-buttons;
+    in property <[string]> switch-targets;
+    in-out property <int> first: -1;
+    in-out property <int> second: -1;
+    in-out property <int> editing-switch;
+    in property <string> previous-switch;
+    in-out property <bool> pairing;
+    in-out property <string> new-name;
+    in-out property <bool> latch;
+    in-out property <int> hold;
+    in property <[int]> values;
+    in property <[string]> targets;
+    in property <[string]> gyro-pad-choices;
+    in property <[string]> gyro-members;
+    in property <string> gyro-summary;
+    in property <string> gyro-desktop-note;
+    in property <string> gyro-pad-note;
+    in property <bool> gyro-advanced;
+    in property <int> gyro-behavior;
+    in property <bool> gyro-any;
+    in property <bool> gyro-on;
+    in-out property <bool> gyro-setup;
+    in property <int> axis-index: -1;
+    in property <int> axis-target;
+    in property <int> axis-main;
+    in property <int> axis-touch;
+    in property <int> directions;
+    in property <bool> axis-active;
+    in property <bool> axis-mouse;
+    in property <float> gyro-step;
+
+    // Trying the controls
+    in property <bool> testing;
+    in-out property <int> example;
+    in-out property <int> test-tab;
+    in property <bool> simulating-switch;
+    in property <[Position]> positions;
+    in property <int> left-pull;
+    in property <int> right-pull;
+    in property <string> shortcut;
+    in property <string> input;
+    in property <string> result;
+    in property <string> count;
+    in property <string> meters;
+    in property <string> delay-reading;
+    in property <string> diagnostic;
+    in property <string> gyro-test-shortcut;
+    in property <bool> gyro-enabled;
+    in property <[Press]> log;
+
+    // Games
+    in property <[GameRow]> game-list;
+    in property <GameInfo> game-info;
+    in property <[ShareRow]> game-rows;
+    in property <[string]> game-options;
+    in property <[string]> game-stores;
+    in property <int> game-store;
+    in-out property <int> game-source;
+    in-out property <string> game-name;
+    in-out property <string> query;
+    in property <bool> scanning;
+    in property <int> game;
+    in property <[GameFile]> game-files;
+    in property <[ShareRow]> ready-rows;
+    in property <[string]> pin-choices;
+    in property <[int]> pins;
+    in property <[string]> backup-rows;
+    in property <ShareData> share-data;
+    in-out property <string> copy-name;
+    in-out property <string> share-query;
+    in-out property <bool> use-audio;
+
+    // Other pages
+    in property <AlertForm> alert-form;
+    in property <FinderInfo> finder-info;
+    in property <int> locator-seconds;
+    in property <SoundForm> sound-form;
+    in property <float> sound-progress;
+    in-out property <string> sound-name;
     in property <[ReportLine]> setup-lines;
     in property <string> setup-summary;
-    // The check behind the Guide's first step: 0 not run, 1 ready, 2 needs
-    // attention, 3 checking. The headline is the first thing to fix.
-    in property <int> setup-state;
-    in property <string> setup-headline;
     in property <string> fixing;
     in-out property <int> fix-progress: -1;
     in property <bool> checking;
@@ -181,34 +251,6 @@ export component App inherits Window {
     in property <[string]> cal-readings;
     in property <[float]> cal-intervals;
     in property <string> cal-report;
-    in property <string> diagnostic;
-    in property <string> delay-reading;
-    in property <[Position]> positions;
-    in property <int> left-pull;
-    in property <int> right-pull;
-    callback gesture(int,int,int,bool);
-    in property <string> shortcut;
-    in property <string> reserved;
-    in property <string> switch-name;
-    in property <string> result;
-    in property <string> live-set;
-    in property <string> gyro-test-shortcut;
-    in property <bool> gyro-enabled;
-    in property <string> input;
-    in property <string> count;
-    in property <string> meters;
-    in-out property <bool> listening;
-    in property <bool> dirty;
-    in-out property <bool> tutorial-running;
-    private property <int> tutorial-position;
-    changed page => {
-        // These pages focus their own search field or player.
-        if page!="find" && page!="games" && page!="manage" && page!="sharing" && page!="steam-tutorial" && !ask-resume {shortcuts.focus();}
-        if root.page != "steam-tutorial" {
-            root.tutorial-running = false;
-            if root.tutorial-position >= SteamLesson.length-ms { root.tutorial-position = 0; }
-        }
-    }
     in property <int> input-mode;
     in property <bool> input-offline;
     in property <bool> input-busy;
@@ -216,627 +258,295 @@ export component App inherits Window {
     in property <string> input-path;
     in property <string> game-option;
     in property <string> game-file;
-    private property <bool> input-subpage: page=="input-advanced" || page=="double-input";
-    in property <bool> playing;
-    // Keep the exact inspector and scroll position mounted across an
-    // automatic minimize. All game output still uses the saved profiles.
-    in property <bool> parked-edit;
-    in property <bool> ask-resume;
-    in property <bool> resume-allowed;
-    // Closing a text entry destroys its focus target. Restore the editor's
-    // shortcuts without taking focus from a newly opened search field.
-    changed ask-resume => { if !self.ask-resume {shortcuts.focus();} }
-    public function take-keys() { shortcuts.focus(); }
-    in property <bool> testing;
-    in property <bool> can-play;
-    in property <bool> can-undo;
-    in property <bool> can-revert;
-    in property <[ControlRow]> control-rows;
-    in property <bool> can-redo;
-    in property <bool> scanning;
-    in property <int> player;
-    in-out property <bool> creating;
-    in-out property <bool> tuning;
-    in-out property <bool> details;
-    in-out property <int> family;
-    in-out property <bool> advanced;
-    in-out property <bool> capturing;
-    in-out property <int> first: -1;
-    in-out property <int> second: -1;
-    in-out property <int> editing-switch;
-    in property <[string]> switch-targets;
-    in property <string> previous-switch;
-    in-out property <bool> pairing;
-    in-out property <string> new-name: "Custom";
-    in-out property <bool> latch;
-    in-out property <int> hold;
-    in property <[int]> values;
-    in property <[string]> targets;
-    in property <[string]> activators;
-    in property <[string]> gyro-pad-choices;
-    in property <[string]> gyro-members;
-    in property <string> gyro-summary;
-    in property <string> gyro-desktop-note;
-    in property <string> gyro-pad-note;
-    in property <bool> gyro-advanced;
-    in property <int> gyro-behavior;
-    in property <bool> gyro-any;
-    in-out property <bool> gyro-setup;
-    function show-gyro-setup(open:bool) {
-        root.listening=false;
-        root.capturing=false;
-        root.gyro-setup=open;
-    }
-    in property <int> axis-index:-1;
-    in property <int> axis-target;
-    in property <string> axis-label;
-    in property <int> axis-main;
-    in property <int> axis-touch;
-    in property <int> directions;
-    in property <bool> axis-active;
-    in property <bool> axis-mouse;
-    in property <float> gyro-step;
-    in property <string> stage-soft;
-    in property <string> stage-full;
-    // Keep the player's full-map preference. When a sidebar leaves too
-    // little room for two faces, enlarge the face being edited. An explicit
-    // choice (including Both) still wins for the rest of this panel.
-    private property <int> map-view;
-    private property <int> panel-view: -1;
-    private property <int> last-view: 1;
-    private property <bool> focus-face: side-open && (!playing || parked-edit) && self.width < 1100px;
-    private property <int> selected-face: mark<0 || mark==4 || mark==5 ? last-view :
-        (mark>=15 && mark<=18) || (mark>=22 && mark<=25) || mark==28 || mark==29 ? 2 : 1;
-    // Two faces beside the panel would push it off the edge of a small
-    // window. Offer Both again as soon as there is room or it closes.
-    private property <bool> room-for-both: !focus-face || self.width - rail-width - 330px > 2 * 228px;
-    out property <int> side: !focus-face ? map-view : panel-view>0 || (panel-view==0 && room-for-both) ? panel-view :
-        map-view==0 ? selected-face : map-view;
-    changed focus-face => { self.panel-view = -1; }
-    in-out property <int> example;
-    in property <bool> simulating-switch;
-    in property <bool> screen-test;
+    in-out property <bool> tutorial-running;
+    private property <int> tutorial-position;
+
     callback pick(int);
-    callback practice(int,int,bool);
     callback command(string);
-    callback change(string,int);
-    callback create(string,bool,int);
-    callback adjust(int,int);
-    pure callback locate(bool, float, float, Position, Position, Paddles) -> int;
-    callback capture(string);
+    callback change(string, int);
+    callback create(string, bool, int);
+    callback adjust(int, int);
+    callback gesture(int, int, int, bool);
+    callback capture(string, string);
     callback search(string);
-    private property <bool> side-open: details || testing || creating || tuning;
-    changed side-open => { if !self.side-open { Nav.leave(); } }
-    private property <bool> editing: !testing && (!playing || parked-edit);
-    private property <int> mark: !editing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
-    private property <bool> narrow: self.width < 1150px;
-    // A full top bar gives up the icons on Save and Play first, then the two
-    // lists shrink. Play must never slide past the edge of the window.
-    private property <bool> tight-bar: self.width < 1240px;
-    private property <bool> small: self.height < 715px;
+    callback layout-search(string);
+    pure callback locate(bool, float, float, Position, Position, Paddles) -> int;
+
     private property <bool> slim: self.width < 1000px;
+    private property <bool> small: self.height < 715px;
     private property <bool> short: self.height < 620px;
     private property <bool> low: self.height < 530px;
-    // A fractional line straddles a dirty rectangle when a tab or the map
-    // redraws. Keep the chrome and every separator on whole screen pixels.
-    private property <length> bar-line: max(1phx, round(1px / 1phx) * 1phx);
-    out property <length> rail-width: round((root.slim ? 66px : 88px) / 1phx) * 1phx;
-    out property <length> bar-height: round((root.low ? 48px : root.short ? 52px : 60px) / 1phx) * 1phx;
-    out property <length> foot-height: round((root.low ? 38px : root.short ? 42px : 50px) / 1phx) * 1phx;
-    private property <length> key-height: root.low ? 34px : root.short ? 36px : 40px;
     private property <bool> on-map: root.page == "";
-    private property <bool> destination: root.page=="" || root.page=="tools" || root.page=="settings" ||
-        root.page=="sharing" || root.page=="manage" || root.page=="guide";
-    // Pages whose changes are not part of the profile have nothing to save.
-    private property <bool> savable: root.page!="sharing" && root.page!="connect" && root.page!="practice" && root.page!="release";
+    private property <bool> tab-page: root.page == "manage" || root.page == "settings";
+    // A page inside one of the three places keeps that tab lit.
+    private property <int> place;
+    out property <int> tab: root.place;
+    // Whole screen pixels, or a line disappears when only one side redraws.
+    private property <length> top-height: round((root.low ? 48px : root.short ? 52px : 60px) / 1phx) * 1phx;
+    private property <length> head-height: root.low ? 38px : 46px;
+    // The two rows above the page. Up and down pass through them last.
+    out property <length> bar-height: root.top-height + root.head-height;
+    private property <bool> side-open: details || testing || creating || listening;
+    changed side-open => { if !self.side-open { Nav.leave(); } }
+    changed page => {
+        if self.page == "" { self.place = 0; } else if self.page == "manage" { self.place = 1; } else if self.page == "settings" || self.page == "sounds" { self.place = 2; }
+        // These pages focus their own field or player.
+        if self.page != "games" && self.page != "game" && self.page != "sharing" && self.page != "steam-tutorial" { shortcuts.focus(); }
+        if self.page != "steam-tutorial" {
+            self.tutorial-running = false;
+            if self.tutorial-position >= SteamLesson.length-ms { self.tutorial-position = 0; }
+        }
+    }
+    public function take-keys() { shortcuts.focus(); }
+
+    // A message leaves by itself. One about something still wrong is kept in
+    // `unsaved` or `trouble` and comes back.
+    changed done => { quiet.restart(); }
+    changed hint => { quiet.restart(); }
+    quiet := Timer {
+        interval: root.hint != "" ? 12s : 6s; running: root.done != "" || root.hint != "";
+        triggered => { root.done = ""; root.hint = ""; }
+    }
+
+    // One step back on Controls. False when there is nothing to leave.
+    public function step-back() -> bool {
+        if root.creating { root.command("cancel-set"); }
+        else if root.testing { root.command("edit"); }
+        else if root.gyro-setup { root.listening = false; root.capturing = false; root.gyro-setup = false; }
+        else if root.details && root.fine { root.fine = false; }
+        else if root.details && root.sub > 0 { root.command("button"); }
+        else if root.listening || root.details { root.command("map"); }
+        else { return false; }
+        return true;
+    }
+
     pure function page-title() -> string {
-        return page=="tools" ? "Tools" : page=="settings" ? "Settings" : page=="sharing" ? "Layouts" :
-            page=="manage" ? "Games" : page=="games" ? "Add a game" :
-            page=="guide" ? (root.welcome ? "Welcome to PadRelay" : "Get started") : page=="connect" ? "How to connect" :
-            page=="practice" ? "Try a remap" : page=="players" ? "Player profiles" : page=="backups" ? "Restore a backup" :
-            page=="cal" ? "Calibration" : page=="health" ? "Check setup" : page=="alerts" ? "Vibration & alerts" :
-            page=="input" ? "Controller input" : page=="input-advanced" ? "Advanced input" : page=="double-input" ? "Fix double input" :
-            page=="locator" ? "Find controller" : page=="sounds" ? (root.sound-form.trimming ? "Trim audio" : "Controller sounds") :
-            page=="find" ? "Search controls" : page=="release" ? "Review update" : "";
+        return page == "manage" ? "Games" : page == "settings" ? "Settings" : page == "games" ? "Add a game" :
+            page == "game" ? root.game-name : page == "ready" ? "Ready-made controls" : page == "sharing" ? "Share or copy controls" :
+            page == "connect" ? "Connect a controller" : page == "players" ? "Players" : page == "backups" ? "Go back to earlier controls" :
+            page == "cal" ? "Calibrate" : page == "health" ? "Check everything" : page == "alerts" ? "Vibration and alerts" :
+            page == "input-advanced" ? "Use Steam’s controls instead" : page == "double-input" ? "One press does two things" :
+            page == "locator" ? "Find my controller" : page == "sounds" ? (root.sound-form.trimming ? "Trim the sound" : "Sounds") :
+            page == "release" ? "Update PadRelay" : "";
     }
 
     forward-focus: shortcuts;
-    shortcuts:=FocusScope {
-        enabled: !root.ask-resume;
-        key-pressed(e)=>{
-            if root.capturing {return reject;}
-            if e.text==Key.Escape {
-                if root.page=="manage" && root.renaming-game {root.renaming-game=false;return accept;}
-                if root.page=="sharing" && root.share-data.copying {root.command("share-cancel");return accept;}
-                if root.page!="" {root.command("close");}
-                else if root.creating {root.command("cancel-set");}
-                else if root.testing {root.command("edit");}
-                else if root.gyro-setup {root.show-gyro-setup(false);}
-                else if root.advanced {root.advanced=false;}
-                else if root.listening || root.details {root.command("map");}
-                else {return reject;}
-                return accept;
+    shortcuts := FocusScope {
+        key-pressed(e) => {
+            if root.capturing { return reject; }
+            if e.text == Key.Escape {
+                if root.page == "sharing" && root.share-data.copying { root.command("share-cancel"); return accept; }
+                if root.page != "" { root.command("close"); return accept; }
+                return root.step-back() ? accept : reject;
             }
-            if !root.playing && !root.creating && root.page=="" && e.modifiers.control && !e.modifiers.alt {
-                if e.text=="f" && !root.testing {root.command("find");return accept;}
-                if e.text=="s" && root.dirty {root.command("save");return accept;}
-                if e.text=="t" {root.command(root.testing?"edit":"test");return accept;}
-                if e.text=="z" && !e.modifiers.shift && root.can-undo {root.command("undo");return accept;}
-                if (e.text=="y" || ((e.text=="Z" || e.text=="z") && e.modifiers.shift)) && root.can-redo {
-                    root.command("redo");return accept;
+            if !root.creating && root.page == "" && e.modifiers.control && !e.modifiers.alt {
+                if e.text == "f" && !root.testing { root.command("find"); return accept; }
+                if e.text == "t" { root.command(root.testing ? "edit" : "test"); return accept; }
+                if e.text == "z" && !e.modifiers.shift && root.can-undo && !root.testing { root.command("undo"); return accept; }
+                if (e.text == "y" || ((e.text == "Z" || e.text == "z") && e.modifiers.shift)) && root.can-redo && !root.testing {
+                    root.command("redo"); return accept;
                 }
             }
-            if e.text==Key.F1 {root.command("guide");return accept;}
-            if Nav.arrow(e) {return accept;}
+            if Nav.arrow(e) { return accept; }
             return reject;
         }
-    if root.page=="steam-tutorial" : SteamPlayer {
-        running <=> root.tutorial-running; reduced-motion: Highlight.immediate;
-        position <=> root.tutorial-position; path:root.input-path;
-        leave => {root.command("close");}
-    }
-    // Place the rail and the work area by hand. Pages measure themselves from
-    // the width they get, so it can't depend on what they contain.
-    if root.page!="steam-tutorial" : Rectangle {
-        Rail {
-            x: 0px; width: root.rail-width;
-            page: root.page; testing: root.testing; locked: root.playing; creating: root.creating;
-            update-ready: root.update-ready;
-            command(k) => { root.command(k); }
+        if root.page == "steam-tutorial" : SteamPlayer {
+            running <=> root.tutorial-running; reduced-motion: Highlight.immediate;
+            position <=> root.tutorial-position; path: root.input-path;
+            leave => { root.command("close"); }
         }
-        Rectangle { x: root.rail-width; width: root.bar-line; background: Ink.hairline; }
-        VerticalLayout {
-            x: root.rail-width + root.bar-line; width: root.width - self.x;
-            // Top bar: what you are looking at, then the pad, Save and Play.
-            Rectangle {
-                height: root.bar-height; background: Ink.chrome;
+        // Placed by hand. Pages measure themselves from the width they get,
+        // so it can't depend on what they contain.
+        if root.page != "steam-tutorial" : Rectangle {
+            top := TopBar {
+                x: 0px; y: 0px; width: 100%; height: root.top-height;
+                place: root.place; on: root.on; can-switch: root.can-switch; update-ready: root.update-ready;
+                couch: root.couch; pads: root.pads; slim: root.slim;
+                command(k) => { root.command(k); }
+                Divider { y: parent.height - self.height; }
+            }
+            if root.on-map : ControlsPage {
+                x: 0px; y: top.height; width: 100%; height: parent.height - self.y;
+                state-text: root.strip-text; state-tone: root.strip-tone; state-retry: root.strip-retry;
+                pads: root.pads; behind: root.behind; done: root.done; hint: root.hint != "" ? root.hint : root.unsaved;
+                trouble: root.view; trouble-text: root.trouble; fixing: root.fixing; fix-progress: root.fix-progress; has-pad: root.has-pad; pad-count: root.pads.length;
+                games: root.profiles; game: root.profile; sets: root.sets; layer: root.layer; can-undo: root.can-undo; can-redo: root.can-redo;
+                front-photo: root.front-photo; rear-photo: root.rear-photo; front: root.front; rear: root.rear;
+                pose: root.pose; paddles: root.paddles; live: root.live; controls: root.controls;
+                changed-rows: root.changed-rows; every-row: root.every-row; found: root.found; query <=> root.find-text; list <=> root.list;
+                details: root.details; tuning: root.tuning; testing: root.testing; creating: root.creating; chosen: root.chosen; can-reset: root.can-reset;
+                outputs: root.outputs; key-list: root.key-list; modes: root.modes; output: root.output; also: root.also;
+                mode: root.mode; rate: root.rate; delay: root.delay; reserved: root.reserved; switch-name: root.switch-name;
+                family <=> root.family; sub <=> root.sub; fine <=> root.fine; capturing <=> root.capturing; listening <=> root.listening; countdown: root.countdown;
+                axis-index: root.axis-index; axis-target: root.axis-target; axis-main: root.axis-main; axis-touch: root.axis-touch;
+                directions: root.directions; axis-active: root.axis-active; axis-mouse: root.axis-mouse; values: root.values; targets: root.targets;
+                gyro-step: root.gyro-step; gyro-setup <=> root.gyro-setup; gyro-pad-choices: root.gyro-pad-choices; gyro-members: root.gyro-members;
+                gyro-summary: root.gyro-summary; gyro-desktop-note: root.gyro-desktop-note; gyro-pad-note: root.gyro-pad-note;
+                gyro-advanced: root.gyro-advanced; gyro-behavior: root.gyro-behavior; gyro-any: root.gyro-any; gyro-on: root.gyro-on;
+                switch-targets: root.switch-targets; switch-buttons: root.switch-buttons; editing-switch: root.editing-switch; previous-switch: root.previous-switch;
+                new-name <=> root.new-name; pairing <=> root.pairing; latch <=> root.latch; first <=> root.first; second <=> root.second; hold <=> root.hold;
+                example: root.example; trying: root.simulating-switch; shortcut: root.shortcut; held: root.input; result: root.result; count: root.count;
+                meters: root.meters; timing: root.delay-reading; diagnostic: root.diagnostic; log: root.log; positions: root.positions;
+                left-pull: root.left-pull; right-pull: root.right-pull; gyro-shortcut: root.gyro-test-shortcut; gyro-enabled: root.gyro-enabled; test-tab <=> root.test-tab;
+                front-measured(w) => { root.front-width = w; } rear-measured(w) => { root.rear-width = w; }
+                locate(front, x, y, depth) => { return root.locate(front, x, y, root.pose[front ? 0 : 4], root.pose[front ? 1 : 5], depth); }
+                pick(id) => { root.pick(id); } command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
+                adjust(k, v) => { root.adjust(k, v); } create(n, l, ms) => { root.create(n, l, ms); }
+                capture(s, m) => { root.capture(s, m); } gesture(i, x, y, a) => { root.gesture(i, x, y, a); }
+                search(s) => { root.search(s); } back => { root.step-back(); }
+            }
+            if !root.on-map : Rectangle {
+                y: top.height; height: root.head-height; background: Ink.base;
                 HorizontalLayout {
-                    padding-left: root.slim ? 10px : 16px; padding-right: self.padding-left;
-                    padding-top: (parent.height - root.key-height) / 2; padding-bottom: self.padding-top;
-                    spacing: root.slim ? 6px : 8px;
-                    if root.on-map : Choice {
-                        field-label: "Controls for"; prefix: root.slim ? "" : root.narrow || (root.tight-bar && root.sets.length > 1) ? "For" : "Controls for";
-                        preferred-width: root.slim ? 148px : root.narrow ? 200px : root.sets.length > 1 ? 236px : 268px;
-                        min-width: root.slim ? 112px : root.narrow ? 130px : 164px; max-width: self.preferred-width;
-                        model: root.profiles; selection: root.profile; enabled: !root.playing && !root.creating;
-                        chosen(index) => { root.change("profile", index); }
-                    }
-                    if root.on-map && root.editing : KeyButton {
-                        title: root.narrow || root.sets.length > 1 ? "" : "Add game"; accessible-label: "Add a game";
-                        icon: @image-url("icons/add.svg"); enabled: !root.creating;
-                        hit => { root.command("games"); }
-                    }
-                    if root.on-map && root.editing && !root.slim : Rectangle {
-                        width: 9px; horizontal-stretch: 0;
-                        Rectangle { width: 1px; height: 22px; background: Ink.edge; }
-                    }
-                    if root.on-map && root.editing && root.sets.length > 1 : Choice {
-                        field-label: "Button set to edit"; prefix: root.tight-bar ? "" : "Set";
-                        preferred-width: root.slim ? 118px : root.narrow ? 150px : 176px;
-                        min-width: root.slim ? 96px : root.narrow ? 104px : 120px; max-width: self.preferred-width;
-                        model: root.sets; selection: root.layer; enabled: !root.creating;
-                        chosen(index) => { root.change("set", index); }
-                    }
-                    if root.on-map && root.editing && root.layer > 0 && !root.slim : KeyButton {
-                        dense: root.tight-bar; title: "Shortcut"; enabled: !root.creating;
-                        hit => { root.command("shortcut"); }
-                    }
-                    if root.on-map && root.editing : KeyButton {
-                        dense: root.slim;
-                        title: root.sets.length > 1 ? "" : root.narrow ? "New set" : "New button set";
-                        accessible-label: "New button set";
-                        icon: @image-url("icons/add.svg"); enabled: !root.creating;
-                        hit => { root.command("new"); }
-                    }
-                    if root.on-map && !root.editing : HorizontalLayout {
-                        spacing: 10px; padding-left: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Badge { text: root.testing ? "Testing" : "Playing"; tone: 1; }
-                        }
-                        Label { text: root.testing ? root.live-set : root.width < 1100px ? "" : "Game input is on"; font-weight: 600; }
-                    }
-                    if !root.destination : KeyButton {
-                        title: ""; accessible-label: "Back"; icon: @image-url("icons/left.svg"); quiet: true;
+                    padding-left: root.tab-page ? 22px : 10px; padding-right: 18px; spacing: 10px;
+                    padding-top: root.low ? 3px : 5px; padding-bottom: self.padding-top;
+                    if !root.tab-page : KeyButton {
+                        width: self.height; title: ""; accessible-label: "Back"; icon: @image-url("icons/left.svg"); quiet: true;
                         hit => { root.command("close"); }
                     }
-                    if !root.on-map : Heading {
-                        text: root.page-title(); font-size: root.slim ? 18px : 21px;
-                        horizontal-stretch: 0;
+                    Heading { text: root.page-title(); font-size: root.low ? 17px : 19px; horizontal-stretch: 0; min-width: 60px; }
+                    if root.page == "manage" : KeyButton {
+                        title: "Add a game"; icon: @image-url("icons/add.svg"); dense: root.slim; hit => { root.command("games"); }
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    // Actions that belong to the page.
-                    if root.page=="manage" && root.managed-games.rows.length > 0 : KeyButton {
-                        title: "Add game"; icon: @image-url("icons/add.svg"); dense: root.slim;
-                        enabled: !root.renaming-game; hit => { root.command("games"); }
+                    if root.page == "manage" && root.can-undo : KeyButton {
+                        title: "Undo"; icon: @image-url("icons/undo.svg"); quiet: true; dense: root.slim; hit => { root.command("undo"); }
                     }
-                    if root.page=="players" : KeyButton {
-                        dense: root.slim; title: "All automatic";
-                        enabled: root.pins[0]!=0 || root.pins[1]!=0 || root.pins[2]!=0 || root.pins[3]!=0;
-                        hit => { root.command("automatic"); }
+                    if root.page == "players" && (root.pins[0] != 0 || root.pins[1] != 0 || root.pins[2] != 0 || root.pins[3] != 0) : KeyButton {
+                        title: "Everyone follows the game"; dense: root.slim; hit => { root.command("automatic"); }
                     }
-                    if root.page=="sharing" : KeyButton {
-                        dense: root.slim; icon: @image-url("icons/import.svg"); title: "Import…";
-                        hit => { root.command("share-import"); }
+                    if root.pads.length > 1 && (root.page == "cal" || root.page == "sounds" || root.page == "locator" || root.page == "alerts") : Choice {
+                        field-label: "Controller"; width: 100px; horizontal-stretch: 0; model: ["Pad 1", "Pad 2", "Pad 3", "Pad 4"]; selection: root.player;
+                        chosen(i) => { root.change("player", i); }
                     }
-                    if root.page=="sharing" && root.share-data.ready && root.share-data.extended : KeyButton {
-                        dense: root.slim; title: "Export for Legacy…"; hit => { root.command("share-older"); }
+                    if root.page == "sharing" : KeyButton {
+                        dense: root.slim; icon: @image-url("icons/import.svg"); title: "Open a file…"; hit => { root.command("share-import"); }
                     }
-                    if root.page=="sharing" : KeyButton {
-                        dense: root.slim; icon: @image-url("icons/export.svg"); title: "Export…";
+                    if root.page == "sharing" : KeyButton {
+                        dense: root.slim; icon: @image-url("icons/export.svg"); title: "Save as a file…";
                         enabled: root.share-data.ready; hit => { root.command("share-export"); }
                     }
-                    if !root.slim && ((root.page=="manage" && root.managed-games.rows.length > 0) || root.page=="players" || root.page=="sharing") : Rectangle {
-                        width: 17px; horizontal-stretch: 0;
-                        Rectangle { width: 1px; height: 22px; background: Ink.edge; }
+                    if root.page == "sharing" && (!root.input-offline || (root.share-data.ready && root.share-data.extended)) : Choice {
+                        look: 2; field-label: "More"; width: 44px; preferred-width: 44px; horizontal-stretch: 0;
+                        model: root.share-data.ready && root.share-data.extended ?
+                            ["See what others share", "Share on GitHub…", "Save for PadRelay Legacy…"] : ["See what others share", "Share on GitHub…"];
+                        chosen(i) => { root.command(["share-community", "share-post", "share-older"][i]); }
                     }
-                    if root.on-map && root.editing && root.sets.length > 1 ? root.width >= 1100px : root.on-map || !root.slim : Connection {
-                        device: root.link-info; narrow: root.width < (!root.on-map ? 1240px : root.sets.length > 1 ? 1420px : root.dirty ? 1320px : 1280px);
-                        input-mode: root.input-mode; switching: root.input-busy;
-                        playing: root.playing; testing: root.testing;
-                        needs-help: root.on-map && !root.playing && !root.input-offline;
-                        help => { root.command(root.input-mode==0 ? "connect" : "input"); }
-                    }
-                    Choice {
-                        field-label: "Select controller"; width: root.tight-bar ? 82px : 96px;
-                        model: ["Pad 1","Pad 2","Pad 3","Pad 4"]; selection: root.player;
-                        chosen(index) => { root.change("player", index); }
-                    }
-                    if !root.playing && ((root.on-map && !root.testing) || (root.page=="manage" && !root.renaming-game && root.can-undo)) && (root.can-undo || !root.slim) : KeyButton {
-                        title: ""; accessible-label: "Undo"; icon: @image-url("icons/undo.svg"); quiet: true;
-                        enabled: root.can-undo && !root.creating; hit => { root.command("undo"); }
-                    }
-                    if !root.playing && ((root.on-map && !root.testing) || (root.page=="manage" && !root.renaming-game)) && root.can-redo : KeyButton {
-                        title: ""; accessible-label: "Redo"; icon: @image-url("icons/redo.svg"); quiet: true;
-                        enabled: !root.creating; hit => { root.command("redo"); }
-                    }
-                    if !root.playing && root.savable : KeyButton {
-                        dense: root.tight-bar; icon: @image-url("icons/save.svg"); title: root.dirty ? "Save" : "Saved";
-                        accessible-label: root.dirty ? "Save changes" : "Saved";
-                        width: root.tight-bar ? 62px : 96px;
-                        enabled: root.dirty && !root.creating && !(root.page=="manage" && root.renaming-game);
-                        hit => { root.command("save"); }
-                    }
-                    if root.savable || root.playing : KeyButton {
-                        dense: root.tight-bar; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-                        title: root.playing ? "Pause to edit" : root.dirty ? "Save & play" : "Play";
-                        width: root.tight-bar ? (root.playing || root.dirty ? 92px : 62px) : root.playing || root.dirty ? 136px : 104px;
-                        enabled: root.playing || (root.can-play && !root.creating && !(root.page=="manage" && root.renaming-game));
-                        primary: root.can-play || root.playing;
-                        hit => { root.command(root.playing ? "edit" : "play"); }
-                    }
+                    Message { done: root.done; hint: root.hint != "" ? root.hint : root.unsaved; }
                 }
+                Divider { y: parent.height - self.height; }
             }
-            Rectangle { height: root.bar-line; vertical-stretch: 0; background: root.playing ? Ink.mint : Ink.hairline; }
-            if root.on-map : MapStage {
-                if root.side!=2 : Deck {
-                    single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
-                    locate(x,y,depth)=>{return root.locate(true,x,y,root.pose[0],root.pose[1],depth);}
-                    pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating || root.gyro-setup;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.last-view=1;root.pick(n);Nav.enter();}
-                }
-                if root.side==0 : Rectangle {width:1px;}
-                if root.side!=1 : Deck {
-                    single:root.side!=0;title:"Back";photo:root.rear-photo;measured(w)=>{root.rear-width=w;}
-                    paddles:root.paddles;
-                    locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
-                    pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating || root.gyro-setup;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.last-view=2;root.pick(n);Nav.enter();}
-                }
-                if root.side-open && (!root.playing || root.parked-edit) : Rectangle {
-                    width:root.narrow?330px:356px;
-                    background:Ink.chrome;
-                    clip:true;
-                    scroll := ScrollView {
-                        // Keep the scroll bar out of live redraws. Measuring text
-                        // on a new sample rarely changes the height of the form.
-                        private property <length> measured-height: panel.preferred-height;
-                        init => { self.content-height = self.measured-height; }
-                        changed measured-height => { self.content-height = self.measured-height; }
-                        property <int> selection:root.creating ? -1 : root.testing ? -2 :
-                            root.gyro-setup ? -3 : root.tuning ? root.axis-index + 64 : root.advanced ? root.chosen + 128 : root.chosen;
-                        changed selection=>{self.content-y=0px;}
-                        panel := VerticalLayout {
-                            width:scroll.visible-width; height:self.preferred-height; padding:root.short?10px:18px; padding-right:root.short?15px:18px; spacing:root.short?8px:14px;
-                            if root.testing : TestPanel {
-                                gyro-shortcut:root.gyro-test-shortcut;gyro-enabled:root.gyro-enabled;
-                                short:root.short;low:root.low;
-                                connected:root.link-info.connection!="";on-screen:root.screen-test;sets:root.sets;example:root.example;trying:root.simulating-switch;
-                                shortcut:root.shortcut;held:root.input;output:root.result;count:root.count;
-                                meters:root.meters;timing:root.delay-reading;diagnostic:root.diagnostic;
-                                points:root.positions;left-pull:root.left-pull;right-pull:root.right-pull;
-                                choose(n)=>{root.change("example",n);}
-                                command(key)=>{root.command(key);}
-                                gesture(i,x,y,active)=>{root.gesture(i,x,y,active);}
-                            }
-                            if root.creating && root.editing : ShortcutPanel {
-                                targets:root.switch-targets; selection:root.editing-switch; previous:root.previous-switch;
-                                buttons:root.switch-buttons; name <=> root.new-name;
-                                pairing <=> root.pairing; latch <=> root.latch;
-                                first <=> root.first; second <=> root.second; hold <=> root.hold;
-                                change(cmd,n)=>{root.change(cmd,n);}
-                                command(cmd)=>{root.command(cmd);}
-                                apply(name,latch,ms)=>{root.create(name,latch,ms);}
-                            }
-                            if root.details && root.editing && !root.creating : VerticalLayout {
-                                spacing:10px;
-                                HorizontalLayout {
-                                    spacing:8px;
-                                    if root.axis-index>=0 : Heading {text:root.gyro-setup ? "Gyro activation" : root.advanced && root.short ? root.sources[root.chosen] : root.axis-label; horizontal-stretch:1;}
-                                    if root.axis-index<0 : Choice {field-label: "Button input"; model:root.sources;selection:root.chosen;chosen(index)=>{root.change("digital",index);}}
-                                    KeyButton {icon:@image-url("icons/save.svg");title:"Done"; hit=>{if root.gyro-setup {root.show-gyro-setup(false);} else {root.command("map");}}}
-                                }
-                                if root.axis-index>=0 && root.axis-index<6 && !(root.short && root.advanced) : AxisTabs {
-                                    axis-index:root.axis-index; main-input:root.axis-main; touch-input:root.axis-touch;
-                                    chosen:root.chosen; directions:root.directions; tuning:root.tuning;
-                                    page(id)=>{if id<0 {root.change("axis",root.axis-index);} else {root.change("digital",id);}}
-                                }
-                                if root.tuning && root.gyro-setup : GyroControls {
-                                    pad-note:root.gyro-pad-note;
-                                    pad-choices:root.gyro-pad-choices;key-choices:root.key-list;members:root.gyro-members;
-                                    behavior:root.gyro-behavior;any:root.gyro-any;desktop-note:root.gyro-desktop-note;
-                                    listening <=> root.listening;capturing <=> root.capturing;
-                                    capture(s)=>{root.capture(s);} change(k,n)=>{root.change(k,n);}
-                                }
-                                if root.tuning && !root.gyro-setup : AxisPanel {
-                                    tight:root.small;
-                                    gyro-advanced:root.gyro-advanced;gyro-summary:root.gyro-summary;
-                                    configure-gyro=>{root.show-gyro-setup(true);}
-                                    axis-index:root.axis-index;targets:root.targets;target:root.axis-target;
-                                    mouse-output:root.axis-mouse;gyro-step:root.gyro-step;
-                                    activators:root.activators; active:root.axis-active;base:root.layer==0;
-                                    values:root.values;soft-action:root.stage-soft;full-action:root.stage-full;
-                                    adjust(k,v)=>{root.adjust(k,v);}reset=>{root.command("reset-axis");}
-                                }
-                                if !root.tuning && !root.advanced && root.chosen>=22 && root.chosen<=25 : Muted {
-                                    text:root.axis-active ? "Analog travel also sends "+root.targets[root.axis-target]+"." : "Analog travel is off.";
-                                    wrap:word-wrap;
-                                }
-                                if !root.tuning : BindingPanel {
-                                    compact:root.small;short:root.short;low:root.low; outputs:root.outputs;other-outputs:root.other-outputs;key-list:root.key-list;
-                                    shortcut-eligible:root.chosen<32;modes:root.modes;output:root.output;also:root.also;mode:root.mode;rate:root.rate;delay:root.delay;
-                                    layer:root.layer;reserved:root.reserved;switch-name:root.switch-name;
-                                    family <=> root.family; advanced <=> root.advanced; capturing <=> root.capturing;
-                                    command(s)=>{root.command(s);} change(s,n)=>{root.change(s,n);} capture(s)=>{root.capture(s);}
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if root.page=="practice" : MappingLesson {
-                vertical-stretch:1;
-                short:root.short; slim:root.slim; low:root.low;
-                points:root.practice-points; result:root.practice-result;
-                photo:root.rear-photo; pose:root.pose;
-                measured(w)=>{root.rear-width=w;}
-                locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
-                practice(source,output,test)=>{root.practice(source,output,test);}
-                change(k,n)=>{root.change(k,n);}
-            }
-            if !root.on-map && root.page!="practice" : Rectangle {
-                background: Ink.base; vertical-stretch: 1;
-                section := VerticalLayout {
+            if !root.on-map : Rectangle {
+                y: root.bar-height; height: parent.height - self.y; background: Ink.base;
+                body := VerticalLayout {
                     // The right margin holds the scroll bar, so pages and lists
                     // keep one width with or without it.
                     private property <length> gutter: 18px;
-                    private property <length> inset: root.short ? 12px : root.small ? 18px : 28px;
+                    private property <length> inset: root.short ? 12px : root.small ? 18px : 26px;
                     // Forms with a known height, and pages with lists that scroll on their own.
-                    private property <length> fixed-form: root.page=="locator" ? 224px :
-                        root.page=="sounds" ? (root.height < 570px ? 234px : root.small ? 376px : 482px) :
-                        root.page=="cal" || (root.page=="games" && root.game-info.title!="") ? 444px : 0px;
-                    private property <bool> own-lists: root.page=="manage" || root.page=="games" || root.page=="find" || root.page=="health" ||
-                        root.page=="sharing" || root.page=="players";
+                    private property <length> fixed-form: root.page == "locator" ? 224px :
+                        root.page == "sounds" ? (root.height < 570px ? 234px : root.small ? 376px : 482px) :
+                        root.page == "cal" ? 444px : root.page == "games" && root.game-info.title != "" ? 470px : 0px;
+                    private property <bool> own-lists: root.page == "manage" || root.page == "games" || root.page == "game" || root.page == "health" ||
+                        root.page == "sharing" || root.page == "settings";
                     x: (parent.width - self.width) / 2;
-                    width: min(parent.width, root.page=="settings" || root.page=="release" ? 860px : 1120px);
+                    width: min(parent.width, root.page == "release" || root.page == "manage" || root.page == "game" || root.page == "players" || root.page == "backups" || root.page == "ready" ? 900px : 1120px);
                     padding-left: self.inset; padding-right: max(0px, self.inset - self.gutter);
                     PageBody {
                         section: root.page;
-                        scrollbar-gutter: section.gutter; inset: section.inset;
-                        form-height: section.fixed-form > 0px ? section.fixed-form + 2 * section.inset : section.own-lists ? 0px : self.measured-height;
-                    if root.page=="input" : ControllerInput {
-                        protect-input: root.protect-input; protection-status: root.protection-status;
-                        protection-incomplete: root.protection-help != "";
-                        protect(b)=>{root.change("protect-input", b ? 1 : 0);}
-                        mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
-                        dirty:root.dirty;
-                        short:root.short; slim:root.slim;
-                        photo:root.front-photo; measured(w)=>{root.guide-width=w;}
-                        connected:root.link-info.connection!=""; connection:root.pad-status[root.player]; pad:root.player;
-                        command(k)=>{root.command(k);}
-                    }
-                    if root.page=="double-input" : GameLaunch {
-                        protect-input: root.protect-input;
-                        protection-status: root.protection-status;
-                        protection-help: root.protection-help;
-                        protect(b)=>{root.change("protect-input", b ? 1 : 0);}
-                        direct:root.input-mode==0 && !root.input-offline && !root.input-busy && root.input-running;
-                        connected:root.can-play && !root.creating;
-                        dirty:root.dirty; slim:root.slim; short:root.short; offline:root.input-offline;
-                        game-file:root.game-file; option:root.game-option;
-                        command(k)=>{root.command(k);}
-                    }
-                    if root.page=="input-advanced" : AdvancedInput {
-                        mode:root.input-mode; offline:root.input-offline; busy:root.input-busy; running:root.input-running;
-                        resume-tutorial:root.tutorial-position>0;
-                        small:root.small; slim:root.slim; connected:root.link-info.connection!=""; creating:root.creating; path:root.input-path;
-                        command(k)=>{root.command(k);}
-                    }
-                    if root.page=="find" : FindControl {
-                        rows:root.control-rows;profile:root.profiles[root.profile];layer:root.sets[root.layer];
-                        search(s)=>{root.search(s);}
-                        pick(id)=>{if id<root.sources.length {root.change("digital",id);} else {root.change("axis",id - root.sources.length);}}
-                    }
-                    if root.page=="sounds" : ControllerSounds {
-                        data:root.sound-form; player:root.player; slim:root.slim; compact:root.small; low:root.height < 570px;
-                        clip-name <=> root.sound-name; progress:root.sound-progress;
-                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
-                    }
-                    if root.page=="locator" : ControllerFinder {
-                        short:root.short; tight:root.slim;
-                        data:root.finder-info; player:root.player; seconds:root.locator-seconds;
-                        connection:root.link-info.connection; steam:root.input-mode==1; offline:root.input-offline;
-                        points:root.front; photo:root.front-photo; measured(w)=>{root.guide-width=w;}
-                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
-                    }
-                    if root.page=="alerts" : Alerts {
-                        data:root.alert-form; profile:root.profiles[root.profile]; player:root.player; creating:root.creating;
-                        change(k,n)=>{root.change(k,n);} command(k)=>{root.command(k);}
-                    }
-                    if root.page=="release" : ReleasePanel {
-                        info:root.release-info; installed:root.version; status:root.update-status;
-                        checking:root.checking-version; small:root.small;
-                        unsaved:root.dirty || root.creating;
-                        command(k)=>{root.command(k);}
-                        choose(n)=>{root.change("update-format",n);}
-                    }
-                    if root.page=="settings" : Settings {
-                        tight: root.short; offline: root.input-offline; has-tray: root.has-tray;
-                        version: root.version; update-status: root.update-status; update-ready: root.update-ready;
-                        update-note: root.update-note; update-note-failed: root.update-note-failed; update-log-ready: root.update-log-ready;
-                        checking-version: root.checking-version; can-check: root.can-check; auto-check: root.auto-check; schedule: root.schedule;
-                        startup: root.startup; can-startup: root.can-startup; play-on-switch: root.play-on-switch;
-                        open-maximized: root.open-maximized; reduce-motion: Highlight.immediate; motion-fixed: Highlight.desktop-reduces-motion;
-                        pad-pointer: root.pad-pointer;
-                        show-signin: root.show-signin; signin-enabled: root.signin-enabled; signin-busy: root.signin-busy;
-                        signin-can-change: root.signin-can-change; signin-removable: root.signin-removable;
-                        signin-action: root.signin-action; signin-status: root.signin-status; signin-error: root.signin-error;
-                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
-                    }
-                    if root.page=="health" : Setup {
-                        results:root.setup-lines; summary:root.setup-summary; checking:root.checking;
-                        fixing:root.fixing; fix-progress:root.fix-progress;
-                        signin-busy:root.signin-busy; signin-error:root.signin-error;
-                        again=>{root.command("health");}
-                        fix(key)=>{root.command("fix-" + key);}
-                    }
-                    if root.page=="cal" : Calibrate {
-                        physical:root.input-mode!=1;tab:root.cal-tab; pad:root.cal-pad; can-measure:root.cal-ready;
-                        running:root.cal-running;status:root.cal-status;progress:root.cal-progress;
-                        values:root.cal-values; readings:root.cal-readings; recommend:root.cal-recommend;
-                        intervals:root.cal-intervals;report:root.cal-report;
-                        command(k)=>{root.command(k);} select(n)=>{root.change("cal-tab",n);}
-                    }
-                    if root.page=="manage" : GameProfiles {
-                        short:root.short; slim:root.slim; data:root.managed-games;
-                        name <=> root.game-name; query <=> root.query; renaming <=> root.renaming-game;
-                        command(k)=>{root.command(k);} change(k,n)=>{root.change(k,n);}
-                        filter(s)=>{root.search(s);}
-                    }
-                    if root.page=="games" : GamePicker {
-                        small:root.small;slim:root.slim;scanning:root.scanning;info:root.game-info;
-                        stores:root.game-stores;store:root.game-store;choices:root.game-options;rows:root.game-rows;
-                        source <=> root.game-source;query <=> root.query;name <=> root.game-name;
-                        command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.search(s);}
-                    }
-                    if root.page=="sharing" : Sharing {
-                        tight:root.small;slim:root.slim;short:root.short;data:root.share-data;profile:root.profiles[root.profile];
-                        audio <=> root.use-audio;query <=> root.share-query;copy-name <=> root.copy-name;
-                        command(k)=>{root.command(k);}change(k,n)=>{root.change(k,n);}search(s)=>{root.layout-search(s);}
-                    }
-                    if root.page=="guide" : Guide {
-                        photo: root.front-photo; measured(w)=>{root.guide-width=w;}
-                        slim: root.slim; short: root.short; offline: root.input-offline;
-                        connected: root.link-info.connection != ""; pad: root.player; connection: root.pad-status[root.player];
-                        setup-state: root.setup-state; setup-headline: root.setup-headline;
-                        playing: root.playing; can-play: root.can-play && !root.creating; dirty: root.dirty; creating: root.creating;
-                        command(s) => {root.command(s);}
-                    }
-                    if root.page=="connect" : ConnectGuide {
-                        photo: root.front-photo; measured(w)=>{root.guide-width=w;}
-                        slim: root.slim; short: root.short;
-                        connected: root.link-info.connection != ""; pad: root.player; connection: root.pad-status[root.player];
-                        command(s) => {root.command(s);}
-                    }
-                    if root.page=="players" : PlayerProfiles {
-                        playing:root.playing; automatic:root.automatic-profile;
-                        compact:root.height<555px; name-width:min(224px, root.width * 0.24);
-                        pins:root.pins; choices:root.pin-choices; status:root.pad-status;
-                        select-profile(i,n)=>{root.change("pin",i*1000+n);}
-                    }
-                    if root.page=="backups" : Backups {
-                        rows: root.backup-rows; can-revert: root.can-revert;
-                        restore(i)=>{root.change("restore",i);} command(k)=>{root.command(k);}
-                    }
-                    if root.page=="tools" : Tools {
-                        short: root.short; playing: root.playing; creating: root.creating; editing: root.editing;
-                        setup-detail: root.setup-state==2 ? root.setup-headline : "Driver, device access and other mapping apps.";
-                        input-detail: root.input-offline ? "Offline preview" : root.input-busy ? "Switching input…" :
-                            root.input-mode==2 ? "Controllers released. Choose a source to resume." :
-                            !root.input-running ? "Choose a source to reconnect." :
-                            root.input-mode==1 ? "Steam Input is active." : "Play without Steam or fix double input.";
-                        command(k)=>{root.command(k);}
-                    }
-                }
-            }
-        }
-            Rectangle { height: root.bar-line; vertical-stretch: 0; background: Ink.hairline; }
-            // Bottom bar: quick ways to pick a control, what just happened, and
-            // which side of the controller to show.
-            Rectangle {
-                height: root.foot-height; background: Ink.chrome;
-                HorizontalLayout {
-                    padding-left: root.slim ? 10px : 16px; padding-right: self.padding-left;
-                    padding-top: root.low ? 3px : 5px; padding-bottom: self.padding-top;
-                    spacing: root.slim ? 4px : 6px;
-                    if root.on-map && root.editing && !root.creating && !root.gyro-setup : KeyButton {
-                        dense: root.slim; quiet: !root.listening; icon: @image-url("icons/press.svg");
-                        title: root.listening ? "Listening…" : "Press to edit"; active: root.listening;
-                        hit => { root.listening = !root.listening; }
-                    }
-                    if root.on-map && root.editing : KeyButton {
-                        dense: root.slim; quiet: !self.selected; icon: @image-url("icons/gyro.svg"); title: "Gyro";
-                        selected: root.tuning && root.axis-index==6; enabled: !root.creating;
-                        hit => { root.command("tuning"); Nav.enter(); }
-                    }
-                    if root.on-map && root.editing && root.width >= 1100px : KeyButton {
-                        dense: root.slim; quiet: true; icon: @image-url("icons/search.svg"); title: "Search"; enabled: !root.creating;
-                        hit => { root.command("find"); }
-                    }
-                    if root.on-map && root.editing && !root.slim : Rectangle {
-                        width: 13px; horizontal-stretch: 0;
-                        Rectangle { width: 1px; height: 20px; background: Ink.edge; }
-                    }
-                    VerticalLayout {
-                        alignment: center; horizontal-stretch: 1; min-width: 60px;
-                        // Aligned to the top, a message that is too long loses its end instead of its start.
-                        Label {
-                            text: root.hint != "" ? root.hint : root.on-map && root.editing ? "Click a button, then choose its action." : "";
-                            wrap: word-wrap; vertical-alignment: top;
-                            height: min(self.preferred-height, root.short ? 18px : 36px);
-                            color: Ink.text(#c9cedd); font-size: root.slim ? 13px : 14px;
+                        scrollbar-gutter: body.gutter; inset: root.page == "settings" ? 0px : body.inset;
+                        form-height: body.fixed-form > 0px ? body.fixed-form + 2 * body.inset : body.own-lists ? 0px : self.measured-height;
+                        if root.page == "settings" : Settings {
+                            section <=> root.section; tight: root.short; slim: root.slim; offline: root.input-offline; has-tray: root.has-tray;
+                            version: root.version; update-status: root.update-status; update-ready: root.update-ready;
+                            update-note: root.update-note; update-note-failed: root.update-note-failed; update-log-ready: root.update-log-ready;
+                            checking-version: root.checking-version; can-check: root.can-check; auto-check: root.auto-check; schedule: root.schedule;
+                            startup: root.startup; can-startup: root.can-startup;
+                            open-maximized: root.open-maximized; reduce-motion: Highlight.immediate; motion-fixed: Highlight.desktop-reduces-motion;
+                            pad-pointer: root.pad-pointer; protect-input: root.protect-input; protection-help: root.protection-help;
+                            show-signin: root.show-signin; signin-enabled: root.signin-enabled; signin-busy: root.signin-busy;
+                            signin-can-change: root.signin-can-change; signin-removable: root.signin-removable;
+                            signin-action: root.signin-action; signin-status: root.signin-status; signin-error: root.signin-error;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
                         }
-                    }
-                    if root.pad-pointing && root.width >= (root.on-map ? 1240px : 1100px) : PadLegend {
-                        testing: root.on-map && root.testing && root.link-info.connection!=""; brief: root.on-map && root.width < 1500px;
-                    }
-                    if root.page=="sharing" : KeyButton {
-                        dense: root.slim; quiet: true; title: root.slim ? "Community" : "Community layouts";
-                        icon: @image-url("icons/users.svg"); enabled: !root.input-offline;
-                        hit => { root.command("share-community"); }
-                    }
-                    if root.page=="sharing" : KeyButton {
-                        dense: root.slim; quiet: true; title: "Post on GitHub…"; icon: @image-url("icons/export.svg");
-                        enabled: !root.input-offline; hit => { root.command("share-post"); }
-                    }
-                    if root.on-map : Segments {
-                        dense: root.short; height: root.low ? 32px : root.short ? 34px : 40px;
-                        property <int> skip: root.room-for-both ? 0 : 1;
-                        items: root.room-for-both ? ["Both", "Front", "Back"] : ["Front", "Back"];
-                        current: root.side - self.skip;
-                        picked(i) => {
-                            let face = i + self.skip;
-                            if root.focus-face { root.panel-view = face; } else { root.map-view = face; }
-                            if face != 0 { root.last-view = face; }
+                        if root.page == "manage" : GamesList {
+                            rows: root.game-list; query <=> root.query; short: root.short;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); } search(s) => { root.search(s); }
+                        }
+                        if root.page == "game" : OneGame {
+                            name <=> root.game-name; files: root.game-files; game: root.game; short: root.short;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
+                        }
+                        if root.page == "games" : GamePicker {
+                            small: root.small; slim: root.slim; scanning: root.scanning; info: root.game-info;
+                            stores: root.game-stores; store: root.game-store; choices: root.game-options; rows: root.game-rows;
+                            source <=> root.game-source; query <=> root.query; name <=> root.game-name;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); } search(s) => { root.search(s); }
+                        }
+                        if root.page == "ready" : ReadyMade {
+                            rows: root.ready-rows; game: root.profiles[root.profile]; short: root.short;
+                            choose(i) => { root.change("ready", i); }
+                        }
+                        if root.page == "sharing" : Sharing {
+                            tight: root.small; slim: root.slim; short: root.short; data: root.share-data; profile: root.profiles[root.profile];
+                            audio <=> root.use-audio; query <=> root.share-query; copy-name <=> root.copy-name;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); } search(s) => { root.layout-search(s); }
+                        }
+                        if root.page == "players" : PlayerControls {
+                            compact: root.height < 555px; pins: root.pins; choices: root.pin-choices; status: root.pad-status;
+                            choose(i, n) => { root.change("pin", i * 1000 + n); }
+                        }
+                        if root.page == "backups" : EarlierControls { rows: root.backup-rows; restore(i) => { root.change("restore", i); } }
+                        if root.page == "connect" : ConnectGuide {
+                            photo: root.front-photo; measured(w) => { root.guide-width = w; }
+                            slim: root.slim; short: root.short; connected: root.has-pad; pad: root.player; connection: root.pad-status[root.player];
+                            command(s) => { root.command(s); }
+                        }
+                        if root.page == "health" : Setup {
+                            results: root.setup-lines; summary: root.setup-summary; checking: root.checking;
+                            fixing: root.fixing; fix-progress: root.fix-progress; signin-busy: root.signin-busy; signin-error: root.signin-error;
+                            again => { root.command("health"); } fix(key) => { root.command("fix-" + key); }
+                        }
+                        if root.page == "cal" : Calibrate {
+                            physical: root.input-mode != 1; tab: root.cal-tab; pad: root.cal-pad; can-measure: root.cal-ready;
+                            running: root.cal-running; status: root.cal-status; progress: root.cal-progress;
+                            values: root.cal-values; readings: root.cal-readings; recommend: root.cal-recommend;
+                            intervals: root.cal-intervals; report: root.cal-report;
+                            command(k) => { root.command(k); } select(n) => { root.change("cal-tab", n); }
+                        }
+                        if root.page == "alerts" : Alerts {
+                            data: root.alert-form; profile: root.profiles[root.profile]; player: root.player; creating: root.creating;
+                            change(k, n) => { root.change(k, n); } command(k) => { root.command(k); }
+                        }
+                        if root.page == "sounds" : ControllerSounds {
+                            data: root.sound-form; player: root.player; slim: root.slim; compact: root.small; low: root.height < 570px;
+                            clip-name <=> root.sound-name; progress: root.sound-progress;
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
+                        }
+                        if root.page == "locator" : ControllerFinder {
+                            short: root.short; tight: root.slim; data: root.finder-info; player: root.player; seconds: root.locator-seconds;
+                            connection: root.link; steam: root.input-mode == 1; offline: root.input-offline;
+                            points: root.front; photo: root.front-photo; measured(w) => { root.guide-width = w; }
+                            command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
+                        }
+                        if root.page == "double-input" : GameLaunch {
+                            protect-input: root.protect-input; protection-status: root.protection-status; protection-help: root.protection-help;
+                            protect(b) => { root.change("protect-input", b ? 1 : 0); }
+                            direct: root.input-mode == 0 && !root.input-offline && !root.input-busy && root.input-running;
+                            connected: root.can-play; slim: root.slim; short: root.short; offline: root.input-offline;
+                            game-file: root.game-file; option: root.game-option; command(k) => { root.command(k); }
+                        }
+                        if root.page == "input-advanced" : AdvancedInput {
+                            mode: root.input-mode; offline: root.input-offline; busy: root.input-busy; running: root.input-running;
+                            resume-tutorial: root.tutorial-position > 0; small: root.small; slim: root.slim; connected: root.has-pad; path: root.input-path;
+                            command(k) => { root.command(k); }
+                        }
+                        if root.page == "release" : ReleasePanel {
+                            info: root.release-info; installed: root.version; status: root.update-status; checking: root.checking-version; small: root.small;
+                            command(k) => { root.command(k); } choose(n) => { root.change("update-format", n); }
                         }
                     }
                 }
             }
         }
-    }
-    }
-    if root.ask-resume : ResumePrompt {
-        allow-saved: root.resume-allowed;
-        command(k) => { root.command(k); }
     }
 }

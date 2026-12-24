@@ -1,9 +1,192 @@
-import { TextField, Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider, ListView } from "common.slint";
+import { TextField, Choice, Label, Muted, Heading, KeyButton, Ink, Field, Divider, ListView, ScrollView, Badge, Card } from "common.slint";
 import { ShareRow, SourceList } from "sharing.slint";
 
 export struct GameInfo {
     title:string, selected:int, options:[string], file:int, action:string,
     explain:string, creating:bool, available:bool, paths:[string],
+}
+// `id` is the game's number, and 0 is every game without its own controls.
+export struct GameRow { id: int, name: string, detail: string, playing: bool }
+export struct GameFile { name: string, folder: string }
+
+component GameLine inherits Rectangle {
+    in property <GameRow> entry;
+    in property <bool> short;
+    callback open();
+    callback more(int);
+    private property <bool> near: touch.has-hover || keys.has-focus;
+    height: root.short ? 58px : 70px;
+    border-radius: 14px; background: near ? Ink.surface(Ink.raised) : Ink.panel;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.high ? Ink.main : entry.playing ? Ink.mint : #242833;
+    HorizontalLayout {
+        padding-left: root.short ? 14px : 18px; padding-right: 10px; spacing: 14px;
+        VerticalLayout {
+            alignment: center; spacing: 3px; horizontal-stretch: 1;
+            Label { text: root.entry.name; font-size: 16px; font-weight: 600; accessible-role: none; }
+            Muted { text: root.entry.detail; accessible-role: none; }
+        }
+        if root.entry.playing : VerticalLayout { alignment: center; Badge { text: "Playing now"; tone: 1; } }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            // The row is one button. Its menu lies above it.
+            Rectangle { width: 44px; height: 40px; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    Choice {
+        x: parent.width - self.width - 10px; y: (parent.height - self.height) / 2; width: 44px; height: 40px;
+        look: 2; field-label: "More for " + root.entry.name;
+        model: root.entry.id == 0 ? ["Change its controls", "Choose ready-made controls…", "Share or copy controls…"] :
+            ["Change its controls", "Choose ready-made controls…", "Share or copy controls…", "Name and game files…", "Remove…"];
+        chosen(i) => { root.more(i); }
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return { root.open(); return accept; }
+            return reject;
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.entry.name + ", " + root.entry.detail + (root.entry.playing ? ", playing now" : "");
+    accessible-action-default => { root.open(); }
+}
+
+export component GamesList inherits VerticalLayout {
+    in property <[GameRow]> rows;
+    in property <bool> short;
+    in-out property <string> query;
+    callback command(string);
+    callback change(string, int);
+    callback search(string);
+    spacing: root.short ? 9px : 14px; vertical-stretch: 1;
+    if root.rows.length > 8 || root.query != "" : TextField {
+        field-label: "Find a game"; placeholder-text: "Find a game"; text <=> root.query; edited(s) => { root.search(s); }
+    }
+    scroll := ScrollView {
+        vertical-stretch: 1; outside: 14px; content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: scroll.visible-width; height: self.preferred-height; spacing: root.short ? 7px : 10px; alignment: start;
+            for row in root.rows : GameLine {
+                entry: row; short: root.short;
+                open => { root.change("manage-open", row.id); }
+                more(i) => { root.change(["manage-open", "manage-ready", "manage-share", "manage-edit", "manage-remove"][i], row.id); }
+            }
+            if root.rows.length == 0 : Muted { text: "No game has that name."; }
+            if root.rows.length == 1 && root.query == "" : Muted {
+                text: "Every game uses the same controls. Add a game to give it its own."; wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component OneGame inherits VerticalLayout {
+    in property <[GameFile]> files;
+    in property <int> game;
+    in property <bool> short;
+    in-out property <string> name;
+    callback command(string);
+    callback change(string, int);
+    spacing: root.short ? 9px : 14px; vertical-stretch: 1;
+    Card {
+        inset: root.short ? 12px : 18px; vertical-stretch: 0;
+        HorizontalLayout {
+            spacing: 10px;
+            Field {
+                title: "Name"; inline: true; horizontal-stretch: 1;
+                field := TextField { field-label: "Name"; text <=> root.name; accepted => { root.command("manage-rename"); } }
+            }
+            KeyButton { title: "Rename"; enabled: root.name != ""; hit => { root.command("manage-rename"); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Label { text: root.files.length == 1 ? "Its game file" : "Its game files"; font-weight: 600; }
+            Muted { text: "PadRelay uses these controls while one of them is open."; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            KeyButton { title: "Add another file…"; icon: @image-url("icons/add.svg"); enabled: root.files.length < 16; hit => { root.command("manage-link"); } }
+        }
+    }
+    scroll := ScrollView {
+        vertical-stretch: 1; outside: 14px; content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: scroll.visible-width; height: self.preferred-height; spacing: 8px; alignment: start;
+            for file[i] in root.files : Card {
+                inset: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; alignment: center; spacing: 3px;
+                        Label { text: file.name; font-weight: 600; wrap: char-wrap; }
+                        Muted { text: file.folder; wrap: char-wrap; }
+                    }
+                    VerticalLayout {
+                        alignment: center; horizontal-stretch: 0;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            KeyButton { title: "Change…"; accessible-label: "Change " + file.name; hit => { root.change("manage-relink", i); } }
+                            if root.files.length > 1 : KeyButton {
+                                title: "Remove"; quiet: true; accessible-label: "Remove " + file.name; hit => { root.change("manage-unlink", i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        KeyButton { title: "Remove this game…"; danger: true; quiet: true; hit => { root.change("manage-remove", root.game); } }
+        Rectangle { horizontal-stretch: 1; }
+        KeyButton { title: "Change its controls"; primary: true; icon: @image-url("icons/edit.svg"); hit => { root.change("manage-open", root.game); } }
+    }
+}
+
+component ReadyCard inherits Rectangle {
+    in property <ShareRow> entry;
+    in property <bool> short;
+    callback hit();
+    private property <bool> near: touch.has-hover || keys.has-focus;
+    height: root.short ? 66px : 84px;
+    border-radius: 14px; background: near ? Ink.surface(Ink.raised) : Ink.panel;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.high ? Ink.main : #242833;
+    HorizontalLayout {
+        padding-left: 20px; padding-right: 20px; spacing: 14px;
+        VerticalLayout {
+            alignment: center; spacing: 4px; horizontal-stretch: 1;
+            Label { text: root.entry.title; font-size: 17px; font-weight: 600; accessible-role: none; }
+            Muted { text: root.entry.detail; wrap: word-wrap; accessible-role: none; }
+        }
+        Image { width: 16px; source: @image-url("icons/right.svg"); image-fit: contain; colorize: root.near ? Ink.coral : Ink.muted; accessible-role: none; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.hit(); } }
+    forward-focus: keys;
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return { root.hit(); return accept; }
+            return reject;
+        }
+    }
+    accessible-role: button; accessible-label: root.entry.title + ". " + root.entry.detail;
+    accessible-action-default => { root.hit(); }
+}
+
+export component ReadyMade inherits VerticalLayout {
+    in property <[ShareRow]> rows;
+    in property <string> game;
+    in property <bool> short;
+    callback choose(int);
+    spacing: root.short ? 8px : 12px; alignment: start;
+    Muted { text: "Pick one for " + root.game + ". It replaces its controls. You can undo this, or change any button after."; wrap: word-wrap; }
+    for row[i] in root.rows : ReadyCard { entry: row; short: root.short; hit => { root.choose(i); } }
 }
 
 export component GamePicker inherits VerticalLayout {
@@ -20,90 +203,77 @@ export component GamePicker inherits VerticalLayout {
     in-out property <string> name;
     callback command(string);
     callback search(string);
-    callback change(string,int);
-    spacing:small?10px:16px;
-    vertical-stretch:1;
+    callback change(string, int);
+    spacing: small ? 10px : 16px;
+    vertical-stretch: 1;
     HorizontalLayout {
-        spacing:12px;height:38px;
+        spacing: 12px; height: 38px;
         TextField {
-            horizontal-stretch:1;
-            placeholder-text:"Search installed games";text <=> root.query;
-            field-label:"Search installed games";
-            edited(s)=>{root.search(s);}
+            horizontal-stretch: 1; placeholder-text: "Find a game"; text <=> root.query; field-label: "Find a game";
+            edited(s) => { root.search(s); }
         }
-        Choice {
-            width:165px;model:root.stores;selection:root.store;
-            field-label:"Game store";enabled:root.stores.length>1;
-            chosen(index)=>{root.change("game-store",index);}
+        if root.stores.length > 2 : Choice {
+            width: 165px; model: root.stores; selection: root.store; field-label: "Game store";
+            chosen(index) => { root.change("game-store", index); }
         }
-        KeyButton {dense:root.slim;title:"Check again";icon:@image-url("icons/update.svg");enabled:!root.scanning;hit=>{root.command("scan");}}
-        KeyButton {dense:root.slim;title:"Add manually…";icon:@image-url("icons/add.svg");hit=>{root.command("manual");}}
+        KeyButton { dense: root.slim; title: "Look again"; icon: @image-url("icons/update.svg"); enabled: !root.scanning; hit => { root.command("scan"); } }
+        KeyButton { dense: root.slim; title: "Choose a game file…"; icon: @image-url("icons/folder.svg"); hit => { root.command("manual"); } }
     }
     HorizontalLayout {
-        spacing:20px;vertical-stretch:1;
+        spacing: 20px; vertical-stretch: 1;
         VerticalLayout {
-            width:root.slim ? 278px : 365px;spacing:8px;
-            Muted {
-                text:root.scanning ? "Checking local game libraries…" :
-                    root.rows.length==1 ? "1 game" : root.rows.length+" games";
-            }
-            if root.rows.length==0 : Rectangle {
-                vertical-stretch:1;
+            width: root.slim ? 278px : 365px; spacing: 8px;
+            Muted { text: root.scanning ? "Looking for your games…" : root.rows.length == 1 ? "1 game" : root.rows.length + " games"; }
+            if root.rows.length == 0 : Rectangle {
+                vertical-stretch: 1;
                 Muted {
-                    x:12px;width:parent.width - 24px;wrap:word-wrap;horizontal-alignment:center;
-                    text:root.scanning ? "You can also add a game manually." :
-                        root.query!="" || root.store>0 ? "No matches. Try a different name or store." :
-                        "No games found. Add a game manually to start a profile.";
+                    x: 12px; width: parent.width - 24px; wrap: word-wrap; horizontal-alignment: center;
+                    text: root.scanning ? "You can also choose a game file yourself." :
+                        root.query != "" || root.store > 0 ? "No game has that name. Try another one, or choose its file." :
+                        "No games found. Choose the game file yourself.";
                 }
             }
-            if root.rows.length>0 : SourceList {
-                records:root.rows;selected:root.info.selected;filter:root.query;tab:root.store;
-                pick(i)=>{root.change("game-row",i);}
+            if root.rows.length > 0 : SourceList {
+                records: root.rows; selected: root.info.selected; filter: root.query; tab: root.store;
+                pick(i) => { root.change("game-row", i); }
             }
         }
         Rectangle {
-            horizontal-stretch:1;background:Ink.panel;border-radius:14px;border-width:1px;border-color:Ink.high ? Ink.main : #242833;
-            if root.info.title=="" : VerticalLayout {
-                padding:root.small ? 12px : 26px;spacing:10px;alignment:center;
-                Heading {text:"Choose a game";}
-                Label {text:"Select a game to review the files it uses and choose the controls to start with.";wrap:word-wrap;}
-                Muted {text:"If the game isn’t listed, choose Add manually and pick the file that stays open while you play.";wrap:word-wrap;}
+            horizontal-stretch: 1; background: Ink.panel; border-radius: 14px; border-width: 1px; border-color: Ink.high ? Ink.main : #242833;
+            if root.info.title == "" : VerticalLayout {
+                padding: root.small ? 12px : 26px; spacing: 10px; alignment: center;
+                Heading { text: "Choose a game"; horizontal-alignment: center; }
+                Muted { text: "If it isn’t listed, choose its game file yourself. That is the file that stays open while you play."; wrap: word-wrap; horizontal-alignment: center; }
             }
-            if root.info.title!="" : VerticalLayout {
-                padding:root.small?14px:20px;spacing:root.small?9px:15px;
-                Heading {text:root.info.title;height:25px;}
-                Label {text:root.info.explain;wrap:word-wrap;}
-                if root.info.options.length>1 : Choice {
-                    model:root.info.options; selection:root.info.file; field-label:"Game files to use";
-                    chosen(index)=>{root.change("game-file",index);}
+            if root.info.title != "" : VerticalLayout {
+                padding: root.small ? 14px : 20px; spacing: root.small ? 9px : 15px;
+                Heading { text: root.info.title; }
+                if root.info.explain != "" : Muted { text: root.info.explain; wrap: word-wrap; }
+                if root.info.creating : Field {
+                    title: "Name";
+                    TextField { field-label: "Name"; text <=> root.name; }
+                }
+                if root.info.creating : Field {
+                    title: "Start with";
+                    Choice { field-label: "Start with"; model: root.choices; selection: root.source; chosen(index) => { root.source = index; } }
+                }
+                if root.info.options.length > 1 : Choice {
+                    model: root.info.options; selection: root.info.file; field-label: "Game file";
+                    chosen(index) => { root.change("game-file", index); }
                 }
                 ListView {
-                    vertical-stretch:1;
-                    min-height:47px;
+                    vertical-stretch: 1; min-height: 40px;
                     for f in root.info.paths : Rectangle {
-                        height:max(38px,path.preferred-height + 10px);
-                        path:=Muted {
-                            y:3px; x:0px;width:parent.width - 15px;wrap:char-wrap;
-                            text:f;
-                        }
+                        height: path.preferred-height + 8px;
+                        path := Muted { y: 3px; x: 0px; width: parent.width - 15px; wrap: char-wrap; font-size: 13px; text: f; }
                     }
                 }
-                if root.info.creating : HorizontalLayout {
-                    spacing:12px;
-                    Field {
-                        title:"Profile name";
-                        TextField {field-label: "Profile name"; min-width:140px;text <=> root.name;}
-                    }
-                    Field {
-                        title:"Start with";
-                        Choice {field-label: "Start with"; min-width:155px;model:root.choices;selection:root.source;chosen(index)=>{root.source=index;}}
-                    }
-                }
-                Divider {}
                 HorizontalLayout {
-                    spacing:10px;
-                    Muted {horizontal-stretch:1;text:root.info.creating ? "You can test before saving." : "Your existing controls are kept.";wrap:word-wrap;}
-                    KeyButton {title:root.info.action;primary:true;enabled:root.info.available && (!root.info.creating || root.name!="");hit=>{root.command("game-accept");}}
+                    alignment: end;
+                    KeyButton {
+                        title: root.info.action; primary: true; enabled: root.info.available && (!root.info.creating || root.name != "");
+                        hit => { root.command("game-accept"); }
+                    }
                 }
             }
         }

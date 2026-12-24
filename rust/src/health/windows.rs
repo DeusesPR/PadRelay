@@ -156,7 +156,7 @@ pub(crate) fn evaluate_signin(status: crate::signin::Status) -> Option<Line> {
         | crate::signin::Status::Disabled => None,
         crate::signin::Status::Enabled => Some(Line {
             title: "Windows sign-in controller ready (Experimental)".to_string(),
-            detail: "PadRelaySignIn is running. Turn on Start with your computer for desktop control. With the stock layout, use the right pad as a mouse and Quick for the keyboard."
+            detail: "PadRelaySignIn is running. Turn on Start with your computer for desktop control. With normal controls, the right trackpad is the mouse and Quick opens the keyboard."
                 .to_string(),
             state: State::Good,
         }),

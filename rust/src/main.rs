@@ -42,9 +42,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 e.kind(),
                 std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock
             ) {
-                "Another copy is using the controller. Quit PadRelay Legacy or the other copy of PadRelay, then try again.".to_owned()
+                "Another PadRelay is already using the controller. Quit PadRelay Legacy or the other PadRelay, then try again.".to_owned()
             } else {
-                format!("Could not start the editor. {e}")
+                format!("PadRelay could not start. {e}")
             };
             rfd::MessageDialog::new()
                 .set_title("PadRelay")
@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     if let Target::Profile(index) = target {
         if draft.library.profile(index).is_none() {
-            return Err("The requested profile is no longer available.".into());
+            return Err("That game is no longer in PadRelay.".into());
         }
         draft.current = index;
     }
@@ -82,12 +82,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let w = ui::App::new()?;
     display::initialize(&w, &draft.store);
     w.on_locate(editor::locate);
-    let practice = w.as_weak();
-    w.on_practice(move |source, action, test| {
-        if let Some(w) = practice.upgrade() {
-            editor::practice(&w, source as usize, action as u8, test);
-        }
-    });
     editor::bind_highlights(&w);
     editor::bind_arrows(&w);
     // Login can run for an entire session without opening the editor. Keep
@@ -99,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         offline,
         source,
         after_update,
+        !login,
     )));
     macro_rules! wire{
         ($callback:ident, |$s:ident,$app:ident $(,$arg:ident)*| $body:expr)=>{{
@@ -112,7 +107,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_layout_search, |s, app, text| s
         .layout_search(&app, &text));
     wire!(on_search, |s, app, text| s.search(&app, &text));
-    wire!(on_capture, |s, app, text| s.capture(&app, &text));
+    wire!(on_capture, |s, app, text, first| s
+        .capture(&app, &text, &first));
     wire!(on_gesture, |s, app, kind, x, y, active| s
         .move_input(&app, kind, x, y, active));
     wire!(on_pick, |s, app, i| s.pick(&app, i as usize));
@@ -151,9 +147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if let Target::Sound(file) = target {
         state.borrow_mut().review_sound(&w, file);
     } else if login {
-        deferred = state.borrow_mut().login(&w);
-    } else if !offline {
-        state.borrow_mut().welcome(&w);
+        deferred = state.borrow().login();
     }
     let timer = Rc::new(Timer::default());
     let control = Rc::downgrade(&timer);
