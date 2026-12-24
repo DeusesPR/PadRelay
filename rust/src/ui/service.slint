@@ -41,9 +41,10 @@ export component Setup inherits VerticalLayout {
         KeyButton {icon:@image-url("icons/update.svg");title:root.checking?"Checking…":"Check again";enabled:!root.checking && !root.signin-busy;hit=>{root.again();}}
     }
     scroll := ScrollView {
+        outside:14px;
         content-height:checks.preferred-height;
         checks:=VerticalLayout {
-            width:scroll.visible-width;height:self.preferred-height;spacing:10px;padding-right:14px;
+            width:scroll.visible-width;height:self.preferred-height;spacing:10px;
             for row in root.results : Rectangle {
                 background:Ink.panel; border-radius:14px;
                 border-width:1px; border-color:row.severity==2 ? Ink.amber : Ink.high ? Ink.main : #242833;

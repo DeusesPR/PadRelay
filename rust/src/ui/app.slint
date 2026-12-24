@@ -73,7 +73,7 @@ export component App inherits Window {
     preferred-height: 810px;
     min-width: 800px;
     min-height: 400px;
-    background: Ink.surface(#15171d);
+    background: Ink.chrome;
     in property <ShareData> share-data;
     in-out property <string> copy-name;
     in-out property <string> share-query;
@@ -610,8 +610,9 @@ export component App inherits Window {
             if !root.on-map && root.page!="practice" : Rectangle {
                 background: Ink.base; vertical-stretch: 1;
                 section := VerticalLayout {
-                    // Forms that scroll keep a strip free for the scroll bar,
-                    // even before it appears, so wrapping stays stable.
+                    // The right margin holds the scroll bar, so pages and lists
+                    // keep one width with or without it.
+                    private property <length> gutter: 18px;
                     private property <length> inset: root.short ? 12px : root.small ? 18px : 28px;
                     // Forms with a known height, and pages with lists that scroll on their own.
                     private property <length> fixed-form: root.page=="locator" ? 224px :
@@ -619,12 +620,9 @@ export component App inherits Window {
                         root.page=="cal" || (root.page=="games" && root.game-info.title!="") ? 444px : 0px;
                     private property <bool> own-lists: root.page=="manage" || root.page=="games" || root.page=="find" || root.page=="health" ||
                         root.page=="sharing" || root.page=="players";
-                    private property <bool> flowing: self.fixed-form > 0px ?
-                        self.fixed-form > root.height - root.bar-height - root.foot-height - 2 * self.inset - 2px : !self.own-lists;
-                    private property <length> gutter: self.flowing ? 18px : 0px;
                     x: (parent.width - self.width) / 2;
                     width: min(parent.width, root.page=="settings" || root.page=="release" ? 860px : 1120px);
-                    padding-left: self.inset; padding-right: self.flowing ? self.inset - 10px : self.inset;
+                    padding-left: self.inset; padding-right: max(0px, self.inset - self.gutter);
                     PageBody {
                         section: root.page;
                         scrollbar-gutter: section.gutter; inset: section.inset;
@@ -796,7 +794,8 @@ export component App inherits Window {
                         alignment: center; horizontal-stretch: 1; min-width: 60px;
                         // Aligned to the top, a message that is too long loses its end instead of its start.
                         Label {
-                            text: root.hint; wrap: word-wrap; vertical-alignment: top;
+                            text: root.hint != "" ? root.hint : root.on-map && root.editing ? "Click a button, then choose its action." : "";
+                            wrap: word-wrap; vertical-alignment: top;
                             height: min(self.preferred-height, root.short ? 18px : 36px);
                             color: Ink.text(#c9cedd); font-size: root.slim ? 13px : 14px;
                         }

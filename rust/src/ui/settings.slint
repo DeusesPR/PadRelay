@@ -1,4 +1,4 @@
-import { Ink, Label, Muted, Heading, KeyButton, Choice, Switch, Card, SettingRow, Divider, Badge } from "common.slint";
+import { Ink, Label, Muted, Heading, KeyButton, Switch, Card, SettingRow, Segments, Divider, Badge } from "common.slint";
 
 export component Settings inherits VerticalLayout {
     in property <bool> tight;
@@ -36,6 +36,7 @@ export component Settings inherits VerticalLayout {
     callback command(string);
     callback change(string, int);
     spacing: root.tight ? 10px : 16px;
+    alignment: start;
 
     Card {
         inset: root.tight ? 14px : 18px;
@@ -95,12 +96,13 @@ export component Settings inherits VerticalLayout {
     Card {
         inset: root.tight ? 14px : 18px;
         SettingRow {
-            title: "Contrast";
-            Choice {
-                width: 200px; field-label: "Contrast";
-                model: ["Match desktop", "Standard", "High contrast"];
-                selection: Ink.preference;
-                chosen(n) => { root.change("contrast", n); }
+            title: "Theme";
+            detail: Ink.system.enabled ? "Match desktop uses your desktop’s contrast theme." : "OLED turns the background fully black.";
+            // Without a contrast theme on the desktop there is nothing to match.
+            Segments {
+                items: Ink.system.enabled ? ["Match desktop", "Dark", "OLED"] : ["Dark", "OLED"];
+                current: Ink.system.enabled ? Ink.preference : Ink.preference == 2 ? 1 : 0;
+                picked(n) => { root.change("theme", Ink.system.enabled ? n : 2 * n); }
             }
         }
         Divider {}

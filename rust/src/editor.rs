@@ -267,7 +267,7 @@ impl Editor {
             if state.book.recovery {
                 "Review your controls. Save to recover your profiles."
             } else {
-                "Click a button, then choose its action. Try L4 → Xbox → A."
+                ""
             }
             .into(),
         );
@@ -524,7 +524,7 @@ impl Editor {
             return Ok(());
         }
         match key {
-            "maximize" | "contrast" | "reduce-motion" | "play-on-switch" | "protect-input"
+            "maximize" | "theme" | "reduce-motion" | "play-on-switch" | "protect-input"
             | "pad-pointer" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }

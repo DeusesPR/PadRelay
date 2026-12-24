@@ -100,9 +100,9 @@ export component FindControl inherits VerticalLayout {
         Muted {text:"◆  Set shortcut";color:Ink.shortcut(#a0cfff);}
     }
     results:=ListView {
-       vertical-stretch:1;
+        vertical-stretch:1; outside:14px;
         for row[i] in root.rows : Result {
-            width:results.visible-width - (root.rows.length * 52px > results.visible-height ? 14px : 0px);
+            width:results.visible-width;
             item:row; current:i==root.selected;
             choose=>{root.pick(row.id);}
             roll(d)=>{results.content-y=clamp(results.content-y+clamp(d,-52px,52px),min(0px,results.visible-height - results.content-height),0px);}

@@ -343,7 +343,7 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     assert_eq!(store.display_options().unwrap(), DisplayOptions::default());
     assert!(!dir.exists());
     let next = DisplayOptions {
-        contrast: Some(true),
+        oled: Some(true),
         open_maximized: true,
         reduce_motion: true,
         play_on_switch: false,
@@ -378,7 +378,7 @@ fn display_preferences_are_local_and_leave_the_gameplay_revision_untouched() {
     assert!(Layout::load(&settings).is_err());
     fs::write(&settings, br#"{"contrast":true,"open_maximized":true}"#).unwrap();
     let old = store.display_options().unwrap();
-    assert!(!old.reduce_motion && old.open_maximized && old.contrast == Some(true));
+    assert!(!old.reduce_motion && old.open_maximized && old.oled == Some(true));
     let future = br#"{"contrast":true,"custom":7}"#;
     fs::write(&settings, future).unwrap();
     assert!(store.save_display_options(&next).is_err());

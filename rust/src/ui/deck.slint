@@ -107,9 +107,10 @@ export component Deck inherits Rectangle {
     private property <int> cap-hover: -1;
     private property <int> hover: photo-area.has-hover ? photo-area.index-under-pointer : self.cap-hover;
     background: Ink.base;
+    // OLED and contrast themes keep the background flat.
     // The soft falloff ends at 76% of the distance to the farthest
     // corner. Keep it circular for narrow panes and wide single views.
-    if !Ink.high : Image {
+    if !Ink.high && !Ink.oled : Image {
         property <float> w: root.width / 1px;
         property <float> h: root.height / 1px;
         width: 0.76px * Math.sqrt(self.w * self.w + self.h * self.h);

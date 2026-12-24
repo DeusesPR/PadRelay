@@ -4,13 +4,13 @@
 use crate::ui::ContrastStyle;
 use crate::ui::{App, Highlight, Ink};
 use padrelay::profiles::{DisplayOptions, Store};
-use slint::{ComponentHandle, PhysicalSize, Window, winit_030::WinitWindowAccessor};
+use slint::{ComponentHandle, PhysicalSize, winit_030::WinitWindowAccessor};
 
 #[cfg(windows)]
 mod windows;
 
 fn apply(app: &App, settings: DisplayOptions) {
-    let pref = match settings.contrast {
+    let pref = match settings.oled {
         None => 0,
         Some(false) => 1,
         Some(true) => 2,
@@ -22,6 +22,8 @@ fn apply(app: &App, settings: DisplayOptions) {
     app.set_pad_pointer(settings.pad_pointer);
     app.global::<Highlight>()
         .set_reduce_motion(settings.reduce_motion);
+    #[cfg(windows)]
+    windows::title_bar(app);
 }
 
 pub fn initialize(app: &App, store: &Store) {
@@ -75,13 +77,13 @@ pub fn desktop_contrast(app: &App, enabled: bool) {
 pub fn change(app: &App, store: &Store, key: &str, value: usize) -> Result<(), String> {
     let mut next = store.display_options()?;
     let message = match (key, value) {
-        ("contrast", 0..=2) => {
-            next.contrast = match value {
+        ("theme", 0..=2) => {
+            next.oled = match value {
                 1 => Some(false),
                 2 => Some(true),
                 _ => None,
             };
-            "Editor contrast updated."
+            "Theme changed."
         }
         ("reduce-motion", 0..=1) => {
             next.reduce_motion = value != 0;
@@ -151,10 +153,13 @@ fn fit(available: PhysicalSize, outer: PhysicalSize, client: PhysicalSize) -> Op
 
 // Return false until the editor is actually visible. In particular a
 // sign-in launch must not unminimize itself to determine the screen size.
-pub fn first_show(window: &Window, maximized: bool) -> bool {
+pub fn first_show(app: &App) -> bool {
+    let window = app.window();
     if !window.is_visible() || window.is_minimized() {
         return false;
     }
+    #[cfg(windows)]
+    windows::title_bar(app);
     if window.is_maximized() || window.is_fullscreen() {
         return true;
     }
@@ -190,7 +195,7 @@ pub fn first_show(window: &Window, maximized: bool) -> bool {
         // maximizing alone has no effect.
         window.set_size(size);
     }
-    if maximized || target.is_some() {
+    if app.get_open_maximized() || target.is_some() {
         window.set_maximized(true);
     }
     true

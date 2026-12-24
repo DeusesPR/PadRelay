@@ -12,30 +12,32 @@ export struct ContrastStyle {
 // means live or on, amber asks for attention and rose is for removing things.
 // The in-game card in popup.rs uses the same values.
 export global Ink {
-    // The desktop preference is independent of the explicit editor override.
+    // The desktop's contrast theme applies until a theme is chosen here.
     in-out property <ContrastStyle> system;
+    // 0 follows the desktop, 1 is Dark, 2 is OLED.
     in-out property <int> preference;
-    private property <bool> native: preference == 0 && system.enabled;
-    out property <bool> high: native || preference == 2;
-    out property <bool> light: native && system.light;
-    out property <color> main: native ? system.text : high ? white : #f5f6fb;
-    out property <color> base: native ? system.surface : high ? black : #0f1116;
+    out property <bool> high: preference == 0 && system.enabled;
+    out property <bool> light: high && system.light;
+    // OLED keeps the colors and turns every large surface off.
+    out property <bool> oled: preference == 2;
+    out property <color> main: high ? system.text : #f5f6fb;
+    out property <color> base: high ? system.surface : oled ? black : #0f1116;
     out property <color> muted: high ? main : #aeb5c7;
-    out property <color> hairline: high ? main : #2b2f3b;
-    out property <color> chrome: high ? base : #15171e;
-    out property <color> panel: high ? base : #191c24;
-    out property <color> field: high ? base : #11131a;
-    out property <color> raised: high ? base : #272b36;
-    out property <color> lifted: high ? base : #343a48;
-    out property <color> edge: high ? main : #3a404f;
-    out property <color> coral: native ? system.accent : high ? #ffed65 : #ff7767;
-    out property <color> mint: native ? system.link : high ? #63ffed : #6ce7bf;
-    out property <color> amber: native ? system.accent : high ? #ffed65 : #ffc27a;
+    out property <color> hairline: high ? main : oled ? #21242d : #2b2f3b;
+    out property <color> chrome: high ? base : oled ? black : #15171e;
+    out property <color> panel: high ? base : oled ? #090a0d : #191c24;
+    out property <color> field: high ? base : oled ? black : #11131a;
+    out property <color> raised: high ? base : oled ? #16181f : #272b36;
+    out property <color> lifted: high ? base : oled ? #2a2f3b : #343a48;
+    out property <color> edge: high ? main : oled ? #323743 : #3a404f;
+    out property <color> coral: high ? system.accent : #ff7767;
+    out property <color> mint: high ? system.link : #6ce7bf;
+    out property <color> amber: high ? system.accent : #ffc27a;
     out property <color> rose: high ? main : #ff9dab;
-    out property <color> coral-tint: high ? base : #3b262c;
-    out property <color> mint-tint: high ? base : #17352e;
-    out property <color> amber-tint: high ? base : #35291a;
-    out property <color> on-accent: native ? system.on-accent : high ? black : #210e0b;
+    out property <color> coral-tint: high ? base : oled ? #2a1519 : #3b262c;
+    out property <color> mint-tint: high ? base : oled ? #0c2620 : #17352e;
+    out property <color> amber-tint: high ? base : oled ? #281d0e : #35291a;
+    out property <color> on-accent: high ? system.on-accent : #210e0b;
     pure public function text(normal:color) -> color { return high ? main : normal; }
     pure public function surface(normal:color) -> color { return high ? base : normal; }
     pure public function stroke(normal:color) -> color { return high ? main : normal; }
@@ -54,7 +56,8 @@ export component Label inherits Text {
 }
 export component Muted inherits Label { color: Ink.muted; font-size: 14px; }
 export component Heading inherits Label { font-size: 21px; font-weight: 700; }
-export component Divider inherits Rectangle { height: 1px; background: Ink.hairline; }
+// Whole screen pixels. At 150% a fraction makes some lines thicker than others.
+export component Divider inherits Rectangle { height: max(1phx, round(1px / 1phx) * 1phx); background: Ink.hairline; }
 
 // The stock bar is two dark pixels, lost on a TV. This one stays visible in the
 // strip that pages and lists leave free on the right.
@@ -90,6 +93,8 @@ component ScrollBar inherits TouchArea {
     }
 }
 export component ScrollView {
+    // How far the bar sits past the right edge, so rows line up with the page.
+    in property <length> outside;
     out property <length> visible-width <=> view.width;
     out property <length> visible-height <=> view.height;
     in-out property <length> content-width <=> view.content-width;
@@ -109,7 +114,7 @@ export component ScrollView {
         @children
     }
     ScrollBar {
-        x: parent.width - self.width;
+        x: parent.width - self.width + root.outside;
         height: parent.height;
         page: view.height;
         maximum: view.content-height - view.height;
@@ -314,7 +319,7 @@ export component Choice inherits Rectangle {
                 return accept;
             }
             Rectangle {
-                background: Ink.high ? Ink.base : #20232d;
+                background: Ink.high ? Ink.base : Ink.oled ? #101217 : #20232d;
                 border-radius: 12px; border-width: 1px; border-color: Ink.high ? Ink.main : #474e60;
                 list := ScrollView {
                     x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
@@ -497,7 +502,7 @@ export component KeyButton inherits Rectangle {
     border-width: keys.has-focus || (Ink.high && hovered) ? 2px : 1px;
     border-color: Ink.high ? (hovered ? Ink.mint : Ink.main) : !enabled ? (quiet ? transparent : #2a2e39) : keys.has-focus ? white : active ? Ink.mint : selected ? Ink.coral : quiet || primary ? transparent : hovered ? #5a6276 : Ink.edge;
     background: Ink.high ? (active && enabled ? Ink.mint : filled ? Ink.coral : Ink.base)
-        : !enabled ? (quiet ? transparent : #1c1f28)
+        : !enabled ? (quiet ? transparent : Ink.oled ? Ink.panel : #1c1f28)
         : primary ? (hovered ? @linear-gradient(120deg, #ffa07a, #ff7f8f) : @linear-gradient(120deg, #ff8f66, #ff6a7a))
         : active ? Ink.mint-tint : selected ? Ink.coral-tint : hovered ? Ink.lifted : quiet ? transparent : Ink.raised;
     opacity: Ink.high && !enabled ? 0.7 : enabled && touch.pressed ? 0.84 : 1;
@@ -562,7 +567,7 @@ component Segment inherits Rectangle {
     min-width: caption.preferred-width + mark + 22px;
     horizontal-stretch: 1;
     border-radius: 8px;
-    background: current ? (Ink.high ? Ink.coral : #343a49) : touch.has-hover ? Ink.surface(#20242e) : transparent;
+    background: current ? (Ink.high ? Ink.coral : Ink.lifted) : touch.has-hover ? Ink.surface(#20242e) : transparent;
     border-width: keys.has-focus ? 2px : 0px; border-color: Ink.high ? Ink.mint : white;
     forward-focus: keys;
     if root.mark > 0px : Image {

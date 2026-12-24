@@ -20,7 +20,6 @@ component GameFile inherits Rectangle {
     callback unlink();
     height: max(compact ? 62px : 78px, filename.preferred-height + path.preferred-height + (compact ? 18px : 30px));
     HorizontalLayout {
-        padding-right: 14px;
         padding-top: root.compact ? 7px : 13px;
         spacing: root.compact ? 8px : 14px;
         VerticalLayout {
@@ -170,7 +169,7 @@ export component GameProfiles inherits Rectangle {
                 wrap: word-wrap;
             }
             files := ListView {
-                vertical-stretch: 1;
+                vertical-stretch: 1; outside: 14px;
                 for f[i] in root.data.files : GameFile {
                     file: f; enabled: !root.renaming; compact: root.short || root.slim; multiple: root.data.files.length > 1;
                     change => { root.change("manage-relink", i); }

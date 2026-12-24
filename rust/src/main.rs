@@ -164,7 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Ok(mut s) = state.try_borrow_mut()
         {
             if !placed {
-                placed = display::first_show(app.window(), app.get_open_maximized());
+                placed = display::first_show(&app);
             }
             s.tick(&app);
             s.activate(&app, &requests);

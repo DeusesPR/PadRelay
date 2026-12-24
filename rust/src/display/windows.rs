@@ -1,4 +1,4 @@
-//! Follow the contrast setting and system colors without changing the desktop.
+//! Follow the desktop's contrast theme and match the title bar to the window.
 use super::{App, ContrastStyle, Highlight, Ink};
 use slint::{
     Color, ComponentHandle,
@@ -101,6 +101,30 @@ fn update(app: &App) {
         unsafe { SystemParametersInfoW(0x1042, 0, std::ptr::from_mut(&mut animate).cast(), 0) };
     app.global::<Highlight>()
         .set_desktop_reduces_motion(ok != 0 && animate == 0);
+    title_bar(app);
+}
+
+/// Continue the top bar of the window, also while Windows itself is light. A
+/// contrast theme keeps its own title bar.
+pub(super) fn title_bar(app: &App) {
+    use slint::winit_030::winit::{
+        platform::windows::{Color, WindowExtWindows},
+        window::Theme,
+    };
+    let ink = app.global::<Ink>();
+    let c = ink.get_chrome();
+    let (theme, color) = if ink.get_high() {
+        (None, Color::SYSTEM_DEFAULT)
+    } else {
+        (
+            Some(Theme::Dark),
+            Color::from_rgb(c.red(), c.green(), c.blue()),
+        )
+    };
+    app.window().with_winit_window(|w| {
+        w.set_theme(theme);
+        w.set_title_background_color(Some(color));
+    });
 }
 
 pub(super) fn follow(app: &App) {

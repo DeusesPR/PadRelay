@@ -71,7 +71,7 @@ component Detail inherits Rectangle {
         font-size:root.section ? 16px : 14px;
         wrap:word-wrap;overflow:clip;
     }
-    if !root.section : Divider {y:parent.height - 1px;}
+    if !root.section : Divider {y:parent.height - self.height;}
     TouchArea {
         scroll-event(e)=>{if e.delta-y!=0px {root.roll(e.delta-y);return accept;}return reject;}
     }
@@ -249,7 +249,7 @@ export component Sharing inherits VerticalLayout {
                         picked(i)=>{root.change("share-view",i);}
                     }
                 }
-                if root.data.ready : Report {data:root.data;}
+                if root.data.ready : Report {data:root.data;outside:min(14px,parent.padding);}
                 if !root.data.ready : Muted {
                     vertical-stretch:1;horizontal-alignment:center;wrap:word-wrap;
                     text:root.data.loading ? "Reading layouts…" : root.data.message;

@@ -23,7 +23,7 @@ else:
 BASE = bytes.fromhex("0f1116")
 RAISED = bytes.fromhex("272b36")  # buttons, lists and the open page in the rail
 DISABLED = bytes.fromhex("1c1f28")
-SEGMENT = bytes.fromhex("343a49")  # the active part of Both / Front / Back
+SEGMENT = bytes.fromhex("343a48")  # the active part of Both / Front / Back
 SELECTED = bytes.fromhex("3b262c")  # a chosen control or action
 CORAL = bytes.fromhex("ff7767")
 MINT = bytes.fromhex("6ce7bf")
@@ -149,7 +149,7 @@ class Editor:
             "laptop-guide",
             "laptop-edit",
             "resized",
-            "contrast",
+            "oled",
         ):
             time.sleep(1.4)
         # The controller back is unchanged between these full-width views.
@@ -495,25 +495,23 @@ class Editor:
             self.click(*maximized)
             normal = read_change(path, value, "Restore window size")
             self.frame()
-            self.click(1000, 521)
-            for key in ("Down", "Down", "Return"):
-                self.app.key(key)
+            self.click(1075, 533)
             self.frame()
-            value = read_change(path, normal, "High contrast")
+            value = read_change(path, normal, "OLED")
             require(
                 value["contrast"] is True and value["open_maximized"] is False,
-                "Contrast and Open maximized are not independent",
+                "OLED and Open maximized are not independent",
             )
             self.app.stop()
         self.app.start()
         self.size(1360, 810)
         # X11 retains the pointer position from the popup across a restart.
         self.park()
-        contrast = self.frame("contrast")
+        oled = self.frame("oled")
+        # The empty part of the rail turns fully black.
         require(
-            self.region(contrast, 1170, 770, 52, 30).count(bytes.fromhex("ffed65"))
-            > 200,
-            "High contrast selection was lost after restarting",
+            not any(self.region(oled, 10, 420, 60, 200)),
+            "OLED selection was lost after restarting",
         )
         require(
             self.file.read_bytes() == before,

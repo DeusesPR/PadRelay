@@ -369,8 +369,10 @@ pub(crate) const DISPLAY_FILE: &str = "padrelay-next-display.json";
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DisplayOptions {
-    /// None follows the desktop contrast preference.
-    pub contrast: Option<bool>,
+    /// None follows a contrast theme on the desktop. The file keeps the name
+    /// from when true still meant high contrast.
+    #[serde(rename = "contrast")]
+    pub oled: Option<bool>,
     pub open_maximized: bool,
     pub reduce_motion: bool,
     pub play_on_switch: bool,
@@ -395,7 +397,7 @@ fn pointer_by_default(enabled: &bool) -> bool {
 impl Default for DisplayOptions {
     fn default() -> Self {
         Self {
-            contrast: None,
+            oled: None,
             open_maximized: false,
             reduce_motion: false,
             play_on_switch: true,
