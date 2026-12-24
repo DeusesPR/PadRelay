@@ -184,12 +184,15 @@ class Editor:
         require(not self.file.exists(), "Opening PadRelay wrote the controls")
         self.remap()
         self.keys()
+        # Start page captures without the six-second confirmation from the last edit.
+        self.app.stop()
+        self.app.start()
         self.pages()
         self.look()
         self.restart()
         if self.output:
             (self.output / "frames.json").write_text(
-                json.dumps(self.hashes, indent=2) + "\n", encoding="utf-8"
+                json.dumps({"platform": sys.platform, **self.hashes}, indent=2) + "\n", encoding="utf-8"
             )
 
     def remap(self):
@@ -281,9 +284,8 @@ class Editor:
         require(set(self.region(dark, 20, 700, 80, 40)) == {0}, "OLED is not black")
         self.click(1104, 364)  # Dark
         self.park()
-        require(
-            self.region(self.frame(), 20, 700, 1, 1) == BASE, "Dark did not come back"
-        )
+        sample = self.region(self.frame(), 20, 700, 1, 1)
+        require(sample == BASE * (len(sample) // 3), "Dark did not come back")
         self.click(1160, 364)
 
     def restart(self):
@@ -320,13 +322,15 @@ def main():
             test = Editor(win, options)
             test.verify()
             if expected is not None:
-                changed = sorted(
-                    k
-                    for k in expected.keys() | test.hashes.keys()
-                    if expected.get(k) != test.hashes.get(k)
-                )
+                platform = expected.pop("platform", sys.platform)
+                require(expected.keys() == test.hashes.keys(), "Different pages were captured")
+                pages = expected.keys()
+                if platform != sys.platform:
+                    # Sign-in options and driver diagnostics depend on the operating system.
+                    pages = [p for p in pages if not p.startswith(("settings-3-", "page-2-0"))]
+                changed = sorted(p for p in pages if expected[p] != test.hashes[p])
                 require(not changed, f"Rendered frames differ: {changed}")
-                print("All RGB checksums match")
+                print(f"All {len(pages)} comparable RGB checksums match")
         finally:
             win.finish()
     print("PadRelay editor checks passed")

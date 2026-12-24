@@ -24,7 +24,7 @@ Only PadRelay’s own application and installer are candidates for signing. Thir
 
 ### PadRelay Legacy for Windows
 
-- **Local checks.** At startup and when you choose **Check setup**, PadRelay checks for the virtual controller driver and compares running program names with a list of possible controller conflicts. It does not save or upload the process list. Profile backups and calibration stay on this PC.
+- **Local checks.** At startup and when you choose **Settings → Fix a problem → Check everything**, PadRelay checks for the virtual controller driver and compares running program names with a list of possible controller conflicts. It does not save or upload the process list. Profile backups and calibration stay on this PC.
 - **Game matching.** Add game reads local game libraries. With game profiles configured, PadRelay checks which application is in front to choose the active controls. It does not send your game list to a server.
 - **Updates.** A new installation offers automatic checks by default. When enabled, PadRelay checks GitHub daily while running, at most once every 24 hours. GitHub receives your IP address and the PadRelay version. Clear the option during setup or right-click PadRelay near the clock and turn off **Check for PadRelay updates automatically**. You can still check manually. PadRelay asks before downloading an app update.
 - **Setup and drivers.** Setup can download the USB/IP driver from GitHub if it is missing or out of date. It verifies the installer before asking Windows to run it. The driver setup can also install the Microsoft Visual C++ runtime. [Offline setup](guide.md#verify-your-download) is available.
