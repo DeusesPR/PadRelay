@@ -131,12 +131,12 @@ pub(super) fn follow(app: &App) {
     update(app);
     let weak = app.as_weak();
     app.window().on_winit_window_event(move |_, event| {
-        if matches!(
-            event,
-            WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
-        ) && let Some(app) = weak.upgrade()
-        {
-            update(&app);
+        if let Some(app) = weak.upgrade() {
+            match event {
+                WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_) => update(&app),
+                WindowEvent::KeyboardInput { .. } => crate::editor::keep_focus(&app),
+                _ => {}
+            }
         }
         EventResult::Propagate
     });

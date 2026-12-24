@@ -341,10 +341,12 @@ class Window:
             "Home": (0x24, 0x47),
             "End": (0x23, 0x4F),
             "Left": (0x25, 0x4B),
+            "Up": (0x26, 0x48),
             "Right": (0x27, 0x4D),
+            "Down": (0x28, 0x50),
         }[name]
         self.check_target()
-        extended = name in ("Home", "End", "Left", "Right")
+        extended = name in ("Home", "End", "Left", "Up", "Right", "Down")
         key_info = 1 | (scan << 16) | (int(extended) << 24)
         require(post(self.h, 0x100, vk, key_info))
         require(post(self.h, 0x101, vk, key_info | (3 << 30)))

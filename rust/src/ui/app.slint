@@ -4,7 +4,7 @@ import { ControlRow, FindControl } from "find.slint";
 import { ResumePrompt } from "resume.slint";
 import { ShortcutPanel } from "shortcut.slint";
 import { Palette } from "std-widgets.slint";
-import { Choice, Ink, ContrastStyle, Label, Muted, Heading, KeyButton, Divider, Segments, Badge, ScrollView } from "common.slint";
+import { Choice, Ink, ContrastStyle, Nav, Label, Muted, Heading, KeyButton, Divider, Segments, Badge, ScrollView } from "common.slint";
 import { Rail, PadLegend } from "shell.slint";
 import { Settings } from "settings.slint";
 import { Tools } from "tools.slint";
@@ -27,7 +27,7 @@ import { Connection, LinkInfo } from "connection.slint";
 import { Guide, ConnectGuide } from "guide.slint";
 import { GamePicker, GameInfo } from "games.slint";
 import { GameProfiles, ManagedGames, PlayerProfiles, Backups } from "profiles.slint";
-export { Ink, ContrastStyle, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
+export { Ink, ContrastStyle, Nav, Highlight, Pen, Trace, Overlay, Paddles, ReleaseInfo, ControlRow, Cap, LinkInfo, GameInfo, Point, Position, ReportLine, AlertForm, FinderInfo, SoundForm, ShareData, ShareRow }
 
 // Keep both dividers on one continuous surface. A separate one-pixel
 // rectangle can get clipped during a partial repaint at fractional scale.
@@ -226,6 +226,7 @@ export component App inherits Window {
     // Closing a text entry destroys its focus target. Restore the editor's
     // shortcuts without taking focus from a newly opened search field.
     changed ask-resume => { if !self.ask-resume {shortcuts.focus();} }
+    public function take-keys() { shortcuts.focus(); }
     in property <bool> testing;
     in property <bool> can-play;
     in property <bool> can-undo;
@@ -305,6 +306,7 @@ export component App inherits Window {
     callback capture(string);
     callback search(string);
     private property <bool> side-open: details || testing || creating || tuning;
+    changed side-open => { if !self.side-open { Nav.leave(); } }
     private property <bool> editing: !testing && (!playing || parked-edit);
     private property <int> mark: !editing ? -1 : creating ? first : details ? (axis-index>=0 ? axis-main : chosen) : -1;
     private property <bool> narrow: self.width < 1150px;
@@ -318,9 +320,9 @@ export component App inherits Window {
     // A fractional line straddles a dirty rectangle when a tab or the map
     // redraws. Keep the chrome and every separator on whole screen pixels.
     private property <length> bar-line: max(1phx, round(1px / 1phx) * 1phx);
-    private property <length> rail-width: round((root.slim ? 66px : 88px) / 1phx) * 1phx;
-    private property <length> bar-height: round((root.low ? 48px : root.short ? 52px : 60px) / 1phx) * 1phx;
-    private property <length> foot-height: round((root.low ? 38px : root.short ? 42px : 50px) / 1phx) * 1phx;
+    out property <length> rail-width: round((root.slim ? 66px : 88px) / 1phx) * 1phx;
+    out property <length> bar-height: round((root.low ? 48px : root.short ? 52px : 60px) / 1phx) * 1phx;
+    out property <length> foot-height: round((root.low ? 38px : root.short ? 42px : 50px) / 1phx) * 1phx;
     private property <length> key-height: root.low ? 34px : root.short ? 36px : 40px;
     private property <bool> on-map: root.page == "";
     private property <bool> destination: root.page=="" || root.page=="tools" || root.page=="settings" ||
@@ -365,6 +367,7 @@ export component App inherits Window {
                 }
             }
             if e.text==Key.F1 {root.command("guide");return accept;}
+            if Nav.arrow(e) {return accept;}
             return reject;
         }
     if root.page=="steam-tutorial" : SteamPlayer {
@@ -422,7 +425,7 @@ export component App inherits Window {
                         dense: root.slim;
                         title: root.sets.length > 1 ? "" : root.narrow ? "New set" : "New button set";
                         accessible-label: "New button set";
-                        icon: @image-url("icons/layouts.svg"); enabled: !root.creating;
+                        icon: @image-url("icons/add.svg"); enabled: !root.creating;
                         hit => { root.command("new"); }
                     }
                     if root.on-map && !root.editing : HorizontalLayout {
@@ -443,7 +446,7 @@ export component App inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     // Actions that belong to the page.
-                    if root.page=="manage" : KeyButton {
+                    if root.page=="manage" && root.managed-games.rows.length > 0 : KeyButton {
                         title: "Add game"; icon: @image-url("icons/add.svg"); dense: root.slim;
                         enabled: !root.renaming-game; hit => { root.command("games"); }
                     }
@@ -462,6 +465,10 @@ export component App inherits Window {
                     if root.page=="sharing" : KeyButton {
                         dense: root.slim; icon: @image-url("icons/export.svg"); title: "Export…";
                         enabled: root.share-data.ready; hit => { root.command("share-export"); }
+                    }
+                    if !root.slim && ((root.page=="manage" && root.managed-games.rows.length > 0) || root.page=="players" || root.page=="sharing") : Rectangle {
+                        width: 17px; horizontal-stretch: 0;
+                        Rectangle { width: 1px; height: 22px; background: Ink.edge; }
                     }
                     if root.on-map && root.editing && root.sets.length > 1 ? root.width >= 1100px : root.on-map || !root.slim : Connection {
                         device: root.link-info; narrow: root.width < (!root.on-map ? 1240px : root.sets.length > 1 ? 1420px : root.dirty ? 1320px : 1280px);
@@ -506,7 +513,7 @@ export component App inherits Window {
                     single:root.side!=0;title:"Front";photo:root.front-photo;measured(w)=>{root.front-width=w;}
                     locate(x,y,depth)=>{return root.locate(true,x,y,root.pose[0],root.pose[1],depth);}
                     pose:root.pose;live:root.front-live;summary:root.front-summary; front:true; stages:root.testing || root.creating || root.gyro-setup;points:root.front; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.last-view=1;root.pick(n);}
+                    pick(n)=>{root.last-view=1;root.pick(n);Nav.enter();}
                 }
                 if root.side==0 : Rectangle {width:1px;}
                 if root.side!=1 : Deck {
@@ -514,7 +521,7 @@ export component App inherits Window {
                     paddles:root.paddles;
                     locate(x,y,depth)=>{return root.locate(false,x,y,root.pose[4],root.pose[5],depth);}
                     pose:root.pose;live:root.rear-live;summary:root.rear-summary;stages:root.testing || root.creating || root.gyro-setup;points:root.rear; chosen:root.mark;secondary:root.creating ? root.second : -1;
-                    pick(n)=>{root.last-view=2;root.pick(n);}
+                    pick(n)=>{root.last-view=2;root.pick(n);Nav.enter();}
                 }
                 if root.side-open && (!root.playing || root.parked-edit) : Rectangle {
                     width:root.narrow?330px:356px;
@@ -780,7 +787,7 @@ export component App inherits Window {
                     if root.on-map && root.editing : KeyButton {
                         dense: root.slim; quiet: !self.selected; icon: @image-url("icons/gyro.svg"); title: "Gyro";
                         selected: root.tuning && root.axis-index==6; enabled: !root.creating;
-                        hit => { root.command("tuning"); }
+                        hit => { root.command("tuning"); Nav.enter(); }
                     }
                     if root.on-map && root.editing && root.width >= 1100px : KeyButton {
                         dense: root.slim; quiet: true; icon: @image-url("icons/search.svg"); title: "Search"; enabled: !root.creating;
@@ -801,7 +808,7 @@ export component App inherits Window {
                         }
                     }
                     if root.pad-pointing && root.width >= (root.on-map ? 1240px : 1100px) : PadLegend {
-                        testing: root.on-map && root.testing && root.link-info.connection!=""; measuring: root.cal-running; brief: root.on-map && root.width < 1500px;
+                        testing: root.on-map && root.testing && root.link-info.connection!=""; brief: root.on-map && root.width < 1500px;
                     }
                     if root.page=="sharing" : KeyButton {
                         dense: root.slim; quiet: true; title: root.slim ? "Community" : "Community layouts";

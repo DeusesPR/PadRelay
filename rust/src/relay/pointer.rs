@@ -1,7 +1,8 @@
-//! Aim and click in PadRelay's own window with the right pad while editing.
+//! Use PadRelay's own window with the controller while editing. The right pad
+//! aims the pointer and the D-pad moves between controls with the arrow keys.
 //! Only the desktop pointer and keys are used. No Xbox pad sees any of it.
 use super::{Devices, Library, Play, Reach, SLOTS};
-use crate::{desktop::DesktopState, input::Frame};
+use crate::{desktop::DesktopState, input::Frame, layout::Layout, runtime::capture_buttons};
 
 /// Presses count for this long after a finger last touched a pad. Pressing a
 /// button to look up its control must not click what is under the pointer.
@@ -9,9 +10,12 @@ const AWAKE_MS: u64 = 5000;
 /// A finger moves this far, for this long, before the pointer is checked.
 const TRAVEL: f32 = 0.05;
 const SETTLE_MS: u64 = 60;
-const TRIGGER: u64 = 1 << 23;
-/// A, a right pad click and R2.
-const CLICKS: u64 = 1 | 1 << 20 | TRIGGER;
+const A: u64 = 1;
+const X: u64 = 1 << 2;
+const DPAD: u64 = 15 << 11;
+const PAD_CLICK: u64 = 1 << 20;
+/// Both stages count as one press.
+const R2: u64 = 1 << 23 | 1 << 25;
 
 /// What is around the pointer. The relay looks for itself, because an open
 /// file dialog keeps the editor from noticing that another app came forward.
@@ -21,6 +25,14 @@ pub(super) trait Screen {
     fn front(&self) -> bool;
     /// A click here stays in the editor, or types on the on-screen keyboard.
     fn over(&self) -> bool;
+    /// Something is pressing an arrow key.
+    fn arrow(&self) -> bool {
+        false
+    }
+    /// The edge of the screen stops a pointer at `from` that moves `by`.
+    fn walled(&self, _from: (i32, i32), _by: (f32, f32)) -> bool {
+        false
+    }
 }
 
 struct DesktopOnly<'a, D>(&'a mut D);
@@ -46,22 +58,32 @@ struct Touch {
 #[derive(Default)]
 struct Aim {
     touch: Option<Touch>,
-    /// Unknown until a swipe shows whether Steam already moves the pointer.
-    /// Two apps answering one pad would double every step and click.
+    /// Unknown until a swipe or a D-pad press shows whether Steam already
+    /// answers this pad. Two apps would double every step and click.
     ours: Option<bool>,
     awake_until: u64,
+    /// The D-pad was used last, so A picks the control it reached.
+    steps: bool,
+    /// Where the fingers rested then. Only a move makes A click again.
+    rest: [Option<(f32, f32)>; 2],
+    /// This press of A picks. The next one may click instead.
+    enter: bool,
+    /// D-pad buttons that wait for Steam's arrow keys, and since when.
+    asked: Option<(u64, u64)>,
     held: u64,
     /// Held since before it could count. Each needs a new press.
     stale: u64,
 }
 
 impl Aim {
-    fn awake(&self, ms: u64) -> bool {
+    fn aiming(&self, ms: u64) -> bool {
         self.ours == Some(true) && ms < self.awake_until
     }
 
-    // shortcut: a pointer resting against the screen edge can hide Steam's
-    // movement. It is checked again the next time PadRelay comes forward.
+    fn awake(&self, ms: u64) -> bool {
+        self.steps || self.aiming(ms)
+    }
+
     fn claim(&mut self, f: &Frame, ms: u64, screen: &impl Screen) {
         if self.ours == Some(true) {
             return;
@@ -78,44 +100,108 @@ impl Aim {
             });
             return;
         };
+        let by = (finger.0 - start.finger.0, finger.1 - start.finger.1);
         if self.ours.is_none()
             && ms.saturating_sub(start.ms) >= SETTLE_MS
-            && (finger.0 - start.finger.0).hypot(finger.1 - start.finger.1) >= TRAVEL
+            && by.0.hypot(by.1) >= TRAVEL
         {
-            self.ours = Some(match (start.pointer, screen.pointer()) {
-                (Some(a), Some(b)) => a.0.abs_diff(b.0) <= 2 && a.1.abs_diff(b.1) <= 2,
-                _ => true,
-            });
+            self.ours = match (start.pointer, screen.pointer()) {
+                (Some(a), Some(b)) if a.0.abs_diff(b.0) > 2 || a.1.abs_diff(b.1) > 2 => Some(false),
+                // It rests, but nobody could have moved it that way.
+                (Some(a), _) if screen.walled(a, by) => None,
+                _ => Some(true),
+            };
         }
     }
 
-    fn filter(&mut self, mut f: Frame, ms: u64, trigger: bool, screen: &impl Screen) -> Frame {
-        let held = f.buttons | if f.axes[5] > 1000 { TRIGGER } else { 0 };
+    /// Returns the D-pad buttons to press now, even after a tap that ended
+    /// while it was unclear who answers it.
+    fn claim_steps(&mut self, pressed: u64, ms: u64, screen: &impl Screen) -> u64 {
+        if self.ours == Some(true) {
+            self.asked = None;
+            return pressed & DPAD;
+        }
+        if self.asked.is_none() && pressed & DPAD != 0 {
+            self.asked = Some((pressed & DPAD, ms));
+        }
+        let Some((buttons, since)) = self.asked else {
+            return 0;
+        };
+        if screen.arrow() {
+            (self.ours, self.asked) = (Some(false), None);
+        } else if ms.saturating_sub(since) >= SETTLE_MS {
+            (self.ours, self.asked) = (Some(true), None);
+            return buttons;
+        }
+        0
+    }
+
+    fn filter(
+        &mut self,
+        mut f: Frame,
+        ms: u64,
+        layout: &Layout,
+        trigger: bool,
+        screen: &impl Screen,
+    ) -> Frame {
+        // The thresholds that click. A light touch over the window must not
+        // become a click once the pointer has left it.
+        let mut held = capture_buttons(layout, 0, &f, self.held);
+        if held & R2 != 0 {
+            held |= R2;
+        }
         let pressed = held & !std::mem::replace(&mut self.held, held);
         let front = screen.front();
+        let mut steps = 0;
         if front {
             self.claim(&f, ms, screen);
-            if self.ours == Some(true) && f.pads.iter().any(Option::is_some) {
-                self.awake_until = ms + AWAKE_MS;
+            steps = self.claim_steps(pressed, ms, screen);
+            if steps != 0 {
+                (self.steps, self.rest) = (true, f.pads);
+                self.stale &= !DPAD;
             }
+            if self.ours == Some(true) {
+                for (finger, rest) in f.pads.iter().zip(&mut self.rest) {
+                    let Some(at) = finger else {
+                        *rest = None;
+                        continue;
+                    };
+                    self.awake_until = ms + AWAKE_MS;
+                    if rest.is_none_or(|r| (at.0 - r.0).hypot(at.1 - r.1) >= TRAVEL) {
+                        self.steps = false;
+                    }
+                }
+            }
+        } else {
+            (self.steps, self.asked) = (false, None);
         }
         if !front || !self.awake(ms) {
             self.stale = held;
             return Frame::default();
         }
         self.stale &= held;
+        if pressed & A != 0 {
+            self.enter = self.steps;
+        }
         if !trigger {
-            self.stale |= held & TRIGGER;
+            self.stale |= held & R2;
+        }
+        if !self.aiming(ms) {
+            self.stale |= pressed & (PAD_CLICK | R2);
         }
         // Only starting over another app is refused. A drag may leave the
         // window, and letting go always counts.
-        let clicks = pressed & CLICKS & !self.stale;
+        let clicks = if self.enter { 0 } else { A } | PAD_CLICK | R2;
+        let clicks = pressed & clicks & !self.stale;
         if (clicks != 0 || f.pads[0].is_some()) && !screen.over() {
             self.stale |= clicks;
             f.pads[0] = None;
         }
-        f.buttons &= !self.stale;
-        if self.stale & TRIGGER != 0 {
+        f.buttons = (f.buttons & !X | steps) & !self.stale;
+        if self.enter && f.buttons & A != 0 {
+            f.buttons ^= A | X;
+        }
+        if self.stale & R2 != 0 {
             f.axes[5] = 0;
         }
         f
@@ -153,7 +239,19 @@ impl Pointer {
         )
     }
     pub fn screen(&self) -> Desktop {
-        Desktop(self.reach.process)
+        Desktop(self.reach)
+    }
+    /// Only where the pointer is has changed. Keep what is held.
+    pub fn reposition(&mut self, reach: Reach) -> bool {
+        let same = Reach {
+            over: self.reach.over,
+            ..reach
+        } == self.reach;
+        if self.play.running && same {
+            self.reach = reach;
+            return true;
+        }
+        false
     }
     pub fn stop(&mut self, devices: &mut impl Devices) -> Result<(), String> {
         if !self.play.running {
@@ -174,7 +272,8 @@ impl Pointer {
         ms: u64,
         screen: &impl Screen,
     ) -> Result<(), String> {
-        let f = self.pads[slot].filter(f, ms, self.reach.trigger, screen);
+        let layout = &self.library.default.layout;
+        let f = self.pads[slot].filter(f, ms, layout, self.reach.trigger, screen);
         self.play
             .sample(&mut DesktopOnly(devices), &self.library, slot, f, ms)
             .map(drop)
@@ -182,7 +281,7 @@ impl Pointer {
 }
 
 /// The real screen, seen from the process that owns the editor.
-pub(super) struct Desktop(u32);
+pub(super) struct Desktop(Reach);
 
 #[cfg(windows)]
 impl Screen for Desktop {
@@ -190,25 +289,36 @@ impl Screen for Desktop {
         win::pointer().map(|p| (p.x, p.y))
     }
     fn front(&self) -> bool {
-        crate::games::foreground_pid() == Some(self.0)
+        crate::games::foreground_pid() == Some(self.0.process)
     }
     fn over(&self) -> bool {
-        win::pointer().is_some_and(|p| win::belongs(p, self.0))
+        win::pointer().is_some_and(|p| win::belongs(p, self.0.process))
+    }
+    fn arrow(&self) -> bool {
+        win::arrow()
+    }
+    fn walled(&self, (x, y): (i32, i32), by: (f32, f32)) -> bool {
+        let [left, top, wide, high] = win::screen();
+        let stuck = |at: i32, by: f32, low: i32, size: i32| {
+            // Ignore the small drift of a finger that goes along the edge.
+            by.abs() < TRAVEL / 2.0 || at <= low && by < 0.0 || at >= low + size - 1 && by > 0.0
+        };
+        stuck(x, by.0, left, wide) && stuck(y, by.1, top, high)
     }
 }
 
-// shortcut: Linux has no such question for every desktop. There the editor
-// alone stops the pointer, as soon as its window loses the focus.
+// shortcut: Linux has no such question for every desktop. The editor reports
+// when the pointer leaves its window, and stops it all when it loses the focus.
 #[cfg(not(windows))]
 impl Screen for Desktop {
     fn pointer(&self) -> Option<(i32, i32)> {
         None
     }
     fn front(&self) -> bool {
-        self.0 != 0
+        self.0.process != 0
     }
     fn over(&self) -> bool {
-        true
+        self.0.over
     }
 }
 
@@ -225,6 +335,8 @@ mod win {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetSystemMetrics(index: i32) -> i32;
         fn WindowFromPoint(point: Point) -> Hwnd;
         fn GetAncestor(window: Hwnd, flags: u32) -> Hwnd;
         fn GetWindowThreadProcessId(window: Hwnd, process: *mut u32) -> u32;
@@ -235,6 +347,17 @@ mod win {
         let mut p = Point::default();
         // SAFETY: the pointer names a live, correctly laid out POINT.
         (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
+    }
+
+    pub fn arrow() -> bool {
+        // SAFETY: only takes a key code. The top bit says that it is down.
+        (37..=40).any(|key| unsafe { GetAsyncKeyState(key) } < 0)
+    }
+
+    /// Left, top, width and height of all monitors together.
+    pub fn screen() -> [i32; 4] {
+        // SAFETY: only takes an index, SM_XVIRTUALSCREEN and the next three.
+        [76, 77, 78, 79].map(|index| unsafe { GetSystemMetrics(index) })
     }
 
     /// The window there is the editor's, or the keyboard that ··· opens. That

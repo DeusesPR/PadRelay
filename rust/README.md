@@ -70,11 +70,11 @@ If you turn on your controller during play, a corner message such as **Pad 1 con
 - **Add game** starts a profile for an installed game. **Games** lets you rename it or change which files use it. Automatic selection follows the active game on Windows and supported X11 and Sway desktops. Linux can also match a running native, Wine or Proton game when desktop focus is unavailable.
 - **Player profiles** in the tray lets up to four players choose different saved controls without stopping play. **All automatic** clears these choices. They last for the session and leave saved profiles alone.
 - **Settings → Reduce motion** makes the rear paddles switch instantly between pressed and released on the map. PadRelay also follows the Windows animation setting and the GNOME setting where available. This setting only changes the artwork. Input processing runs independently of the animation.
-- **Tools** also contains **Calibration**, **Vibration & alerts** and **Check setup**. **Settings** has updates, startup and display options. Automatic update checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows the last and next check. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies the exact revision you are running.
+- **Tools** also contains **Calibration**, **Vibration & alerts** and **Check setup**. **Settings** has updates, startup and display options. Automatic update checks are optional. When enabled, the app checks for new releases every 24 hours while running and shows when it last did. You choose when to download, verify and open an update. **Check now** looks for stable PadRelay releases on GitHub and skips PadRelay Legacy. Install release candidates manually. The build ID beside the version identifies the exact revision you are running.
 
 ### Use PadRelay with the controller (Experimental)
 
-With PadRelay in front, the right pad moves the pointer, **R2** or **A** selects, the left pad scrolls and **B** goes back. On Windows, the **…** button opens the on-screen keyboard. Buttons select only while you aim, so pressing one to look it up won’t click anything. The pointer never clicks in other apps. In **Test**, hold **B** to leave.
+With PadRelay in front, the **D-pad** moves between buttons, **A** selects and **B** goes back. Selecting a button on the controller picture takes you to its actions, and **B** returns to that button. You can also aim: the right pad moves the pointer, **R2** clicks and the left pad scrolls. On Windows, the **…** button opens the on-screen keyboard. **R2** and **A** do nothing until you move or aim, so pressing them to look them up won’t click anything. The pointer never clicks in other apps. In **Test**, hold **B** to leave.
 
 This is on by default on Windows. If Steam already moves the pointer with your controller, PadRelay leaves it to Steam. PadRelay can’t check that on Linux, so turn it on in **Settings → Experimental features** if you want it.
 
@@ -134,12 +134,12 @@ Melodies and recordings use the controller’s haptic motors. Playback is experi
 
 To start fast on a couch or desktop PC without cluttering the default Xbox layout, open **Guide → Starter presets** or **Layouts → Presets**. PadRelay includes four editable starter layouts (**Couch + Xbox (Hybrid)**, **Couch Mode (Toggle Set)**, **Desktop & Media Remote**, and **Xbox 360 (Stock)**). Review the controls, test them, or load one into the editor to customize anything you like. From a terminal, use `padrelay-next preset list` or `padrelay-next preset NAME [--apply]`.
 
-Choose **Guide → From Legacy** to review controls from PadRelay Legacy before saving them. The picker brings over button-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
+Choose **Guide → Legacy profiles** to review controls from PadRelay Legacy before saving them. The picker brings over button-set vibration and alerts, including settings kept separately by the earlier Linux app. To bring over custom audio, turn on **Use custom sounds**. When adding several games, you can choose once for the whole group. Missing sounds use the built-in chime. The originals stay in place. Game executables, battery alerts and device calibration belong to the computer where you play.
 
 For a friend or a second computer, use **Layouts**.
 
 1. Select a layout and choose **Export…** to keep all your settings. If your friend uses PadRelay Legacy and the layout includes newer options, choose **Export for Legacy…** and review what will change.
-2. On the other computer, choose **Import…** and select the JSON file. You can also import supported Steam Input VDF layouts. Review any conversion notes.
+2. On the other computer, choose **Import…** and select the layout file. You can also import supported Steam Input VDF layouts. Review any conversion notes.
 3. Compare **Changes** or **All controls**, then choose **Try in Test** or **Use in editor**. Save when ready. You can keep a separate copy in **My layouts**.
 
 PadRelay keeps `preferences.json` under `%APPDATA%\PadRelay-Next` on Windows or `$XDG_CONFIG_HOME/PadRelay-Next` (normally `~/.config/PadRelay-Next`) on Linux. **Tools → Restore a backup** opens one of up to three recent saves as a draft. You can test it before saving.

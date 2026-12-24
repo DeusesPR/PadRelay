@@ -866,6 +866,25 @@ fn locked_profile_switch_cannot_create_a_gamepad() {
 
 /// Where the pointer is, and whether PadRelay is in front and below it.
 struct Around(Option<(i32, i32)>, bool, bool);
+/// Steam answers the D-pad, or the pointer rests against the right edge.
+struct Special(bool);
+impl pointer::Screen for Special {
+    fn pointer(&self) -> Option<(i32, i32)> {
+        Some((99, 9))
+    }
+    fn front(&self) -> bool {
+        true
+    }
+    fn over(&self) -> bool {
+        true
+    }
+    fn arrow(&self) -> bool {
+        self.0
+    }
+    fn walled(&self, _: (i32, i32), by: (f32, f32)) -> bool {
+        by.0 > 0.0
+    }
+}
 impl pointer::Screen for Around {
     fn pointer(&self) -> Option<(i32, i32)> {
         self.0
@@ -881,6 +900,7 @@ const HERE: Around = Around(None, true, true);
 const REACH: Reach = Reach {
     process: 1,
     trigger: true,
+    over: true,
 };
 const A: u64 = 1;
 const B: u64 = 2;
@@ -1016,5 +1036,122 @@ fn the_editor_pointer_never_presses_into_another_app() {
         (at(0.5, 0), 0),
     ] {
         assert_eq!(play(&mut p, f, &HERE).0, still(mouse));
+    }
+}
+
+#[test]
+fn the_dpad_moves_between_controls_and_a_picks_the_one_it_reached() {
+    const DOWN: u64 = 1 << 12;
+    const X: u64 = 1 << 2;
+    let key = |vk| DesktopState::default().with_vk(vk);
+    let (none, down, enter) = (DesktopState::default(), key(40), key(13));
+    let click = DesktopState {
+        mouse: LEFT,
+        ..Default::default()
+    };
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    let mut play = |p: &mut pointer::Pointer, f, ms, screen: &dyn Fn() -> Around| {
+        p.sample(&mut d, 0, f, ms, &screen()).unwrap();
+        d.keys.last().copied().unwrap_or_default()
+    };
+    p.start(&mut Mock::default(), REACH).unwrap();
+    let here = || HERE;
+    // A alone is still a look-up. A quick first tap counts once it is clear
+    // that nobody else answers it.
+    for (f, ms, keys) in [
+        (frame(A), 0, none),
+        (frame(0), 10, none),
+        (frame(DOWN), 20, none),
+        (frame(0), 50, none),
+        (frame(0), 90, down),
+        (frame(0), 100, none),
+        (frame(DOWN), 110, down),
+        (frame(0), 120, none),
+        // However long it takes to decide. X itself does nothing.
+        (frame(X), 60_000, none),
+        (frame(A), 60_010, enter),
+        (frame(0), 60_020, none),
+        (frame(B), 60_030, key(27)),
+        (frame(0), 60_040, none),
+        // A finger resting on the pad changes nothing, moving it does.
+        (at(0.5, 0), 60_050, none),
+        (at(0.5, DOWN), 60_060, down),
+        (at(0.51, A), 60_070, enter),
+        (at(0.51, 0), 60_080, none),
+        (at(0.7, 0), 60_090, none),
+        (at(0.7, A), 60_100, click),
+        // This press started as a click, so it ends as one.
+        (
+            at(0.7, A | DOWN),
+            60_110,
+            DesktopState {
+                mouse: LEFT,
+                ..down
+            },
+        ),
+        (at(0.7, 0), 60_120, none),
+        (at(0.7, A), 60_130, enter),
+        (at(0.7, 0), 60_140, none),
+    ] {
+        assert_eq!(play(&mut p, f, ms, &here), keys, "{ms}");
+    }
+    // Keys follow the focus, so another app must not get them.
+    let behind = || Around(None, false, true);
+    assert_eq!(play(&mut p, frame(DOWN | A), 60_150, &behind), none);
+    assert_eq!(play(&mut p, frame(DOWN | A), 60_160, &here), none);
+
+    // Steam already sends the arrow keys for this pad.
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    p.start(&mut d, REACH).unwrap();
+    for (f, ms) in [(frame(DOWN), 0), (frame(DOWN), 100), (frame(A), 200)] {
+        p.sample(&mut d, 0, f, ms, &Special(true)).unwrap();
+    }
+    assert!(d.keys.is_empty());
+    // Pushing against the edge of the screen proves nothing.
+    p.start(&mut d, REACH).unwrap();
+    for (x, ms) in [(0.1, 0), (0.5, 70), (0.9, 140)] {
+        p.sample(&mut d, 0, at(x, 0), ms, &Special(false)).unwrap();
+    }
+    assert_eq!(p.woke(150), None);
+    p.sample(&mut d, 0, at(0.02, 0), 160, &Special(false))
+        .unwrap();
+    assert_eq!(p.woke(170), Some([true, false, false, false]));
+}
+
+#[test]
+fn a_light_trigger_touch_cannot_click_after_leaving_the_window() {
+    let pull = |raw| {
+        let mut f = at(0.5, 0);
+        f.axes[5] = raw;
+        f
+    };
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    p.start(&mut d, REACH).unwrap();
+    let outside = Around(None, true, false);
+    for (f, ms, screen) in [
+        (at(0.1, 0), 0, &HERE),
+        (at(0.5, 0), 70, &HERE),
+        (pull(3000), 80, &HERE),
+        (pull(20_000), 90, &outside),
+        (pull(32_767), 100, &outside),
+        (pull(32_767), 110, &HERE),
+    ] {
+        p.sample(&mut d, 0, f, ms, screen).unwrap();
+        assert_eq!(d.keys.last().copied().unwrap_or_default().mouse, 0, "{ms}");
+    }
+    // Pulling deeper during a drag stays one press.
+    for (raw, ms, screen, mouse) in [
+        (0, 120, &HERE, 0),
+        (8000, 130, &HERE, LEFT),
+        (32_767, 140, &outside, LEFT),
+        (8000, 150, &outside, LEFT),
+        (0, 160, &outside, 0),
+    ] {
+        p.sample(&mut d, 0, pull(raw), ms, screen).unwrap();
+        assert_eq!(
+            d.keys.last().copied().unwrap_or_default().mouse,
+            mouse,
+            "{ms}"
+        );
     }
 }

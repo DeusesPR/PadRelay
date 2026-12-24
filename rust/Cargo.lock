@@ -3065,6 +3065,7 @@ version = "2.0.10"
 dependencies = [
  "base64 0.22.1",
  "futures-lite",
+ "i-slint-core",
  "libc",
  "libloading",
  "png",

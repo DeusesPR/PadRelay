@@ -16,6 +16,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = { version = "1", optional = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "compat-1-2", "accessibility"], optional = true }
+# Only to move the focus with arrow keys. Keep it at Slint's exact version.
+i-slint-core = { version = "=1.19.1", default-features = false, optional = true }
 symphonia = { version = "0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "flac", "ogg", "vorbis", "isomp4", "aac", "alac", "id3v2", "id3v1", "aiff"], optional = true }
 tempfile = "3"
 zeno = { version = "0.3.3", optional = true }
@@ -35,7 +37,7 @@ x11rb = { version = "0.13", features = ["xinput"], optional = true }
 default = ["editor"]
 # Optional comparison build for Windows, using the existing VIIPER DLL.
 legacy-bridge = []
-editor = ["dep:zeno", "dep:semver", "dep:slint", "dep:rfd", "dep:png", "dep:futures-lite", "dep:zbus", "dep:x11rb", "dep:symphonia"]
+editor = ["dep:zeno", "dep:semver", "dep:slint", "dep:i-slint-core", "dep:rfd", "dep:png", "dep:futures-lite", "dep:zbus", "dep:x11rb", "dep:symphonia"]
 
 
 [[bin]]

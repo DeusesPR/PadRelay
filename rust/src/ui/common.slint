@@ -48,6 +48,22 @@ export global Ink {
     }
 }
 
+// Arrow keys, and the D-pad that sends them, move to the closest control in that
+// direction. 0 is left, 1 right, 2 up and 3 down.
+export global Nav {
+    callback go(int);
+    // Into the panel that a control on the map just opened, and back out.
+    callback enter();
+    callback leave();
+    public function arrow(e: KeyEvent) -> bool {
+        let way = e.modifiers.control || e.modifiers.alt || e.modifiers.shift || e.modifiers.meta ? -1 :
+            e.text == Key.LeftArrow ? 0 : e.text == Key.RightArrow ? 1 :
+            e.text == Key.UpArrow ? 2 : e.text == Key.DownArrow ? 3 : -1;
+        if way >= 0 { self.go(way); }
+        return way >= 0;
+    }
+}
+
 export component Label inherits Text {
     color: Ink.main;
     font-size: 15px;
@@ -205,7 +221,12 @@ export component TextField inherits Rectangle {
                 }
                 accepted => { root.accepted(self.text); }
                 edited => { root.edited(self.text); }
-                key-pressed(event) => { root.key-pressed(event) }
+                key-pressed(event) => {
+                    if root.key-pressed(event) == accept { return accept; }
+                    // Left and right belong to the text while there is some.
+                    if (root.text == "" || event.text == Key.UpArrow || event.text == Key.DownArrow) && Nav.arrow(event) { return accept; }
+                    return reject;
+                }
             }
         }
     }
@@ -266,10 +287,6 @@ export component Choice inherits Rectangle {
         root.open = false;
         if i != root.selection && i >= 0 && i < root.model.length { root.chosen(i); }
     }
-    function step(by: int) {
-        let next = clamp(root.selection + by, 0, root.model.length - 1);
-        if next != root.selection { root.chosen(next); }
-    }
     HorizontalLayout {
         padding-left: 12px; padding-right: 10px; spacing: 8px;
         if root.prefix != "" : Muted {
@@ -292,15 +309,14 @@ export component Choice inherits Rectangle {
     keys := FocusScope {
         width: 0px; enabled: root.enabled;
         key-pressed(e) => {
-            if e.text == Key.UpArrow { root.step(-1); return accept; }
-            if e.text == Key.DownArrow { root.step(1); return accept; }
             if e.text == Key.Return || e.text == Key.Space { root.show(); return accept; }
             return reject;
         }
     }
     popup := PopupWindow {
-        x: 0px; y: root.height + 4px;
-        width: root.width;
+        // Leave room for a short name beside its tick, however narrow the field.
+        x: root.width - self.width; y: root.height + 4px;
+        width: max(root.width, 116px);
         height: root.shown * root.row-height + 12px;
         close-policy: close-on-click-outside;
         forward-focus: menu;
@@ -435,8 +451,8 @@ export component Switch inherits Rectangle {
     horizontal-stretch: 0; vertical-stretch: 0;
     border-radius: self.height / 2;
     background: root.value ? Ink.mint : Ink.field;
-    border-width: keys.has-focus || Ink.high ? 2px : 1px;
-    border-color: keys.has-focus ? (Ink.high ? Ink.coral : white) : root.value ? Ink.mint : touch.has-hover ? Ink.muted : Ink.high ? Ink.main : #565e72;
+    border-width: Ink.high ? 2px : 1px;
+    border-color: root.value ? Ink.mint : touch.has-hover ? Ink.muted : Ink.high ? Ink.main : #565e72;
     opacity: !root.enabled ? (Ink.high ? 0.7 : 0.45) : touch.pressed ? 0.84 : 1;
     forward-focus: keys;
     accessible-role: switch;
@@ -445,6 +461,11 @@ export component Switch inherits Rectangle {
     accessible-checkable: true;
     accessible-checked: root.value;
     accessible-action-default => { if root.enabled { root.changed-to(!root.value); } }
+    // A white edge alone is lost against the mint of a switch that is on.
+    if keys.has-focus : Rectangle {
+        x: -5px; y: -5px; width: parent.width + 10px; height: parent.height + 10px;
+        border-radius: self.height / 2; border-width: 2px; border-color: Ink.high ? Ink.coral : white;
+    }
     Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         x: root.value ? parent.width - self.width - 4px : 4px;
@@ -560,8 +581,6 @@ component Segment inherits Rectangle {
     in property <bool> enabled;
     in property <length> type-size;
     callback hit();
-    callback move(int);
-    public function take-focus() { keys.focus(); }
     private property <color> ink: Ink.high && current ? Ink.on-accent : current || touch.has-hover || keys.has-focus ? Ink.main : Ink.muted;
     private property <length> mark: icon.width > 0 ? 25px : 0px;
     min-width: caption.preferred-width + mark + 22px;
@@ -584,8 +603,6 @@ component Segment inherits Rectangle {
         width: 0px; enabled: root.enabled;
         key-pressed(e) => {
             if e.text == Key.Space || e.text == Key.Return { root.hit(); return accept; }
-            if e.text == Key.LeftArrow { root.move(-1); return accept; }
-            if e.text == Key.RightArrow { root.move(1); return accept; }
             return reject;
         }
     }
@@ -618,10 +635,6 @@ export component Segments inherits Rectangle {
             title: item; icon: root.icons[i]; current: root.current == i;
             enabled: root.enabled; type-size: root.type-size;
             hit => { root.picked(i); }
-            move(by) => {
-                let next = clamp(root.current + by, 0, root.items.length - 1);
-                if next != root.current { root.picked(next); }
-            }
         }
     }
 }
@@ -716,8 +729,9 @@ export component Slider inherits Rectangle {
     keys:=FocusScope {
         enabled:root.enabled; width:0px;
         key-pressed(e)=>{
-            if e.text==Key.LeftArrow || e.text==Key.DownArrow {root.update(root.value - root.step);return accept;}
-            if e.text==Key.RightArrow || e.text==Key.UpArrow {root.update(root.value + root.step);return accept;}
+            // Up and down move on to the next control.
+            if e.text==Key.LeftArrow {root.update(root.value - root.step);return accept;}
+            if e.text==Key.RightArrow {root.update(root.value + root.step);return accept;}
             if e.text==Key.Home {root.update(root.minimum);return accept;}
             if e.text==Key.End {root.update(root.maximum);return accept;}
             return reject;

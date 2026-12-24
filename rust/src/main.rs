@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     editor::bind_highlights(&w);
+    editor::bind_arrows(&w);
     // Login can run for an entire session without opening the editor. Keep
     // the two preview images and drawing worker lazy on that path.
     let mut art = (!login).then(|| artwork::Art::new(&w));

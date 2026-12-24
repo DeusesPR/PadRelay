@@ -186,7 +186,7 @@ On Windows, the task runs the same workflow in a private Windows desktop and in 
 .\rust\qa\Compare-Editors.ps1 -Packaged -Scale 1,1.25,1.5,2
 ```
 
-On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scaling. To test a different executable, run `python3 -B rust/qa/editor_ui.py path/to/padrelay-next --output dist/editor-qa/trial`. On Windows, use `python -B` and the path to the Windows executable.
+One step uses only the arrow keys, Return and Escape that the D-pad sends. It changes a setting, opens a control, moves through its actions and returns to the same control. On Linux, `bash rust/qa/check-editor.sh 1.5` runs the same checks at 150% scaling. To test a different executable, run `python3 -B rust/qa/editor_ui.py path/to/padrelay-next --output dist/editor-qa/trial`. On Windows, use `python -B` and the path to the Windows executable.
 
 For extra coverage of fine outlines, run `python -B rust/qa/photo.py dist/rust-next/PadRelay-Next.exe --scale 3` on Windows or `python3 -B rust/qa/photo.py dist/rust-next-linux/padrelay-next --scale 3` on Linux. This check accepts 100%, 125%, 150%, 175%, 200%, 225%, 250% and 300%. The 300% capture uses a 3840 × 2160 private desktop on Windows or a larger private Xvfb surface on Linux. Use a lower test scale when Windows cannot capture both label rows.
 

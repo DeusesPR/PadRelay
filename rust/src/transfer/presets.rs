@@ -178,8 +178,9 @@ pub(crate) fn enable_stock_pointer(layout: &mut Layout) {
     set_scroll_pad(layout, 0);
 }
 
-/// Point, click, scroll and go back in PadRelay's own window. Everything else
-/// keeps its Xbox output, which the editor's pointer never sends.
+/// Move, point, click, scroll and go back in PadRelay's own window. Everything
+/// else keeps its Xbox output, which the editor's pointer never sends. X stands
+/// in for A after a D-pad press.
 pub(crate) fn editor_pointer() -> Layout {
     let mut layout = Layout::default();
     set_mouse_pad(&mut layout, 0);
@@ -187,7 +188,16 @@ pub(crate) fn editor_pointer() -> Layout {
     for source in ["rpad-click", "a", "rt", "rt-soft"] {
         bind(&mut layout, 0, source, "mouse-left");
     }
-    bind(&mut layout, 0, "b", "key-27");
+    for (source, key) in [
+        ("up", "key-38"),
+        ("down", "key-40"),
+        ("left", "key-37"),
+        ("right", "key-39"),
+        ("x", "key-13"),
+        ("b", "key-27"),
+    ] {
+        bind(&mut layout, 0, source, key);
+    }
     set_scroll_pad(&mut layout, 0);
     // A sideways slip while scrolling must not act as Back.
     for side in ["lpad-left", "lpad-right"] {

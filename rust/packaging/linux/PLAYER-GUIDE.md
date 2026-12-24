@@ -18,7 +18,7 @@ Settings are stored in `PadRelay-Next/preferences.json` under `$XDG_CONFIG_HOME`
 
 Choose **Play** before opening the game normally. **Prevent double input automatically** is on by default. PadRelay prepares the Xbox controller and asks its local service to keep other apps in your desktop session from opening the physical pad. It waits for this check before showing the Xbox controller to games, including after a reconnect. If the service is unavailable, play continues with shared access. Returning to the editor, disconnecting the controller or quitting the relay releases access. A game that already opened the controller may need a restart. Open **Tools → Controller input → Fix double input** to check the last session or turn this off.
 
-If one press still triggers two actions, select only **Xbox 360 Controller** in the game. For SDL games, the same panel offers **Play & launch** for a native executable. For Steam and Proton games, use **Copy option** and follow the steps there. Remove the option before moving or uninstalling PadRelay.
+If one press still triggers two actions, select only **Xbox 360 Controller** in the game. If that isn’t enough, the same panel offers **Play & launch** for a native executable. For Steam and Proton games, use **Copy option** and follow the steps there. Remove the option before moving or uninstalling PadRelay.
 
 Choose **Guide → Try a remap** to practice without changing your controls. Under **Controls for**, choose a shared layout or **Add game** to set up one game. A button set is optional.
 

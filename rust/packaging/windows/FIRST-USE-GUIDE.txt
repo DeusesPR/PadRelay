@@ -21,10 +21,11 @@ second group of controls that you switch to with a button.
 
 Use the controller in PadRelay
 ------------------------------
-With PadRelay in front, the right pad points, R2 or A selects, the left pad
-scrolls and B goes back. The ... button opens the on-screen keyboard. In Test,
-hold B to leave. If Steam already moves the pointer, PadRelay leaves it to
-Steam. Turn this off in Settings > Experimental features.
+With PadRelay in front, the D-pad moves between buttons, A selects and B goes
+back. You can also aim with the right pad, click with R2 and scroll with the
+left pad. The ... button opens the on-screen keyboard. In Test, hold B to
+leave. If Steam already does this, PadRelay leaves it to Steam. Turn this off
+in Settings > Experimental features.
 
 While you play
 --------------
@@ -51,6 +52,7 @@ with it instead, choose Controls > Steam > PadRelay > Open PadRelay editor.
 
 Closing the window keeps PadRelay in the notification area, with your
 controller still working. To stop it, choose Quit there or in Settings.
+Without its icon there, closing the window quits PadRelay.
 
 Aim with a trackpad or gyro
 ---------------------------
@@ -93,7 +95,7 @@ library and backups stay in %APPDATA%\PadRelay-Next. Updating keeps them.
 
 If Setup finds PadRelay Legacy, it offers to remove it. Its profiles in
 %APPDATA%\PadRelay and usbip-win2 are kept. To remove it later, run Setup
-again and select Remove Legacy. Guide > From Legacy copies older controls.
+again and select Remove Legacy. Guide > Legacy profiles copies older controls.
 
 Virtual controller driver (usbip-win2)
 --------------------------------------

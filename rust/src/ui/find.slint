@@ -1,4 +1,4 @@
-import { TextField, Ink, Label, Muted, Divider, ListView } from "common.slint";
+import { Nav, TextField, Ink, Label, Muted, Divider, ListView } from "common.slint";
 
 export struct ControlRow {
     id: int, title: string, code: string, mapping: string, modified: bool, shortcut: bool,
@@ -64,7 +64,7 @@ export component FindControl inherits VerticalLayout {
     private property <int> selected;
     init => {field.focus();}
     function open() {
-        if root.selected < root.rows.length {root.pick(root.rows[root.selected].id);}
+        if root.selected < root.rows.length {root.pick(root.rows[root.selected].id);Nav.enter();}
     }
     function step(amount:int) {
         if root.rows.length == 0 {return;}

@@ -161,7 +161,7 @@ export component Guide inherits HorizontalLayout {
                 private property <bool> dense: root.slim || root.width < 920px;
                 KeyButton { dense: parent.dense; icon: @image-url("icons/press.svg"); title: "Try a remap"; hit => { root.command("practice"); } }
                 KeyButton { dense: parent.dense; icon: @image-url("icons/layouts.svg"); title: "Starter presets"; hit => { root.command("share-presets"); } }
-                KeyButton { dense: parent.dense; icon: @image-url("icons/import.svg"); title: "From Legacy"; accessible-label: "Bring over Legacy profiles"; hit => { root.command("share-earlier"); } }
+                KeyButton { dense: parent.dense; icon: @image-url("icons/import.svg"); title: "Legacy profiles"; accessible-label: "Bring over Legacy profiles"; hit => { root.command("share-earlier"); } }
                 KeyButton { dense: parent.dense; quiet: true; title: "Ask for help…"; enabled: !root.offline; hit => { root.command("guide-help"); } }
             }
         }

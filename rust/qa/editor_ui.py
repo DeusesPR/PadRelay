@@ -441,11 +441,16 @@ class Editor:
         # Restoring Both must request the full-size image for the previously
         # hidden face too. A thumbnail stretched to this size is very blurry.
         self.size(1360, 810)
+        # A busy computer shows the preview for a moment longer.
+        for _ in range(4):
+            if self.region(resized := self.frame("resized"), *rear_photo) == rear_detail:
+                break
         require(
-            self.region(self.frame("resized"), *rear_photo) == rear_detail,
+            self.region(resized, *rear_photo) == rear_detail,
             "The rear photo did not return to full resolution",
         )
         self.display_options()
+        self.arrows()
         self.game_profiles()
         if self.output:
             (self.output / "frames.json").write_text(
@@ -517,6 +522,59 @@ class Editor:
             self.file.read_bytes() == before,
             "Display options changed a saved player profile",
         )
+
+    def arrows(self):
+        """The D-pad sends arrow keys, Return and Escape. Use only those."""
+        path = self.file.with_name("padrelay-next-display.json")
+        before = json.loads(path.read_bytes())
+        controls = self.frame()
+        # Down the rail to Settings, then across to the closest switch.
+        for key in ("Down",) * 6 + ("Return", "Right", "Up", "Up", "Up"):
+            self.app.key(key)
+        self.frame("arrows")
+        self.app.key("Return")
+        off = read_change(path, before, "Pick a switch with the arrow keys")
+        # The file can leave out settings that still have their default.
+        require(
+            off["play_on_switch"] is False and off.items() >= before.items(),
+            "The arrow keys reached a different switch",
+        )
+        self.app.key("Return")
+        require(
+            read_change(path, off, "Pick the switch again") == {**off, "play_on_switch": True},
+            "The switch did not return",
+        )
+        self.app.key("Escape")
+        # Back on the map, open a control and leave it again.
+        for key in ("Left", "Return"):
+            self.app.key(key)
+        picked = self.frame("arrows-control")
+        require(
+            self.region(picked, 1030, 100, 300, 300)
+            != self.region(controls, 1030, 100, 300, 300),
+            "The arrow keys did not open a control",
+        )
+        self.app.key("Escape")
+        require(
+            self.region(self.frame(), 1030, 100, 300, 300)
+            == self.region(controls, 1030, 100, 300, 300),
+            "Escape did not return to the map",
+        )
+        # The focus goes along into the panel and back to the same control.
+        self.app.key("Return")
+        require(
+            self.region(self.frame(), 1030, 60, 300, 600)
+            == self.region(picked, 1030, 60, 300, 600),
+            "The focus did not come back to the control",
+        )
+        self.app.key("Down")
+        require(
+            self.region(self.frame(), 1030, 60, 300, 600)
+            != self.region(picked, 1030, 60, 300, 600),
+            "The focus did not go into the panel",
+        )
+        self.app.key("Escape")
+        self.frame()
 
     def check_settings(self):
         self.open("settings")

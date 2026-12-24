@@ -9,8 +9,10 @@ mod library;
 mod live;
 mod locator;
 mod map;
+mod navigate;
 pub(crate) use map::practice;
 mod photo;
+pub(crate) use navigate::{bind as bind_arrows, keep as keep_focus};
 pub(crate) use photo::{bind_highlights, locate_live as locate};
 mod picker;
 mod pointer;
@@ -22,7 +24,7 @@ mod sounds;
 mod tuning;
 mod version;
 pub mod workspace;
-use crate::ui::{App, Point};
+use crate::ui::{App, Nav, Point};
 #[cfg(test)]
 use padrelay::engine::Mode;
 use padrelay::games::{Matching, Players};
@@ -1439,6 +1441,7 @@ impl Editor {
                 w.set_second(63 - bits.leading_zeros() as i32);
             } else {
                 self.pick(w, down.trailing_zeros() as usize);
+                w.global::<Nav>().invoke_enter();
             }
         } else if self.return_buttons & down != 0
             && focus::active(w)

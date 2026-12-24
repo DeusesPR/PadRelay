@@ -5,6 +5,8 @@ use crate::ui::ContrastStyle;
 use crate::ui::{App, Highlight, Ink};
 use padrelay::profiles::{DisplayOptions, Store};
 use slint::{ComponentHandle, PhysicalSize, winit_030::WinitWindowAccessor};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(windows)]
 mod windows;
@@ -30,7 +32,7 @@ pub fn initialize(app: &App, store: &Store) {
     #[cfg(windows)]
     windows::follow(app);
     #[cfg(target_os = "linux")]
-    follow_wayland_restore(app);
+    follow_window_events(app);
     #[cfg(target_os = "linux")]
     if std::env::var_os("GTK_THEME").is_some_and(|name| {
         name.to_string_lossy().split(':').next().is_some_and(|x| {
@@ -43,13 +45,38 @@ pub fn initialize(app: &App, store: &Store) {
 }
 
 #[cfg(target_os = "linux")]
-fn follow_wayland_restore(app: &App) {
+static POINTER_INSIDE: AtomicBool = AtomicBool::new(false);
+
+/// The controller must not click beside this window. On Windows the relay sees
+/// what is under the pointer.
+pub fn pointer_inside() -> bool {
+    #[cfg(target_os = "linux")]
+    return POINTER_INSIDE.load(Ordering::Relaxed);
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn follow_window_events(app: &App) {
     use slint::winit_030::{EventResult, winit::event::WindowEvent};
 
     // Wayland accepts a minimize request but cannot report the inverse
     // transition. Without this, Slint keeps its last requested value and
     // the editor can stay in Play even after it gets keyboard focus back.
-    app.window().on_winit_window_event(|window, event| {
+    let weak = app.as_weak();
+    app.window().on_winit_window_event(move |window, event| {
+        match event {
+            WindowEvent::KeyboardInput { .. } => {
+                if let Some(app) = weak.upgrade() {
+                    crate::editor::keep_focus(&app);
+                }
+            }
+            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
+                POINTER_INSIDE.store(true, Ordering::Relaxed);
+            }
+            WindowEvent::CursorLeft { .. } => POINTER_INSIDE.store(false, Ordering::Relaxed),
+            _ => {}
+        }
         if matches!(event, WindowEvent::Focused(true))
             && window.is_minimized()
             && window.with_winit_window(|w| w.is_minimized().is_none()) == Some(true)

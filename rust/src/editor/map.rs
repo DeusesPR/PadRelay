@@ -244,6 +244,20 @@ pub(crate) fn practice(w: &App, paddle: usize, output: u8, test: bool) {
     w.set_practice_result(result.into());
 }
 
+/// Change rows in place. A new model would rebuild the buttons, and the keyboard
+/// focus would go with the old ones.
+fn keep_rows(model: ModelRc<Point>, rows: Vec<Point>) -> ModelRc<Point> {
+    if model.row_count() != rows.len() {
+        return Rc::new(VecModel::from(rows)).into();
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
+    }
+    model
+}
+
 impl Editor {
     fn points(
         &self,
@@ -251,7 +265,7 @@ impl Editor {
         items: &[(usize, i32, i32)],
         separated: bool,
         lights: u64,
-    ) -> (ModelRc<Point>, SharedString) {
+    ) -> (Vec<Point>, SharedString) {
         let layout = &self.book.profile().layout;
         let names = layout.names();
         let stock;
@@ -264,7 +278,7 @@ impl Editor {
         let mut changes = vec![];
         let mut switches = vec![];
         let front = items == FRONT;
-        let data = model(items.iter().enumerate().map(|(index, &(id, x, y))| {
+        let rows = items.iter().enumerate().map(|(index, &(id, x, y))| {
             let mut p = point(layout, reference, &names, layer, id, separated, lights);
             p.rank = column_row(front, separated, id);
             p.cap = photo::cap(front, index);
@@ -279,7 +293,8 @@ impl Editor {
                 }
             }
             p
-        }));
+        });
+        let data = rows.collect();
         let mut parts = vec![];
         if !changes.is_empty() {
             let label = if layer == 0 { "custom" } else { "vs Base" };
@@ -322,8 +337,8 @@ impl Editor {
         let (front, a) = self.points(layer, &FRONT, false, lights);
         let (rear, b) = self.points(layer, &REAR, testing || w.get_creating(), lights);
         self.point_live(w);
-        w.set_front(front);
-        w.set_rear(rear);
+        w.set_front(keep_rows(w.get_front(), front));
+        w.set_rear(keep_rows(w.get_rear(), rear));
         w.set_paddles(((lights >> 15) & 15) as i32);
         w.set_front_summary(if testing {
             "Click to hold or release a control".into()

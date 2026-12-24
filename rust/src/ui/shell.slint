@@ -141,16 +141,13 @@ component PadKey inherits HorizontalLayout {
 export component PadLegend inherits HorizontalLayout {
     in property <bool> brief;
     in property <bool> testing;
-    // R2 is being measured, so it can't click.
-    in property <bool> measuring;
-    private property <string> clicks: root.measuring ? "A" : "R2";
     horizontal-stretch: 0;
-    spacing: 14px;
+    spacing: 14px; padding-right: 8px;
     accessible-role: text;
     accessible-label: root.testing ? "Controller: hold B to leave Test" :
-        "Controller: right pad moves the pointer, " + root.clicks + " clicks, left pad scrolls, B goes back";
-    if !root.testing : PadKey { key: "R pad"; does: "Point"; }
-    if !root.testing : PadKey { key: root.clicks; does: "Select"; }
-    if !root.testing && !root.brief : PadKey { key: "L pad"; does: "Scroll"; }
+        "Controller: D-pad moves, A selects, B goes back, right pad points";
+    if !root.testing : PadKey { key: "D-pad"; does: "Move"; }
+    if !root.testing : PadKey { key: "A"; does: "Select"; }
+    if !root.testing && !root.brief : PadKey { key: "R pad"; does: "Point"; }
     PadKey { key: root.testing ? "Hold B" : "B"; does: root.testing ? "Leave Test" : "Back"; }
 }

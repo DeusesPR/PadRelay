@@ -134,9 +134,9 @@ export component Settings inherits VerticalLayout {
         inset: root.tight ? 14px : 18px;
         SettingRow {
             title: "Use the controller in this window";
-            detail: "Right pad points, R2 or A selects, left pad scrolls and B goes back. " + (Platform.os == OperatingSystemType.windows
-                ? "The ··· button opens the on-screen keyboard. If Steam already moves the pointer, PadRelay leaves it to Steam."
-                : "Leave this off if Steam already moves the pointer.");
+            detail: "D-pad moves, A selects and B goes back. The right pad points, R2 clicks and the left pad scrolls. " + (Platform.os == OperatingSystemType.windows
+                ? "··· opens the on-screen keyboard. If Steam already does this, PadRelay leaves it to Steam."
+                : "Leave this off if Steam already does this.");
             Switch {
                 text: "Use the controller in this window"; value: root.pad-pointer;
                 changed-to(on) => { root.change("pad-pointer", on ? 1 : 0); }

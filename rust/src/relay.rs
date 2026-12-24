@@ -78,6 +78,8 @@ pub struct Reach {
     pub process: u32,
     /// R2 clicks, except while its own range is being measured.
     pub trigger: bool,
+    /// The pointer is over the editor. Windows looks for itself.
+    pub over: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -969,6 +971,7 @@ impl Session {
                 self.finder.begin(search, &self.current, now)
             }
             Control::StopLocator => self.finder.stop(input, FindStatus::Stopped),
+            Control::Navigate(Some(reach)) if self.pointer.reposition(reach) => Ok(()),
             Control::Navigate(reach) => {
                 self.pointer.stop(&mut self.devices)?;
                 if let Some(reach) = reach
@@ -983,6 +986,11 @@ impl Session {
                 self.pointer.stop(&mut self.devices)?;
                 #[cfg(windows)]
                 {
+                    // A controller that stays plugged in keeps the handles, and
+                    // they outlive a service that was turned off meanwhile.
+                    if self.signin.has_service() && !crate::signin::status().is_enabled() {
+                        self.signin.release_play();
+                    }
                     self.signin.prepare_play();
                     // Change the relay's private copy only. Never save over the
                     // user's profile or remap game-specific controls.

@@ -11,6 +11,7 @@ const PRESSES: u64 = (1 << 24) - 1;
 const LEAVE_TEST: Duration = Duration::from_millis(1500);
 /// A, B, ···, both pad clicks and touches. R2 and the pads have their own axes.
 const OWN: u64 = 1 | B | 7 << 19 | 3 << 30;
+const DPAD: u64 = 15 << 11;
 
 #[derive(Default)]
 pub(super) struct Pointer {
@@ -21,8 +22,12 @@ pub(super) struct Pointer {
 
 impl Pointer {
     /// While a pad moves the pointer, its clicks belong to the window. They
-    /// must not also select or highlight a control on the map.
+    /// must not also select or highlight a control on the map. The first D-pad
+    /// press already moves, so that one never does.
     pub fn without_own(&self, slot: usize, mut frame: Frame) -> Frame {
+        if self.asked.is_some() {
+            frame.buttons &= !DPAD;
+        }
         if self.awake[slot] {
             frame.buttons &= !OWN;
             frame.pads = [None; 2];
@@ -47,11 +52,13 @@ impl Editor {
             && !self.route.steam()
             && !self.opening
             && !w.get_playing();
-        let testing = w.get_testing() && w.get_page().is_empty();
+        // The question about unsaved changes covers the page behind it.
+        let asking = w.get_ask_resume();
+        let testing = w.get_testing() && w.get_page().is_empty() && !asking;
         let frame = self.snapshot.frames[self.slot].filter(|_| usable);
         // Presses belong to the control being tried or looked up. Without that
         // pad, another one must still be able to get out of there.
-        let answering = frame.is_some() && (testing || w.get_listening());
+        let answering = frame.is_some() && (testing || (w.get_listening() && !asking));
         // Measuring triggers ends with a click. Everything else ends by itself.
         let measuring = w.get_cal_running();
         let asked = (usable
@@ -61,6 +68,7 @@ impl Editor {
         .then(|| Reach {
             process: std::process::id(),
             trigger: !measuring,
+            over: crate::display::pointer_inside(),
         });
         if asked != self.pointer.asked && self.send(Request::Navigate(asked)).is_ok() {
             self.pointer.asked = asked;
@@ -100,6 +108,12 @@ fn a_pointing_pad_keeps_other_controls_and_only_a_long_lone_b_leaves_test() {
     let seen = p.without_own(1, held);
     assert_eq!(seen.buttons, 1 << 4 | 1 << 16);
     assert_eq!((seen.axes, seen.pads), ([9, 9, 9, 9, 9, 0], [None; 2]));
+
+    // The D-pad is never a look-up while it moves between the controls.
+    held.buttons |= 1 << 12;
+    p.awake = [false; 4];
+    p.asked = Some(Reach::default());
+    assert_eq!(p.without_own(1, held).buttons, held.buttons & !DPAD);
 
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
