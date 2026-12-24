@@ -184,9 +184,12 @@ impl Aim {
             return Frame::default();
         }
         self.stale &= held;
+        // Steam may be the one that moves the pointer, or answers the D-pad.
         if self.ours != Some(true) {
-            // Steam may be the one that moves the pointer.
             f.pads = [None; 2];
+        }
+        if !self.steps_ours {
+            self.stale |= held & DPAD;
         }
         if pressed & A != 0 {
             self.enter = self.steps;

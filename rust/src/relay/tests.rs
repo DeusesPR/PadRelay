@@ -1142,6 +1142,21 @@ fn the_dpad_moves_between_controls_and_a_picks_the_one_it_reached() {
     p.sample(&mut d, 0, at(0.02, 0), 160, &Special(false))
         .unwrap();
     assert_eq!(p.woke(170), Some([true, false, false, false]));
+    // Moving the pointer says nothing about who answers the D-pad.
+    for (f, ms, steam, keys) in [
+        (frame(DOWN), 200, true, none),
+        (frame(DOWN), 300, true, none),
+        (frame(0), 310, false, none),
+        // Without Steam, a quick first tap counts once.
+        (frame(DOWN), 400, false, none),
+        (frame(0), 430, false, none),
+        (frame(0), 470, false, down),
+        (frame(0), 480, false, none),
+        (frame(DOWN), 490, false, down),
+    ] {
+        p.sample(&mut d, 0, f, ms, &Special(steam)).unwrap();
+        assert_eq!(d.keys.last().copied().unwrap_or_default(), keys, "{ms}");
+    }
 }
 
 #[test]
