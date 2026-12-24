@@ -71,8 +71,12 @@ fn follow_window_events(app: &App) {
                     crate::editor::keep_focus(&app);
                 }
             }
-            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
-                POINTER_INSIDE.store(true, Ordering::Relaxed);
+            // A drag still reports the pointer after it has left the window.
+            WindowEvent::CursorMoved { position: at, .. } => {
+                let size = window.size();
+                let inside = (0.0..f64::from(size.width)).contains(&at.x)
+                    && (0.0..f64::from(size.height)).contains(&at.y);
+                POINTER_INSIDE.store(inside, Ordering::Relaxed);
             }
             WindowEvent::CursorLeft { .. } => POINTER_INSIDE.store(false, Ordering::Relaxed),
             _ => {}

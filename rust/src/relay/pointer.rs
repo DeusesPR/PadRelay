@@ -58,9 +58,11 @@ struct Touch {
 #[derive(Default)]
 struct Aim {
     touch: Option<Touch>,
-    /// Unknown until a swipe or a D-pad press shows whether Steam already
-    /// answers this pad. Two apps would double every step and click.
+    /// Unknown until a swipe shows whether Steam already moves the pointer with
+    /// this pad. Two apps would double every step and click.
     ours: Option<bool>,
+    /// The same for the D-pad. Steam can answer one of them and not the other.
+    steps_ours: bool,
     awake_until: u64,
     /// The D-pad was used last, so A picks the control it reached.
     steps: bool,
@@ -117,20 +119,21 @@ impl Aim {
     /// Returns the D-pad buttons to press now, even after a tap that ended
     /// while it was unclear who answers it.
     fn claim_steps(&mut self, pressed: u64, ms: u64, screen: &impl Screen) -> u64 {
-        if self.ours == Some(true) {
-            self.asked = None;
-            return pressed & DPAD;
+        let pressed = pressed & DPAD;
+        if self.steps_ours {
+            return pressed;
         }
-        if self.asked.is_none() && pressed & DPAD != 0 {
-            self.asked = Some((pressed & DPAD, ms));
+        if pressed != 0 {
+            let (buttons, since) = self.asked.unwrap_or((0, ms));
+            self.asked = Some((buttons | pressed, since));
         }
         let Some((buttons, since)) = self.asked else {
             return 0;
         };
         if screen.arrow() {
-            (self.ours, self.asked) = (Some(false), None);
+            self.asked = None;
         } else if ms.saturating_sub(since) >= SETTLE_MS {
-            (self.ours, self.asked) = (Some(true), None);
+            (self.steps_ours, self.asked) = (true, None);
             return buttons;
         }
         0
@@ -160,16 +163,17 @@ impl Aim {
                 (self.steps, self.rest) = (true, f.pads);
                 self.stale &= !DPAD;
             }
-            if self.ours == Some(true) {
-                for (finger, rest) in f.pads.iter().zip(&mut self.rest) {
-                    let Some(at) = finger else {
-                        *rest = None;
-                        continue;
-                    };
+            for (finger, rest) in f.pads.iter().zip(&mut self.rest) {
+                let Some(at) = finger else {
+                    *rest = None;
+                    continue;
+                };
+                if self.ours == Some(true) {
                     self.awake_until = ms + AWAKE_MS;
-                    if rest.is_none_or(|r| (at.0 - r.0).hypot(at.1 - r.1) >= TRAVEL) {
-                        self.steps = false;
-                    }
+                }
+                let from = rest.get_or_insert(*at);
+                if self.ours.is_some() && (at.0 - from.0).hypot(at.1 - from.1) >= TRAVEL {
+                    self.steps = false;
                 }
             }
         } else {
@@ -180,6 +184,10 @@ impl Aim {
             return Frame::default();
         }
         self.stale &= held;
+        if self.ours != Some(true) {
+            // Steam may be the one that moves the pointer.
+            f.pads = [None; 2];
+        }
         if pressed & A != 0 {
             self.enter = self.steps;
         }
@@ -298,12 +306,14 @@ impl Screen for Desktop {
         win::arrow()
     }
     fn walled(&self, (x, y): (i32, i32), by: (f32, f32)) -> bool {
-        let [left, top, wide, high] = win::screen();
-        let stuck = |at: i32, by: f32, low: i32, size: i32| {
-            // Ignore the small drift of a finger that goes along the edge.
-            by.abs() < TRAVEL / 2.0 || at <= low && by < 0.0 || at >= low + size - 1 && by > 0.0
+        // Ignore the small drift of a finger that goes along the edge.
+        let next = |by: f32| match by {
+            _ if by.abs() < TRAVEL / 2.0 => 0,
+            _ if by < 0.0 => -1,
+            _ => 1,
         };
-        stuck(x, by.0, left, wide) && stuck(y, by.1, top, high)
+        let (right, down) = (next(by.0), next(by.1));
+        (right == 0 || !win::on_screen(x + right, y)) && (down == 0 || !win::on_screen(x, y + down))
     }
 }
 
@@ -336,7 +346,7 @@ mod win {
     unsafe extern "system" {
         fn GetCursorPos(point: *mut Point) -> i32;
         fn GetAsyncKeyState(key: i32) -> i16;
-        fn GetSystemMetrics(index: i32) -> i32;
+        fn MonitorFromPoint(point: Point, flags: u32) -> *mut std::ffi::c_void;
         fn WindowFromPoint(point: Point) -> Hwnd;
         fn GetAncestor(window: Hwnd, flags: u32) -> Hwnd;
         fn GetWindowThreadProcessId(window: Hwnd, process: *mut u32) -> u32;
@@ -354,10 +364,9 @@ mod win {
         (37..=40).any(|key| unsafe { GetAsyncKeyState(key) } < 0)
     }
 
-    /// Left, top, width and height of all monitors together.
-    pub fn screen() -> [i32; 4] {
-        // SAFETY: only takes an index, SM_XVIRTUALSCREEN and the next three.
-        [76, 77, 78, 79].map(|index| unsafe { GetSystemMetrics(index) })
+    pub fn on_screen(x: i32, y: i32) -> bool {
+        // SAFETY: only takes values. Zero returns null beside every monitor.
+        !unsafe { MonitorFromPoint(Point { x, y }, 0) }.is_null()
     }
 
     /// The window there is the editor's, or the keyboard that ··· opens. That

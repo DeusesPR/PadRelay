@@ -1078,27 +1078,31 @@ fn the_dpad_moves_between_controls_and_a_picks_the_one_it_reached() {
         (at(0.5, DOWN), 60_060, down),
         (at(0.51, A), 60_070, enter),
         (at(0.51, 0), 60_080, none),
-        (at(0.7, 0), 60_090, none),
-        (at(0.7, A), 60_100, click),
+        // Nobody else moves the pointer, which takes a moment to see.
+        (at(0.7, 0), 60_095, none),
+        (at(0.7, A), 60_097, enter),
+        (at(0.7, 0), 60_098, none),
+        (at(0.8, 0), 60_120, none),
+        (at(0.8, A), 60_130, click),
         // This press started as a click, so it ends as one.
         (
-            at(0.7, A | DOWN),
-            60_110,
+            at(0.8, A | DOWN),
+            60_140,
             DesktopState {
                 mouse: LEFT,
                 ..down
             },
         ),
-        (at(0.7, 0), 60_120, none),
-        (at(0.7, A), 60_130, enter),
-        (at(0.7, 0), 60_140, none),
+        (at(0.8, 0), 60_150, none),
+        (at(0.8, A), 60_160, enter),
+        (at(0.8, 0), 60_170, none),
     ] {
         assert_eq!(play(&mut p, f, ms, &here), keys, "{ms}");
     }
     // Keys follow the focus, so another app must not get them.
     let behind = || Around(None, false, true);
-    assert_eq!(play(&mut p, frame(DOWN | A), 60_150, &behind), none);
-    assert_eq!(play(&mut p, frame(DOWN | A), 60_160, &here), none);
+    assert_eq!(play(&mut p, frame(DOWN | A), 60_180, &behind), none);
+    assert_eq!(play(&mut p, frame(DOWN | A), 60_190, &here), none);
 
     // Steam already sends the arrow keys for this pad.
     let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
@@ -1107,6 +1111,28 @@ fn the_dpad_moves_between_controls_and_a_picks_the_one_it_reached() {
         p.sample(&mut d, 0, f, ms, &Special(true)).unwrap();
     }
     assert!(d.keys.is_empty());
+    // Steam moves the pointer but leaves the D-pad alone. Both of two quick
+    // taps count, and A picks until Steam's pointer goes elsewhere.
+    let (mut p, mut d) = (pointer::Pointer::default(), Mock::default());
+    p.start(&mut d, REACH).unwrap();
+    for (f, ms, keys) in [
+        (frame(DOWN), 0, none),
+        (frame(0), 20, none),
+        (frame(1 << 14), 40, none),
+        (frame(0), 70, down.with_vk(39)),
+        (frame(0), 80, none),
+        (at(0.1, 0), 100, none),
+        (at(0.3, 0), 130, none),
+        (at(0.5, 0), 170, none),
+        (at(0.5, A), 180, none),
+        (at(0.5, 0), 190, none),
+        (at(0.5, DOWN), 200, down),
+        (at(0.5, A), 210, enter),
+    ] {
+        p.sample(&mut d, 0, f, ms, &seen((ms as i32, 9))).unwrap();
+        assert_eq!(d.keys.last().copied().unwrap_or_default(), keys, "{ms}");
+    }
+    assert_eq!(d.movement, [0; 2]);
     // Pushing against the edge of the screen proves nothing.
     p.start(&mut d, REACH).unwrap();
     for (x, ms) in [(0.1, 0), (0.5, 70), (0.9, 140)] {
