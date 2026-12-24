@@ -1085,14 +1085,19 @@ def run(exe, home, output):
             assert has_return_button(editor, waiting), f"No way back from {name}"
             editor.click(700, 192)  # Use PadRelay input on the first page
             editor.park()
-            time.sleep(0.85)
-            restored = editor.frame("direct-after-" + name)
+
             # Returning from an Advanced screen clears keyboard focus on the
             # checkbox. Compare the mode, connection and saved toggle instead.
-            assert input_description(editor, restored) == input_description(editor, baseline)
-            assert editor.region(restored, *link_status) == editor.region(
-                baseline, *link_status
-            )
+            def reconnected():
+                now = editor.frame()
+                return input_description(editor, now) == input_description(
+                    editor, baseline
+                ) and editor.region(now, *link_status) == editor.region(
+                    baseline, *link_status
+                )
+
+            until("PadRelay input after " + name, reconnected, timeout=5)
+            editor.frame("direct-after-" + name)
         assert json.loads(display.read_bytes())["play_on_switch"] is False
         assert json.loads(file.read_bytes())["default"]["base"]["b"]["output"] == "x"
         print(
@@ -1272,11 +1277,15 @@ def stalled_startup(exe, home, output, expected):
         waiting = editor.frame("service-timeout")
         editor.click(700, 192)  # Use PadRelay input
         editor.park()
-        time.sleep(1.2)
+        # The stalled helper may still be closing when the button is chosen.
+        until(
+            "PadRelay input after a stall",
+            lambda: input_description(editor, editor.frame()) == expected,
+            timeout=9,
+        )
         direct = editor.frame("service-recovered")
         area = (592, 86, 656, 146)
         assert editor.region(waiting, *area) != editor.region(direct, *area)
-        assert input_description(editor, direct) == expected
         assert not editor.file.exists()
         print(
             "A stalled sign-in helper timed out, exposed the editor and allowed PadRelay input."
