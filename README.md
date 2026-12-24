@@ -1,53 +1,66 @@
-# PadRelay
-
-**Play with your 2026 Steam Controller on Windows or Linux without running Steam.** PadRelay presents an Xbox 360 controller to your game. You can remap buttons, use the trackpads and gyro for aiming, and share the same layouts between systems.
-
-## Download PadRelay 2.0.10 (stable)
-
-| System | Download |
-| --- | --- |
-| Windows x64 | [Windows Setup](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/PadRelay-Next-Setup-x64.exe) |
-| Ubuntu or Debian x86-64 | [DEB package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/PadRelay-Next-linux-x86_64.deb) |
-| Fedora or compatible x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/PadRelay-Next-linux-x86_64.rpm) |
-| Other Linux x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/PadRelay-Next-linux-x86_64.tar.gz) · [Setup guide](rust/packaging/linux/PLAYER-GUIDE.md) |
-
-[Release notes](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.0.10) · [SHA-256 checksums](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/SHA256SUMS.txt) · [Player guide](rust/README.md)
-
-**Upgrading from 2.0.0–2.0.9, RC1 or RC2?** Choose **Tools → Updates & startup → Check now** in the version you have, or just run the new package. Later versions keep updates in **Settings**. On Windows, Setup closes a running PadRelay for you and reopens it after an in-app update. Look for **PadRelay** in your application menu. Your saved controls stay in place. The filenames still include `Next` so existing installations can update. On Windows, Setup detects PadRelay Legacy and offers to remove it while keeping your Legacy profiles in `%APPDATA%\PadRelay` and `usbip-win2` installed. If games can't see the controller because the driver is missing, open **Tools → Check setup** and choose **Install driver**. If you use the experimental Windows sign-in controller, the same page offers **Update service** or **Start service** when needed.
-
-## Start playing
-
-1. Install PadRelay. Windows may warn about the unsigned installer. Keep **Install** selected if Setup offers the **usbip-win2** driver. Games need it to see the controller. You can use the editor and **Test** without it.
-2. Open **PadRelay**. Connect the controller by USB-C, a paired puck or Bluetooth. Quit any other controller relay.
-3. Choose **Play**, then open your game as usual. [Automatic double input protection](rust/README.md#prevent-double-input) helps games see just the remapped controller.
+<p align="center"><img src="docs/media/padrelay.svg" width="88" alt=""></p>
+<h1 align="center">PadRelay</h1>
+<p align="center"><strong>Your 2026 Steam Controller, without Steam.</strong><br>
+Remap every button, aim with gyro and give each game its own controls. Free for Windows and Linux.</p>
+<p align="center"><a href="https://deusespr.github.io/PadRelay/">Website</a> · <a href="rust/README.md">Guide</a> · <a href="https://github.com/DeusesPR/PadRelay/releases/latest">What’s new</a> · <a href="https://github.com/DeusesPR/PadRelay/issues/new/choose">Get help</a></p>
 
 ![PadRelay with the left rear paddle mapped to repeat Xbox X](rust/docs/binding.png)
 
-## Make the controls yours
+## Download
 
-- **[Remap a button](rust/README.md#remap-your-first-button)** by clicking it on the controller diagram. Start with **All games**. Add a game when it needs different controls.
-- **[Aim with a touchpad](rust/README.md#aim-with-the-mouse)** by selecting **L pad** or **R pad**, then **Move → Send movement to**. Choose the mouse, either Xbox stick or a D-pad.
-- **[Set up gyro](rust/README.md#choose-when-gyro-is-active)** with a button, touch, trigger or combination. Hold to aim, toggle on a press or pause while held. You can also use physical keys and mouse buttons on Windows and local X11.
-- **[Share a layout](rust/README.md#switch-computers-or-bring-over-a-layout)** with another player or between Windows and Linux. Check a new mapping in **Test** before saving it.
-- **[Find a controller](rust/README.md#find-a-controller-and-try-sounds)** or choose a sound for connecting and disconnecting. PadRelay leaves the controller firmware alone.
-- **[Unlock Windows from the couch](rust/README.md#windows-sign-in-and-lock-screen-experimental)** with the optional controller keyboard and pointer. Open **Settings → Experimental features**. After sign-in the default All games layout keeps the right pad working as a mouse. You can also check [Steam button wake support](rust/README.md#wake-a-windows-pc-from-sleep).
+| System | Get PadRelay |
+| --- | --- |
+| **Windows** 64-bit | [Setup](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-Setup-x64.exe) |
+| **Ubuntu, Debian** x86-64 | [DEB package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.deb) |
+| **Fedora** x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.rpm) |
+| **Other Linux** x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.tar.gz) · [How to set it up](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-[Get help with a control](https://github.com/DeusesPR/PadRelay/issues/new?template=controls.md) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose) · [Build from source](rust/README.md#build-from-source) · [Test and package](rust/qa/README.md) · [Contribute](CONTRIBUTING.md)
+Already have it? Open **Settings → Check now**. In 2.0 the button is under **Tools → Updates & startup**. Your controls stay in place.
+
+## Start playing
+
+1. **Install.** Windows may warn about an unknown publisher because Setup isn’t signed yet. Keep the **usbip-win2** driver selected. Games need it to see your controller.
+2. **Connect** your controller with USB-C, the wireless puck or Bluetooth.
+3. **Play.** Choose **Play** in PadRelay, then open your game as usual.
+
+If a game reacts twice to one press, see [Prevent double input](rust/README.md#prevent-double-input).
+
+## What you can do
+
+- **[Remap any button](rust/README.md#remap-your-first-button)** to Xbox, keyboard or mouse, and try it in **Test** before you play.
+- **[Aim with gyro](rust/README.md#choose-when-gyro-is-active)** or [a touchpad](rust/README.md#aim-with-the-mouse), as a mouse or a stick.
+- **[Give each game its own controls](rust/README.md#switch-between-a-game-and-the-editor)** and [share a layout](rust/README.md#switch-computers-or-bring-over-a-layout) between Windows and Linux.
+- **Play with four controllers**, each with its own profile.
+- **Stay on the couch.** Under **Settings → Experimental features**, the controller can [work PadRelay’s window](rust/README.md#use-padrelay-with-the-controller-experimental) and [sign in to Windows](rust/README.md#windows-sign-in-and-lock-screen-experimental).
+
+PadRelay leaves the controller’s firmware alone. Quit it and the controller works with Steam as before.
 
 ## Verify your download
 
-Download [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.0.10/SHA256SUMS.txt) from the same release. In your downloads folder, run `Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe` in PowerShell or `sha256sum --check --ignore-missing SHA256SUMS.txt` on Linux. The Windows hash should match the line for the installer. On Linux, look for your package name followed by `OK`.
+Get [SHA256SUMS.txt](https://github.com/DeusesPR/PadRelay/releases/latest/download/SHA256SUMS.txt), then run this in your downloads folder and compare the result.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\PadRelay-Next-Setup-x64.exe   # Windows
+```
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS.txt              # Linux
+```
 
 [Code signing policy](docs/signing.md) · [Privacy policy](docs/signing.md#privacy-policy)
 
+## Help build it
+
+[Build from source](rust/README.md#build-from-source) · [Test and package](rust/qa/README.md) · [Contribute](CONTRIBUTING.md) · [Report a problem](https://github.com/DeusesPR/PadRelay/issues/new/choose)
+
 ## PadRelay Legacy
 
-The earlier Windows and Linux editions remain available. They install separately and may still be called **PadRelay** on your computer. Quit Legacy before using PadRelay 2. Choose **Guide → Legacy profiles** in PadRelay to copy your controls while keeping the originals.
+The first Windows and Linux editions are still here. Quit Legacy before you use PadRelay 2, then choose **Guide → Legacy profiles** to copy your controls.
 
-[Windows 1.2.2](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.2) · [Linux 0.3.1](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.1) · [Legacy Windows guide](docs/guide.md) · [Legacy Linux guide](linux/README.md) · [Legacy editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Legacy builds](docs/development.md)
+[Windows 1.2.2](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-v1.2.2) · [Linux 0.3.1](https://github.com/DeusesPR/PadRelay/releases/tag/linux-v0.3.1) · [Windows guide](docs/guide.md) · [Linux guide](linux/README.md) · [Editor tour](https://deusespr.github.io/PadRelay/editor.html) · [Builds](docs/development.md)
 
 ## License
 
-PadRelay source is available under the [GNU GPL version 3 or later](LICENSE.txt). The Rust edition ships under GPL version 3 with Slint. See the [Windows notices](rust/packaging/windows/THIRD-PARTY-NOTICES.txt) and [Linux notices](rust/packaging/linux/NOTICE-LINUX.md).
+[GNU GPL version 3 or later](LICENSE.txt). The Rust edition ships under GPL version 3 with Slint. See the [Windows](rust/packaging/windows/THIRD-PARTY-NOTICES.txt) and [Linux](rust/packaging/linux/NOTICE-LINUX.md) notices.
 
 Based on [SISR](https://github.com/Alia5/SISR) and [VIIPER](https://github.com/Alia5/VIIPER) by Peter Repukat. See [credits and third-party notices](NOTICE.md). PadRelay is independent of Valve and Microsoft.
