@@ -536,7 +536,7 @@ class Editor:
         off = read_change(path, before, "Pick a switch with the arrow keys")
         # The file can leave out settings that still have their default.
         require(
-            off["play_on_switch"] is False and off.items() >= before.items(),
+            off == {**off, **before, "play_on_switch": False},
             "The arrow keys reached a different switch",
         )
         self.app.key("Return")
