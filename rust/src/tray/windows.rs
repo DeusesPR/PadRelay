@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-use super::{APP_NAME, Command, TrayState, menu};
+use super::{APP_NAME, Command, SessionEvent, TrayState, menu};
 
 const ICON_ICO: &[u8] = include_bytes!("../../../assets/logo/padrelay.ico");
 
@@ -30,6 +30,20 @@ const WM_NULL: u32 = 0x0000;
 const WM_DESTROY: u32 = 0x0002;
 const WM_QUERYENDSESSION: u32 = 0x0011;
 const WM_ENDSESSION: u32 = 0x0016;
+const WM_WTSSESSION_CHANGE: u32 = 0x02b1;
+const WTS_SESSION_LOCK: usize = 7;
+const WTS_SESSION_UNLOCK: usize = 8;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMSUSPEND: usize = 4;
+const PBT_APMRESUMESUSPEND: usize = 7;
+const WM_TIMER: u32 = 0x0113;
+const REGISTER_SESSION: usize = 1;
+
+#[link(name = "wtsapi32")]
+unsafe extern "system" {
+    fn WTSRegisterSessionNotification(hwnd: Hwnd, flags: u32) -> i32;
+    fn WTSUnRegisterSessionNotification(hwnd: Hwnd) -> i32;
+}
 const WM_CONTEXTMENU: u32 = 0x007B;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_RBUTTONUP: u32 = 0x0205;
@@ -149,6 +163,8 @@ unsafe extern "system" {
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn SetTimer(hwnd: Hwnd, id: usize, ms: u32, callback: *const core::ffi::c_void) -> usize;
+    fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
     fn RegisterClassExW(lpwcx: *const WndClassExW) -> u16;
     fn UnregisterClassW(lp_class_name: *const u16, h_instance: HInstance) -> i32;
     fn CreateWindowExW(
@@ -317,6 +333,7 @@ fn load_embedded_icon() -> (HIcon, bool) {
 
 struct Shared {
     icon_added: AtomicBool,
+    registered: AtomicBool,
     state: Mutex<TrayState>,
     pending_notify: Mutex<Option<(String, String)>>,
     tx: mpsc::Sender<Command>,
@@ -332,6 +349,21 @@ struct WindowContext {
 }
 
 impl WindowContext {
+    fn watch_session(&self, hwnd: Hwnd) {
+        // The session service can still be coming up during Windows sign-in.
+        // A timer on this window retries only until registration succeeds.
+        if !self.shared.registered.load(Ordering::Acquire) {
+            unsafe {
+                if WTSRegisterSessionNotification(hwnd, 0) != 0 {
+                    self.shared.registered.store(true, Ordering::Release);
+                    KillTimer(hwnd, REGISTER_SESSION);
+                } else {
+                    SetTimer(hwnd, REGISTER_SESSION, 5000, ptr::null());
+                }
+            }
+        }
+    }
+
     fn base_nid(&self, hwnd: Hwnd) -> NotifyIconDataW {
         let mut nid: NotifyIconDataW = unsafe { zeroed() };
         nid.cb_size = size_of::<NotifyIconDataW>() as u32;
@@ -471,6 +503,29 @@ unsafe extern "system" fn wnd_proc(
     }
 
     match msg {
+        WM_TIMER if w_param == REGISTER_SESSION => {
+            ctx.watch_session(hwnd);
+            0
+        }
+        WM_WTSSESSION_CHANGE if matches!(w_param, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) => {
+            let event = if w_param == WTS_SESSION_LOCK {
+                SessionEvent::Locked
+            } else {
+                SessionEvent::Unlocked
+            };
+            let _ = ctx.shared.tx.send(Command::Session(event));
+            0
+        }
+        // Only interactive resumes. Scheduled maintenance must not start apps.
+        WM_POWERBROADCAST if matches!(w_param, PBT_APMSUSPEND | PBT_APMRESUMESUSPEND) => {
+            let event = if w_param == PBT_APMSUSPEND {
+                SessionEvent::Suspend
+            } else {
+                SessionEvent::Resume
+            };
+            let _ = ctx.shared.tx.send(Command::Session(event));
+            1
+        }
         WM_TRAY_CALLBACK => {
             let event = (l_param as usize & 0xFFFF) as u32;
             if ctx.click_events && matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
@@ -511,6 +566,11 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_DESTROY => {
+            if ctx.shared.registered.swap(false, Ordering::AcqRel) {
+                unsafe {
+                    WTSUnRegisterSessionNotification(hwnd);
+                }
+            }
             ctx.remove_icon(hwnd);
             unsafe {
                 PostQuitMessage(0);
@@ -533,6 +593,7 @@ impl WindowsTray {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let shared = Arc::new(Shared {
             icon_added: AtomicBool::new(false),
+            registered: AtomicBool::new(false),
             state: Mutex::new(TrayState::default()),
             pending_notify: Mutex::new(None),
             tx: cmd_tx,
@@ -561,6 +622,10 @@ impl WindowsTray {
                 Err("Windows tray thread exited during startup".to_string())
             }
         }
+    }
+
+    pub(crate) fn watching_unlock(&self) -> bool {
+        self.shared.registered.load(Ordering::Acquire)
     }
 
     pub(crate) fn poll(&mut self) -> Option<Command> {
@@ -715,6 +780,9 @@ fn run_tray_thread(shared: Arc<Shared>, ready_tx: mpsc::SyncSender<Result<Hwnd, 
         return;
     }
 
+    // NOTIFY_FOR_THIS_SESSION. The normal desktop process rechecks the
+    // console and token before acting on any notification.
+    ctx.watch_session(hwnd);
     let _ = ready_tx.send(Ok(hwnd));
 
     let mut msg: Msg = unsafe { zeroed() };

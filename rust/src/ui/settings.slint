@@ -101,6 +101,14 @@ export component Settings inherits HorizontalLayout {
     in property <string> signin-action;
     in property <string> signin-status;
     in property <string> signin-error;
+    in property <string> wake-status;
+    in property <bool> wake-busy;
+    in property <bool> can-wake;
+    in property <string> couch-app;
+    in property <string> couch-error;
+    in property <bool> couch-return;
+    in property <bool> couch-busy;
+    in property <bool> couch-watching;
     callback command(string);
     callback change(string, int);
     private property <length> edge: root.tight ? 12px : 22px;
@@ -246,7 +254,31 @@ export component Settings inherits HorizontalLayout {
                         }
                     }
                 }
-                if root.show-signin : Row {
+            }
+            if root.section == 3 && root.show-signin : Card {
+                inset: 6px; gap: 2px;
+                Row {
+                    tight: root.tight;
+                    SettingRow {
+                        title: "Wake from sleep with the Steam button";
+                        detail: root.offline ? "Connect your controller outside this preview to check wake support." : root.wake-status;
+                        KeyButton {
+                            title: root.wake-busy ? "Checking…" : "Check again";
+                            enabled: !root.offline && !root.wake-busy;
+                            hit => { root.command("wake-check"); }
+                        }
+                        if root.can-wake : KeyButton {
+                            title: "Enable wake"; primary: true;
+                            hit => { root.command("wake-enable"); }
+                        }
+                    }
+                    Muted {
+                        text: "Starting from a full shutdown requires a powered USB port and USB power-on from S5 in your BIOS.";
+                        wrap: word-wrap;
+                    }
+                }
+                Divider {}
+                Row {
                     tight: root.tight;
                     SettingRow {
                         title: "Use the controller to sign in to Windows";
@@ -266,6 +298,47 @@ export component Settings inherits HorizontalLayout {
                             enabled: root.signin-can-change;
                             changed-to(_) => { root.command("update-signin"); }
                         }
+                    }
+                }
+                Divider {}
+                Row {
+                    tight: root.tight;
+                    SettingRow {
+                        title: root.couch-app == "" ? "Open an app after sign-in" : root.couch-app;
+                        detail: root.offline ? "Choose a Windows app or shortcut outside this preview." :
+                            root.couch-app == "" ? "Choose a local app or a shortcut with your own launch options." :
+                            root.startup ? "Opens when you sign in to Windows." : "Paused. Resume to start PadRelay and this app at sign-in.";
+                        if root.couch-app != "" : KeyButton {
+                            title: root.couch-busy ? "Opening…" : "Open now"; primary: true;
+                            enabled: root.can-startup && !root.couch-busy;
+                            hit => { root.command("couch-open"); }
+                        }
+                        if root.couch-app != "" && !root.startup : KeyButton {
+                            title: "Resume"; enabled: root.can-startup && !root.couch-busy;
+                            hit => { root.command("startup"); }
+                        }
+                        if root.couch-app == "" || root.startup : KeyButton {
+                            title: root.couch-app == "" ? "Choose app" : "Change";
+                            primary: root.couch-app == ""; enabled: root.can-startup && !root.offline && !root.couch-busy;
+                            hit => { root.command("couch-choose"); }
+                        }
+                        if root.couch-app != "" : KeyButton {
+                            title: "Turn off"; enabled: root.can-startup && !root.couch-busy;
+                            hit => { root.command("couch-off"); }
+                        }
+                    }
+                    if root.couch-app != "" && root.startup : SettingRow {
+                        title: "Also open after unlock or wake";
+                        detail: root.couch-return && !root.couch-watching ? "Waiting for Windows to report unlocks…" : "";
+                        detail-color: Ink.amber;
+                        Switch {
+                            text: "Also open after unlock or wake"; value: root.couch-return;
+                            enabled: root.can-startup && !root.couch-busy;
+                            changed-to(_) => { root.command("couch-return"); }
+                        }
+                    }
+                    if root.couch-error != "" : Muted {
+                        text: root.couch-error; color: Ink.amber; wrap: word-wrap;
                     }
                 }
             }

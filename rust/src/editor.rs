@@ -1,4 +1,6 @@
 mod alerts;
+#[cfg(windows)]
+mod couch;
 mod diagnostics;
 mod dialog;
 mod find;
@@ -139,6 +141,8 @@ pub struct Editor {
     sounds: sounds::Panel,
     finder: locator::Finder,
     shell: shell::Shell,
+    #[cfg(windows)]
+    couch: couch::Couch,
     presence: presence::Presence,
     pointer: pointer::Pointer,
     version: version::Version,
@@ -222,6 +226,8 @@ impl Editor {
             alerts: Default::default(),
             finder: Default::default(),
             shell: shell::Shell::new(offline),
+            #[cfg(windows)]
+            couch: couch::Couch::new(!here && !after_update && !offline),
             presence: presence::Presence::new(here),
             pointer: Default::default(),
             repair: Default::default(),
@@ -844,6 +850,13 @@ impl Editor {
             "fix-signin-update" => self.fix_command(w, padrelay::health::Fix::SigninUpdate)?,
             "fix-signin-start" => self.fix_command(w, padrelay::health::Fix::SigninStart)?,
             "startup" => self.shell.toggle_startup(w)?,
+            #[cfg(windows)]
+            "wake-check" | "wake-enable" | "couch-choose" | "couch-off" | "couch-return"
+            | "couch-open"
+                if !self.shell.offline && w.get_page() == "settings" && w.get_section() == 3 =>
+            {
+                self.couch.command(w, cmd, &mut self.shell)
+            }
             "quit" => self.quit(w)?,
             _ if cmd == "settings" || cmd.starts_with("update-") => self.update_command(w, cmd)?,
             _ if cmd == "alerts" || cmd.starts_with("alert-") => self.alert_command(w, cmd)?,
@@ -1028,6 +1041,10 @@ impl Editor {
         self.sharing.tick(w);
         self.input_tick(w);
         self.shell_tick(w);
+        #[cfg(windows)]
+        if !self.shell.offline {
+            self.couch.tick(w, self.shell.tray.as_mut());
+        }
         self.presence_tick(w);
         self.pointer_tick(w);
         // Let the viewer follow a step in Steam without missing the next one.

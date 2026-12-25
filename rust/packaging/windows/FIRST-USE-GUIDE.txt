@@ -1,4 +1,4 @@
-PadRelay 2.2.0 - First-Use Guide
+PadRelay 2.3.0 - First-Use Guide
 ===================================================
 
 Start playing
@@ -116,6 +116,23 @@ If you cancel the download or decline the permission prompt, PadRelay is still
 installed. Choose Settings > Fix a problem > Check everything to try again.
 
 Silent Setup does not download the driver and does not start it.
+
+Start from the couch (experimental)
+-----------------------------------
+In Settings > Experimental, connect the Steam Controller or its USB puck.
+If Windows offers Enable wake, approve the prompt. Put the PC to sleep and
+press Steam to test it. Starting from a full shutdown requires motherboard
+support for USB power-on from S5 and standby power to the USB port.
+
+Use Choose app to pick a trusted local .exe or a .lnk shortcut to one.
+A shortcut keeps your launch options and Start in folder. Confirm the
+details and try Open now. If you used a portable preview, choose the app
+again in this installation. Windows still asks you to sign in as usual.
+
+This turns on Start with this PC. Turn off Also open after unlock or wake
+for sign-in only. Turn off next to the app forgets it and leaves PadRelay
+startup alone. To undo wake, clear Allow this device to wake the computer
+in the device's Power Management tab in Device Manager.
 
 Sign in with the controller (experimental)
 ------------------------------------------

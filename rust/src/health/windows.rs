@@ -10,9 +10,6 @@ use std::path::Path;
 
 use crate::health::{Line, State};
 
-#[cfg(windows)]
-mod wake;
-
 #[cfg(any(test, feature = "legacy-bridge"))]
 pub(crate) const BRIDGE_DLL_NAME: &str = "PadRelayBridge.dll";
 
@@ -186,7 +183,7 @@ pub(crate) fn scan_windows(_exe_dir: Option<&Path>) -> Vec<Line> {
         lines.push(signin_line);
     }
     lines.extend(evaluate_legacy(legacy_installed()));
-    lines.extend(wake::scan());
+    lines.extend(crate::wake::scan());
     lines
 }
 

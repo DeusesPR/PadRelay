@@ -448,11 +448,11 @@ mod windows_impl {
         }
     }
 
-    struct HkcuRunRegistry;
+    pub(in crate::tray) struct Hkcu(pub(in crate::tray) &'static str);
 
-    impl HkcuRunRegistry {
+    impl Hkcu {
         fn open(&self, access: u32, create: bool) -> Result<Option<KeyGuard>, String> {
-            let subkey = to_wide(WINDOWS_RUN_KEY);
+            let subkey = to_wide(self.0);
             let mut hkey: HKey = ptr::null_mut();
             let rc = unsafe {
                 if create {
@@ -476,14 +476,14 @@ mod windows_impl {
             }
             if rc != ERROR_SUCCESS {
                 return Err(format!(
-                    "failed to open Windows Run registry key (code {rc})"
+                    "failed to open Windows startup settings (code {rc})"
                 ));
             }
             Ok(Some(KeyGuard(hkey)))
         }
     }
 
-    impl RunRegistry for HkcuRunRegistry {
+    impl RunRegistry for Hkcu {
         fn get_string(&self, name: &str) -> Result<Option<String>, String> {
             let Some(guard) = self.open(KEY_QUERY_VALUE, false)? else {
                 return Ok(None);
@@ -574,16 +574,19 @@ mod windows_impl {
 
     pub(super) fn startup_enabled() -> bool {
         let exe = std::env::current_exe().ok();
-        windows_startup_enabled_with(&HkcuRunRegistry, exe.as_deref())
+        windows_startup_enabled_with(&Hkcu(WINDOWS_RUN_KEY), exe.as_deref())
     }
 
     pub(super) fn set_startup(enabled: bool) -> Result<(), String> {
         let exe = std::env::current_exe()
             .map_err(|e| format!("failed to resolve current executable path: {e}"))?;
-        let mut reg = HkcuRunRegistry;
+        let mut reg = Hkcu(WINDOWS_RUN_KEY);
         windows_set_startup_with(&mut reg, &exe, enabled)
     }
 }
+
+#[cfg(windows)]
+pub(super) use windows_impl::Hkcu;
 
 #[cfg(target_os = "linux")]
 mod linux_impl {

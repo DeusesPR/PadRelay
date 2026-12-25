@@ -11,6 +11,8 @@
 //!   Windows.
 
 mod conflicts;
+#[cfg(all(windows, feature = "editor"))]
+pub(crate) use conflicts::visit_processes;
 mod session;
 pub use session::Session;
 #[cfg(any(target_os = "linux", test))]

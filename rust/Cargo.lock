@@ -3061,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "padrelay"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "base64 0.22.1",
  "futures-lite",
@@ -3077,6 +3077,8 @@ dependencies = [
  "slint",
  "symphonia",
  "tempfile",
+ "windows",
+ "windows-sys 0.61.2",
  "x11rb",
  "zbus",
  "zeno",

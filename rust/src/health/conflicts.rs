@@ -287,6 +287,13 @@ fn read_bounded_bytes(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
 
 #[cfg(windows)]
 fn scan_windows_processes() -> Result<Vec<ConflictApp>, ()> {
+    let mut matcher = ConflictMatcher::new();
+    visit_processes(|_, name| matcher.observe(name))?;
+    Ok(matcher.results())
+}
+
+#[cfg(windows)]
+pub(crate) fn visit_processes(mut visit: impl FnMut(u32, &str)) -> Result<(), ()> {
     use std::ffi::c_void;
     use std::mem::size_of;
 
@@ -348,7 +355,6 @@ fn scan_windows_processes() -> Result<Vec<ConflictApp>, ()> {
         sz_exe_file: [0u16; MAX_PATH],
     };
 
-    let mut matcher = ConflictMatcher::new();
     let self_pid = std::process::id();
 
     let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
@@ -360,7 +366,7 @@ fn scan_windows_processes() -> Result<Vec<ConflictApp>, ()> {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.sz_exe_file.len());
             let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
-            matcher.observe(&name);
+            visit(entry.th32_process_id, &name);
         }
         entry.dw_size = size_of::<ProcessEntry32W>() as u32;
         ok = unsafe { Process32NextW(snapshot, &mut entry) };
@@ -371,5 +377,5 @@ fn scan_windows_processes() -> Result<Vec<ConflictApp>, ()> {
         return Err(());
     }
 
-    Ok(matcher.results())
+    Ok(())
 }

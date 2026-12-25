@@ -43,7 +43,7 @@ impl Args {
                 "verbose no-watch steam-input stdio",
             ),
             "validate" => (1, "", ""),
-            "sign-in" => (1, "", ""),
+            "sign-in" | "wake" => (1, "", ""),
             "export" => (1, "profile game", "sounds earlier"),
             "import" => (1, "game index", "apply sounds accept-warnings changes"),
             "preset" => (1, "profile game", "apply"),
@@ -153,6 +153,9 @@ mod tests {
             "sign-in",
             "sign-in enable --offline",
             "sign-in a b",
+            "wake",
+            "wake enable HID",
+            "wake enable --device keyboard",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

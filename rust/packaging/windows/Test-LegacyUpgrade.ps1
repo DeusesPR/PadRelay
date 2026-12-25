@@ -164,7 +164,8 @@ end;
     $leaf = Split-Path -Leaf $actual
     if ($actual -ne $root -or $leaf -notlike 'padrelay-legacy-upgrade-*' -or
         -not $actual.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or
-        (Get-Item -LiteralPath $actual).LinkType) {
+        (Get-Item -LiteralPath $actual).LinkType -or
+        (Get-ChildItem -LiteralPath $actual -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
         throw "Refusing to remove unexpected test folder $actual"
     }
     Remove-Item -LiteralPath $actual -Recurse -Force

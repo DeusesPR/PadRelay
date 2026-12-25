@@ -703,16 +703,17 @@ fn experimental_signin_release_is_manual_and_can_upgrade_to_stable() {
 }
 
 #[test]
-fn upgrade_feed_offers_2_2_0_to_earlier_releases() {
-    let tag = "padrelay-next-v2.2.0";
+fn upgrade_feed_offers_current_version_to_earlier_releases() {
+    let tag = concat!("padrelay-next-v", env!("CARGO_PKG_VERSION"));
     for names in [WINDOWS_FILES, LINUX_FILES] {
         let preview = "padrelay-next-v2.0.8-experimental.1";
         let body = list(vec![
             release(preview, false, true, files(preview, names[0])),
-            published("padrelay-next-v2.1.0", names[0]),
+            published("padrelay-next-v2.2.0", names[0]),
             published(tag, names[0]),
         ]);
         for current in [
+            "2.2.0",
             "2.1.0",
             "2.0.10",
             "2.0.9",

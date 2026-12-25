@@ -98,6 +98,14 @@ export component App inherits Window {
     in property <string> signin-action: "Turn on";
     in property <string> signin-status;
     in property <string> signin-error;
+    in property <string> wake-status;
+    in property <bool> wake-busy;
+    in property <bool> can-wake;
+    in property <string> couch-app;
+    in property <string> couch-error;
+    in property <bool> couch-return;
+    in property <bool> couch-busy;
+    in property <bool> couch-watching;
     in property <ReleaseInfo> release-info;
     in property <bool> update-ready;
     in property <bool> can-check;
@@ -466,6 +474,9 @@ export component App inherits Window {
                             show-signin: root.show-signin; signin-enabled: root.signin-enabled; signin-busy: root.signin-busy;
                             signin-can-change: root.signin-can-change; signin-removable: root.signin-removable;
                             signin-action: root.signin-action; signin-status: root.signin-status; signin-error: root.signin-error;
+                            wake-status: root.wake-status; wake-busy: root.wake-busy; can-wake: root.can-wake; couch-app: root.couch-app;
+                            couch-error: root.couch-error; couch-return: root.couch-return;
+                            couch-busy: root.couch-busy; couch-watching: root.couch-watching;
                             command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
                         }
                         if root.page == "manage" : GamesList {

@@ -2,7 +2,7 @@
 //! The service reads no user profile and detaches on unlock.
 
 #[cfg(windows)]
-mod manage;
+pub(crate) mod manage;
 #[cfg(any(windows, test))]
 pub(crate) mod pad;
 #[cfg(windows)]

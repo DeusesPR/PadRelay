@@ -24,6 +24,7 @@ const HELP: &str = r#"PadRelay · controller tools
   padrelay-next help | version | controls | profiles
   padrelay-next doctor | devices
   padrelay-next sign-in status | enable | disable
+  padrelay-next wake status | enable  (Windows)
   padrelay-next run [--max-players 1..4] [--no-watch] [--verbose] [--steam-input] [--stdio]
   padrelay-next launch -- PROGRAM [ARG ...]
   padrelay-next preview [--offline | --steam-input]
@@ -126,6 +127,10 @@ fn execute(args: Args) -> Result<String, CliError> {
         "preset" => Ok(document::preset(&args)?),
         "sign-in" => crate::signin::cli_command_code(&args.words[0])
             .map_err(|(code, message)| CliError { code, message }),
+        #[cfg(windows)]
+        "wake" => Ok(crate::wake::cli(&args.words[0])?),
+        #[cfg(not(windows))]
+        "wake" => Err("Controller wake setup requires Windows.".to_string().into()),
         "export" => {
             let doc = Document::open(&args, false)?;
             let dest = std::path::absolute(&args.words[0]).map_err(|e| e.to_string())?;

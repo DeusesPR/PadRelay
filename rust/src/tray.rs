@@ -9,6 +9,8 @@
 //!   no StatusNotifier host is available so window minimize remains usable.
 //!   Sign-in startup uses XDG autostart (`padrelay-next.desktop`).
 
+#[cfg(windows)]
+pub mod couch;
 mod startup;
 
 #[cfg(windows)]
@@ -17,7 +19,16 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod linux;
 
-/// Commands emitted by user interaction with the system tray icon or menu.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEvent {
+    Locked,
+    Unlocked,
+    Suspend,
+    Resume,
+}
+
+/// Menu commands and desktop events received by the tray window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Editor,
@@ -26,6 +37,8 @@ pub enum Command {
     Updates,
     Firmware,
     Startup,
+    #[cfg(windows)]
+    Session(SessionEvent),
     Quit,
 }
 
@@ -92,6 +105,8 @@ mod menu {
             Command::Updates => ("Check for _updates", None),
             Command::Firmware => ("Check _firmware in Steam…", None),
             Command::Startup => ("_Start with your computer", Some(state.startup)),
+            #[cfg(windows)]
+            Command::Session(_) => unreachable!("desktop events are never in the menu"),
             Command::Quit => ("_Quit", None),
         }
     }
@@ -215,6 +230,11 @@ impl Tray {
     #[cfg(all(target_os = "linux", feature = "editor"))]
     pub fn take_contrast(&self) -> Option<bool> {
         self.inner.take_contrast()
+    }
+
+    #[cfg(windows)]
+    pub fn watching_unlock(&self) -> bool {
+        self.inner.watching_unlock()
     }
 
     #[cfg(all(target_os = "linux", feature = "editor"))]

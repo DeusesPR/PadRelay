@@ -7,7 +7,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.2.0'
+    [string]$Version = '2.3.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,7 +71,8 @@ Assert-NotMatch $iss '(?m)^\[UninstallDelete\]' 'Installer must not have an [Uni
 Assert-NotMatch $iss '(?m)^\[UninstallRun\]' 'Installer must not have an [UninstallRun] section (must not remove the driver).'
 Assert-Match $iss 'if Step <> usPostUninstall' 'Sign-in cleanup is limited to uninstall.'
 Assert-Match $iss 'CompareText\(Command, Expected\) = 0\) then\s+RegDeleteValue\(HKCU, Key, ''PadRelay Next''\)' 'Uninstall must check this exact command.'
-Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 4) 'Only PadRelay Next cleanup and Legacy usbip-win2 preservation may delete registry values.'
+Assert-Match $iss 'RegDeleteValue\(HKCU, Key, ''PadRelay Next''\);\s+RegDeleteValue\(HKCU, ''Software\\PadRelay Next\\Couch'', ExpandConstant\(''\{app\}\\PadRelay-Next\.exe''\)\);\s+end;' 'Uninstall must forget only the startup app for this installation.'
+Assert-True ([regex]::Matches($iss, '(?i)RegDelete').Count -eq 5) 'Only PadRelay Next cleanup and Legacy usbip-win2 preservation may delete registry values.'
 Assert-Match $iss '(?s)procedure PreserveUsbipBeforeLegacyUninstall\(\);\s*begin\s*(?://[^\n]*\n\s*)*RegDeleteValue\(HKCU, LegacyAppKey, ''DriverVersion''\);\s*RegDeleteValue\(HKCU, LegacyAppKey, ''DriverUninstaller''\);\s*RegDeleteKeyIfEmpty\(HKCU, LegacyAppKey\);\s*end;' 'PreserveUsbipBeforeLegacyUninstall must only clear Legacy driver ownership.'
 Assert-NotMatch $iss 'SetupSettings\.ps1|RemoveOwnedDriver|UninstallString|RegWrite' 'Installer must not write settings or remove a driver.'
 Assert-NotMatch $iss 'PrivilegesRequiredOverridesAllowed|PrivilegesRequired=admin' 'PadRelay Setup must stay per-user.'

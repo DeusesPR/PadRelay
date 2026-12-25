@@ -33,6 +33,8 @@ pub mod transfer;
 pub mod tray;
 #[cfg(feature = "editor")]
 pub mod updates;
+#[cfg(windows)]
+pub mod wake;
 #[cfg(all(windows, feature = "legacy-bridge"))]
 mod windows_output;
 #[cfg(any(all(windows, not(feature = "legacy-bridge")), all(test, not(windows))))]

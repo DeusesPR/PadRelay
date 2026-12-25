@@ -73,7 +73,8 @@ $files
     $resolved = (Resolve-Path -LiteralPath $root).Path
     if ((Split-Path -Parent $resolved) -ne $parent -or
         (Split-Path -Leaf $resolved) -notmatch '^pr-check-[a-f0-9]{12}$' -or
-        (Get-Item -LiteralPath $resolved).LinkType) {
+        (Get-Item -LiteralPath $resolved).LinkType -or
+        (Get-ChildItem -LiteralPath $resolved -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
         throw 'Unexpected payload verification directory.'
     }
     Remove-Item -LiteralPath $resolved -Recurse -Force

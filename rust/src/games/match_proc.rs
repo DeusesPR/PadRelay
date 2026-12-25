@@ -336,7 +336,7 @@ pub fn process_open(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn win_executable(pid: u32) -> Option<PathBuf> {
+pub(crate) fn win_executable(pid: u32) -> Option<PathBuf> {
     use std::ffi::c_void;
 
     type Handle = *mut c_void;

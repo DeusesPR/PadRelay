@@ -6,7 +6,7 @@ const WTS_CURRENT_SERVER_HANDLE: *mut c_void = ptr::null_mut();
 const WTS_SESSION_INFO_EX: u32 = 25;
 const WTS_ACTIVE: i32 = 0;
 const WTS_SESSIONSTATE_LOCK: i32 = 0;
-#[cfg(test)]
+#[cfg(any(feature = "editor", test))]
 const WTS_SESSIONSTATE_UNLOCK: i32 = 1;
 const NO_SESSION: u32 = 0xFFFF_FFFF;
 
@@ -81,7 +81,7 @@ pub fn classify_wts_session(
     }
 }
 
-fn query_session_ex(session_id: u32) -> Option<ConsoleState> {
+fn query_session_ex(session_id: u32) -> Option<(ConsoleState, i32)> {
     let mut ptr_buf: *mut c_void = ptr::null_mut();
     let mut bytes: u32 = 0;
     // SAFETY: out parameters are valid and freed by WtsMemory guard.
@@ -104,10 +104,10 @@ fn query_session_ex(session_id: u32) -> Option<ConsoleState> {
         return None;
     }
     let has_user = info.data.user_name[0] != 0;
-    Some(classify_wts_session(
-        info.data.session_state,
-        info.data.session_flags,
-        has_user,
+    let flags = info.data.session_flags;
+    Some((
+        classify_wts_session(info.data.session_state, flags, has_user),
+        flags,
     ))
 }
 
@@ -118,14 +118,29 @@ pub fn query_console_state() -> ConsoleState {
     if session == NO_SESSION {
         return ConsoleState::NoConsole;
     }
-    query_session_ex(session).unwrap_or(ConsoleState::SignInOrLocked)
+    query_session_ex(session).map_or(ConsoleState::SignInOrLocked, |(state, _)| state)
 }
 
 pub fn current_session_id() -> Option<u32> {
+    process_session_id(unsafe { GetCurrentProcessId() })
+}
+
+pub(crate) fn process_session_id(pid: u32) -> Option<u32> {
     let mut id: u32 = 0;
-    // SAFETY: writes a single DWORD for current PID.
-    let ok = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut id) };
+    // SAFETY: writes a single DWORD for the supplied PID.
+    let ok = unsafe { ProcessIdToSessionId(pid, &mut id) };
     (ok != 0).then_some(id)
+}
+
+#[cfg(feature = "editor")]
+pub(crate) fn owns_unlocked_console() -> bool {
+    let Some(session) = current_session_id() else {
+        return false;
+    };
+    session != 0
+        && session == unsafe { WTSGetActiveConsoleSessionId() }
+        // Unknown flags must neither start an app nor change the service's input routing.
+        && query_session_ex(session) == Some((ConsoleState::Unlocked, WTS_SESSIONSTATE_UNLOCK))
 }
 
 /// True only when another active Windows user owns the physical console.
@@ -141,6 +156,10 @@ mod tests {
 
     #[test]
     fn session_classification_handles_prelogin_lock_and_unlock() {
+        assert_eq!(
+            classify_wts_session(WTS_ACTIVE, -1, true),
+            ConsoleState::Unlocked
+        );
         assert_eq!(
             classify_wts_session(WTS_ACTIVE, WTS_SESSIONSTATE_UNLOCK, false),
             ConsoleState::SignInOrLocked

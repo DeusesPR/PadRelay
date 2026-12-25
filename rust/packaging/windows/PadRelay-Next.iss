@@ -8,10 +8,10 @@
   #define RepoRoot "..\..\.."
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.2.0"
+  #define AppVersion "2.3.0"
 #endif
 #ifndef VersionInfoVersion
-  #define VersionInfoVersion "2.2.0.0"
+  #define VersionInfoVersion "2.3.0.0"
 #endif
 
 [Setup]
@@ -882,4 +882,5 @@ begin
   if RegQueryStringValue(HKCU, Key, 'PadRelay Next', Command) and
      (CompareText(Command, Expected) = 0) then
     RegDeleteValue(HKCU, Key, 'PadRelay Next');
+  RegDeleteValue(HKCU, 'Software\PadRelay Next\Couch', ExpandConstant('{app}\PadRelay-Next.exe'));
 end;

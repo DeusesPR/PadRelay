@@ -1,4 +1,4 @@
-# PadRelay for Linux · 2.2.0
+# PadRelay for Linux · 2.3.0
 
 PadRelay maps a 2026 Steam Controller to Xbox controls, a keyboard or a mouse on x86-64 Linux. It is packaged as **padrelay-next**. The PadRelay Legacy Linux package, its menu entry, its udev rules, and its user service stay in place.
 
@@ -64,7 +64,7 @@ The Linux kernel tests exercise four virtual controllers, keyboard, mouse and th
 
 ## Source and licenses
 
-`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.2.0`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
+`SOURCE-REVISION.txt` records the PadRelay commit, the package version `2.3.0`, and the pinned SDL revision. `NOTICE-LINUX.md` and the `licenses` directory carry the GPL text, project credits, SDL and HIDAPI notices, and the Rust component list.
 
 This binary is GPL-3.0-only because it includes Slint under GPL-3.0-only. PadRelay project source is GPL-3.0-or-later. SDL3 in this package is the patched shared library built beside the executable, under the zlib license.
 

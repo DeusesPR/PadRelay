@@ -5,7 +5,7 @@ param(
     [string]$InputDir,
     [string]$OutDir,
     [switch]$VerifyFiles,
-    [string]$Version = '2.2.0'
+    [string]$Version = '2.3.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -283,7 +283,8 @@ try {
         $actual = (Resolve-Path -LiteralPath $stageDir).Path
         if ((Split-Path -Parent $actual) -ne $resolvedOutDir -or
             (Split-Path -Leaf $actual) -notmatch '^\.s-[0-9a-f]{8}$' -or
-            (Get-Item -LiteralPath $actual).LinkType) {
+            (Get-Item -LiteralPath $actual).LinkType -or
+            (Get-ChildItem -LiteralPath $actual -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
             throw "Unexpected staging folder $actual"
         }
         Remove-Item -LiteralPath $stageDir -Recurse -Force

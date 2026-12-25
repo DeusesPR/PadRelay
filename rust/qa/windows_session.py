@@ -42,7 +42,7 @@ def stage_sources(directory, prepare=None):
     return stage
 
 
-def build(directory, prepare=None):
+def build(directory, prepare=None, *, mock_startup=True):
     stage = stage_sources(directory, prepare)
 
     def replace(path, old, new):
@@ -63,11 +63,12 @@ def build(directory, prepare=None):
             claim_within(&format!("{LIVE}.QA.{hash:x}"), activate, settle)
         }""",
     )
-    replace(
-        "editor/shell.rs",
-        "(Tray::start().ok(), tray::startup_enabled())",
-        "(Tray::start().ok(), false)",
-    )
+    if mock_startup:
+        replace(
+            "editor/shell.rs",
+            "(Tray::start().ok(), tray::startup_enabled())",
+            "(Tray::start().ok(), false)",
+        )
     # Windows returns NULL for the foreground HWND on an inactive desktop.
     # Simulate only that lookup when app_switch has supplied a second window.
     # The ownership check, minimize, popup and reactivation still use Win32.

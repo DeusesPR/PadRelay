@@ -59,8 +59,8 @@ static class StandIn {
     function Start-StandIn([string]$Path, [string]$Arguments) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
         Copy-Item -LiteralPath $standExe -Destination $Path -Force
-        if ($Arguments) { Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru }
-        else { Start-Process -FilePath $Path -PassThru }
+        if ($Arguments) { Start-Process -WindowStyle Hidden -FilePath $Path -ArgumentList $Arguments -PassThru }
+        else { Start-Process -WindowStyle Hidden -FilePath $Path -PassThru }
     }
     $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next.exe') ''                       # 0 desktop app
     $stand += Start-StandIn (Join-Path $appDir 'PadRelay-Next-CLI.exe') 'run'                # 1 CLI session
@@ -242,7 +242,8 @@ end;
     $leaf = Split-Path -Leaf $actual
     if ($actual -ne $root -or $leaf -notlike 'padrelay-close-running-*' -or
         -not $actual.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or
-        (Get-Item -LiteralPath $actual).LinkType) {
+        (Get-Item -LiteralPath $actual).LinkType -or
+        (Get-ChildItem -LiteralPath $actual -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
         throw "Refusing to remove unexpected test folder $actual"
     }
     Remove-Item -LiteralPath $actual -Recurse -Force

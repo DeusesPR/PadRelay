@@ -1,6 +1,6 @@
 [package]
 name = "padrelay"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 publish = false
 default-run = "padrelay"
@@ -28,6 +28,10 @@ png = { version = "0.18", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", features = ["extra_traits"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Power"] }
+windows = { version = "0.62.2", optional = true, features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Environment", "Win32_UI_Shell_Common"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-lite = { version = "2", optional = true }
 zbus = { version = "5", optional = true }
@@ -37,7 +41,7 @@ x11rb = { version = "0.13", features = ["xinput"], optional = true }
 default = ["editor"]
 # Optional comparison build for Windows, using the existing VIIPER DLL.
 legacy-bridge = []
-editor = ["dep:zeno", "dep:semver", "dep:slint", "dep:i-slint-core", "dep:rfd", "dep:png", "dep:futures-lite", "dep:zbus", "dep:x11rb", "dep:symphonia"]
+editor = ["dep:zeno", "dep:semver", "dep:slint", "dep:i-slint-core", "dep:rfd", "dep:png", "dep:futures-lite", "dep:zbus", "dep:x11rb", "dep:symphonia", "dep:windows"]
 
 
 [[bin]]

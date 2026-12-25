@@ -33,7 +33,7 @@ If a game reacts twice to one press, see [Prevent double input](rust/README.md#p
 - **[Aim with gyro](rust/README.md#choose-when-gyro-is-active)** or [a touchpad](rust/README.md#aim-with-the-mouse), as a mouse or a stick.
 - **[Give each game its own controls](rust/README.md#switch-between-a-game-and-the-editor)** and [share a layout](rust/README.md#switch-computers-or-bring-over-a-layout) between Windows and Linux.
 - **Play with four controllers**, each with its own controls.
-- **Stay on the couch.** Under **Settings → Experimental**, the controller can [work PadRelay’s window](rust/README.md#use-padrelay-with-the-controller-experimental) and [sign in to Windows](rust/README.md#windows-sign-in-and-lock-screen-experimental).
+- **Stay on the couch.** Under **Settings → Experimental**, the controller can [work PadRelay’s window](rust/README.md#use-padrelay-with-the-controller-experimental) and [sign in to Windows](rust/README.md#windows-sign-in-and-lock-screen-experimental). On supported Windows PCs, [wake from sleep and open your own app or shortcut](rust/README.md#start-playing-from-the-couch-experimental).
 
 PadRelay leaves the controller’s firmware alone. Quit it and the controller works with Steam as before.
 

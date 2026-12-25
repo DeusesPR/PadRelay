@@ -85,9 +85,15 @@ impl Shell {
         if self.offline || !w.get_can_startup() {
             return Err("Starting with your computer isn't available here.".into());
         }
-        tray::set_startup(!self.startup)?;
+        let requested = !self.startup;
+        tray::set_startup(requested)?;
         self.startup = tray::startup_enabled();
         w.set_startup(self.startup);
+        if self.startup != requested {
+            return Err(
+                "Couldn’t verify PadRelay’s startup setting. Check your startup apps.".into(),
+            );
+        }
         w.set_done(
             if self.startup {
                 "PadRelay starts with your computer"
@@ -185,6 +191,11 @@ impl Editor {
                 self.updates_from_tray(w, cmd == Command::Firmware)
             }
             Command::Startup => self.shell.toggle_startup(w),
+            #[cfg(windows)]
+            Command::Session(event) => {
+                self.couch.session(event);
+                Ok(())
+            }
             Command::Quit => self.quit(w),
         }
     }

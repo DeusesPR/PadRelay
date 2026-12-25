@@ -354,9 +354,9 @@ unsafe extern "system" {
     fn IsIconic(window: isize) -> i32;
 }
 
-struct ComGuard(bool);
+pub(crate) struct ComGuard(bool);
 impl ComGuard {
-    fn init_sta() -> Self {
+    pub(crate) fn init_sta() -> Self {
         // SAFETY: paired with CoUninitialize only when CoInitializeEx succeeds (>= 0).
         let hr = unsafe {
             CoInitializeEx(
@@ -468,7 +468,7 @@ fn file_digest(path: &Path) -> Result<[u8; 32], String> {
     Ok(hasher.finalize().into())
 }
 
-fn validate_pe_header(path: &Path) -> Result<(), String> {
+pub(crate) fn validate_pe_header(path: &Path) -> Result<(), String> {
     verify_regular_non_reparse_file(path)?;
     let mut header = [0u8; 2];
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -596,12 +596,16 @@ pub(crate) fn status() -> Status {
 }
 
 pub(crate) fn is_elevated() -> bool {
+    elevation() == Some(true)
+}
+
+pub(crate) fn elevation() -> Option<bool> {
     let mut token: Handle = ptr::null_mut();
     // SAFETY: current process pseudo-handle does not require closing; token handle closed by WinHandle.
     if unsafe { OpenProcessToken(GetCurrentProcess() as Handle, TOKEN_QUERY, &mut token) } == 0
         || token.is_null()
     {
-        return false;
+        return None;
     }
     let _guard = WinHandle(token);
     let mut elevated: u32 = 0;
@@ -615,10 +619,10 @@ pub(crate) fn is_elevated() -> bool {
             &mut returned,
         )
     };
-    ok != 0 && elevated != 0
+    (ok != 0).then_some(elevated != 0)
 }
 
-fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
+pub(crate) fn elevated_cli(command: &'static str, owner_hwnd: isize) -> Result<u32, String> {
     let dir = current_source_dir()?;
     let cli = dir.join("PadRelay-Next-CLI.exe");
     verify_regular_non_reparse_file(&cli)?;
@@ -639,7 +643,7 @@ fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
     };
     let verb = wide("runas");
     let file = wide(clean_cli);
-    let params = wide(&format!("sign-in {action}"));
+    let params = wide(command);
     let work_dir = wide(clean_dir);
     let mut sei = ShellExecuteInfoW {
         cb_size: size_of::<ShellExecuteInfoW>() as u32,
@@ -686,6 +690,16 @@ fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
             last_win32()
         ));
     }
+    Ok(code)
+}
+
+fn run_elevated_cli(action: &str, owner_hwnd: isize) -> Result<Status, String> {
+    let command = match action {
+        "enable" => "sign-in enable",
+        "disable" => "sign-in disable",
+        _ => return Err("Unknown sign-in action.".into()),
+    };
+    let code = elevated_cli(command, owner_hwnd)?;
     if code != 0 {
         return Err(decode_exit_code(action, code));
     }

@@ -26,6 +26,8 @@ mod watch;
 pub use match_proc::{Focus, Matcher};
 #[cfg(windows)]
 pub use match_proc::{foreground_pid, process_open};
+#[cfg(all(windows, feature = "editor"))]
+pub(crate) use match_proc::{normalize_windows_path, win_executable};
 pub use watch::{Matching, Players};
 mod select;
 #[cfg(all(target_os = "linux", feature = "editor"))]

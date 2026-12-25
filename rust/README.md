@@ -186,15 +186,30 @@ After a PadRelay update, the service in Program Files may still be running the e
 
 The isolated `PadRelaySignIn` service runs from `C:\Program Files\PadRelay-Next\service` and never loads user profiles or macros. You can also run `PadRelay-Next-CLI.exe sign-in status`, `enable` or `disable`.
 
+### Start playing from the couch (Experimental)
+
+In Windows, open **Settings → Experimental**. You can use each part separately.
+
+1. **Wake from sleep with the Steam button** checks connected Steam Controller hardware when you open the page. Plug the puck directly into a motherboard USB port and choose **Check again** if needed. When Windows offers a wake control, choose **Enable wake** and approve the Windows prompt. PadRelay checks the matching devices again before reporting the result. It leaves unrelated keyboards, mice, USB hubs and power plans alone.
+2. **Use the controller to sign in to Windows** enables [controller input at the Windows lock screen](#windows-sign-in-and-lock-screen-experimental). You enter your own PIN or password. PadRelay never saves it. Keep a keyboard nearby for the first test.
+3. Under **Open an app after sign-in**, select **Choose app**. Pick a trusted local Windows app (`.exe`) or a shortcut (`.lnk`) to one. Check its target and launch options before you confirm. This also enables **Start with this PC** if needed. Disable the other app’s own Windows startup option to avoid two launch requests.
+4. Use **Open now** to test your choice. Turn off **Also open after unlock or wake** if you only want the app at sign-in. With it on, PadRelay also opens the app after you unlock Windows or wake without a lock screen, including with a keyboard.
+
+You can choose a game launcher, media center, your own app or, for example, [Playnite Fullscreen](https://api.playnite.link/docs/manual/gettingStarted/playniteFullscreenMode.html). Nothing else needs to be installed for app selection.
+
+- For a plain app, PadRelay tries to bring an existing window forward. Windows can limit focus changes.
+- To keep your own setup, choose a Windows shortcut with the launch options and **Start in** folder you use. A shortcut sends that command each time, even when its target is already running. This can reopen an app that hides in the system tray. Choose the shortcut again if you change its target, arguments or working folder. Only local, non-elevated Windows executables are supported.
+- **Change** selects another app. **Turn off** forgets the choice. Disabling **Start with this PC** pauses automatic opening. Use **Resume** to turn startup back on. The setting belongs to this Windows account and installation. If you used a portable preview, choose the app again in the installed copy. Shared layouts cannot set it.
+
 ### Wake a Windows PC from sleep
 
 Connect the controller and open **Settings → Fix a problem → Check everything**. Look for **Wake from sleep** next to your connection. This read-only check uses [Windows device power information](https://learn.microsoft.com/en-us/windows/win32/power/device-power-management). A missing entry means PadRelay could not match a device. A wake-enabled entry means Windows has enabled wake for a matching device. Only a sleep test confirms whether the Steam button works.
 
 1. Start with the puck plugged directly into a motherboard USB port. A wired controller can use USB wake too. Bluetooth depends on the PC's radio and driver.
-2. If Windows offers a wake setting, check **Device Manager → device properties → Power Management → Allow this device to wake the computer** on the matching device. The PC must supply standby power to the port and support [USB wake](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/remote-wakeup-of-usb-devices).
+2. The PC must supply standby power to the port and support [USB wake](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/remote-wakeup-of-usb-devices). Wake is a Windows device setting and stays in effect if you remove PadRelay. To undo it, clear **Device Manager → device properties → Power Management → Allow this device to wake the computer** on the matching device.
 3. Choose **Sleep**, wait for the PC to settle, then press **Steam**. Keep the PC's power button within reach for the first test. After waking, `powercfg /lastwake` can help identify what woke Windows.
 
-After a full shutdown, PadRelay is no longer running. Power-on from that state requires separate firmware or hardware support.
+**Starting after a full shutdown** needs motherboard support, standby power to the USB port and a compatible receiver. Check your motherboard manual for USB power-on from S5. Windows cannot verify that the Steam button will start the machine from that state. PadRelay leaves the BIOS alone. If the board supports it, save your work, try a full shutdown and test the button separately. Otherwise use Sleep.
 
 On Windows, PadRelay 2's installer automatically detects an older **PadRelay Legacy** installation and offers to remove it cleanly (keeping your Legacy profiles in `%APPDATA%\PadRelay` and keeping `usbip-win2` installed) so only one copy of PadRelay is installed. If you keep it, PadRelay asks once whether to remove it, and **Check everything → Remove Legacy** does it later.
 
