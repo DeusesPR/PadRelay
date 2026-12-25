@@ -22,7 +22,7 @@ PadRelay prepares the Xbox controller and asks its local service to keep other a
 
 If one press still does two things, choose only **Xbox 360 Controller** in the game. If that isn’t enough, the same page can start a native game for you. For Steam and Proton games, choose **Copy the text** and follow the steps there. Remove the text before moving or uninstalling PadRelay.
 
-A corner message such as **Pad 1 connected** identifies a controller that joins during play. To open PadRelay with the Steam button, choose **Steam → PC → Open PadRelay**. The same button goes back to the game. If your game stays in front, keep playing or switch with **Alt+Tab**.
+A corner message such as **Pad 1 connected** identifies a controller that joins during play. To open PadRelay with the Steam button, choose **Controls → Quick setup → Steam button → Open PadRelay**. The same button goes back to the game. If your game stays in front, keep playing or switch with **Alt+Tab**.
 
 ## Device permissions
 
@@ -38,9 +38,9 @@ A per-user `./install.sh` copies the editor into your account and does not chang
 
 1. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
 2. Choose **Test controls** and press a button. **Movement** shows the sticks and triggers, and **Speed** shows live events. Games don’t get these presses.
-3. Click a button on the picture, or choose **Press to pick** and press it. Choose what it should do. **Undo** takes back one step at a time.
+3. Click a button on the picture, or choose **Pick with controller** (**Press to pick** in a small window) and press it. Choose what it should do. **Undo** takes back one step at a time.
 4. The **…** menu next to **Test controls** has button sets, ready-made controls and sharing. You can open a Windows or Linux layout or a Steam file and see what changes before you use it.
-5. **Settings** has calibration, sounds, players, themes, updates, starting with your PC and a check of the whole setup.
+5. Open **Settings → App & updates** to check for updates, change the theme or start PadRelay with your PC.
 
 If you turn on **Start with this PC**, turn it off before removing the app. Your controls remain on this computer.
 

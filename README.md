@@ -15,7 +15,7 @@ Remap every button, aim with gyro and give each game its own controls. Free for 
 | **Fedora** x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.rpm) |
 | **Other Linux** x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.tar.gz) · [How to set it up](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-**PadRelay 2.2.0** saves changes automatically. Use **Undo** to take a change back.
+In **PadRelay 2.3.0**, open **Controls → Quick setup → Steam button** to open PadRelay, use an overlay or launch an app on Windows. Changes save automatically. Use **Undo** to take a change back.
 
 Already have it? Open **Settings → App & updates → Check now**. In 2.2, look under **Settings → PadRelay**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
 

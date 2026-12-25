@@ -36,6 +36,7 @@
     <category>HardwareSettings</category>
   </categories>
   <releases>
+    <release version="2.3.0" date="2026-12-25" type="stable"/>
     <release version="2.2.0" date="2026-12-24" type="stable"/>
     <release version="2.1.0" date="2026-12-23" type="stable"/>
     <release version="2.0.10" date="2026-12-19" type="stable"/>
