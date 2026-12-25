@@ -551,6 +551,14 @@ fn export(
     older: bool,
     w: &App,
 ) -> Result<(), String> {
+    if selection.layout.has_apps()
+        && !confirm(
+            "Save without local apps?",
+            "App buttons will be unassigned in the file. Your own buttons will stay the same.",
+        )
+    {
+        return Ok(());
+    }
     let changes = if older {
         selection.layout.earlier_changes()
     } else {

@@ -106,6 +106,7 @@ struct LayerSpec {
     toggle: bool,
     hold_ms: u16,
     overrides: [Option<Binding>; INPUTS.len()],
+    apps: Apps,
     axes: [Option<Axis>; axis::N],
     cue: Cue,
 }
@@ -150,8 +151,34 @@ impl LayerSpec {
     }
 }
 
+/// Only the private library stores a local target. Never store shortcut arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppTarget {
+    pub(crate) source: PathBuf,
+    pub(crate) fingerprint: [u8; 32],
+}
+
+impl AppTarget {
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+    pub fn label(&self) -> String {
+        self.source
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .take(48)
+            .collect()
+    }
+}
+
+type Apps = BTreeMap<usize, AppTarget>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    apps: Apps,
     reduction: u8,
     axes: [Axis; axis::N],
     base: [Binding; INPUTS.len()],
@@ -166,6 +193,7 @@ impl Default for Layout {
         }
         Self {
             base,
+            apps: Apps::new(),
             reduction: 0,
             axes: std::array::from_fn(Axis::stock),
             layers: Vec::new(),
@@ -483,14 +511,51 @@ impl Layout {
             })
     }
 
+    pub fn app(&self, layer: usize, source: usize) -> Option<&AppTarget> {
+        if self.digital(layer, source).output != actions::OPEN_APP {
+            return None;
+        }
+        if layer > 0 && self.layers[layer - 1].overrides[source].is_some() {
+            self.layers[layer - 1].apps.get(&source)
+        } else {
+            self.apps.get(&source)
+        }
+    }
+
+    pub fn has_apps(&self) -> bool {
+        !self.apps.is_empty() || self.layers.iter().any(|l| !l.apps.is_empty())
+    }
+
+    pub fn assign_app(&mut self, layer: usize, source: usize, app: AppTarget) {
+        if source >= INPUTS.len() || layer >= self.layer_count() || self.reserves_button(source) {
+            return;
+        }
+        self.assign_action(
+            layer,
+            source,
+            Binding {
+                output: actions::OPEN_APP,
+                ..Default::default()
+            },
+        );
+        let apps = if layer == 0 {
+            &mut self.apps
+        } else {
+            &mut self.layers[layer - 1].apps
+        };
+        apps.insert(source, app);
+    }
+
     pub fn set_digital(&mut self, layer: usize, source: usize, binding: Binding) {
         if source >= INPUTS.len() || self.reserves_button(source) {
             return;
         }
         let binding = sanitize_binding(binding);
         if layer == 0 {
+            self.apps.remove(&source);
             self.base[source] = binding;
         } else if let Some(spec) = self.layers.get_mut(layer - 1) {
+            spec.apps.remove(&source);
             spec.overrides[source] = Some(binding);
         }
     }
@@ -543,12 +608,14 @@ impl Layout {
             return;
         }
         if layer == 0 {
+            self.apps.remove(&source);
             self.base[source] = if self.reserves_button(source) {
                 Binding::default()
             } else {
                 default_digital(source)
             };
         } else if let Some(spec) = self.layers.get_mut(layer - 1) {
+            spec.apps.remove(&source);
             spec.overrides[source] = None;
         }
     }
@@ -624,6 +691,7 @@ impl Layout {
             toggle: switch.toggle,
             hold_ms: switch.hold_ms,
             overrides: [None; INPUTS.len()],
+            apps: Apps::new(),
             axes: [None; axis::N],
             cue: Cue::default(),
         });
@@ -1012,7 +1080,7 @@ fn binding_from_file(source_name: &str, file: BindingFile) -> Result<Binding, St
     if actions::is_padrelay(also)
         || (actions::is_padrelay(output) && (mode != Mode::Held || also != 0))
     {
-        return Err("PadRelay actions (Open PadRelay editor, On-Screen Keyboard, Open Steam Big Picture) need a normal press with no other action.".into());
+        return Err("PadRelay actions need a normal press with no other action.".into());
     }
     let rate = match mode {
         Mode::Rapid | Mode::RapidToggle => {
@@ -1595,6 +1663,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn app_buttons_follow_sets_and_never_leave_private_preferences() {
+        let target = |n| AppTarget {
+            source: PathBuf::from(format!(r"C:\Local\Private {n}.lnk")),
+            fingerprint: [n; 32],
+        };
+        let mut profile = crate::profiles::Profile::default();
+        let l = &mut profile.layout;
+        l.assign_app(0, 10, target(1));
+        assert!(!l.needs_v2());
+        assert!(l.earlier_changes().is_empty());
+        let layer = l.add_layer("Shift", 15, false, 0).unwrap();
+        assert_eq!(l.app(layer, 10), Some(&target(1)));
+        l.assign_app(layer, 10, target(2));
+        let json = serde_json::to_vec(&profile).unwrap();
+        let mut restored: crate::profiles::Profile = serde_json::from_slice(&json).unwrap();
+        assert_eq!(profile, restored);
+        let l = &mut restored.layout;
+        let shared = l
+            .portable_json("For friends".into(), BTreeMap::new())
+            .unwrap();
+        assert!(
+            !shared.contains("Private")
+                && !shared.contains("open-app")
+                && !shared.contains("fingerprint")
+        );
+        let read = Layout::decode(shared.as_bytes()).unwrap();
+        assert_eq!(read.digital(0, 10).output, 0);
+        assert_eq!(read.digital(layer, 10).output, 0);
+        assert!(!read.has_apps());
+        assert!(shared.contains(FORMAT));
+        assert!(!l.for_earlier_versions().has_apps());
+        assert!(Layout::decode(br#"{"format":"padrelay-layout-2","Profile":{"bindings":{"guide":{"output":"open-app","mode":"held"}}}}"#).is_err());
+        l.reset_digital(layer, 10);
+        assert_eq!(l.app(layer, 10), Some(&target(1)));
+        l.assign_app(layer, 10, target(3));
+        l.remove_layer(layer);
+        l.set_digital(0, 10, Binding::default());
+        assert!(!l.has_apps());
+        let mut damaged: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        damaged["apps"]["10"] = serde_json::json!("missing");
+        let recovered: crate::profiles::Profile = serde_json::from_value(damaged).unwrap();
+        assert!(recovered.layout.app(0, 10).is_none());
+        assert_eq!(recovered.layout.app(layer, 10), Some(&target(2)));
+    }
+
+    #[test]
     fn constants_have_exact_lengths_and_order() {
         assert_eq!(INPUTS.len(), 48);
         assert_eq!(INPUTS[0], "a");
@@ -1610,7 +1724,7 @@ mod tests {
         assert_eq!(INPUTS[40], "ls-up");
         assert_eq!(INPUTS[47], "rs-right");
 
-        assert_eq!(OUTPUTS.len(), 150);
+        assert_eq!(OUTPUTS.len(), 151);
         assert_eq!(OUTPUTS[0], "");
         assert_eq!(OUTPUTS[1], "a");
         assert_eq!(OUTPUTS[15], "right");

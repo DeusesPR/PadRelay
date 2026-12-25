@@ -106,6 +106,9 @@ fn preface(p: &Proposal) -> Vec<ReviewLine> {
             Note,
         ));
     }
+    if l.has_apps() {
+        rows.push(item("Local apps", "App buttons are unassigned in saved copies and shared files. Their paths stay on this PC.", Note));
+    }
     if l.uses_big_picture() {
         rows.push(item(
             "Steam Big Picture",

@@ -8,6 +8,10 @@ pub const LEGACY_END: u8 = 139;
 pub const KEYBOARD_END: u8 = 148;
 pub const TOGGLE_OSK: u8 = 148;
 pub const OPEN_BIG_PICTURE: u8 = 149;
+pub const OPEN_APP: u8 = 150;
+// Store overlay shortcuts as editable key pairs, just like keyboard capture.
+pub const STEAM_OVERLAY: (u8, u8) = (29, 31);
+pub const GAME_BAR: (u8, u8) = (53, 139);
 pub const XBOX_MASK: u64 = (1 << 18) - 2;
 
 pub const fn is_mouse(id: u8) -> bool {
@@ -19,7 +23,7 @@ pub const fn is_keyboard(id: u8) -> bool {
 }
 
 pub const fn is_padrelay(id: u8) -> bool {
-    id == EDITOR || id == TOGGLE_OSK || id == OPEN_BIG_PICTURE
+    id == EDITOR || id == TOGGLE_OSK || id == OPEN_BIG_PICTURE || id == OPEN_APP
 }
 
 pub const fn is_desktop(id: u8) -> bool {
@@ -32,7 +36,7 @@ pub const fn is_v2_only(id: u8) -> bool {
 
 macro_rules! actions {
     ($(($id:literal, $label:literal, $vk:literal)),+ $(,)?) => {
-        pub const IDS: [&str; 150] = [$($id),+];
+        pub const IDS: [&str; 151] = [$($id),+];
         pub const LABELS: [&str; IDS.len()] = [$($label),+];
         pub const VKS: [u8; IDS.len()] = [$($vk),+];
     };
@@ -189,6 +193,7 @@ actions! {
     ("key-179", "Key Media Play/Pause", 179),
     ("toggle-osk", "On-Screen Keyboard (Windows)", 0),
     ("open-big-picture", "Open Steam Big Picture", 0),
+    ("open-app", "Open local app", 0),
 }
 
 pub fn index(id: &str) -> Option<u8> {
@@ -260,6 +265,10 @@ mod tests {
     #[test]
     fn action_ids_cross_word_boundaries_without_collisions() {
         assert_eq!(&IDS[..18], &crate::layout::OUTPUTS[..18]);
+        assert_eq!(IDS[OPEN_APP as usize], "open-app");
+        for ((key, modifier), keys) in [(STEAM_OVERLAY, (9, 160)), (GAME_BAR, (71, 91))] {
+            assert_eq!((VKS[key as usize], VKS[modifier as usize]), keys);
+        }
         assert_eq!(IDS[EDITOR as usize], "open-editor");
         assert_eq!(IDS[TOGGLE_OSK as usize], "toggle-osk");
         assert_eq!(IDS[OPEN_BIG_PICTURE as usize], "open-big-picture");

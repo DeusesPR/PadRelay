@@ -17,7 +17,7 @@ Remap every button, aim with gyro and give each game its own controls. Free for 
 
 **PadRelay 2.2.0** saves changes automatically. Use **Undo** to take a change back.
 
-Already have it? Open **Settings → PadRelay → Check now**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
+Already have it? Open **Settings → App & updates → Check now**. In 2.2, look under **Settings → PadRelay**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
 
 ## Start playing
 

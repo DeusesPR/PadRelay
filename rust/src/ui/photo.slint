@@ -46,7 +46,7 @@ export struct Point {
 component Tag inherits Rectangle {
     in property <string> text;
     in property <bool> shortcut;
-    width: min(112px, caption.preferred-width + 14px);
+    width: min(176px, caption.preferred-width + 14px);
     height: 19px; border-radius: 7px;
     background: Ink.high ? Ink.base : shortcut ? #83b9ff : Ink.coral;
     border-width: Ink.high ? 1px : 0px; border-color: shortcut ? Ink.mint : Ink.coral;
@@ -233,17 +233,18 @@ export component Photo inherits Rectangle {
                     accessible-role: none;
                 }
             }
-            // Beside a paddle, below everything else. The bumpers are on both
-            // pictures and only need one tag.
+            // Keep the outlines, but label just one assignment so nearby buttons stay visible.
             for p in root.points : Rectangle {
                 private property <bool> paddle: p.id >= 15 && p.id <= 18;
-                visible: p.note != "" && !(p.id == 24 || p.id == 25) && (root.front || (p.id != 4 && p.id != 5));
+                visible: p.id == (root.near >= 0 ? root.near : root.chosen) && p.note != "" &&
+                    !(p.id == 24 || p.id == 25) && (root.front || (p.id != 4 && p.id != 5));
                 x: stage.width * (p.cx + (self.paddle ? (p.cx > 400 ? -25 : 25) : 0)) / 800;
                 y: stage.width * (p.cy + (self.paddle || p.id == 20 || p.id == 21 ? 0 : 24)) / 800;
                 width: 0px; height: 0px;
                 if parent.visible : Tag {
                     text: p.note; shortcut: p.switcher;
-                    x: !parent.paddle ? -self.width / 2 : p.cx > 400 ? -self.width : 0px;
+                    x: clamp(!parent.paddle ? -self.width / 2 : p.cx > 400 ? -self.width : 0px,
+                        4px - stage.x - parent.x, root.width - stage.x - parent.x - self.width - 4px);
                     y: -self.height / 2;
                 }
             }

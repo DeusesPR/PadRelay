@@ -774,6 +774,74 @@ fn hot_reload_resets_only_the_players_affected_by_a_saved_edit() {
 }
 
 #[test]
+fn app_buttons_send_independent_fresh_presses_only() {
+    let mut lib = Library::default();
+    for id in [0, 10] {
+        lib.default.layout.assign_app(
+            0,
+            id,
+            crate::layout::AppTarget {
+                source: format!("Library{id}.exe").into(),
+                fingerprint: [id as u8; 32],
+            },
+        );
+    }
+    lib.default.layout.add_layer("Shift", 15, false, 0).unwrap();
+    let (mut play, mut d) = (Play::default(), Mock::default());
+    let steam = 1 << 10;
+    play.select(&mut d, &lib, [0; 4], &[Some(frame(steam)); 4], [true; 4])
+        .unwrap();
+    for (i, (buttons, expected)) in [
+        (steam, 0),
+        (0, 0),
+        (steam, steam),
+        (steam, 0),
+        (steam | 1, 1),
+        (steam | (1 << 15), 0),
+        (steam, 0),
+        (0, 0),
+        (steam | 1, steam | 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ev = play
+            .sample(&mut d, &lib, 0, frame(buttons), i as u64)
+            .unwrap();
+        assert_eq!(ev.app_presses, expected, "sample {i}");
+    }
+}
+
+#[test]
+fn overlay_presets_emit_hotkeys_instead_of_xbox_guide() {
+    for ((output, also), modifier, key) in [
+        (crate::actions::STEAM_OVERLAY, 160, 9),
+        (crate::actions::GAME_BAR, 91, b'G'),
+    ] {
+        let mut lib = Library::default();
+        lib.default.layout.set_binding(
+            0,
+            10,
+            Binding {
+                output,
+                also,
+                ..Default::default()
+            },
+        );
+        let (mut play, mut d) = (Play::default(), Mock::default());
+        play.select(&mut d, &lib, [0; 4], &[Some(frame(0)); 4], [true; 4])
+            .unwrap();
+        play.sample(&mut d, &lib, 0, frame(1 << 10), 1).unwrap();
+        assert_eq!(
+            d.keys.last(),
+            Some(&DesktopState::default().with_vk(modifier).with_vk(key))
+        );
+        play.sample(&mut d, &lib, 0, frame(0), 2).unwrap();
+        assert_eq!(d.keys.last(), Some(&DesktopState::default()));
+    }
+}
+
+#[test]
 fn osk_and_big_picture_fire_once_on_rising_edge_and_preserve_held_keys() {
     let mut lib = Library::default();
     lib.default.layout.set_binding(

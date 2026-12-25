@@ -2,6 +2,7 @@
 //! never supply a command, path or argument to the launcher.
 mod shortcut;
 use super::startup::{Hkcu, RunRegistry};
+use crate::layout::AppTarget;
 use crate::{
     games::{local_directory, normalize_windows_path, valid_executable, win_executable},
     health::visit_processes,
@@ -20,8 +21,8 @@ const INVALID: &str = "Choose a local Windows app (.exe) or a shortcut to one (.
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Choice {
-    source: PathBuf,
-    fingerprint: [u8; 32],
+    #[serde(flatten)]
+    pub target: AppTarget,
     #[serde(default)]
     pub sign_in_only: bool,
 }
@@ -118,8 +119,10 @@ fn inspect(source: PathBuf) -> Result<(Choice, Launch), String> {
     let fingerprint = Sha256::digest(serde_json::to_vec(&launch).map_err(|_| INVALID)?).into();
     Ok((
         Choice {
-            source,
-            fingerprint,
+            target: AppTarget {
+                source,
+                fingerprint,
+            },
             sign_in_only: false,
         },
         launch,
@@ -128,19 +131,17 @@ fn inspect(source: PathBuf) -> Result<(Choice, Launch), String> {
 
 impl Choice {
     pub fn label(&self) -> String {
-        self.source
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .chars()
-            .take(48)
-            .collect()
+        self.target.label()
     }
+}
 
+impl AppTarget {
     fn launch(&self) -> Result<Launch, String> {
         let (checked, launch) = inspect(self.source.clone())?;
-        if self.fingerprint != checked.fingerprint {
-            return Err("The shortcut changed. Choose it again in Experimental to approve the new settings.".into());
+        if self.fingerprint != checked.target.fingerprint {
+            return Err(
+                "The shortcut changed. Choose it again to approve the new settings.".into(),
+            );
         }
         Ok(launch)
     }
@@ -154,10 +155,10 @@ pub fn pick(owner: isize) -> Result<Option<(Choice, String)>, String> {
     };
     let (choice, launch) = inspect(source)?;
     let mut detail = launch.exe.display().to_string();
-    if choice.source != launch.exe {
+    if choice.target.source != launch.exe {
         detail = format!(
             "{}\nTarget: {detail}\nStart in: {}",
-            choice.source.display(),
+            choice.target.source.display(),
             launch.directory.display()
         );
         if !launch.args.is_empty() {
@@ -241,6 +242,10 @@ pub fn open(trigger: Trigger) -> Result<Outcome, String> {
     if trigger == Trigger::Return && choice.sign_in_only {
         return Ok(Outcome::Skipped);
     }
+    open_target(&choice.target)
+}
+
+pub fn open_target(choice: &AppTarget) -> Result<Outcome, String> {
     if !session::owns_unlocked_console() {
         return Ok(Outcome::Waiting);
     }
@@ -272,7 +277,7 @@ pub fn open(trigger: Trigger) -> Result<Outcome, String> {
         }
         if !request.focused {
             return Err(format!(
-                "{} is already running. To reopen a tray app, choose its shortcut in Experimental.",
+                "{} is already running. To reopen a tray app, choose its shortcut.",
                 choice.label()
             ));
         }
@@ -305,6 +310,6 @@ mod tests {
         }
         let (choice, _) = inspect(exe.clone()).unwrap();
         assert_eq!(choice.label(), "My Launcher");
-        assert_eq!(choice.launch().unwrap().exe, exe);
+        assert_eq!(choice.target.launch().unwrap().exe, exe);
     }
 }

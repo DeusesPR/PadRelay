@@ -57,6 +57,11 @@ fn binding(a: &Args) -> Result<Binding, String> {
         name => layout::str_to_mode(name)
             .ok_or("Unknown press behavior. Use help to list the modes.")?,
     };
+    if output_id == actions::OPEN_APP {
+        return Err(
+            "Choose a local app from the button’s Apps tab in PadRelay for Windows.".into(),
+        );
+    }
     if output_id == 0 || actions::is_padrelay(output_id) {
         if also != 0 || mode != Mode::Held {
             return Err("Off and PadRelay actions use a single normal press.".into());

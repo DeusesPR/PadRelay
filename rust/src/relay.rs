@@ -114,6 +114,12 @@ pub enum Notice {
     Pointing([bool; SLOTS]),
     OpenEditor(EditorShortcut),
     OpenBigPicture,
+    OpenApp {
+        profile: usize,
+        layer: usize,
+        source: usize,
+        fingerprint: [u8; 32],
+    },
     FirstUse(u32, InputStatus),
     SoundPreview(u32, FindStatus),
     Speaker(crate::sounds::Event),
@@ -330,13 +336,14 @@ struct Play {
 struct SampleEvents {
     open_editor: bool,
     open_big_picture: bool,
+    app_presses: u64,
     set: Option<usize>,
 }
 
 impl SampleEvents {
     #[cfg(test)]
     const fn is_none(self) -> bool {
-        !self.open_editor && !self.open_big_picture && self.set.is_none()
+        !self.open_editor && !self.open_big_picture && self.app_presses == 0 && self.set.is_none()
     }
 }
 
@@ -434,6 +441,7 @@ impl Play {
         }
         let Sample {
             actions,
+            app_presses,
             buttons,
             axes,
             motion,
@@ -464,18 +472,12 @@ impl Play {
         } else {
             None
         };
-        if request {
-            // Showing a window can be delayed or denied by the desktop.
-            // Keep every output live until the editor confirms activation.
-            return Ok(SampleEvents {
-                open_editor: true,
-                open_big_picture: big_picture_edge,
-                set,
-            });
-        }
+        // Showing a window can be delayed or denied by the desktop.
+        // Keep every output live until the editor confirms activation.
         Ok(SampleEvents {
-            open_editor: false,
+            open_editor: request,
             open_big_picture: big_picture_edge,
+            app_presses,
             set,
         })
     }
@@ -1125,6 +1127,23 @@ impl Session {
                 }
             } else {
                 return self.pause(Some(slot), input);
+            }
+        }
+        if events.app_presses != 0 && self.play.editor_attached {
+            let pad = &self.play.players[slot];
+            let layout = &self.library.profile(pad.profile).unwrap().layout;
+            let mut keys = events.app_presses;
+            while keys != 0 {
+                let source = keys.trailing_zeros() as usize;
+                keys &= keys - 1;
+                if let Some(app) = layout.app(pad.layer, source) {
+                    notify(Notice::OpenApp {
+                        profile: pad.profile,
+                        layer: pad.layer,
+                        source,
+                        fingerprint: app.fingerprint,
+                    })?;
+                }
             }
         }
         if events.open_big_picture {

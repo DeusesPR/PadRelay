@@ -206,6 +206,7 @@ component Trouble inherits ScrollView {
 
 export component ControlsPage inherits Rectangle {
     // The strip.
+    in property <bool> off;
     in property <string> state-text;
     in property <int> state-tone;
     in property <bool> state-retry;
@@ -246,6 +247,7 @@ export component ControlsPage inherits Rectangle {
     in property <bool> creating;
     in property <int> chosen;
     in property <bool> can-reset;
+    in property <string> button-app;
     in property <[string]> outputs;
     in property <[string]> key-list;
     in property <[string]> modes;
@@ -339,7 +341,7 @@ export component ControlsPage inherits Rectangle {
     private property <bool> working: testing || asking || creating || details;
     private property <string> say: testing ? "Games don’t get these presses" : asking ? "Listening…" :
         creating ? "Press the button that turns the set on, or choose it here" : gyro-setup ? "Press a button for the gyro, or choose it here" :
-        "Press a button, or choose one on the picture";
+        "Choose a control on the picture";
     changed picked => {
         if picked >= 0 && picked < 32 && picked != 4 && picked != 5 {
             self.face = (picked >= 15 && picked <= 18) || (picked >= 22 && picked <= 25) || picked == 28 || picked == 29 ? 1 : 0;
@@ -445,7 +447,7 @@ export component ControlsPage inherits Rectangle {
                 height: parent.height - parent.padding-bottom; items: ["Front", "Back"]; current: root.face; picked(i) => { root.face = i; }
             }
             if !root.testing && !root.creating && !root.gyro-setup : KeyButton {
-                title: root.asking ? "Cancel" : "Press to pick"; accessible-id: "home"; icon: @image-url("icons/press.svg");
+                title: root.asking ? "Cancel" : root.slim ? "Press to pick" : "Pick with controller"; primary: !root.asking && !root.details && root.pad-count > 0; accessible-id: "home"; icon: @image-url("icons/press.svg");
                 hit => { if root.asking { root.command("map"); } else { root.command("listen"); } }
             }
             if !root.testing && !root.creating : KeyButton {
@@ -466,11 +468,12 @@ export component ControlsPage inherits Rectangle {
             if !root.working : VerticalLayout {
                 padding-left: side.inset; padding-right: side.inset; spacing: 9px; padding-bottom: 8px;
                 Segments {
-                    items: [root.changed-rows.length == 0 ? "Changed" : "Changed " + root.changed-rows.length, "All buttons"]; current: root.list;
+                    items: ["Quick setup", "All buttons", "Changes"]; current: root.list;
+                    type-size: side.width < 320px ? 13px : 14px;
                     picked(i) => { root.list = i; root.query = ""; }
                 }
                 if root.list == 1 : TextField {
-                    field-label: "Find a button or what it does"; placeholder-text: "Find a button or what it does"; text <=> root.query;
+                    field-label: "Find a button or what it does"; placeholder-text: "Find a button or action"; text <=> root.query;
                     edited(s) => { root.search(s); }
                 }
             }
@@ -495,15 +498,23 @@ export component ControlsPage inherits Rectangle {
                     if !root.short || root.testing : Muted {
                         text: root.testing ? "Games don’t get these presses. Hold B or choose Done to finish." : root.asking ? "Any button works, even A, B and the D-pad." :
                             root.creating ? "A set is a second layer of controls for the same buttons." :
-                            root.gyro-setup || root.fine || root.sub > 0 ? root.controls[max(0, root.picked)].name : root.controls[max(0, root.picked)].about;
+                            root.gyro-setup || root.fine || root.sub > 0 ? root.controls[max(0, root.picked)].name :
+                            root.tuning ? root.controls[max(0, root.picked)].about : root.controls[max(0, root.picked)].does;
                         wrap: word-wrap;
+                    }
+                }
+                if root.details && !root.testing && !root.asking && !root.creating && !root.tuning && root.sub == 0 && root.can-reset && root.reserved == "" : VerticalLayout {
+                    alignment: center; horizontal-stretch: 0;
+                    KeyButton {
+                        title: root.layer == 0 ? "Reset" : "Use Main"; accessible-label: root.layer == 0 ? "Use default for this button" : "Use the Main assignment";
+                        dense: true; hit => { root.command("reset"); }
                     }
                 }
             }
             if !root.working : list-view := ScrollView {
                 vertical-stretch: 1;
                 private property <bool> searching: root.list == 1 && root.query != "";
-                private property <int> which: self.searching ? 2 : root.list;
+                private property <int> which: self.searching ? 3 : root.list;
                 changed which => { self.content-y = 0px; }
                 private property <length> need: rows.preferred-height;
                 init => { self.content-height = self.need; }
@@ -511,9 +522,9 @@ export component ControlsPage inherits Rectangle {
                 rows := VerticalLayout {
                     width: list-view.visible-width; height: self.preferred-height;
                     padding-left: side.inset - 8px; padding-right: 14px; padding-bottom: 14px; spacing: 1px;
-                    if !list-view.searching : VerticalLayout {
+                    if root.list != 0 && !list-view.searching : VerticalLayout {
                         spacing: 1px;
-                        for id in root.list == 0 ? root.changed-rows : root.every-row : Line {
+                        for id in root.list == 2 ? root.changed-rows : root.every-row : Line {
                             title: root.controls[id].name; value: root.controls[id].does; accent: root.controls[id].changed;
                             changed near => { root.look(self.near ? id : -1); }
                             hit => { root.open(id); }
@@ -529,13 +540,53 @@ export component ControlsPage inherits Rectangle {
                             }
                         }
                     }
-                    if root.list == 0 || (list-view.searching && root.found.length == 0) : HorizontalLayout { padding-left: 10px; padding-top: 8px; Muted {
-                        text: list-view.searching ? "Nothing matches. Try a name like L4, or what it does, like Enter." :
-                            root.changed-rows.length == 0 ? "Nothing changed yet. Every button works like a normal Xbox controller." :
-                            root.trouble > 0 ? "Everything else works like a normal Xbox controller. Choose All buttons to change another one." :
-                            "Everything else works like a normal Xbox controller. Choose any button on the picture to change it.";
+                    if list-view.searching && root.found.length == 0 : Muted {
+                        text: "No match. Try a button like L4 or an action like Enter."; wrap: word-wrap;
+                    }
+                    if root.list == 2 : HorizontalLayout { padding-left: 10px; padding-top: 8px; Muted {
+                        text: root.changed-rows.length == 0 ? "Your changes will appear here. Pick a button in the picture to get started." :
+                            root.off ? "Turn on PadRelay to use these controls." : "Changes save automatically. Use Undo to go back.";
                         wrap: word-wrap;
                     } }
+                    if root.list == 0 : VerticalLayout {
+                        padding-left: 6px; padding-top: 6px; spacing: root.short ? 8px : 14px;
+                        Card {
+                            inset: 3px; gap: 0px;
+                            Line {
+                                title: "Steam button"; next: true;
+                                detail: root.controls[10].changed ? root.controls[10].does :
+                                    Platform.os == OperatingSystemType.windows ? "PadRelay, overlays and apps" : "Open PadRelay or Steam Overlay";
+                                changed near => { root.look(self.near ? 10 : -1); }
+                                hit => { root.open(10); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            Label { text: "Back buttons"; font-weight: 600; }
+                            for pair in [[16, 15], [18, 17]] : HorizontalLayout {
+                                spacing: 8px;
+                                for id in pair : KeyButton {
+                                    title: root.controls[id].name; selected: root.controls[id].changed; horizontal-stretch: 1;
+                                    changed hovered => { root.look(self.hovered ? id : -1); }
+                                    hit => { root.open(id); }
+                                }
+                            }
+                            Label { text: "Aiming and movement"; font-weight: 600; }
+                            Card {
+                                inset: 3px; gap: 0px;
+                                for id in [21, 20, 54] : Line {
+                                    title: root.controls[id].name; value: root.controls[id].does; accent: root.controls[id].changed; next: true;
+                                    changed near => { root.look(self.near ? id : -1); }
+                                    hit => { root.open(id); }
+                                }
+                            }
+                        }
+                        if root.layer == 0 : Line {
+                            title: "Ready-made layouts"; next: true;
+                            detail: "Gamepad, mouse or media remote";
+                            hit => { root.command("ready"); }
+                        }
+                    }
                 }
             }
             if root.working : panel-view := ScrollView {
@@ -590,9 +641,10 @@ export component ControlsPage inherits Rectangle {
                         choose-button => { root.listening = false; root.capturing = false; root.gyro-setup = true; }
                     }
                     if root.details && !root.testing && !root.asking && !root.creating && !root.tuning : ButtonPanel {
+                        button-app: root.button-app; steam: root.chosen == 10;
                         outputs: root.outputs; key-list: root.key-list; modes: root.modes; output: root.output; also: root.also;
                         mode: root.mode; rate: root.rate; delay: root.delay; reserved: root.reserved; switch-name: root.switch-name;
-                        sets: root.sets.length > 1 && root.chosen < 32; changed: root.can-reset; main: root.layer == 0; short: root.short;
+                        sets: root.sets.length > 1 && root.chosen < 32; short: root.short;
                         family <=> root.family; sub <=> root.sub; capturing <=> root.capturing;
                         change(k, n) => { root.change(k, n); } command(k) => { root.command(k); } capture(s, m) => { root.capture(s, m); }
                     }

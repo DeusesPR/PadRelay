@@ -82,7 +82,9 @@ fn controls() -> String {
         axis::NAMES.join(" ")
     );
     for (name, label) in actions::IDS.iter().zip(actions::LABELS).skip(1) {
-        text.push_str(&format!("{name}\t{label}\n"));
+        if *name != "open-app" {
+            text.push_str(&format!("{name}\t{label}\n"));
+        }
     }
     text
 }

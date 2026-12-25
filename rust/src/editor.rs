@@ -165,6 +165,21 @@ const MAIN_SET: &str = "Main";
 /// How long an empty list of controllers says nothing yet.
 const SETTLING: Duration = Duration::from_millis(1500);
 
+fn is_overlay(binding: Binding) -> bool {
+    matches!(
+        (binding.output, binding.also),
+        actions::STEAM_OVERLAY | actions::GAME_BAR
+    )
+}
+
+fn button_family(source: usize, binding: Binding) -> i32 {
+    if (source == 10 && matches!(binding.output, 0 | 11)) || is_overlay(binding) {
+        3
+    } else {
+        family(binding.output)
+    }
+}
+
 fn family(id: u8) -> i32 {
     if actions::is_mouse(id) {
         2
@@ -285,6 +300,12 @@ impl Editor {
             format!("{} turns on {} right away. To give it something else to do too, make {} wait for a short hold.",NAMES[self.source],names[n],names[n]).into()
         }else{"".into()});
         let b = l.digital(self.layer, self.source);
+        w.set_button_app(
+            l.app(self.layer, self.source)
+                .map(|app| app.label())
+                .unwrap_or_default()
+                .into(),
+        );
         w.set_output(b.output.into());
         w.set_also(b.also.into());
         w.set_mode(MODES.iter().position(|m| *m == b.mode).unwrap_or(0) as i32);
@@ -572,16 +593,18 @@ impl Editor {
         }
         let mut b = self.book.profile().layout.digital(self.layer, self.source);
         match key {
-            "output" if n < actions::IDS.len() => {
-                b.output = n as u8;
-                if n == 0 || actions::is_padrelay(b.output) {
+            "output" if n < actions::IDS.len() && n != actions::OPEN_APP as usize => {
+                if n == 0 || actions::is_padrelay(n as u8) || is_overlay(b) {
                     b = Binding {
                         output: n as u8,
                         ..Default::default()
                     };
                     w.set_sub(0);
-                } else if b.output == b.also {
-                    b.also = 0;
+                } else {
+                    b.output = n as u8;
+                    if b.output == b.also {
+                        b.also = 0;
+                    }
                 }
             }
             "also" if n < actions::IDS.len() && !actions::is_padrelay(n as u8) => {
@@ -764,10 +787,50 @@ impl Editor {
                 w.set_hint("".into());
                 self.pointer.listen(w);
             }
+            "steam-overlay" | "game-bar" | "xbox-guide" => {
+                let (output, also) = match cmd {
+                    "steam-overlay" => actions::STEAM_OVERLAY,
+                    "game-bar" => actions::GAME_BAR,
+                    _ => (11, 0),
+                };
+                self.assign(
+                    w,
+                    Binding {
+                        output,
+                        also,
+                        ..Default::default()
+                    },
+                    "",
+                );
+            }
+            #[cfg(windows)]
+            "button-app" if w.get_details() && !w.get_testing() && w.get_sub() == 0 => {
+                let Some((choice, detail)) = padrelay::tray::couch::pick(dialog::owner_hwnd())?
+                else {
+                    return Ok(());
+                };
+                let label = choice.label();
+                if !dialog::confirm(
+                    "Assign app to button",
+                    &format!(
+                        "Press {} to open {label} while playing with {}?\n\n{detail}\n\nOnly approve an app and launch options you trust. This button won’t change sign-in startup.",
+                        NAMES[self.source],
+                        self.book.library.title(self.book.current)
+                    ),
+                ) {
+                    return Ok(());
+                }
+                self.record();
+                self.book
+                    .profile_mut()
+                    .layout
+                    .assign_app(self.layer, self.source, choice.target);
+                w.set_done(format!("{} opens {label}", NAMES[self.source]).into());
+            }
             "button" => {
                 let b = self.book.profile().layout.digital(self.layer, self.source);
                 w.set_sub(0);
-                w.set_family(family(b.output));
+                w.set_family(button_family(self.source, b));
             }
             "second" => {
                 let b = self.book.profile().layout.digital(self.layer, self.source);
@@ -873,6 +936,30 @@ impl Editor {
     fn handle(&mut self, w: &App, event: Notice) {
         match event {
             Notice::OpenEditor(shortcut) => self.open_from_controller(w, shortcut),
+            #[cfg(windows)]
+            Notice::OpenApp {
+                profile,
+                layer,
+                source,
+                fingerprint,
+            } => {
+                // Match the exact layout that supplied the press, even while a save is pending.
+                if !self.shell.offline
+                    && self.presence.playing
+                    && !w.get_testing()
+                    && let Some(target) = self
+                        .presence
+                        .played
+                        .profile(profile)
+                        .and_then(|p| p.layout.app(layer, source))
+                    && target.fingerprint() == fingerprint
+                    && let Err(error) = self.couch.press(target)
+                {
+                    self.notify("App button", &error, 0, 3000, false);
+                }
+            }
+            #[cfg(not(windows))]
+            Notice::OpenApp { .. } => (),
             Notice::OpenBigPicture => {
                 let now = Instant::now();
                 if !self.shell.offline

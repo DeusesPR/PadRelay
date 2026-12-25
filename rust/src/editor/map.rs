@@ -74,7 +74,8 @@ impl Sheet<'_> {
 
     fn pressed_changed(&self, id: usize) -> bool {
         !self.layout.reserves_button(id)
-            && self.layout.digital(self.layer, id) != self.reference.digital(0, id)
+            && (self.layout.digital(self.layer, id) != self.reference.digital(0, id)
+                || self.layout.app(self.layer, id) != self.reference.app(0, id))
     }
 
     fn changed(&self, id: usize, mut mask: u64) -> bool {
@@ -109,6 +110,9 @@ impl Sheet<'_> {
             && let Some(n) = l.switch_for(id)
         {
             return format!("Turns on {}", self.names[n]);
+        }
+        if let Some(app) = l.app(self.layer, id) {
+            return format!("Open {}", app.label());
         }
         let Some(i) = axis::source_axis(id).filter(|_| id < 24) else {
             return binding_name(l.digital(self.layer, id));
@@ -224,7 +228,13 @@ fn about(id: usize) -> &'static str {
 /// What a change just did, for the message at the top.
 pub(super) fn now(l: &Layout, layer: usize, id: usize) -> String {
     let b = l.digital(layer, id);
-    if b.output == 0 {
+    if matches!(
+        (b.output, b.also),
+        actions::STEAM_OVERLAY | actions::GAME_BAR
+    ) || b.output == EDITOR
+    {
+        format!("{} → {}", NAMES[id], binding_name(b))
+    } else if b.output == 0 {
         format!("{} does nothing now", NAMES[id])
     } else {
         format!("{} is now {}", NAMES[id], binding_name(b))

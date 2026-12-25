@@ -38,7 +38,7 @@ component Tab inherits Rectangle {
     private property <bool> near: touch.has-hover || keys.has-focus;
     private property <color> ink: Ink.high && current ? Ink.on-accent : current || near ? Ink.main : Ink.muted;
     border-radius: 11px;
-    background: current ? (Ink.high ? Ink.coral : Ink.raised) : near ? Ink.panel : transparent;
+    background: current ? (Ink.high ? Ink.coral : Ink.coral-tint) : near ? Ink.raised : transparent;
     border-width: keys.has-focus ? 2px : Ink.high && near ? 1px : 0px;
     border-color: Ink.high ? Ink.mint : white;
     horizontal-stretch: 0;
@@ -84,6 +84,7 @@ export component PadKey inherits VerticalLayout {
 // Who has the controller. The word beside it never leaves room for doubt.
 component Power inherits Rectangle {
     in property <bool> on;
+    in property <bool> full;
     in property <bool> enabled: true;
     callback hit();
     horizontal-stretch: 0;
@@ -107,7 +108,7 @@ component Power inherits Rectangle {
                 }
             }
         }
-        Label { text: root.on ? "On" : "Off"; width: 26px; font-weight: 600; accessible-role: none; }
+        Label { text: root.full ? (root.on ? "PadRelay on" : "PadRelay off") : root.on ? "On" : "Off"; width: root.full ? 96px : 26px; font-weight: 600; accessible-role: none; }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.hit(); } }
     keys := FocusScope {
@@ -182,7 +183,7 @@ export component TopBar inherits Rectangle {
             alignment: center; horizontal-stretch: 0;
             Power {
                 height: min(42px, root.height - 8px);
-                on: root.on; enabled: root.can-switch; hit => { root.command("power"); }
+                full: root.width >= 1080px || !root.couch; on: root.on; enabled: root.can-switch; hit => { root.command("power"); }
             }
         }
     }

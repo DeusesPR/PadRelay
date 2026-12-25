@@ -16,7 +16,7 @@ fn button(output: u8) -> Binding {
 }
 
 #[test]
-fn all_outputs_survive_share_and_gameplay() {
+fn only_portable_outputs_survive_share_and_gameplay() {
     let dir = tempfile::tempdir().unwrap();
     for n in 1..IDS.len() {
         let mut layout = Layout::default();
@@ -25,11 +25,20 @@ fn all_outputs_survive_share_and_gameplay() {
         let path = dir.path().join(format!("Test-{n}.json"));
         layout.save(&path).unwrap();
         let imported = Layout::load(&path).unwrap();
-        assert_eq!(imported.binding(0, 15), action);
+        let private = n == actions::OPEN_APP as usize;
+        assert_eq!(
+            imported.binding(0, 15),
+            if private { Binding::default() } else { action }
+        );
         assert_eq!(imported.uses_desktop(), actions::is_desktop(n as u8));
         let mut mapper = Mapper::new(&imported, Default::default());
         let s = mapper.update(&Frame::default(), 1 << 15, 1);
-        assert!(s.actions.contains(n as u8));
+        if private {
+            assert!(s.actions.is_empty());
+            assert_eq!(s.app_presses, 0);
+        } else {
+            assert!(s.actions.contains(n as u8));
+        }
         if n >= 18 {
             assert_eq!(s.buttons, 0);
             assert_eq!(s.axes, [0; 6]);

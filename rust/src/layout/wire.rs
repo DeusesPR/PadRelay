@@ -15,11 +15,25 @@ type Entries = BTreeMap<String, BindingFile>;
 type Axes = BTreeMap<String, Axis>;
 type Overrides = [Option<Binding>; INPUTS.len()];
 
+fn portable_binding(b: Binding) -> Result<BindingFile, String> {
+    if b.output == actions::OPEN_APP {
+        Ok(BindingFile::off())
+    } else {
+        binding_to_file(b)
+    }
+}
+
 fn bindings(entries: Option<Entries>) -> Result<Overrides, String> {
     let mut result = [None; INPUTS.len()];
     for (name, entry) in entries.unwrap_or_default() {
         let i = input_index(&name).ok_or_else(|| format!("Unknown input {name}."))?;
-        result[i] = Some(binding_from_file(&name, entry)?);
+        let binding = binding_from_file(&name, entry)?;
+        if binding.output == actions::OPEN_APP {
+            return Err(
+                "Apps must be chosen on this PC. Shared layouts can’t start local apps.".into(),
+            );
+        }
+        result[i] = Some(binding);
     }
     Ok(result)
 }
@@ -234,7 +248,11 @@ impl Layout {
     }
 
     pub fn has_v2_actions(&self) -> bool {
-        let is_v2 = |b: Binding| actions::is_v2_only(b.output) || actions::is_v2_only(b.also);
+        // Local launchers become Off before sharing, even in the current format.
+        let is_v2 = |b: Binding| {
+            b.output != actions::OPEN_APP
+                && (actions::is_v2_only(b.output) || actions::is_v2_only(b.also))
+        };
         self.base.iter().copied().any(is_v2)
             || self
                 .layers
@@ -345,6 +363,7 @@ impl Layout {
             }
             axis.radial = false;
         }
+        copy.apps.clear();
         for binding in &mut copy.base {
             if actions::is_v2_only(binding.output) {
                 *binding = Binding::default();
@@ -353,6 +372,7 @@ impl Layout {
             }
         }
         for layer in &mut copy.layers {
+            layer.apps.clear();
             for slot in layer.overrides.iter_mut().flatten() {
                 if actions::is_v2_only(slot.output) {
                     *slot = Binding::default();
@@ -381,7 +401,7 @@ impl Layout {
             // Preserve the usual action that returns if the shortcut is removed.
             let b = self.base[i];
             if b != default_digital(i) || default_pad_direction(self, 0, i) {
-                base.insert(name.to_string(), binding_to_file(b)?);
+                base.insert(name.to_string(), portable_binding(b)?);
             }
         }
         let axes = shared_axes(std::array::from_fn(|i| {
@@ -392,7 +412,7 @@ impl Layout {
             let mut entries = Entries::new();
             for (i, name) in INPUTS.iter().enumerate() {
                 if let Some(b) = layer.overrides[i] {
-                    entries.insert(name.to_string(), binding_to_file(b)?);
+                    entries.insert(name.to_string(), portable_binding(b)?);
                 } else if default_pad_direction(self, n + 1, i) && !base.contains_key(*name) {
                     entries.insert(name.to_string(), BindingFile::off());
                 }

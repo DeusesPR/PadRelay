@@ -38,13 +38,13 @@ From a terminal, use `padrelay-next launch -- /path/to/game [arguments]` on Linu
 
 ## Remap your first button
 
-1. Click the **L4** paddle on the back of the controller, or choose **Press to pick** and press it.
+1. Click the **L4** paddle on the back of the controller, or choose **Pick with controller** (**Press to pick** in a small window) and press it.
 2. Choose **A**. From now on L4 does the same as A. There is nothing to save.
 3. Choose **Test controls** and press L4. The list shows each button and what the game would get. Games don’t get these presses. Choose **Done** or hold **B** to finish.
 
-Changed your mind? **Undo** takes back one step at a time. **Back to normal** resets one button. The **…** menu can put every button back to normal, or go back to how the controls were before.
+Changed your mind? **Undo** takes back one step at a time. **Reset** restores just that button. The **…** menu can put every button back to normal, or go back to how the controls were before.
 
-**How it presses** turns a press into a toggle, turbo, a long press and more. **Second action** sends something else with the same press. **Keyboard**, **Mouse** and **PC** have keys, clicks, media keys, the on-screen keyboard and Steam Big Picture.
+**How it presses** turns a press into a toggle, turbo, a long press and more. **Second action** sends something else with the same press. **Keyboard**, **Mouse** and **Apps** have keys, clicks, media keys, the on-screen keyboard and Steam Big Picture.
 
 A **button set** is optional. Use one when a button needs a second job. Open **…**, choose **Add a second button set…** and press the button that turns it on. The new set starts with the same controls, and you change only what should be different.
 
@@ -56,8 +56,17 @@ Just switch windows. Changes save themselves, and the game gets them as soon as 
 
 - To give one game its own controls, choose **Games → Add a game**, or open the list next to **Controls for**. Every other game keeps using **All games**.
 - PadRelay notices which game is in front on Windows and on supported X11 and Sway desktops. Other Linux desktops can’t say, so there PadRelay looks for a running native, Wine or Proton game.
-- Closing the window keeps PadRelay working in the tray. Open it again from the tray, the app shortcut or your controller. **Settings → PadRelay → Quit** stops it.
-- The **Steam button** normally sends Xbox Guide, which can open Game Bar on Windows. To open PadRelay with it, choose **Steam → PC → Open PadRelay**. The same button takes you back to the game. If the game stays in front, keep playing or press **Alt+Tab**.
+- Closing the window keeps PadRelay working in the tray. Open it again from the tray, the app shortcut or your controller. **Settings → App & updates → Quit** stops it.
+
+### Make the Steam button open something
+
+In **Controls**, check the game at the top. Pick **Steam button** under **Quick setup** or click the center button in the picture. The **Apps** tab opens for the default Xbox Guide assignment. Select it manually if you previously assigned a key.
+
+- **Open PadRelay** brings up Controls. Press Steam again to return to the game.
+- **Steam Overlay** sends Shift+Tab in games with the overlay enabled. **Xbox Game Bar** sends Win+G on Windows. If you use another shortcut, choose **Keyboard** and press it.
+- On Windows, **Open app or shortcut…** lets you choose a trusted local program (`.exe`) or a Windows shortcut (`.lnk`). Review the target and options before confirming. The button works independently of sign-in startup. Shared layouts leave that button unassigned.
+
+Leave PadRelay on and switch back to your game to try it. **Test controls** will not launch an app. Choose **Reset** to restore Xbox Guide.
 
 When a controller connects while you play, a corner message such as **Pad 1 connected** appears. If something is wrong, the bar under the tabs says what, with a button to fix it.
 
@@ -65,7 +74,7 @@ When a controller connects while you play, a corner message such as **Pad 1 conn
 
 - **Games** lists every game with its own controls. The **…** next to a game copies, renames or removes it, or picks **ready-made controls**.
 - **Settings → Controller** has calibration, vibration and alerts, sounds, **Find my controller** and **Players**, where up to four players can each use different controls until you quit.
-- **Settings → PadRelay** has updates, starting with your PC, the **OLED** theme, filling the screen and less motion. Automatic update checks are optional and run every 24 hours. You choose when to install.
+- **Settings → App & updates** has updates, starting with your PC, the **OLED** theme, filling the screen and less motion. Automatic update checks are optional and run every 24 hours. You choose when to install.
 - **Settings → Fix a problem → Check everything** looks at the driver, the controller and what games can see.
 
 ### Use PadRelay with the controller (Experimental)
@@ -159,7 +168,7 @@ This choice lasts until you quit. The guide never starts Steam or changes your s
 
 ### Windows sign-in and lock screen (Experimental)
 
-Turn on **Settings → PadRelay → Start with this PC**, then **Settings → Experimental → Use the controller to sign in to Windows**. If you already use it, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
+Turn on **Settings → App & updates → Start with this PC**, then **Settings → Experimental → Use the controller to sign in to Windows**. If you already use it, choose **Update service** when offered and approve the Windows prompt. Keep a physical keyboard nearby for the first test. You need the usbip-win2 driver and administrator approval for the sign-in service. Connect your controller with the puck, Bluetooth or USB-C. PadRelay detects the connection automatically.
 
 **At the lock screen**
 

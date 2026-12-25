@@ -21,9 +21,14 @@ component Grid inherits VerticalLayout {
 
 // Everything one press can do. The numbers are the shared action list.
 export component ActionPicker inherits VerticalLayout {
+    in property <bool> steam;
+    in property <string> button-app;
     in property <[string]> outputs;
     in property <[string]> key-list;
     in property <int> current;
+    in property <int> also;
+    in property <int> mode;
+    callback command(string);
     // The second action can't open an app.
     in property <bool> second;
     in property <bool> short;
@@ -33,15 +38,15 @@ export component ActionPicker inherits VerticalLayout {
     callback capture(string, string);
     spacing: root.short ? 8px : 12px;
     Segments {
-        items: ["Xbox", "Keyboard", "Mouse", "PC"]; current: root.family; dense: root.short;
+        items: ["Xbox", "Keyboard", "Mouse", root.second ? "Media" : "Apps"]; current: root.family; dense: root.short;
         picked(i) => { root.capturing = false; root.family = i; }
     }
     if root.family == 0 : Grid {
         names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
         rows: [[1, 2, 3, 4], [5, 6, 16, 17], [7, 8, 9, 10], [12, 13, 14, 15], [11, 0]];
     }
-    if root.family == 0 && root.current == 11 : Muted {
-        text: "Guide can open the Windows Game Bar. To open PadRelay, choose it under PC."; wrap: word-wrap;
+    if root.family == 0 && root.current == 11 && !root.second : Muted {
+        text: "To open PadRelay or an overlay, choose Apps."; wrap: word-wrap;
     }
     if root.family == 1 : KeyButton {
         height: root.short ? 40px : 54px; selected: root.capturing;
@@ -81,15 +86,56 @@ export component ActionPicker inherits VerticalLayout {
         names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
         rows: [[19, 20], [21, 24], [22, 25], [23, 0]];
     }
-    if root.family == 3 : Grid {
+    if root.family == 3 && !root.second : VerticalLayout {
+        spacing: 2px;
+        Line {
+            title: "Open PadRelay"; value: "Controls"; tick: root.current == 18;
+            hit => { root.choose(18); }
+        }
+        Line {
+            title: "Steam Overlay"; value: "Shift + Tab";
+            tick: root.current == 29 && root.also == 31 && root.mode == 0;
+            hit => { root.command("steam-overlay"); }
+        }
+        if Platform.os == OperatingSystemType.windows : Line {
+            title: "Xbox Game Bar"; value: "Win + G";
+            tick: root.current == 53 && root.also == 139 && root.mode == 0;
+            hit => { root.command("game-bar"); }
+        }
+        if Platform.os == OperatingSystemType.windows : Line {
+            title: root.current == 150 ? "Change app…" : "Open app or shortcut…";
+            value: root.current == 150 ? (root.button-app == "" ? "Choose again" : root.button-app) : "";
+            tick: root.current == 150; next: true;
+            hit => { root.command("button-app"); }
+        }
+        Line { title: "Steam Big Picture"; tick: root.current == 149; hit => { root.choose(149); } }
+        if root.steam : Line { title: "Xbox Guide"; value: "Default"; tick: root.current == 11 && root.also == 0 && root.mode == 0; hit => { root.command("xbox-guide"); } }
+        if Platform.os == OperatingSystemType.windows : Line {
+            title: "On-screen keyboard"; tick: root.current == 148; hit => { root.choose(148); }
+        }
+        VerticalLayout { padding-top: 6px; padding-bottom: 6px; Muted {
+            text: root.current == 18 ? "Press during play to open Controls. Press again to return to the game." :
+                root.current == 150 ? "Press outside PadRelay to open the app. This stays on this PC." :
+                root.current == 29 && root.also == 31 ? "Use in a Steam game with the overlay enabled. For a different shortcut, choose Keyboard." :
+                root.steam && root.current == 11 ? "Choose an action above to replace Xbox Guide." :
+                "Switch to your game to try this button.";
+            wrap: word-wrap;
+        } }
+        Divider {}
+    }
+    if root.family == 3 && !root.second : HorizontalLayout {
+        spacing: 8px;
+        Choice {
+            field-label: "Media keys";
+            model: ["Media keys", root.outputs[141], root.outputs[142], root.outputs[143], root.outputs[144], root.outputs[145], root.outputs[146], root.outputs[147]];
+            selection: root.current >= 141 && root.current <= 147 ? root.current - 140 : 0;
+            chosen(n) => { if n > 0 { root.choose(n + 140); } }
+        }
+        KeyButton { title: "Off"; primary: root.current == 0; hit => { root.choose(0); } }
+    }
+    if root.family == 3 && root.second : Grid {
         names: root.outputs; current: root.current; short: root.short; choose(n) => { root.choose(n); }
-        rows: root.second ? [[147, 144], [143, 142], [141, 145]] : [[18, 149], [148, 147], [144, 143], [142, 141], [145, 0]];
-    }
-    if root.family == 3 && root.current == 18 : Muted {
-        text: "Press it in a game to open PadRelay. Press it again to go back."; wrap: word-wrap;
-    }
-    if root.family == 3 && root.current == 148 && Platform.os != OperatingSystemType.windows : Muted {
-        text: "The on-screen keyboard only opens on Windows."; wrap: word-wrap;
+        rows: [[147, 144], [143, 142], [141, 145], [146]];
     }
 }
 
@@ -138,6 +184,8 @@ export component PressStyles inherits VerticalLayout {
 
 // What one button does.
 export component ButtonPanel inherits VerticalLayout {
+    in property <bool> steam;
+    in property <string> button-app;
     in property <[string]> outputs;
     in property <[string]> key-list;
     in property <[string]> modes;
@@ -150,8 +198,6 @@ export component ButtonPanel inherits VerticalLayout {
     in property <string> reserved;
     in property <string> switch-name;
     in property <bool> sets;
-    in property <bool> changed;
-    in property <bool> main;
     in property <bool> short;
     in-out property <int> family;
     // 0 the button itself, 1 how it presses, 2 the second action.
@@ -160,7 +206,7 @@ export component ButtonPanel inherits VerticalLayout {
     callback change(string, int);
     callback command(string);
     callback capture(string, string);
-    private property <bool> opens: output == 18 || output == 148 || output == 149;
+    private property <bool> opens: output == 18 || output == 148 || output == 149 || output == 150;
     spacing: root.short ? 8px : 12px;
     if root.sub == 1 : PressStyles {
         modes: root.modes; mode: root.mode; rate: root.rate; delay: root.delay;
@@ -170,6 +216,8 @@ export component ButtonPanel inherits VerticalLayout {
     if root.sub == 2 && root.also != 0 : KeyButton { title: "No second action"; hit => { root.change("also", 0); } }
     if root.reserved != "" && root.sub == 0 : Label { text: root.reserved; wrap: word-wrap; }
     if (root.sub == 0 && root.reserved == "") || root.sub == 2 : ActionPicker {
+        steam: root.steam; button-app: root.button-app; also: root.also; mode: root.mode;
+        command(k) => { root.command(k); }
         outputs: root.outputs; key-list: root.key-list; short: root.short;
         current: root.sub == 2 ? root.also : root.output; second: root.sub == 2;
         family <=> root.family; capturing <=> root.capturing;
@@ -192,9 +240,5 @@ export component ButtonPanel inherits VerticalLayout {
             title: "Turns on a button set"; next: true; value: root.switch-name == "" ? "No" : root.switch-name;
             hit => { root.command(root.switch-name == "" ? "new-here" : "switch"); }
         }
-    }
-    if root.sub == 0 && root.changed && root.reserved == "" : HorizontalLayout {
-        alignment: start;
-        KeyButton { title: root.main ? "Back to normal" : "Same as Main"; hit => { root.command("reset"); } }
     }
 }

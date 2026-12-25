@@ -147,7 +147,7 @@ fn every_button_source_keeps_both_actions_in_a_shared_file() {
 }
 
 #[test]
-fn v2_only_actions_round_trip_in_v2_and_strip_on_legacy_export() {
+fn v2_shares_portable_actions_and_legacy_strips_new_actions() {
     let l4 = INPUTS.iter().position(|&s| s == "l4").unwrap();
     for id in actions::LEGACY_END as usize..actions::IDS.len() {
         let name = actions::IDS[id];
@@ -163,9 +163,17 @@ fn v2_only_actions_round_trip_in_v2_and_strip_on_legacy_export() {
         let wire = layout
             .portable_json("Couch".into(), Default::default())
             .unwrap();
-        assert!(wire.contains(padrelay::layout::EXTENDED_FORMAT), "{name}");
         let round = Layout::decode_exchange(wire.as_bytes()).unwrap().layout;
-        assert_eq!(round, layout, "{name}");
+        if id == actions::OPEN_APP as usize {
+            assert!(wire.contains(padrelay::layout::FORMAT));
+            assert!(!wire.contains(name));
+            assert_eq!(round.digital(0, l4).output, 0);
+            assert!(layout.earlier_changes().is_empty());
+        } else {
+            assert!(wire.contains(padrelay::layout::EXTENDED_FORMAT), "{name}");
+            assert_eq!(round, layout, "{name}");
+            assert!(!layout.earlier_changes().is_empty(), "{name}");
+        }
 
         let legacy_envelope = json!({
             "format": "padrelay-layout-1",
@@ -177,7 +185,6 @@ fn v2_only_actions_round_trip_in_v2_and_strip_on_legacy_export() {
             "{name} should be rejected in padrelay-layout-1"
         );
 
-        assert!(!layout.earlier_changes().is_empty(), "{name}");
         let downgraded = layout.for_earlier_versions();
         assert!(!downgraded.has_v2_actions(), "{name}");
         let legacy_wire = downgraded

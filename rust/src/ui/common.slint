@@ -21,20 +21,20 @@ export global Ink {
     // OLED keeps the colors and turns every large surface off.
     out property <bool> oled: preference == 2;
     out property <color> main: high ? system.text : #f5f6fb;
-    out property <color> base: high ? system.surface : oled ? black : #0f1116;
-    out property <color> muted: high ? main : #aeb5c7;
-    out property <color> hairline: high ? main : oled ? #21242d : #2b2f3b;
-    out property <color> chrome: high ? base : oled ? black : #15171e;
-    out property <color> panel: high ? base : oled ? #090a0d : #191c24;
-    out property <color> field: high ? base : oled ? black : #11131a;
-    out property <color> raised: high ? base : oled ? #16181f : #272b36;
-    out property <color> lifted: high ? base : oled ? #2a2f3b : #343a48;
-    out property <color> edge: high ? main : oled ? #323743 : #3a404f;
-    out property <color> coral: high ? system.accent : #ff7767;
+    out property <color> base: high ? system.surface : oled ? black : #101116;
+    out property <color> muted: high ? main : #b4bfd1;
+    out property <color> hairline: high ? main : oled ? #21242d : #30394a;
+    out property <color> chrome: high ? base : oled ? black : #171d28;
+    out property <color> panel: high ? base : oled ? #090a0d : #1c2431;
+    out property <color> field: high ? base : oled ? black : #101620;
+    out property <color> raised: high ? base : oled ? #16181f : #293345;
+    out property <color> lifted: high ? base : oled ? #2a2f3b : #36445b;
+    out property <color> edge: high ? main : oled ? #323743 : #404e64;
+    out property <color> coral: high ? system.accent : #ff907b;
     out property <color> mint: high ? system.link : #6ce7bf;
     out property <color> amber: high ? system.accent : #ffc27a;
     out property <color> rose: high ? main : #ff9dab;
-    out property <color> coral-tint: high ? base : oled ? #2a1519 : #3b262c;
+    out property <color> coral-tint: high ? base : oled ? #2a1519 : #412b30;
     out property <color> mint-tint: high ? base : oled ? #0c2620 : #17352e;
     out property <color> amber-tint: high ? base : oled ? #281d0e : #35291a;
     out property <color> on-accent: high ? system.on-accent : #210e0b;
@@ -210,7 +210,7 @@ export component TextField inherits Rectangle {
                 horizontal-alignment: root.align;
                 font-size: 15px;
                 color: Ink.main;
-                selection-background-color: Ink.high ? Ink.coral : #ff776780;
+                selection-background-color: Ink.high ? Ink.coral : #ff907b80;
                 selection-foreground-color: Ink.high ? Ink.on-accent : Ink.main;
                 accessible-role: none;
                 cursor-position-changed(at) => {
@@ -599,7 +599,7 @@ component Segment inherits Rectangle {
     min-width: caption.preferred-width + mark + 22px;
     horizontal-stretch: 1;
     border-radius: 8px;
-    background: current ? (Ink.high ? Ink.coral : Ink.lifted) : touch.has-hover ? Ink.surface(#20242e) : transparent;
+    background: current ? (Ink.high ? Ink.coral : Ink.lifted) : touch.has-hover ? Ink.panel : transparent;
     border-width: keys.has-focus ? 2px : 0px; border-color: Ink.high ? Ink.mint : white;
     forward-focus: keys;
     if root.mark > 0px : Image {
@@ -640,7 +640,7 @@ export component Segments inherits Rectangle {
     horizontal-stretch: 0; vertical-stretch: 0;
     border-radius: 10px;
     background: Ink.field;
-    border-width: 1px; border-color: Ink.high ? Ink.main : #282c37;
+    border-width: 1px; border-color: Ink.hairline;
     opacity: root.enabled ? 1 : 0.6;
     HorizontalLayout {
         padding: 3px; spacing: 2px;
@@ -658,7 +658,7 @@ export component Card inherits Rectangle {
     in property <length> gap: 14px;
     background: Ink.panel;
     border-radius: 14px;
-    border-width: 1px; border-color: Ink.high ? Ink.main : #242833;
+    border-width: 1px; border-color: Ink.hairline;
     VerticalLayout {
         padding: root.inset; spacing: root.gap;
         @children
@@ -775,7 +775,7 @@ export component Line inherits Rectangle {
     min-height: detail != "" ? 58px : 44px;
     vertical-stretch: 0;
     border-radius: 10px;
-    background: near ? Ink.surface(Ink.raised) : transparent;
+    background: near ? Ink.raised : tick ? Ink.coral-tint : transparent;
     border-width: keys.has-focus ? 2px : Ink.high && near ? 1px : 0px;
     border-color: Ink.high ? Ink.mint : white;
     opacity: enabled ? 1 : 0.5;
@@ -784,7 +784,7 @@ export component Line inherits Rectangle {
         padding-left: 10px; padding-right: 10px; spacing: 12px;
         VerticalLayout {
             alignment: center; spacing: 1px; horizontal-stretch: root.value == "" ? 1 : 0;
-            Label { text: root.title; min-width: root.value == "" ? 40px : min(self.preferred-width, 170px); accessible-role: none; }
+            Label { text: root.title; font-weight: root.tick || root.detail != "" ? 600 : 400; min-width: root.value == "" ? 40px : min(self.preferred-width, 170px); accessible-role: none; }
             if root.detail != "" : Muted { text: root.detail; font-size: 13.5px; wrap: word-wrap; accessible-role: none; }
         }
         if root.value != "" : Label {

@@ -13,7 +13,7 @@ looks at the driver, the controller and what games can see.
 
 Change a button
 ---------------
-Click a button on the picture, or choose Press to pick and press it. Then
+Pick a button on the picture or use Pick with controller. Then
 choose what it should do. To make L4 press A, click L4, then A. Changes save
 themselves, and Undo takes them back one at a time. Test controls shows each
 press without sending it to a game.
@@ -45,9 +45,17 @@ game. Settings > Fix a problem > One press does two things can also start a
 game for you, or give you a text to paste into Steam. Remove that text
 before moving or uninstalling PadRelay.
 
-The Steam button sends Xbox Guide, which can open Game Bar. To open PadRelay
-with it instead, click Steam on the picture, then PC > Open PadRelay. The
-same button takes you back to the game.
+Set up the Steam button
+-----------------------
+In Controls, click Steam on the picture or choose it in Quick setup.
+Under Apps, choose Open PadRelay to bring up Controls and press again to
+return. Steam Overlay sends Shift+Tab. Xbox Game Bar sends Win+G.
+For your own setup, choose Open app or shortcut, then a local .exe or .lnk.
+Check the program and options before you confirm. This does not turn on
+startup. Shared layouts leave the app button unassigned.
+
+Keep PadRelay on and switch to the game to try it. Test controls does not
+launch apps. Reset restores Xbox Guide.
 
 Closing the window keeps PadRelay in the notification area, with your
 controller still working. To stop it, choose Quit there or in Settings.

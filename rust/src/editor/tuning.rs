@@ -34,7 +34,7 @@ impl Editor {
         let layout = &self.book.profile().layout;
         let paired_tap = layout.is_instant_switch(id) && !layout.reserves_button(id);
         let b = layout.digital(self.layer, id);
-        w.set_family(family(b.output));
+        w.set_family(button_family(id, b));
         self.refresh(w);
         w.set_hint(if paired_tap {
             "Hold the other button of the set first, then tap this one.".into()

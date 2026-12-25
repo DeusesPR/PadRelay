@@ -70,7 +70,10 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<Found> {
         }
         let binding = l.digital(layer, id);
         let reserved = l.reserves_button(id);
-        let mut output = padrelay::labels::binding_name(binding);
+        let mut output = l.app(layer, id).map_or_else(
+            || padrelay::labels::binding_name(binding),
+            |target| format!("Open {}", target.label()),
+        );
         let mut shortcut = false;
         for (i, set) in names.iter().enumerate().skip(1) {
             let Some(s) = l.switch(i) else { continue };
@@ -94,7 +97,8 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<Found> {
             24 => aliases.push_str(" lt left trigger"),
             25 => aliases.push_str(" rt right trigger"),
             8 => aliases.push_str(" select"),
-            10 => aliases.push_str(" home"),
+            10 if !reserved => aliases
+                .push_str(" home center open padrelay app launcher overlay big picture game bar"),
             15..=18 => aliases.push_str(" paddle rear back"),
             19 => aliases.push_str(" qam quick access"),
             _ => {}
@@ -111,7 +115,9 @@ fn catalog(l: &Layout, layer: usize, filter: &str) -> Vec<Found> {
             id,
             name.into(),
             output,
-            !reserved && binding != reference.digital(0, id),
+            !reserved
+                && (binding != reference.digital(0, id)
+                    || l.app(layer, id) != reference.app(0, id)),
             shortcut,
             &aliases,
         );
@@ -174,6 +180,9 @@ mod tests {
         let mut l = Layout::default();
         assert_eq!(catalog(&l, 0, "").len(), 32 + axis::N);
         assert_eq!(catalog(&l, 0, "L4")[0].id, 16);
+        for term in ["open padrelay", "steam overlay", "game bar", "open app"] {
+            assert_eq!(catalog(&l, 0, term)[0].id, 10);
+        }
         assert_eq!(catalog(&l, 0, "rear L5")[0].id, 18);
         assert_eq!(catalog(&l, 0, "d-pad left")[0].id, 13);
         assert_eq!(catalog(&l, 0, "left stick touch")[0].id, 26);

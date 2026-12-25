@@ -1,5 +1,6 @@
 use super::{App, dialog, shell::Shell};
 use padrelay::{
+    layout::AppTarget,
     tray::{
         SessionEvent, Tray,
         couch::{self, Outcome, Trigger},
@@ -106,8 +107,15 @@ impl Schedule {
     }
 }
 
+struct ButtonLaunch {
+    target: AppTarget,
+    started: Instant,
+    task: Option<thread::JoinHandle<Result<Outcome, String>>>,
+}
+
 #[derive(Default)]
 pub(super) struct Couch {
+    buttons: Vec<ButtonLaunch>,
     visible: bool,
     connected: bool,
     scan: Option<thread::JoinHandle<Result<wake::Status, String>>>,
@@ -247,7 +255,45 @@ impl Couch {
         Ok(())
     }
 
-    pub(super) fn tick(&mut self, w: &App, tray: Option<&mut Tray>) {
+    pub(super) fn press(&mut self, target: &AppTarget) -> Result<(), String> {
+        if self.buttons.iter().any(|b| b.target == *target) {
+            return Ok(());
+        }
+        let app = target.clone();
+        let task = thread::Builder::new()
+            .name("padrelay-button".into())
+            .spawn(move || couch::open_target(&app))
+            .map_err(|e| e.to_string())?;
+        self.buttons.push(ButtonLaunch {
+            target: target.clone(),
+            started: Instant::now(),
+            task: Some(task),
+        });
+        Ok(())
+    }
+
+    pub(super) fn tick(&mut self, w: &App, mut tray: Option<&mut Tray>) {
+        self.buttons.retain_mut(|button| {
+            if button
+                .task
+                .as_ref()
+                .is_some_and(thread::JoinHandle::is_finished)
+            {
+                let result = button
+                    .task
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err("Couldn’t start the app.".into()));
+                if let Err(error) = result {
+                    if let Some(tray) = tray.as_deref_mut() {
+                        tray.notify("App button", &error);
+                    }
+                    w.set_hint(error.into());
+                }
+            }
+            button.task.is_some() || button.started.elapsed() < Duration::from_millis(1200)
+        });
         let visible = w.get_section() == 3 && w.get_page() == "settings";
         if visible {
             let watching = tray.as_deref().is_some_and(Tray::watching_unlock);

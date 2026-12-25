@@ -20,7 +20,7 @@ else:
 
 
 # Colors from Ink in src/ui/common.slint, as RGB.
-BASE = bytes.fromhex("0f1116")
+BASE = bytes.fromhex("101116")
 SELECTED = bytes.fromhex("3b262c")  # a chosen page in Settings
 
 
@@ -180,7 +180,9 @@ class Editor:
         self.app.start()
         self.size(1360, 810)
         self.park()
-        self.frame("controls")
+        controls = self.frame("controls")
+        seam = self.region(controls, 498, 176, 17, 10)
+        require(seam == BASE * (len(seam) // 3), "A visible seam separates the controller views")
         require(not self.file.exists(), "Opening PadRelay wrote the controls")
         self.remap()
         self.keys()

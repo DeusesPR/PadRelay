@@ -18,15 +18,22 @@ component GameLine inherits Rectangle {
     height: root.short ? 58px : 70px;
     border-radius: 14px; background: near ? Ink.surface(Ink.raised) : Ink.panel;
     border-width: keys.has-focus ? 2px : 1px;
-    border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.high ? Ink.main : entry.playing ? Ink.mint : #242833;
+    border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.high ? Ink.main : entry.playing ? Ink.mint : Ink.hairline;
     HorizontalLayout {
         padding-left: root.short ? 14px : 18px; padding-right: 10px; spacing: 14px;
+        Image {
+            width: root.short ? 22px : 28px; image-fit: contain; accessible-role: none;
+            source: root.entry.id == 0 ? @image-url("icons/edit.svg") : @image-url("icons/games.svg");
+            colorize: root.entry.id == 0 ? Ink.coral : Ink.muted;
+        }
         VerticalLayout {
             alignment: center; spacing: 3px; horizontal-stretch: 1;
             Label { text: root.entry.name; font-size: 16px; font-weight: 600; accessible-role: none; }
-            Muted { text: root.entry.detail; accessible-role: none; }
+            Muted { text: root.entry.id == 0 ? "Default layout · " + root.entry.detail : root.entry.detail; accessible-role: none; }
         }
         if root.entry.playing : VerticalLayout { alignment: center; Badge { text: "Playing now"; tone: 1; } }
+        Label { text: "Edit controls"; font-weight: 600; color: Ink.coral; min-width: self.preferred-width; accessible-role: none; }
+        Image { width: 16px; source: @image-url("icons/right.svg"); image-fit: contain; colorize: Ink.coral; accessible-role: none; }
         VerticalLayout {
             alignment: center; horizontal-stretch: 0;
             // The row is one button. Its menu lies above it.
@@ -50,7 +57,7 @@ component GameLine inherits Rectangle {
         }
     }
     accessible-role: button;
-    accessible-label: root.entry.name + ", " + root.entry.detail + (root.entry.playing ? ", playing now" : "");
+    accessible-label: "Edit controls for " + root.entry.name + ", " + root.entry.detail + (root.entry.playing ? ", playing now" : "");
     accessible-action-default => { root.open(); }
 }
 
@@ -75,8 +82,17 @@ export component GamesList inherits VerticalLayout {
                 more(i) => { root.change(["manage-open", "manage-ready", "manage-share", "manage-edit", "manage-remove"][i], row.id); }
             }
             if root.rows.length == 0 : Muted { text: "No game has that name."; }
-            if root.rows.length == 1 && root.query == "" : Muted {
-                text: "Every game uses the same controls. Add a game to give it its own."; wrap: word-wrap;
+            if root.rows.length == 1 && root.query == "" : VerticalLayout {
+                alignment: start; padding-top: root.short ? 12px : 26px; spacing: 10px;
+                Heading { text: "Different controls for one game?"; font-size: root.short ? 17px : 20px; }
+                Muted {
+                    text: "Start with a copy of All games or a ready-made layout. PadRelay switches to it when you play that game.";
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start; padding-top: 4px;
+                    KeyButton { title: "Add a game"; primary: true; icon: @image-url("icons/add.svg"); hit => { root.command("games"); } }
+                }
             }
         }
     }

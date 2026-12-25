@@ -142,6 +142,7 @@ export component App inherits Window {
     in property <int> layer;
     in property <bool> can-undo;
     in property <bool> can-redo;
+    in property <string> button-app;
     in property <[string]> outputs;
     in property <[string]> key-list;
     in property <[string]> modes;
@@ -375,7 +376,7 @@ export component App inherits Window {
             }
             if root.on-map : ControlsPage {
                 x: 0px; y: top.height; width: 100%; height: parent.height - self.y;
-                state-text: root.strip-text; state-tone: root.strip-tone; state-retry: root.strip-retry;
+                off: root.can-switch && !root.on; state-text: root.strip-text; state-tone: root.strip-tone; state-retry: root.strip-retry;
                 pads: root.pads; behind: root.behind; done: root.done; hint: root.hint != "" ? root.hint : root.unsaved;
                 trouble: root.view; trouble-text: root.trouble; fixing: root.fixing; fix-progress: root.fix-progress; has-pad: root.has-pad; pad-count: root.pads.length;
                 games: root.profiles; game: root.profile; sets: root.sets; layer: root.layer; can-undo: root.can-undo; can-redo: root.can-redo;
@@ -383,7 +384,7 @@ export component App inherits Window {
                 pose: root.pose; paddles: root.paddles; live: root.live; controls: root.controls;
                 changed-rows: root.changed-rows; every-row: root.every-row; found: root.found; query <=> root.find-text; list <=> root.list;
                 details: root.details; tuning: root.tuning; testing: root.testing; creating: root.creating; chosen: root.chosen; can-reset: root.can-reset;
-                outputs: root.outputs; key-list: root.key-list; modes: root.modes; output: root.output; also: root.also;
+                button-app: root.button-app; outputs: root.outputs; key-list: root.key-list; modes: root.modes; output: root.output; also: root.also;
                 mode: root.mode; rate: root.rate; delay: root.delay; reserved: root.reserved; switch-name: root.switch-name;
                 family <=> root.family; sub <=> root.sub; fine <=> root.fine; capturing <=> root.capturing; listening <=> root.listening; countdown: root.countdown;
                 axis-index: root.axis-index; axis-target: root.axis-target; axis-main: root.axis-main; axis-touch: root.axis-touch;
@@ -413,7 +414,7 @@ export component App inherits Window {
                         hit => { root.command("close"); }
                     }
                     Heading { text: root.page-title(); font-size: root.low ? 17px : 19px; horizontal-stretch: 0; min-width: 60px; }
-                    if root.page == "manage" : KeyButton {
+                    if root.page == "manage" && (root.game-list.length != 1 || root.query != "") : KeyButton {
                         title: "Add a game"; icon: @image-url("icons/add.svg"); dense: root.slim; hit => { root.command("games"); }
                     }
                     if root.page == "manage" && root.can-undo : KeyButton {

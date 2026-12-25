@@ -64,6 +64,8 @@ pub struct Sample {
     pub pulses: u64,
     pub repeating: u64,
     pub actions: Outputs,
+    /// Input bits that requested an app on this sample, never on a held repeat.
+    pub app_presses: u64,
     pub repeats: Outputs,
     pub rates: u32,
     pub motion: [i32; 2],
@@ -133,6 +135,7 @@ impl Mapper {
             pulses: self.mapping.rapid_count(),
             repeating: self.mapping.repeating_outputs() & actions::XBOX_MASK,
             actions: self.mapping.outputs(),
+            app_presses: self.mapping.app_presses,
             repeats: self.mapping.repeating(),
             rates: self.mapping.rates(),
             motion: sample.motion,

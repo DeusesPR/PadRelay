@@ -6,12 +6,16 @@ component Go inherits Rectangle {
     in property <string> detail;
     in property <bool> tight;
     in property <color> tint: Ink.main;
+    in property <image> icon;
     callback hit();
     private property <bool> near: touch.has-hover || keys.has-focus;
     border-radius: 12px; background: near ? Ink.surface(Ink.raised) : transparent;
     border-width: keys.has-focus ? 2px : Ink.high && near ? 1px : 0px; border-color: Ink.high ? Ink.mint : white;
     HorizontalLayout {
         padding-left: 14px; padding-right: 14px; padding-top: root.tight ? 8px : 12px; padding-bottom: self.padding-top; spacing: 16px;
+        if root.icon.width > 0 && !root.tight : Image {
+            width: 23px; source: root.icon; image-fit: contain; colorize: root.near ? Ink.coral : Ink.muted; accessible-role: none;
+        }
         VerticalLayout {
             horizontal-stretch: 1; alignment: center; spacing: 3px;
             Label { text: root.title; font-weight: 600; color: root.tint; wrap: word-wrap; accessible-role: none; }
@@ -38,6 +42,7 @@ component Row inherits VerticalLayout {
 }
 
 component Section inherits Rectangle {
+    in property <image> icon;
     in property <string> title;
     in property <bool> current;
     in property <bool> alert;
@@ -50,6 +55,9 @@ component Section inherits Rectangle {
     border-color: keys.has-focus ? (Ink.high ? Ink.mint : white) : Ink.coral;
     HorizontalLayout {
         padding-left: 14px; padding-right: 10px; spacing: 8px;
+        if !root.tight : Image {
+            width: 20px; source: root.icon; image-fit: contain; colorize: root.current ? Ink.coral : Ink.muted; accessible-role: none;
+        }
         Label { text: root.title; font-weight: 600; color: root.current ? Ink.coral : Ink.main; horizontal-stretch: 1; accessible-role: none; }
         if root.alert : VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Ink.mint; } }
     }
@@ -117,7 +125,9 @@ export component Settings inherits HorizontalLayout {
     VerticalLayout {
         width: root.slim ? 164px : 224px; padding-top: root.edge; spacing: 4px; alignment: start;
         accessible-role: tab-list;
-        for title[i] in ["Controller", "PadRelay", "Fix a problem", "Experimental"] : Section {
+        for title[i] in ["Controller", "App & updates", "Fix a problem", "Experimental"] : Section {
+            icon: i == 0 ? @image-url("icons/edit.svg") : i == 1 ? @image-url("icons/update.svg") :
+                i == 2 ? @image-url("icons/health.svg") : @image-url("icons/tools.svg");
             title: title; current: root.section == i; tight: root.tight; alert: i == 1 && root.update-ready;
             hit => { root.section = i; scroll.content-y = 0px; }
         }
@@ -129,14 +139,14 @@ export component Settings inherits HorizontalLayout {
             width: scroll.visible-width; height: self.preferred-height; padding-top: root.edge; padding-bottom: root.edge; spacing: 14px; alignment: start;
             if root.section == 0 : Card {
                 inset: 6px; gap: 2px;
-                Go { tight: root.tight; title: "Calibrate"; detail: "Fix stick drift and set how far the triggers travel."; hit => { root.command("cal"); } }
-                Go { tight: root.tight; title: "Vibration and alerts"; detail: "How strong it rumbles, and a warning when the battery is low."; hit => { root.command("alerts"); } }
-                Go { tight: root.tight; title: "Sounds"; detail: "Play a sound when the controller connects or turns off."; hit => { root.command("sounds"); } }
-                Go { tight: root.tight; title: "Find my controller"; detail: "Makes it ring until you press Steam."; hit => { root.command("locator"); } }
-                Go { tight: root.tight; title: "Players"; detail: "Give a player their own controls."; hit => { root.command("players"); } }
-                Go { tight: root.tight; title: "Connect a controller"; detail: "Cable, wireless puck or Bluetooth."; hit => { root.command("connect"); } }
+                Go { tight: root.tight; icon: @image-url("icons/calibrate.svg"); title: "Calibrate"; detail: "Adjust stick drift and trigger travel."; hit => { root.command("cal"); } }
+                Go { tight: root.tight; icon: @image-url("icons/vibrate.svg"); title: "Vibration and alerts"; detail: "Set rumble strength and low battery alerts."; hit => { root.command("alerts"); } }
+                Go { tight: root.tight; icon: @image-url("icons/sounds.svg"); title: "Sounds"; detail: "Play a sound when the controller connects or turns off."; hit => { root.command("sounds"); } }
+                Go { tight: root.tight; icon: @image-url("icons/ring.svg"); title: "Find my controller"; detail: "Ring a connected controller. Press Steam to stop."; hit => { root.command("locator"); } }
+                Go { tight: root.tight; icon: @image-url("icons/users.svg"); title: "Players"; detail: "Choose a layout for each player."; hit => { root.command("players"); } }
+                Go { tight: root.tight; icon: @image-url("icons/puck.svg"); title: "Connect a controller"; detail: "Set up USB, wireless puck or Bluetooth."; hit => { root.command("connect"); } }
                 if root.can-check : Go {
-                    tight: root.tight; title: "Update the controller"; detail: "Steam does this. Opens Steam’s settings, then choose Controller.";
+                    tight: root.tight; icon: @image-url("icons/update.svg"); title: "Update the controller"; detail: "Steam does this. Opens Steam’s settings, then choose Controller.";
                     hit => { root.command("update-steam"); }
                 }
             }
@@ -149,7 +159,7 @@ export component Settings inherits HorizontalLayout {
                         detail: root.update-status; detail-color: root.update-ready ? Ink.mint : Ink.muted;
                         if root.update-log-ready : KeyButton { title: "Open setup log"; hit => { root.command("update-log"); } }
                         if root.update-ready : KeyButton {
-                            title: "See the update"; primary: true; enabled: !root.checking-version; hit => { root.command("update-review"); }
+                            title: "Review update"; primary: true; enabled: !root.checking-version; hit => { root.command("update-review"); }
                         }
                         if !root.update-ready : KeyButton {
                             title: root.checking-version ? "Checking…" : "Check now"; enabled: root.can-check && !root.checking-version;
@@ -163,10 +173,10 @@ export component Settings inherits HorizontalLayout {
                 Row {
                     tight: root.tight;
                     SettingRow {
-                        title: "Check for updates by itself";
+                        title: "Check for updates automatically";
                         detail: root.auto-check && root.schedule != "" ? "You still choose when to install. " + root.schedule : "You still choose when to install.";
                         Switch {
-                            text: "Check for updates by itself"; value: root.auto-check; enabled: root.can-check;
+                            text: "Check for updates automatically"; value: root.auto-check; enabled: root.can-check;
                             changed-to(_) => { root.command("update-auto"); }
                         }
                     }

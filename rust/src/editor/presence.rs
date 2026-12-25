@@ -80,7 +80,7 @@ pub(super) struct Presence {
     /// The relay sends presses to the game right now.
     pub playing: bool,
     /// The file the relay loaded. Its game numbers belong to this library.
-    played: Library,
+    pub(super) played: Library,
     retry: Option<Instant>,
     told: bool,
     /// The last game that got the controller, and since when it has not.

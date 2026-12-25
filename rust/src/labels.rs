@@ -76,6 +76,7 @@ pub fn plain(id: u8) -> &'static str {
         0 => "Off",
         7 => "LS click",
         8 => "RS click",
+        11 => "Xbox Guide",
         12 => "↑",
         13 => "↓",
         14 => "←",
@@ -143,7 +144,11 @@ fn mode_name(b: Binding) -> String {
 
 /// What a press does, without its exact timing.
 pub fn binding_name(b: Binding) -> String {
-    let text = output_text(b.output, b.also);
+    let text = match (b.output, b.also) {
+        actions::STEAM_OVERLAY => "Steam Overlay".into(),
+        actions::GAME_BAR => "Xbox Game Bar".into(),
+        _ => output_text(b.output, b.also),
+    };
     if b.output == 0 || b.mode == Mode::Held {
         text
     } else {

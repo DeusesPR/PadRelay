@@ -13,6 +13,12 @@ struct Preferences {
     #[serde(default)]
     reduction: u8,
     tuning: Tuning,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "read_apps"
+    )]
+    apps: Apps,
     base: Entries,
     sets: Vec<Set>,
 }
@@ -25,11 +31,33 @@ struct Set {
     second: Option<String>,
     toggle: bool,
     delay: u16,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "read_apps"
+    )]
+    apps: Apps,
     changes: Entries,
     #[serde(default)]
     axes: BTreeMap<String, Axis>,
     #[serde(default)]
     cue: Cue,
+}
+// A damaged app choice should never disable a player's other controls.
+fn read_apps<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Apps, D::Error> {
+    let data = serde_json::Value::deserialize(de)?;
+    Ok(data
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let i = key.parse::<usize>().ok()?;
+            if i >= INPUTS.len() {
+                return None;
+            }
+            Some((i, serde_json::from_value(value.clone()).ok()?))
+        })
+        .collect())
 }
 fn encode(values: impl Iterator<Item = Option<Binding>>) -> Result<Entries, String> {
     values
@@ -61,6 +89,7 @@ impl Layout {
                     second: l.second.map(|n| INPUTS[n].to_owned()),
                     toggle: l.toggle,
                     delay: l.hold_ms,
+                    apps: l.apps.clone(),
                     changes: encode(l.overrides.iter().copied())?,
                 })
             })
@@ -72,6 +101,7 @@ impl Layout {
             })),
             reduction: self.reduction,
             tuning: tuning.clone(),
+            apps: self.apps.clone(),
             base: encode(self.base.iter().copied().map(Some))?,
             sets,
         })
@@ -113,7 +143,10 @@ impl Layout {
         if !matches!(p.version, 1 | 3) || !p.tuning.valid() {
             return Err("Unsupported local settings".into());
         }
-        let mut layout = Layout::default();
+        let mut layout = Layout {
+            apps: p.apps,
+            ..Default::default()
+        };
         layout.set_reduction(p.reduction)?;
         let axes = wire::read_axes(p.axes)?;
         for (i, a) in axes.into_iter().enumerate() {
@@ -140,6 +173,7 @@ impl Layout {
                 },
             )?;
             layout.set_cue(n, layer.cue)?;
+            layout.layers[n - 1].apps = layer.apps;
             layout.layers[n - 1].axes = wire::read_axes(layer.axes)?;
             decode(layer.changes, |i, b| {
                 layout.layers[n - 1].overrides[i] = Some(b)

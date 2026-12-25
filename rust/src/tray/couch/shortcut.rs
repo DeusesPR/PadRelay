@@ -214,10 +214,10 @@ fn shortcut_keeps_quoted_options_and_directory_and_rejects_retargeting() {
     let stored = serde_json::to_string(&choice).unwrap();
     assert!(!stored.contains("--profile"));
     let restored: super::Choice = serde_json::from_str(&stored).unwrap();
-    let launch = restored.launch().unwrap();
+    let launch = restored.target.launch().unwrap();
     assert_eq!(launch.command().get_current_dir(), Some(cwd.as_path()));
     assert_eq!(launch.exe, exe);
     assert_eq!(launch.args, options);
     save("--other");
-    assert!(restored.launch().is_err());
+    assert!(restored.target.launch().is_err());
 }

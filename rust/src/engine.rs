@@ -136,6 +136,7 @@ pub struct Engine {
     restoring: bool,
     rapid_count: u64,
     emitted: Outputs,
+    pub(crate) app_presses: u64,
     repeating: Outputs,
     rates: u32,
 }
@@ -187,6 +188,7 @@ impl Engine {
             restoring: false,
             rapid_count: 0,
             emitted: Outputs::default(),
+            app_presses: 0,
             repeating: Outputs::default(),
             rates: 0,
         }
@@ -254,6 +256,7 @@ impl Engine {
         now_ms: u64,
         project: impl FnOnce(usize) -> Derived,
     ) -> u64 {
+        self.app_presses = 0;
         // Expire pending switches and short pulses first so a release arriving
         // at the exact hold deadline still consumes the modifier.
         self.expire_switches(now_ms);
@@ -476,12 +479,17 @@ impl Engine {
             && (!matches!(b.mode, Mode::Held | Mode::Rapid)
                 || b.out_mask.contains(crate::actions::EDITOR)
                 || b.out_mask.contains(crate::actions::TOGGLE_OSK)
+                || b.out_mask.contains(crate::actions::OPEN_APP)
                 || b.out_mask.contains(crate::actions::OPEN_BIG_PICTURE))
         {
             b.inherited = true;
             return;
         }
 
+        // Preserve the physical edge before outputs from different buttons merge.
+        if down && b.out_mask.contains(crate::actions::OPEN_APP) {
+            self.app_presses |= 1u64 << i;
+        }
         self.report_buttons |= 1u64 << i;
         match b.mode {
             Mode::Press | Mode::Release | Mode::PressRelease => {

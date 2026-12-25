@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -92,10 +93,8 @@ def dialog(app, title):
     return found[0] if found else None
 
 
-def choose(editor, path, x=1130, y=510):
-    app = editor.app
-    editor.click(x, y)
-    picker = ws.until("picker", lambda: dialog(app, "Choose an app or shortcut"))
+def pick_file(app, path, title):
+    picker = ws.until("picker", lambda: dialog(app, title))
     children = win.func(win.u, "EnumChildWindows", win.BOOL, win.HWND, win.winproc, win.LPARAM)
     parent = win.func(win.u, "GetParent", win.HWND, win.HWND)
     control_id = win.func(win.u, "GetDlgCtrlID", c.c_int, win.HWND)
@@ -119,7 +118,12 @@ def choose(editor, path, x=1130, y=510):
     value = c.create_unicode_buffer(str(path))
     win.require(send(field, 0xC, 0, c.addressof(value)))
     win.require(win.post(picker, 0x111, 1, 0))
-    confirm = ws.until("confirmation", lambda: dialog(app, "Confirm startup app"))
+
+
+def choose(editor, path, x=1130, y=510, confirmation="Confirm startup app"):
+    editor.click(x, y)
+    pick_file(editor.app, path, "Choose an app or shortcut")
+    confirm = ws.until("confirmation", lambda: dialog(editor.app, confirmation))
     win.require(win.post(confirm, 0x111, 6, 0))
     time.sleep(0.5)
 
@@ -163,6 +167,116 @@ fn main() {
         $lnk.Save()
     """], cwd=folder, check=True)
     return folder / "My TV setup.lnk"
+
+
+def verify_quick_setup(exe, root, output):
+    home = root / "quick"
+    home.mkdir()
+    game = home / "Rally.exe"
+    game.write_bytes(b"test game")
+    app = win.Window(exe, home, 1)
+    try:
+        app.start(timeout=30)
+        ed = Editor(app, SimpleNamespace(scale=1, output=output))
+        ed.size(1360, 810)
+        ed.park()
+        ed.frame("controls-quick")
+        ed.click(1115, 210)
+        time.sleep(0.3)
+        ed.click(1115, 252)
+        ed.expect("guide", output="open-editor")
+        ed.open("games")
+        ed.park()
+        ed.frame("games-first")
+        ed.click(310, 325)
+        time.sleep(0.5)
+        ed.click(1110, 151)
+        pick_file(app, game, "Choose the file that stays open while you play")
+        time.sleep(0.6)
+        ed.click(1150, 755)
+        ws.until("game profile", lambda: len(ed.saved().get("games", [])) == 1)
+        assert ed.binding("guide", game=0)["output"] == "open-editor"
+        ed.click(257, 357)
+        time.sleep(0.3)
+        ed.click(1115, 310)
+        ws.until("per-game overlay", lambda: ed.binding("guide", game=0)["output"] == "key-9")
+        assert ed.binding("guide")["output"] == "open-editor"
+        print("OK Quick setup and separate game controls", flush=True)
+    finally:
+        app.finish()
+
+
+def verify_buttons(exe, root, output, target):
+    direct = target.suffix == ".exe"
+    home = root / ("direct" if direct else "buttons")
+    home.mkdir()
+    (home / "script").write_text("""poll 1000000000
+add 11 0x28de 0x1302
+end
+poll 1100000000
+button 11 5 1 1100000000
+end
+poll 1200000000
+button 11 5 0 1200000000
+end
+poll 1300000000
+button 11 5 1 1300000000
+end
+""")
+    (home / "cursor").write_text("0")
+    runs = target.parent / "runs.txt"
+    before = len(ws.rows(runs))
+    app = ws.startup(exe, home, ())
+    try:
+        app.sign_in()
+        ws.until("editor", app.find)
+        time.sleep(0.7)
+        ed = Editor(app, SimpleNamespace(scale=1, output=output))
+        ed.size(1360, 810)
+        ed.click(257, 357)
+        ed.park()
+        ed.frame("steam-actions")
+        if not direct:
+            ed.click(1115, 310)
+            ed.expect("guide", output="key-9", also="key-160", mode="held")
+            ed.click(1115, 357)
+            ed.expect("guide", output="key-71", also="key-91", mode="held")
+            ed.park()
+            ed.frame("game-bar")  # Let the action panel finish relayout after the save.
+            ed.click(1115, 495)  # Xbox Guide must drop the overlay modifier.
+            ed.expect("guide", output="guide")
+            assert not ed.binding("guide").get("also")
+            ed.click(743, 142)
+            ed.expect("guide", output="key-71", also="key-91")
+        choose(ed, target, 1115, 403, "Assign app to button")
+        ed.expect("guide", output="open-app")
+        ed.park()
+        ed.frame("button-exe" if direct else "button-app")
+        ed.click(1304, 143)  # Reset only this button, then recover the app with Undo.
+        ed.expect("guide", output="guide")
+        ed.click(743, 142)
+        ed.expect("guide", output="open-app")
+        assert not (home / "startup").exists() and not (home / "selection").exists()
+        assert len(ws.rows(runs)) == before
+        app.minimize()
+        with ExitStack() as stack:
+            pad = ws.Xbox(stack, home, 1)
+            pad.expect()
+            ws.advance_cursor(home, 1)
+            ws.until("app on press", lambda: len(ws.rows(runs)) == before + 1)
+            time.sleep(1.5)
+            assert len(ws.rows(runs)) == before + 1
+            ws.advance_cursor(home, 2)
+            ws.advance_cursor(home, 3)
+            if direct:
+                # The test executable keeps running without a window for three seconds.
+                time.sleep(0.8)
+                assert len(ws.rows(runs)) == before + 1
+            else:
+                ws.until("shortcut after release", lambda: len(ws.rows(runs)) == before + 2)
+        print(f"OK Steam, overlay presets, {target.suffix} presses and startup unchanged", flush=True)
+    finally:
+        app.finish()
 
 
 def verify(exe, root, output):
@@ -325,6 +439,10 @@ def verify(exe, root, output):
         print("OK Open now while paused leaves startup disabled", flush=True)
     finally:
         app.finish()
+
+    verify_buttons(exe, root, output, link)
+    verify_buttons(exe, root, output, link.parent / "Couch.bin.exe")
+    verify_quick_setup(exe, root, output)
 
 
 if __name__ == "__main__":

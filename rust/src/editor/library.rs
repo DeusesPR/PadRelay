@@ -203,7 +203,12 @@ impl Editor {
         }
         self.select_game(w, self.book.current);
         if !matches!(action, Plan::Open(_)) {
-            w.set_done(format!("Added {}", self.game_title(self.book.current)).into());
+            let name = self.game_title(self.book.current);
+            w.set_done(if action == Plan::New && copied == Some(0) {
+                format!("{name} starts with a copy of All games").into()
+            } else {
+                format!("Added {name}").into()
+            });
         }
         Ok(())
     }
