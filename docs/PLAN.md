@@ -1,3 +1,9 @@
+# PadRelay 2.3.2
+
+1. Match the rear grip texture in the desktop and web viewers. Compare the outer grip and the four button edges at the same camera angle and exposure.
+2. Keep the existing model and CAD downloads. Build Windows and Linux packages from one clean commit and check the updater against the staged release.
+3. Verify the public downloads, update offer and live site after publishing.
+
 # PadRelay 2.3.1
 
 1. Ship the reconnect, favorites and 3D viewer changes with the existing updater filenames. Check both platforms and older clients against the staged feed.

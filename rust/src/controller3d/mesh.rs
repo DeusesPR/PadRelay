@@ -121,51 +121,51 @@ fn paddle(uv: &mut Uv, part: u8, [x, y, z]: Vec3, ray: Vec3, facing: f32) -> f32
     4. + (face + glint) * (1. - side) * (1. - edge)
 }
 
-// Continue the studio light across the hidden side of both paddle recesses.
-fn grip_pocket(part: u8, p: Vec3, light: f32, photo: f32) -> Option<(f32, f32)> {
-    if part != SHELL
-        || p[2] >= 0.
-        || !(28. ..62.).contains(&p[0].abs())
-        || !(-11. ..40.).contains(&p[1])
-    {
+// The grip and its two touch zones share one set of coordinates, in millimetres.
+// Unroll the curved outer edge, then align the rows with the rake of the handle.
+fn grip_uv([x, y, z]: Vec3) -> [f32; 2] {
+    // The outer flank rolls over a roughly 18.5 mm radius. A planar projection folds there.
+    let crest = 56.7 + 0.27 * y - 0.004 * y * y;
+    let x = x.abs();
+    let u = x.min(crest);
+    let turn = (x - crest).max(0.);
+    let dz = 0.005 * y * y - 0.43 * y - 4. - z;
+    let arc = if turn > 0. {
+        18.5 * turn.atan2(dz) + 0.75 * (turn.hypot(dz) - dz)
+    } else {
+        0.
+    };
+    let across = 0.76 * u - 0.75 * z + 0.016 * (u - 0.2 * y - 50.).max(0.).powi(2)
+        - 0.014 * (u - 39.).min(0.).powi(2)
+        + arc;
+    // The outer grip photo measures about 0.54 mm between dots.
+    [
+        (0.98 * across - 0.2 * y) / 0.54,
+        (0.2 * across + 0.98 * y) / 0.54,
+    ]
+}
+
+fn grip_at(p: Vec3) -> Option<[f32; 2]> {
+    if p[2] >= 0. || p[0].abs() <= 23. {
         return None;
     }
-    let upper = rim_distance(p, true);
-    let lower = rim_distance(p, false);
-    let r = upper.min(lower);
-    if r >= 15. {
-        return None;
-    }
+    let uv = grip_uv(p);
+    // End the panel between whole dots, following the handle up to the shoulder.
+    (uv[0].floor() >= 48. + 0.45 * (-uv[1].floor()).max(0.)).then_some(uv)
+}
 
-    // Across the sloping grip in mm. Only the narrow lip follows the button.
-    let across = 0.8 * p[0].abs() - 0.6 * p[2];
-    let y = p[1];
-    let top = (1. - smooth(45., 51., across)) * (1. - smooth(11., 15., upper));
-    let bottom = (1. - smooth(54., 58., across)) * (1. - smooth(11., 15., lower));
-    let hidden = top.max(bottom);
-    let outward = across - if upper < lower { 42. } else { 51. };
-    let lip = 0.7 * smooth(0., 7., outward) * (1. - smooth(7., 9., outward));
-    let edge = smooth(8.48, 9., r - lip);
-    let coverage = (1. - hidden) * edge;
-    if coverage == 1. {
-        return Some((coverage, light));
-    }
+// The outer wall of the gap extends farther out than the inner wall.
+fn paddle_gap(p: Vec3) -> bool {
+    let upper = p[1] < 14.;
+    let r = rim_distance(p, upper);
+    let offset = 0.8 * p[0].abs() - 0.6 * p[2] - if upper { 42.09 } else { 51.34 };
+    r * r < 8.7 * 8.7 + 0.2 * offset.max(0.).powi(2)
+}
 
-    // Match the highlights above the upper button and below the lower one.
-    let high = 4.
-        + 30. * smooth(30., 39., across)
-        + (1. - smooth(-7., 11., y)) * (12. + 33. * smooth(42., 48., across));
-    let low = 28.
-        + 11. * (1. - smooth(39., 46., across))
-        + 16. * smooth(20., 32., y)
-        + 33. * smooth(48., 55., across);
-    let fill = high + (low - high) * smooth(10., 16., y) * smooth(33., 38., across);
-
-    // Texture::sample blends the photo last. Normalize the remaining light
-    // so partial photo coverage cannot darken the shell a second time.
-    let shade = light
-        + ((2. - light) * (1. - edge) + (fill - light) * hidden * edge) / (1. - photo * coverage);
-    Some((coverage, shade))
+fn stipple([u, v]: [f32; 2]) -> f32 {
+    let [a, b] = [u, v].map(|t| 2. * (t - t.floor()) - 1.);
+    let dome = (1. - a * a) * (1. - b * b);
+    (a - 0.19 * b) * dome * dome * 0.74
 }
 
 // The raised rims are slightly offset from the engraved centres.
@@ -212,35 +212,41 @@ pub(super) struct Texture<'a> {
 }
 
 impl Texture<'_> {
-    // Carry the grain of the unmarked strip above the rear logo across both sloping grips.
-    fn shell_detail(&self, [x, y, z]: Vec3, photo: f32, level: f32) -> f32 {
-        let across = 0.8 * x.abs() - 0.6 * z;
-        if self.width < 64 || !(26. ..60.).contains(&across) {
-            return 0.;
-        }
-        let fade = smooth(26., 32., across)
-            * (1. - smooth(48., 60., across))
-            * smooth(-14., -7., y)
-            * (1. - smooth(35., 46., y))
-            * smooth(0., 5., -z);
+    // Average a full period of the photographed dots before applying the 3D relief.
+    fn grip_base(&self, u: f32, v: f32) -> f32 {
         let scale = self.width as f32 / 2720.;
-        let u = (1360. + (y - 16.) * 12.) * scale - 0.5;
-        let v = (517. + (across - 43.) * 10.) * scale - 0.5;
-        let i = (u as usize + v as usize * self.width) * 4 + 1;
-        let offset = 4 * ((3. * scale).round() as usize).max(1);
-        let stride = 4 * self.width;
-        let Some(rows) = self.pixels.get(i - offset..i + stride + offset + 5) else {
-            return 0.;
+        let tap = |u: f32, v: f32| {
+            let x = u * scale - 0.5;
+            let y = v * scale - 0.5;
+            let i = (x as usize + y as usize * self.width) * 4 + 1;
+            let (dx, dy) = (x.fract(), y.fract());
+            let px = |j| self.pixels.get(j).copied().unwrap_or(0) as f32;
+            let row = |j| px(j) * (1. - dx) + px(j + 4) * dx;
+            row(i) * (1. - dy) + row(i + self.width * 4) * dy
         };
-        let (du, dv) = (u.fract(), v.fract());
-        let row = |j: usize| rows[j] as f32 * (1. - du) + rows[j + 4] as f32 * du;
-        let sample = |j| row(j) * (1. - dv) + row(j + stride) * dv;
-
-        // Remove the strip's own lighting and ease off where the photo already supplies grain.
-        let mean = (sample(0) + sample(2 * offset)) * 0.5;
-        let relief = (sample(offset) - mean) / (mean + 8.);
-        let strength = (1. - 0.65 * photo * photo).sqrt();
-        fade * strength * relief * (21. + 0.17 * level).min(29.) * smooth(2., 7., level)
+        let base = |u: f32, v: f32| {
+            (tap(u - 1.5, v - 1.5)
+                + tap(u + 1.5, v - 1.5)
+                + tap(u - 1.5, v + 1.5)
+                + tap(u + 1.5, v + 1.5))
+                * 0.25
+        };
+        // Only replace pixels occupied by the buttons in the source photo.
+        // Follow a chord along the grip to the bare plastic on either side.
+        let (cx, cy, rx, ry) = if v < 970. {
+            (521., 833., 98., 126.)
+        } else {
+            (605., 1101., 86., 125.)
+        };
+        let dx = ((u - 1360.).abs() - cx - 0.14 * (v - cy)) / rx;
+        let dy = (v - cy) / ry;
+        if dx * dx + dy * dy >= 1. {
+            return base(u, v);
+        }
+        let h = ry * (1. - dx * dx).sqrt();
+        let edge = |y| base(u + (u - 1360.).signum() * 0.14 * (y - v), y);
+        let a = edge(cy - h);
+        a + (edge(cy + h) - a) * (0.5 + 0.5 * (v - cy) / h)
     }
 
     // Sample within one atlas tile so that nearby labels never bleed into it.
@@ -310,7 +316,7 @@ impl Texture<'_> {
         top + (row(i + DEPTH_WIDTH) - top) * (y - y as usize as f32)
     }
 
-    fn sample(&self, uv: Uv, shift: f32, part: u8, pocket: bool, rgb: &mut [u8; 3]) {
+    fn sample(&self, uv: Uv, shift: f32, part: u8, grip: bool, rgb: &mut [u8; 3]) {
         let Uv {
             x: u,
             y: v,
@@ -326,12 +332,14 @@ impl Texture<'_> {
         if x < 0. || x >= self.width as f32 || y < 0. {
             return;
         }
-        // The fitted pocket already accounts for occlusion by the paddle.
-        let weight = if pocket {
-            weight
-        } else {
-            weight * self.visible(u, v, depth)
-        };
+        if grip && self.width >= 64 {
+            let level = self.grip_base(u, v);
+            for c in rgb {
+                *c = (*c as f32 + (level - *c as f32) * weight) as u8;
+            }
+            return;
+        }
+        let weight = weight * self.visible(u, v, depth);
         if weight <= 0.01 {
             return;
         }
@@ -825,6 +833,23 @@ impl Frame {
         } else {
             [0.; 2]
         };
+        let grip_part = matches!(id, SHELL | 28 | 29)
+            && a.p[2].min(b.p[2]).min(c.p[2]) < 0.
+            && a.p[0].abs().max(b.p[0].abs()).max(c.p[0].abs()) > 23.;
+        // Filter the lattice when the projected dots are smaller than a pixel.
+        let detail = if grip_part
+            && !depth_only
+            && a.p[0].abs().max(b.p[0].abs()).max(c.p[0].abs()) >= 27.
+        {
+            let [a, b, c] = [a, b, c].map(|v| grip_uv(v.p));
+            let span = |x: f32, y: f32| {
+                let d = [0, 1].map(|i| (b[i] - a[i]) * x + (c[i] - a[i]) * y);
+                d[0] * d[0] + d[1] * d[1]
+            };
+            1. - smooth(0.035, 0.27, span(u, s).max(span(v, t)))
+        } else {
+            0.
+        };
         for y in y0..y1 {
             let dy = y as f32 + 0.5 - a.y;
             let row = y * self.width;
@@ -858,7 +883,11 @@ impl Frame {
                     let mut light = mix(a.light, b.light, c.light) * finish;
                     let mut rear = uv(1);
                     let mask = socket(id, p);
-                    let mut pocket = false;
+                    let grip = if grip_part { grip_at(p) } else { None };
+                    if grip.is_some() && id == SHELL && paddle_gap(p) {
+                        *pixel = (depth, id, [3, 3, 4]);
+                        continue;
+                    }
                     if paddle_button {
                         light = paddle(
                             &mut rear,
@@ -874,13 +903,8 @@ impl Frame {
                         light = 3.;
                     } else {
                         rear.weight = smooth(0.12, 0.59, rear.weight) * mask;
-                        if let Some((coverage, shade)) = grip_pocket(id, p, light, rear.weight) {
-                            pocket = true;
-                            rear.weight *= coverage;
-                            light = shade;
-                        }
                     }
-                    if grain > 0. && !pocket {
+                    if grain > 0. {
                         // Offset the bounded coordinates to get floor with one truncation.
                         let [x, y, z] = p.map(|s| ((s * 12. + 2048.) as u32).wrapping_sub(2048));
                         let h = x.wrapping_mul(0x9e3779b9)
@@ -913,7 +937,7 @@ impl Frame {
                         textures[0].sample(front, shift, id, false, &mut rgb);
                     }
                     if sample_photo[1] {
-                        textures[1].sample(rear, 0., id, pocket, &mut rgb);
+                        textures[1].sample(rear, 0., id, grip.is_some(), &mut rgb);
                     }
                     if matches!(id, 6 | 7) && mask > 0. {
                         let dx = p[0].abs() - STICKS[1][0];
@@ -935,9 +959,9 @@ impl Frame {
                             *c = (*c as f32 + (wall - *c as f32) * rim) as u8;
                         }
                     }
-                    if id == SHELL && p[2] < 0. && p[1] > -14. && p[1] < 46. {
-                        let detail = textures[1].shell_detail(p, rear.weight, rgb[1] as f32);
-                        rgb = rgb.map(|v| (v as f32 + detail + 0.5) as u8);
+                    if let Some(uv) = grip.filter(|_| detail > 0.) {
+                        let relief = stipple(uv) * detail * (2.05 * rgb[1] as f32 + 19.).min(108.);
+                        rgb = rgb.map(|c| (c as f32 + relief + 0.5) as u8);
                     }
                     *pixel = (depth, id, rgb);
                 }
@@ -1175,51 +1199,27 @@ mod tests {
     }
 
     #[test]
-    fn grip_grain_uses_photo_detail_without_copying_its_brightness() {
-        let mut pixels = vec![100; 272 * 153 * 4];
-        fn rear(pixels: &[u8]) -> Texture<'_> {
-            Texture {
-                width: 272,
-                pixels,
-                ..Default::default()
+    fn grip_relief_repeats_in_two_dimensions_up_to_the_gap() {
+        for p in [
+            [51., 4., -22.7],
+            [34., 4., -6.2],
+            [43., 24., -10.],
+            [48., 37., -19.],
+        ] {
+            let uv = grip_at(p).unwrap();
+            assert_eq!(Some(uv), grip_at([-p[0], p[1], p[2]]));
+            assert!(!paddle_gap(p));
+            // Moving one period along either lattice axis returns the same bump.
+            let [u, v] = uv;
+            for probe in [[u + 1., v], [u, v - 1.]] {
+                assert!((stipple(probe) - stipple(uv)).abs() < 0.0001);
             }
         }
-        let p = [41., 16., -17.];
-        assert_eq!(rear(&pixels).shell_detail(p, 0., 40.), 0.);
-        // A bright fleck in the centre of the sampled strip, at 1/10 scale.
-        pixels[(51 * 272 + 136) * 4 + 1] = 150;
-        let photo = rear(&pixels);
-        let grain = photo.shell_detail(p, 0., 40.);
-        assert!(grain > 0.);
-        assert_eq!(photo.shell_detail([-41., 16., -17.], 0., 40.), grain);
-        assert!(photo.shell_detail(p, 1., 40.) < grain);
-        assert_eq!(photo.shell_detail(p, 0., 2.), 0.);
-    }
-
-    #[test]
-    fn grip_texture_reaches_the_outer_lip_on_both_sides() {
-        for side in [-1., 1.] {
-            for p in [[49. * side, 4., -21.5], [54. * side, 24.6, -29.]] {
-                assert_eq!(grip_pocket(SHELL, p, 42., 1.), Some((1., 42.)));
-                assert_eq!(grip_pocket(15, p, 42., 1.), None);
-            }
-            // This part of the shell is behind the photographed lower button.
-            let (photo, shade) = grip_pocket(SHELL, [44.8 * side, 23.4, -13.3], 42., 1.).unwrap();
-            assert_eq!(photo, 0.);
-            assert!(shade > 29. && shade < 42.);
-        }
-    }
-
-    #[test]
-    fn grip_light_stays_continuous_across_the_photo_blend() {
-        let p = [42., -8., -14.15];
-        let (coverage, expected) = grip_pocket(SHELL, p, 40., 0.).unwrap();
-        assert!(coverage > 0. && coverage < 1.);
-        for weight in [0.25, 0.5, 0.75, 1.] {
-            let (coverage, shade) = grip_pocket(SHELL, p, 40., weight).unwrap();
-            let result = shade + (40. - shade) * weight * coverage;
-            assert!((expected - result).abs() < 0.001);
-        }
+        assert!(stipple([0.7, 0.5]) > 0. && stipple([0.3, 0.5]) < 0.);
+        assert!(grip_at([0., 10., -6.]).is_none());
+        assert!(grip_at([52., 10., 18.]).is_none());
+        assert!(paddle_gap([48.48, 3.11, -20.69]));
+        assert!(!paddle_gap([49.50, 3.91, -21.75]));
     }
 
     #[test]

@@ -147,7 +147,25 @@ float visible(sampler2D depths,vec3 uv) {
     vec2 k=fract(p);
     return mix(mix(weights.x,weights.y,k.x),mix(weights.z,weights.w,k.x),k.y);
 }
-vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back,bool pocket) {
+// Match Texture::grip_base. Average one dot period before applying the new relief.
+float gripAverage(vec2 p) {
+    vec2 uv=p/vec2(2720.,1530.);
+    vec2 d=vec2(1.5)/vec2(2720.,1530.);
+    return .25*(textureLod(rearArt,uv-d,0.).g+textureLod(rearArt,uv+d,0.).g
+               +textureLod(rearArt,uv+vec2(d.x,-d.y),0.).g+textureLod(rearArt,uv+vec2(-d.x,d.y),0.).g);
+}
+float gripBase(vec2 p) {
+    // Only the two button silhouettes in the source photograph hide the plastic.
+    vec2 centre=p.y<970.?vec2(521.,833.):vec2(605.,1101.);
+    vec2 radius=p.y<970.?vec2(98.,126.):vec2(86.,125.);
+    float y=p.y-centre.y;
+    vec2 d=vec2(abs(p.x-1360.)-centre.x-.14*y,y)/radius;
+    if(dot(d,d)>=1.)return gripAverage(p);
+    float h=radius.y*sqrt(1.-d.x*d.x);
+    vec2 axis=vec2(.14*sign(p.x-1360.),1.);
+    return mix(gripAverage(p-axis*(h+y)),gripAverage(p+axis*(h-y)),.5+.5*y/h);
+}
+vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back,bool grip) {
     vec2 coord=uv.xy/vec2(2720.,1530.);
     // The photograph puts the three-dot button's bevel 4.3 texels
     // above its CAD rim. Align the highlights without shifting the dots.
@@ -159,9 +177,9 @@ vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back,
     }
     vec2 dx=dFdx(coord),dy=dFdy(coord);
     if(uv.w<=0. || min(coord.x,coord.y)<0. || max(coord.x,coord.y)>1.)return base;
+    if(grip)return mix(base,vec3(gripBase(uv.xy)),uv.w);
     vec4 c=textureGrad(art,coord,dx,dy);
-    float visibility=pocket?1.:visible(depths,uv.xyz);
-    float coverage=uv.w*visibility*limit((c.a*255.-30.)/215.);
+    float coverage=uv.w*visible(depths,uv.xyz)*limit((c.a*255.-30.)/215.);
     if(back) {
         float offset=abs(uv.x-1360.)-405.-.05*(uv.y-177.);
         float gap=smoothstep(-1.8,.7,offset)*(1.-smoothstep(11.,14.,offset))*
@@ -183,19 +201,20 @@ vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back,
     }
     return mix(base,c.rgb,coverage);
 }
-// Match Texture::shell_detail. Sample unmarked plastic above the logo, without its lighting.
-float shellDetail(vec3 p,float photo,float level){
-    float across=.8*p.x-.6*p.z;
-    vec2 uv=vec2(1360.+(p.y-16.)*12.,517.+(across-43.)*10.)/vec2(2720.,1530.);
-    vec2 dx=dFdx(uv),dy=dFdy(uv);
-    if(across<=26. || across>=60. || p.z>=0. || p.y<=-14. || p.y>=46.)return 0.;
-    float fade=smoothstep(26.,32.,across)*(1.-smoothstep(48.,60.,across))
-        *smoothstep(-14.,-7.,p.y)*(1.-smoothstep(35.,46.,p.y))*smoothstep(0.,5.,-p.z);
-    vec2 delta=vec2(3./2720.,0.);
-    float mean=.5*(textureGrad(rearArt,uv-delta,dx,dy).g+textureGrad(rearArt,uv+delta,dx,dy).g);
-    float relief=(textureGrad(rearArt,uv,dx,dy).g-mean)/(mean+8./255.);
-    float strength=sqrt(1.-.65*photo*photo);
-    return fade*strength*relief*min(21.+.17*level,29.)*smoothstep(2.,7.,level);
+// Same rest-space lattice as grip_uv in the desktop renderer, including the outer roll.
+vec2 gripUV(vec3 p) {
+    float crest=56.7+.27*p.y-.004*p.y*p.y;
+    float u=min(p.x,crest),turn=max(p.x-crest,0.);
+    float dz=.005*p.y*p.y-.43*p.y-4.-p.z;
+    float arc=turn>0.?18.5*atan(turn,dz)+.75*(length(vec2(turn,dz))-dz):0.;
+    float outer=max(u-.2*p.y-50.,0.),inner=min(u-39.,0.);
+    float across=.76*u-.75*p.z+.016*outer*outer-.014*inner*inner+arc;
+    return vec2(.98*across-.2*p.y,.2*across+.98*p.y)/.54;
+}
+float stipple(vec2 uv){
+    vec2 q=2.*fract(uv)-1.;
+    float dome=(1.-q.x*q.x)*(1.-q.y*q.y);
+    return (q.x-.19*q.y)*dome*dome*.74;
 }
 float rimDistance(vec3 p,bool upper){
     return length(p-(upper?vec3(42.,3.94,-14.15):vec3(47.6,24.8,-22.1)));
@@ -237,32 +256,21 @@ void main() {
     if(part==123)c=5.;
     vec3 local=vec3(abs(surface.x),surface.yz);
     float rearWeight=smoothstep(.12,.59,rear.w);
-    bool pocket=false;
-    if(part==127 && local.z<0. && local.x>28. && local.x<62. && local.y>-11. && local.y<40.) {
-        float upper=rimDistance(local,true),lower=rimDistance(local,false);
-        float r=min(upper,lower);
-        pocket=r<15.;
-        if(pocket) {
-            // Match grip_pocket in the desktop renderer, in millimetres across the grip.
-            float across=.8*local.x-.6*local.z;
-            float y=local.y;
-            float top=(1.-smoothstep(45.,51.,across))*(1.-smoothstep(11.,15.,upper));
-            float bottom=(1.-smoothstep(54.,58.,across))*(1.-smoothstep(11.,15.,lower));
-            float hidden=max(top,bottom);
-            float outward=across-(upper<lower?42.:51.);
-            float lip=.7*smoothstep(0.,7.,outward)*(1.-smoothstep(7.,9.,outward));
-            float edge=smoothstep(8.48,9.,r-lip);
-            float coverage=(1.-hidden)*edge;
-            rearWeight*=coverage;
-            if(coverage<1.) {
-                float high=4.+30.*smoothstep(30.,39.,across)
-                    +(1.-smoothstep(-7.,11.,y))*(12.+33.*smoothstep(42.,48.,across));
-                float low=28.+11.*(1.-smoothstep(39.,46.,across))
-                    +16.*smoothstep(20.,32.,y)+33.*smoothstep(48.,55.,across);
-                float fill=mix(high,low,smoothstep(10.,16.,y)*smoothstep(33.,38.,across));
-                c+=((2.-c)*(1.-edge)+(fill-c)*hidden*edge)/(1.-rearWeight);
-            }
-        }
+    bool gripPart=part==127 || part==28 || part==29;
+    vec2 dots=vec2(0.);
+    float detail=0.;
+    if(gripPart) {
+        dots=gripUV(local);
+        vec2 dx=dFdx(dots),dy=dFdy(dots);
+        detail=1.-smoothstep(.035,.27,max(dot(dx,dx),dot(dy,dy)));
+    }
+    bool grip=local.z<0. && local.x>23. && floor(dots.x)>=48.+.45*max(-floor(dots.y),0.);
+    bool gap=false;
+    if(grip && part==127) {
+        bool high=local.y<14.;
+        float r=rimDistance(local,high);
+        float offset=max(0.,.8*local.x-.6*local.z-(high?42.09:51.34));
+        gap=r*r<8.7*8.7+.2*offset*offset;
     }
     // Light the actual raised wall. The photo includes a second rim and a
     // shadow that don't follow the outline when the grip rotates.
@@ -282,7 +290,7 @@ void main() {
         float face=(upper?32.:31.+1.52*(local.y-centre.y))+7.*key;
         c=4.+(face+glint)*(1.-smoothstep(8.08,8.71,rim))*(1.-edge);
     }
-    if((part==127 && !pocket) || part==28 || part==29 || paddle) {
+    if(gripPart || paddle) {
         uvec3 xyz=uvec3(ivec3(floor(surface*12.)));
         uint h=(xyz.x*0x9e3779b9u)^(xyz.y*0x85ebca6bu)^(xyz.z*0xc2b2ae35u);
         float grain=1.-smoothstep(1.,5.,12.*max(length(dFdx(surface)),length(dFdy(surface))));
@@ -321,7 +329,7 @@ void main() {
             a=0.;
         }
         rgb=projectPhoto(rgb,vec4(front.xyz,a),frontArt,frontDepth,false,false);
-        rgb=projectPhoto(rgb,vec4(backing,b),rearArt,rearDepth,true,pocket);
+        rgb=projectPhoto(rgb,vec4(backing,b),rearArt,rearDepth,true,grip);
         if((part==6 || part==7) && mask>0.) {
             vec2 d=vec2(abs(surface.x)-23.,surface.y+18.1);
             float disc=1.-smoothstep(36.,49.,dot(d,d));
@@ -335,9 +343,8 @@ void main() {
         float wall=8.+46.*smoothstep(60.35,62.5,local.x)+6.*normalAO.w;
         rgb=mix(rgb,vec3(wall/255.),lip);
     }
-    if(part==127) {
-        rgb+=vec3(shellDetail(local,rearWeight,rgb.g*255.)/255.);
-    }
+    if(gap)rgb=vec3(3.,3.,4.)/255.;
+    else if(grip)rgb+=vec3(stipple(dots)*detail*min(2.05*rgb.g*255.+19.,108.)/255.);
     color=vec4(rgb,1.);
 }</script>
 <script src="navigation.js"></script>

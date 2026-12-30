@@ -15,7 +15,7 @@ Remap every button, aim with gyro and give each game its own controls. Free for 
 | **Fedora** x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.rpm) |
 | **Other Linux** x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.tar.gz) · [How to set it up](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-In **PadRelay 2.3.1**, save layouts to Favorites and switch back to Xbox controls without losing your mappings. [Try the 3D controller, download the free model and see dimensions](https://deusespr.github.io/PadRelay/#controller).
+In **PadRelay 2.3.2**, the grip texture follows the curve around all four rear buttons in the 3D view. Already have the model? Update the app to see the change. [Try the 3D controller, download the free model and see dimensions](https://deusespr.github.io/PadRelay/#controller).
 
 Already have it? Open **Settings → App & updates → Check now**. In 2.2, look under **Settings → PadRelay**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
 

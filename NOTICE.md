@@ -1,6 +1,8 @@
-# PadRelay 2.3.1
+# PadRelay 2.3.2
 
 PadRelay is a modified version of [SISR v0.6.2](https://github.com/Alia5/SISR/blob/v0.6.2/README.md#L77-L97) (Steam Input System Redirector) by Peter Repukat (Alia5). SISR and [VIIPER v0.9.0](https://github.com/Alia5/VIIPER/blob/v0.9.0/README.md#L185-L203) are copyright © 2025–2026 Peter Repukat. PadRelay changes are copyright © 2026 PadRelay contributors.
+
+**Modified 30 December 2026 for PadRelay 2.3.2 by the PadRelay contributors.** The 3D viewer now draws a continuous grip texture around the rear buttons and keeps their lettering clear.
 
 **Modified 29 December 2026 for PadRelay 2.3.1 by the PadRelay contributors.** This release adds favorite layouts, Xbox input recovery, and a 3D view for an optional, separately licensed controller model.
 
@@ -42,7 +44,7 @@ In 1.0.1 we fixed the test panel redraw, added a setup choice for update checks 
 
 ## Source for this release
 
-Download [PadRelay-v2.3.1-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.3.1/PadRelay-v2.3.1-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.3.1). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.3.1), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
+Download [PadRelay-v2.3.2-source.zip](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.3.2/PadRelay-v2.3.2-source.zip) for the [Windows and Linux release](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.3.2). It includes the [tagged code](https://github.com/DeusesPR/PadRelay/tree/padrelay-next-v2.3.2), build and installer scripts, artwork, pinned SDL tree and Rust crate archives for both desktop targets. GitHub’s automatic source archives omit the submodule contents and dependency sources.
 
 `SOURCE-REVISION.txt` identifies the PadRelay and SDL commits. See the [build instructions](rust/README.md#build-from-source), `rust/Cargo.lock` and `dependency-sources/SHA256SUMS.txt` in the source ZIP. The release packages include the GPL text and third-party notices under `licenses`.
 
