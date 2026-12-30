@@ -49,8 +49,6 @@ component Target inherits Rectangle {
 }
 
 export component ModelStage inherits Rectangle {
-    in property <image> front-photo;
-    in property <image> rear-photo;
     in property <[Point]> front;
     in property <[Point]> rear;
     in property <[Position]> pose;
@@ -74,7 +72,7 @@ export component ModelStage inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         private property <Scene> scene: Controller3D.draw({
-            front-photo: root.front-photo, rear-photo: root.rear-photo,
+            front-photo: Highlight.front-photo, rear-photo: Highlight.rear-photo,
             pixels: round(self.width / 1phx), yaw: Controller3D.yaw, pitch: Controller3D.pitch,
             moving: touch.pressed && touch.turned, chosen: root.chosen, secondary: root.secondary,
             near: root.near, stages: root.stages, main: Ink.main, accent: Ink.coral, live: Ink.mint,

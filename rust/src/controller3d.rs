@@ -119,12 +119,13 @@ fn draw(
             ink: if side == 1 { &mesh.ink } else { &[] },
         }
     });
-    let interactive = camera.moving || pose.axes.iter().any(|xy| *xy != [0., 0.]);
-    let width = if interactive {
-        camera.pixels.clamp(90, 840)
-    } else {
-        camera.pixels.clamp(90, 1080) * 2
-    } as usize;
+    // Turning the whole shell is much costlier than moving a cached stick.
+    // Resolve at full quality once the drag ends and both HD photos arrive.
+    let live = pose.axes.iter().any(|xy| *xy != [0., 0.]);
+    let ready = textures
+        .iter()
+        .all(|t| t.width == crate::raster::MASTER as usize);
+    let (width, supersample) = frame_size(camera.pixels, camera.moving, live || !ready);
     frame.render(mesh, width, camera.yaw, camera.pitch, &pose, &textures);
     let mut buffer = SharedPixelBuffer::new(width as u32, frame.height() as u32);
     let tints = colors.map(|c| c.map(|v| [v.red(), v.green(), v.blue()]));
@@ -139,7 +140,7 @@ fn draw(
             });
     // The software backend samples scaled images at pixel centres. Resolve
     // four samples here so thin legends and diagonal seams stay continuous.
-    if !interactive {
+    if supersample {
         let mut resolved = SharedPixelBuffer::new(width as u32 / 2, frame.height() as u32 / 2);
         let rows = buffer.as_bytes().chunks_exact(width * 8);
         for (pair, output) in rows.zip(resolved.make_mut_bytes().chunks_exact_mut(width * 2)) {
@@ -167,4 +168,23 @@ fn draw(
         picture: Image::from_rgba8_premultiplied(buffer),
         areas: ModelRc::from(areas.as_slice()),
     }
+}
+
+fn frame_size(pixels: i32, rotating: bool, preview: bool) -> (usize, bool) {
+    let width = pixels.clamp(90, 1080) as usize;
+    if rotating {
+        (width.min(600), false)
+    } else if preview {
+        (width.min(840), false)
+    } else {
+        (width * 2, true)
+    }
+}
+
+#[test]
+fn rotation_and_loading_only_reduce_temporary_frames() {
+    assert_eq!(frame_size(1200, true, false), (600, false));
+    assert_eq!(frame_size(1200, false, true), (840, false));
+    assert_eq!(frame_size(1200, false, false), (2160, true));
+    assert_eq!(frame_size(420, false, false), (840, true));
 }

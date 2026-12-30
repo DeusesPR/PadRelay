@@ -7,6 +7,9 @@ export struct Pen { width:int, height:int, weight:float, tint:color }
 export struct Overlay { graphic:image, left:float, top:float }
 export struct Paddles { r4:float, l4:float, r5:float, l5:float }
 export global Highlight {
+    // Read these directly so hidden views do not retain the full-size photos.
+    in property <image> front-photo;
+    in property <image> rear-photo;
     in property <image> spotlight;
     in property <bool> reduce-motion;
     in property <bool> desktop-reduces-motion;

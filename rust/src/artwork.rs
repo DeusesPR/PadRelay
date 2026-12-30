@@ -74,10 +74,11 @@ pub struct Art {
 }
 
 fn show(app: &App, side: usize, image: Image) {
+    let art = app.global::<crate::ui::Highlight>();
     if side == 0 {
-        app.set_front_photo(image);
+        art.set_front_photo(image);
     } else {
-        app.set_rear_photo(image);
+        art.set_rear_photo(image);
     }
 }
 

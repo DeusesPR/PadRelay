@@ -122,8 +122,6 @@ export component App inherits Window {
     in property <string> schedule;
 
     // Controls
-    in property <image> front-photo;
-    in property <image> rear-photo;
     in-out property <int> guide-width;
     in-out property <int> front-width;
     in-out property <int> rear-width;
@@ -382,7 +380,7 @@ export component App inherits Window {
                 pads: root.pads; behind: root.behind; done: root.done; hint: root.hint != "" ? root.hint : root.unsaved;
                 trouble: root.view; trouble-text: root.trouble; fixing: root.fixing; fix-progress: root.fix-progress; has-pad: root.has-pad; pad-count: root.pads.length;
                 games: root.profiles; game: root.profile; sets: root.sets; layer: root.layer; can-undo: root.can-undo; can-redo: root.can-redo;
-                front-photo: root.front-photo; rear-photo: root.rear-photo; front: root.front; rear: root.rear;
+                front: root.front; rear: root.rear;
                 pose: root.pose; paddles: root.paddles; live: root.live; controls: root.controls;
                 changed-rows: root.changed-rows; every-row: root.every-row; found: root.found; query <=> root.find-text; list <=> root.list;
                 details: root.details; tuning: root.tuning; testing: root.testing; creating: root.creating; chosen: root.chosen; can-reset: root.can-reset;
@@ -513,7 +511,7 @@ export component App inherits Window {
                         }
                         if root.page == "backups" : EarlierControls { rows: root.backup-rows; restore(i) => { root.change("restore", i); } }
                         if root.page == "connect" : ConnectGuide {
-                            photo: root.front-photo; measured(w) => { root.guide-width = w; }
+                            photo: Highlight.front-photo; measured(w) => { root.guide-width = w; }
                             slim: root.slim; short: root.short; connected: root.has-pad; pad: root.player; connection: root.pad-status[root.player];
                             command(s) => { root.command(s); }
                         }
@@ -541,7 +539,7 @@ export component App inherits Window {
                         if root.page == "locator" : ControllerFinder {
                             short: root.short; tight: root.slim; data: root.finder-info; player: root.player; seconds: root.locator-seconds;
                             connection: root.link; steam: root.input-mode == 1; offline: root.input-offline;
-                            points: root.front; photo: root.front-photo; measured(w) => { root.guide-width = w; }
+                            points: root.front; photo: Highlight.front-photo; measured(w) => { root.guide-width = w; }
                             command(k) => { root.command(k); } change(k, n) => { root.change(k, n); }
                         }
                         if root.page == "double-input" : GameLaunch {

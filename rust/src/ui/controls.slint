@@ -239,8 +239,6 @@ export component ControlsPage inherits Rectangle {
     in property <bool> can-undo;
     in property <bool> can-redo;
     // The pictures.
-    in property <image> front-photo;
-    in property <image> rear-photo;
     in property <[Point]> front;
     in property <[Point]> rear;
     in property <[Position]> pose;
@@ -435,7 +433,6 @@ export component ControlsPage inherits Rectangle {
             }
         }
         if root.model-view && (root.trouble == 0 || root.testing) : ModelStage {
-            front-photo: root.front-photo; rear-photo: root.rear-photo;
             front: root.front; rear: root.rear; pose: root.pose;
             chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
             look(id) => { root.look(id); } pick(id) => { root.open(id); }
@@ -443,13 +440,13 @@ export component ControlsPage inherits Rectangle {
         if !root.model-view && (root.trouble == 0 || root.testing) : HorizontalLayout {
             vertical-stretch: 1; padding-left: 12px; padding-right: 12px; padding-top: root.short ? 2px : 6px; spacing: 6px;
             if root.both || root.face == 0 : Photo {
-                front: true; title: root.both && !root.short ? "Front" : ""; photo: root.front-photo; points: root.front; pose: root.pose;
+                front: true; title: root.both && !root.short ? "Front" : ""; photo: Highlight.front-photo; points: root.front; pose: root.pose;
                 chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
                 measured(w) => { root.front-measured(w); } locate(x, y, d) => { return root.locate(true, x, y, d); }
                 look(id) => { root.look(id); } pick(id) => { root.open(id); }
             }
             if root.both || root.face == 1 : Photo {
-                front: false; title: root.both && !root.short ? "Back" : ""; photo: root.rear-photo; points: root.rear; pose: root.pose; paddles: root.paddles;
+                front: false; title: root.both && !root.short ? "Back" : ""; photo: Highlight.rear-photo; points: root.rear; pose: root.pose; paddles: root.paddles;
                 chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
                 measured(w) => { root.rear-measured(w); } locate(x, y, d) => { return root.locate(false, x, y, d); }
                 look(id) => { root.look(id); } pick(id) => { root.open(id); }
