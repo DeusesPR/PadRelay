@@ -222,19 +222,33 @@ void main() {
     }
     if(part==123)c=5.;
     vec3 local=vec3(abs(surface.x),surface.yz);
-    float gripCoverage=1.;
+    float rearWeight=smoothstep(.12,.59,rear.w);
     bool pocket=false;
     if(part==127 && local.z<0. && local.x>28. && local.x<62. && local.y>-11. && local.y<40.) {
-        // Keep the photographed dimples up to the rim on the exposed side.
-        float top=rimDistance(local,true),bottom=rimDistance(local,false);
-        float r=min(top,bottom);
-        pocket=r<13.5;
-        float hidden=max(smoothstep(-18.,-12.,local.z)*(1.-smoothstep(9.1,11.8,top)),
-                         smoothstep(-25.5,-20.,local.z)*(1.-smoothstep(10.7,13.5,bottom)));
-        float edge=smoothstep(8.46,9.1,r);
-        float fill=16.+13.*smoothstep(7.,15.,local.y)+15.*smoothstep(20.,34.,local.y);
-        gripCoverage=(1.-hidden)*edge;
-        c=mix(6.,mix(c,fill,hidden),edge);
+        float upper=rimDistance(local,true),lower=rimDistance(local,false);
+        float r=min(upper,lower);
+        pocket=r<15.;
+        if(pocket) {
+            // Match grip_pocket in the desktop renderer, in millimetres across the grip.
+            float across=.8*local.x-.6*local.z;
+            float y=local.y;
+            float top=(1.-smoothstep(45.,51.,across))*(1.-smoothstep(11.,15.,upper));
+            float bottom=(1.-smoothstep(54.,58.,across))*(1.-smoothstep(11.,15.,lower));
+            float hidden=max(top,bottom);
+            float outward=across-(upper<lower?42.:51.);
+            float lip=.7*smoothstep(0.,7.,outward)*(1.-smoothstep(7.,9.,outward));
+            float edge=smoothstep(8.48,9.,r-lip);
+            float coverage=(1.-hidden)*edge;
+            rearWeight*=coverage;
+            if(coverage<1.) {
+                float high=4.+30.*smoothstep(30.,39.,across)
+                    +(1.-smoothstep(-7.,11.,y))*(12.+33.*smoothstep(42.,48.,across));
+                float low=28.+11.*(1.-smoothstep(39.,46.,across))
+                    +16.*smoothstep(20.,32.,y)+33.*smoothstep(48.,55.,across);
+                float fill=mix(high,low,smoothstep(10.,16.,y)*smoothstep(33.,38.,across));
+                c+=((2.-c)*(1.-edge)+(fill-c)*hidden*edge)/(1.-rearWeight);
+            }
+        }
     }
     // Light the actual raised wall. The photo includes a second rim and a
     // shadow that don't follow the outline when the grip rotates.
@@ -272,7 +286,7 @@ void main() {
             mask=smoothstep(edge,edge+1.,length(p));
         }
         float a=smoothstep(.12,.59,front.w)*mask;
-        float b=smoothstep(.12,.59,rear.w)*mask*gripCoverage;
+        float b=rearWeight*mask;
         if(part>=19 && part<=21) {
             a=smoothstep(.04,.25,front.w);
             b=0.;

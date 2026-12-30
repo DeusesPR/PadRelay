@@ -121,9 +121,8 @@ fn paddle(uv: &mut Uv, part: u8, [x, y, z]: Vec3, ray: Vec3, facing: f32) -> f32
     4. + (face + glint) * (1. - side) * (1. - edge)
 }
 
-// Only the inside of each recess is hidden from the rear camera. A circular
-// fade erases the dimples on the exposed grip all the way around the button.
-fn grip_pocket(part: u8, p: Vec3, light: f32) -> Option<(f32, f32)> {
+// Continue the studio light across the hidden side of both paddle recesses.
+fn grip_pocket(part: u8, p: Vec3, light: f32, photo: f32) -> Option<(f32, f32)> {
     if part != SHELL
         || p[2] >= 0.
         || !(28. ..62.).contains(&p[0].abs())
@@ -134,15 +133,39 @@ fn grip_pocket(part: u8, p: Vec3, light: f32) -> Option<(f32, f32)> {
     let upper = rim_distance(p, true);
     let lower = rim_distance(p, false);
     let r = upper.min(lower);
-    if r >= 13.5 {
+    if r >= 15. {
         return None;
     }
-    let hidden = (smooth(-18., -12., p[2]) * (1. - smooth(9.1, 11.8, upper)))
-        .max(smooth(-25.5, -20., p[2]) * (1. - smooth(10.7, 13.5, lower)));
-    let edge = smooth(8.46, 9.1, r);
-    let fill = 16. + 13. * smooth(7., 15., p[1]) + 15. * smooth(20., 34., p[1]);
-    let shade = 6. + edge * (light + (fill - light) * hidden - 6.);
-    Some(((1. - hidden) * edge, shade))
+
+    // Across the sloping grip in mm. Only the narrow lip follows the button.
+    let across = 0.8 * p[0].abs() - 0.6 * p[2];
+    let y = p[1];
+    let top = (1. - smooth(45., 51., across)) * (1. - smooth(11., 15., upper));
+    let bottom = (1. - smooth(54., 58., across)) * (1. - smooth(11., 15., lower));
+    let hidden = top.max(bottom);
+    let outward = across - if upper < lower { 42. } else { 51. };
+    let lip = 0.7 * smooth(0., 7., outward) * (1. - smooth(7., 9., outward));
+    let edge = smooth(8.48, 9., r - lip);
+    let coverage = (1. - hidden) * edge;
+    if coverage == 1. {
+        return Some((coverage, light));
+    }
+
+    // Match the highlights above the upper button and below the lower one.
+    let high = 4.
+        + 30. * smooth(30., 39., across)
+        + (1. - smooth(-7., 11., y)) * (12. + 33. * smooth(42., 48., across));
+    let low = 28.
+        + 11. * (1. - smooth(39., 46., across))
+        + 16. * smooth(20., 32., y)
+        + 33. * smooth(48., 55., across);
+    let fill = high + (low - high) * smooth(10., 16., y) * smooth(33., 38., across);
+
+    // Texture::sample blends the photo last. Normalize the remaining light
+    // so partial photo coverage cannot darken the shell a second time.
+    let shade = light
+        + ((2. - light) * (1. - edge) + (fill - light) * hidden * edge) / (1. - photo * coverage);
+    Some((coverage, shade))
 }
 
 // The raised rims are slightly offset from the engraved centres.
@@ -820,7 +843,7 @@ impl Frame {
                         light = 3.;
                     } else {
                         rear.weight = smooth(0.12, 0.59, rear.weight) * mask;
-                        if let Some((coverage, shade)) = grip_pocket(id, p, light) {
+                        if let Some((coverage, shade)) = grip_pocket(id, p, light, rear.weight) {
                             pocket = true;
                             rear.weight *= coverage;
                             light = shade;
@@ -1121,13 +1144,25 @@ mod tests {
     fn grip_texture_reaches_the_outer_lip_on_both_sides() {
         for side in [-1., 1.] {
             for p in [[49. * side, 4., -21.5], [54. * side, 24.6, -29.]] {
-                assert_eq!(grip_pocket(SHELL, p, 42.), Some((1., 42.)));
-                assert_eq!(grip_pocket(15, p, 42.), None);
+                assert_eq!(grip_pocket(SHELL, p, 42., 1.), Some((1., 42.)));
+                assert_eq!(grip_pocket(15, p, 42., 1.), None);
             }
             // This part of the shell is behind the photographed lower button.
-            let (photo, shade) = grip_pocket(SHELL, [44.8 * side, 23.4, -13.3], 42.).unwrap();
+            let (photo, shade) = grip_pocket(SHELL, [44.8 * side, 23.4, -13.3], 42., 1.).unwrap();
             assert_eq!(photo, 0.);
             assert!(shade > 29. && shade < 42.);
+        }
+    }
+
+    #[test]
+    fn grip_light_stays_continuous_across_the_photo_blend() {
+        let p = [42., -8., -14.15];
+        let (coverage, expected) = grip_pocket(SHELL, p, 40., 0.).unwrap();
+        assert!(coverage > 0. && coverage < 1.);
+        for weight in [0.25, 0.5, 0.75, 1.] {
+            let (coverage, shade) = grip_pocket(SHELL, p, 40., weight).unwrap();
+            let result = shade + (40. - shade) * weight * coverage;
+            assert!((expected - result).abs() < 0.001);
         }
     }
 
