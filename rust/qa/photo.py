@@ -35,6 +35,8 @@ def pick(app):
     for name, x, y, _ in CONTROLS:
         app.click(x, y)
         time.sleep(0.12)
+        if name == "guide":
+            app.click(1066, 199)  # Steam opens Apps. Switch to Xbox before choosing X.
         app.click(*((1066, 252) if name == "x" else (1226, 252)))  # A or X
         time.sleep(0.12)
 

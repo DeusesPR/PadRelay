@@ -74,6 +74,7 @@ class Editor:
         self.dimensions = None
         self.file = app.home / "PadRelay-Next" / "preferences.json"
         self.hashes = {}
+        self.shared_controls = {}
         if self.output:
             self.output.mkdir(parents=True, exist_ok=True)
 
@@ -147,6 +148,16 @@ class Editor:
         if name:
             digest = hashlib.sha256(rgb).hexdigest()
             self.hashes[name] = digest
+            if name.startswith("controls") and name != "controls-l4":
+                # Quick setup's Steam subtitle lists different actions on Windows and Linux.
+                # Keep the full checksum for same-platform tests and the unmodified PNG.
+                right, top = (278, 184) if self.compact() else (321, 210)
+                left = w - self.px(right)
+                shared = rgb.copy()
+                for y in range(self.px(top), self.px(top + 19)):
+                    i = (y * w + left) * 3
+                    shared[i : i + self.px(220) * 3] = bytes(self.px(220) * 3)
+                self.shared_controls[name] = hashlib.sha256(shared).hexdigest()
             print(f"{name:18} {w}x{h}  {digest[:12]}", flush=True)
             if self.output:
                 (self.output / f"{name}.png").write_bytes(png(w, h, rgb))
@@ -194,7 +205,11 @@ class Editor:
         self.restart()
         if self.output:
             (self.output / "frames.json").write_text(
-                json.dumps({"platform": sys.platform, **self.hashes}, indent=2) + "\n", encoding="utf-8"
+                json.dumps(
+                    {"platform": sys.platform, "shared_controls": self.shared_controls, **self.hashes},
+                    indent=2,
+                ) + "\n",
+                encoding="utf-8",
             )
 
     def remap(self):
@@ -325,12 +340,17 @@ def main():
             test.verify()
             if expected is not None:
                 platform = expected.pop("platform", sys.platform)
+                shared = expected.pop("shared_controls", {})
+                actual = test.hashes
                 require(expected.keys() == test.hashes.keys(), "Different pages were captured")
                 pages = expected.keys()
                 if platform != sys.platform:
                     # Sign-in options and driver diagnostics depend on the operating system.
                     pages = [p for p in pages if not p.startswith(("settings-3-", "page-2-0"))]
-                changed = sorted(p for p in pages if expected[p] != test.hashes[p])
+                    require(shared.keys() == test.shared_controls.keys(), "Refresh comparison captures")
+                    expected.update(shared)
+                    actual = {**test.hashes, **test.shared_controls}
+                changed = sorted(p for p in pages if expected[p] != actual[p])
                 require(not changed, f"Rendered frames differ: {changed}")
                 print(f"All {len(pages)} comparable RGB checksums match")
         finally:
