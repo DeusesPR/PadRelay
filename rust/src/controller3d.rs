@@ -30,7 +30,11 @@ impl Cache {
 }
 
 pub fn bind(app: &App) -> Option<Cache> {
-    let mesh = load(std::env::current_exe().ok()?.parent()?)?;
+    // Keep downloaded assets outside Linux's installer-managed tree.
+    let mesh = padrelay::profiles::root()
+        .ok()
+        .and_then(|dir| load(&dir))
+        .or_else(|| load(std::env::current_exe().ok()?.parent()?))?;
     let view = app.global::<Controller3D>();
     let frame = Rc::new(RefCell::new(Frame::default()));
     let last = frame.clone();

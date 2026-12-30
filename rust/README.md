@@ -14,7 +14,7 @@ Click any button on the picture, or press it on the controller, and choose what 
 
 ## Optional 3D controller
 
-[Download the free PadRelay model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [view it online with dimensions and original CAD files](https://deusespr.github.io/PadRelay/#controller). Quit PadRelay from the tray. Extract the archive and copy the whole `controller-3d` folder next to the executable. On Windows, the default folder is `%LOCALAPPDATA%\PadRelay-Next`. On Linux, use the portable archive’s `lib` directory or the system package’s `/usr/lib/padrelay-next` directory. Reopen PadRelay.
+[Download the free PadRelay model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [view it online with dimensions and original CAD files](https://deusespr.github.io/PadRelay/#controller). Quit PadRelay from the tray. Extract the archive and copy the whole `controller-3d` folder to `%APPDATA%\PadRelay-Next` on Windows or `~/.config/PadRelay-Next` on Linux (`$XDG_CONFIG_HOME/PadRelay-Next` for custom settings). Reopen PadRelay.
 
 With the local model installed, **Controls** opens in 3D. Drag to rotate. Choose **3D front** or **3D back** to reset the camera, then click a control to edit it. **Photos** returns to the original pictures. You can also select controls from **All buttons** or with the controller.
 
@@ -30,7 +30,7 @@ The viewer projects PadRelay’s original 2720 × 1530 front and back images ont
 
 The current viewer can still read earlier packs. Rerun the converter to generate the new geometry and markings. An older viewer will show the regular pictures if it cannot read the new pack.
 
-The editor reads `controller-3d/controller.mesh` next to its executable. If the file is missing or invalid, the original pictures still work. To uninstall the model, move the folder away and reopen PadRelay.
+The editor looks for `controller-3d/controller.mesh` in your settings folder first. Portable builds also support a copy next to the executable. Leave the Linux installer's program directory unchanged so upgrades and removal keep working. If no valid model is found, PadRelay uses the original pictures. To remove the model, move its folder away and reopen PadRelay.
 
 ## Play without Steam
 
