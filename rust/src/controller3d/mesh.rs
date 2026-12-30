@@ -101,7 +101,7 @@ fn paddle(uv: &mut Uv, part: u8, [x, y, z]: Vec3, ray: Vec3, facing: f32) -> f32
     let delta = [0, 1, 2].map(|i| p[i] - centre[i]);
     let radius = dot(delta, delta).sqrt();
     let r = rim_distance(p, upper);
-    uv.weight = 1. - smooth(4.0, 6.85, r);
+    uv.weight = 1. - smooth(3.2, 4.6, r);
     if radius < 5. {
         // Intersect the view ray with the tangent plane, so the recessed
         // letters don't project twice onto the walls of each engraving.
@@ -114,7 +114,7 @@ fn paddle(uv: &mut Uv, part: u8, [x, y, z]: Vec3, ray: Vec3, facing: f32) -> f32
         [uv.x, uv.y] = rear_photo([u * x.signum(), v, w]);
     }
     let key = dot(delta, [-axis[2], -0.55, axis[0]]) * 0.12;
-    let face = if upper { 31. } else { 28. };
+    let face = if upper { 31. } else { 28. } + 4.5 * key;
     let glint = smooth(7.59, 8.13, r) * (7. + 21. * key.max(0.));
     let side = smooth(8.08, 8.71, r);
     let edge = smooth(7.97, 8.60, r) * (1. - smooth(0.12, 0.81, facing));
@@ -232,7 +232,7 @@ impl Texture<'_> {
         top + (row(i + DEPTH_WIDTH) - top) * (y - y as usize as f32)
     }
 
-    fn sample(&self, uv: Uv, shift: f32, pocket: bool, rgb: &mut [u8; 3]) {
+    fn sample(&self, uv: Uv, shift: f32, part: u8, pocket: bool, rgb: &mut [u8; 3]) {
         let Uv {
             x: u,
             y: v,
@@ -305,6 +305,19 @@ impl Texture<'_> {
             let plastic = top + (bare(1041 + row % 9) - top) * (row as f32 / 80.).powi(2);
             let ink = self.print(0, PRINT_WIDTH, u - 1104., v - 963.) / 255.;
             color[..3].fill((plastic * (1. - ink)) as u8);
+        }
+        if matches!(part, 15..=18) {
+            // Use the photo as an ink mask. Blending its studio light into the
+            // shaded face a second time puts a bright ring around the lettering.
+            let luma = color[1] as f32;
+            let paper = if part <= 16 {
+                smooth(7., 29., luma)
+            } else {
+                let glare = smooth(569., 590., (u - 1360.).abs());
+                smooth(7. + 16. * glare, 38. + 21. * glare, luma)
+            };
+            let value = 12. + (rgb[1] as f32 - 12.) * paper;
+            color[..3].fill(value as u8);
         }
         let weight = weight * ((color[3] as f32 - 30.) / 215.).clamp(0., 1.);
         if weight >= 0.999 {
@@ -790,11 +803,16 @@ impl Frame {
                             && (-11. ..40.).contains(&p[1])
                         {
                             let r = rim_distance(p, true).min(rim_distance(p, false));
-                            if r < 13. {
+                            if r < 14. {
+                                // The lower cap hides more of the shell on the inside of the grip.
+                                let inner = 2.
+                                    * smooth(10., 18., p[1])
+                                    * (1. - smooth(45., 50., p[0].abs()));
                                 pocket = true;
-                                rear.weight *= smooth(9.9, 12.9, r);
+                                rear.weight *= smooth(9.6, 12., r - inner);
                                 let edge = smooth(8.65, 9.13, r);
-                                light = 13. + edge * (23. + (light - 36.) * smooth(11.9, 13., r));
+                                light =
+                                    13. + edge * (14. + (light - 27.) * smooth(9., 12. + inner, r));
                             }
                         }
                     }
@@ -828,17 +846,12 @@ impl Frame {
                             } else {
                                 0.
                             };
-                        textures[0].sample(front, shift, false, &mut rgb);
+                        textures[0].sample(front, shift, id, false, &mut rgb);
                     }
                     if sample_photo[1] {
-                        textures[1].sample(rear, 0., pocket, &mut rgb);
+                        textures[1].sample(rear, 0., id, pocket, &mut rgb);
                     }
-                    // Keep the engraved text and brushed pattern without the studio flash.
-                    if paddle_button && rear.weight > 0. {
-                        let value = rgb[1] as f32;
-                        let contrast = if id <= 16 { 0.45 } else { 0.70 };
-                        rgb.fill((value + rear.weight * (15. - contrast * value)) as u8);
-                    } else if matches!(id, 6 | 7) && mask > 0. {
+                    if matches!(id, 6 | 7) && mask > 0. {
                         let dx = p[0].abs() - STICKS[1][0];
                         let dy = p[1] - STICKS[1][1];
                         let disc = 1. - smooth(36., 49., dx * dx + dy * dy);
@@ -1086,11 +1099,35 @@ mod tests {
             depth: &[138],
             ink: &[],
         };
-        photo.sample(uv, 0., false, &mut pixel);
+        photo.sample(uv, 0., SHELL, false, &mut pixel);
         assert_eq!(pixel, [0; 3]);
         photo.depth = &[128];
-        photo.sample(uv, 0., false, &mut pixel);
+        photo.sample(uv, 0., SHELL, false, &mut pixel);
         assert_eq!(pixel, [12, 32, 56]);
+    }
+
+    #[test]
+    fn paddle_photo_only_darkens_ink_even_at_partial_coverage() {
+        for part in 15..=18 {
+            for weight in [0., 0.25, 0.5, 0.75, 1.] {
+                let uv = Uv {
+                    weight,
+                    ..Default::default()
+                };
+                let mut pixel = [32; 3];
+                let mut photo = Texture {
+                    width: 1,
+                    pixels: &[70, 70, 70, 255],
+                    depth: &[128],
+                    ink: &[],
+                };
+                photo.sample(uv, 0., part, false, &mut pixel);
+                assert_eq!(pixel, [32; 3]);
+                photo.pixels = &[2, 2, 2, 255];
+                photo.sample(uv, 0., part, false, &mut pixel);
+                assert_eq!(pixel, [(32. - 20. * weight) as u8; 3]);
+            }
+        }
     }
 
     #[test]

@@ -180,6 +180,13 @@ vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back)
             c.rgb=vec3(shade*(1.-texture(ink,at/vec2(512.,160.)).r));
         }
     }
+    // Only the printed legend comes from the photo. Shade the cap once.
+    if(part>=15 && part<=18) {
+        float glare=smoothstep(569.,590.,abs(uv.x-1360.));
+        float paper=part<=16?smoothstep(7.,29.,255.*c.g)
+                            :smoothstep(7.+16.*glare,38.+21.*glare,255.*c.g);
+        c.rgb=mix(vec3(12./255.),base,paper);
+    }
     return mix(base,c.rgb,coverage);
 }
 float rimDistance(vec3 p,bool upper){
@@ -224,8 +231,9 @@ void main() {
     float pocket=1.;
     if(part==127 && local.z<0. && local.x>28. && local.x<62. && local.y>-11. && local.y<40.) {
         float r=min(rimDistance(local,true),rimDistance(local,false));
-        pocket=smoothstep(9.9,12.9,r);
-        c=13.+smoothstep(8.65,9.13,r)*(23.+(c-36.)*smoothstep(11.9,13.,r));
+        float inner=2.*smoothstep(10.,18.,local.y)*(1.-smoothstep(45.,50.,local.x));
+        pocket=smoothstep(9.6,12.,r-inner);
+        c=13.+smoothstep(8.65,9.13,r)*(14.+(c-27.)*smoothstep(9.,12.+inner,r));
     }
     // Light the actual raised wall. The photo includes a second rim and a
     // shadow that don't follow the outline when the grip rotates.
@@ -242,7 +250,7 @@ void main() {
         float z=rotation.y*n.z-rotation.x*n.x;
         vec3 turned=vec3(rotation.y*n.x+rotation.x*n.z,rotation.w*n.y+rotation.z*z,rotation.w*z-rotation.z*n.y);
         float edge=smoothstep(7.97,8.60,rim)*(1.-smoothstep(.12,.81,dot(normalAO.xyz,turned)));
-        c=4.+((upper?31.:28.)+glint)*(1.-smoothstep(8.08,8.71,rim))*(1.-edge);
+        c=4.+((upper?31.:28.)+4.5*key+glint)*(1.-smoothstep(8.08,8.71,rim))*(1.-edge);
     }
     if(part==127 || part==28 || part==29 || paddle) {
         uvec3 xyz=uvec3(ivec3(floor(surface*12.)));
@@ -278,14 +286,12 @@ void main() {
             p+=dir/max(.12,dot(axis,dir))*((part<=16?0.:.8)-dot(axis,p-centre))*(1.-smoothstep(3.,5.,radius));
             p.x*=sign(surface.x);
             backing.xy=vec2(1360.,765.)+vec2(-12.011*p.x,11.710*p.y-2.022*p.z-5.62)/(1.+.000221*p.y+.001147*p.z);
-            b=1.-smoothstep(4.,6.85,rim);
+            b=1.-smoothstep(3.2,4.6,rim);
             a=0.;
         }
         rgb=projectPhoto(rgb,vec4(front.xyz,a),frontArt,frontDepth,false);
         rgb=projectPhoto(rgb,vec4(backing,b),rearArt,rearDepth,true);
-        if(paddle && b>0.) {
-            rgb=vec3(rgb.g+b*(15./255.-(upper?.45:.70)*rgb.g));
-        } else if((part==6 || part==7) && mask>0.) {
+        if((part==6 || part==7) && mask>0.) {
             vec2 d=vec2(abs(surface.x)-23.,surface.y+18.1);
             float disc=1.-smoothstep(36.,49.,dot(d,d));
             float matte=.63*rgb.g+7./255.+disc*(19./255.-.24*rgb.g);
