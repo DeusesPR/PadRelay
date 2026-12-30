@@ -114,11 +114,35 @@ fn paddle(uv: &mut Uv, part: u8, [x, y, z]: Vec3, ray: Vec3, facing: f32) -> f32
         [uv.x, uv.y] = rear_photo([u * x.signum(), v, w]);
     }
     let key = dot(delta, [-axis[2], -0.55, axis[0]]) * 0.12;
-    let face = if upper { 31. } else { 28. } + 4.5 * key;
-    let glint = smooth(7.59, 8.13, r) * (7. + 21. * key.max(0.));
+    let face = if upper { 32. } else { 31. + 1.52 * delta[1] } + 7. * key;
+    let glint = smooth(7.59, 8.13, r) * (7. + 17. * key.max(0.));
     let side = smooth(8.08, 8.71, r);
     let edge = smooth(7.97, 8.60, r) * (1. - smooth(0.12, 0.81, facing));
     4. + (face + glint) * (1. - side) * (1. - edge)
+}
+
+// Only the inside of each recess is hidden from the rear camera. A circular
+// fade erases the dimples on the exposed grip all the way around the button.
+fn grip_pocket(part: u8, p: Vec3, light: f32) -> Option<(f32, f32)> {
+    if part != SHELL
+        || p[2] >= 0.
+        || !(28. ..62.).contains(&p[0].abs())
+        || !(-11. ..40.).contains(&p[1])
+    {
+        return None;
+    }
+    let upper = rim_distance(p, true);
+    let lower = rim_distance(p, false);
+    let r = upper.min(lower);
+    if r >= 13.5 {
+        return None;
+    }
+    let hidden = (smooth(-18., -12., p[2]) * (1. - smooth(9.1, 11.8, upper)))
+        .max(smooth(-25.5, -20., p[2]) * (1. - smooth(10.7, 13.5, lower)));
+    let edge = smooth(8.46, 9.1, r);
+    let fill = 16. + 13. * smooth(7., 15., p[1]) + 15. * smooth(20., 34., p[1]);
+    let shade = 6. + edge * (light + (fill - light) * hidden - 6.);
+    Some(((1. - hidden) * edge, shade))
 }
 
 // The raised rims are slightly offset from the engraved centres.
@@ -248,16 +272,12 @@ impl Texture<'_> {
         if x < 0. || x >= self.width as f32 || y < 0. {
             return;
         }
-        let mut visibility = self.visible(u, v, depth);
-        if pocket {
-            visibility = (2. * visibility
-                + self.visible(u + 2., v, depth)
-                + self.visible(u - 2., v, depth)
-                + self.visible(u, v + 2., depth)
-                + self.visible(u, v - 2., depth))
-                / 6.;
-        }
-        let weight = weight * visibility;
+        // The fitted pocket already accounts for occlusion by the paddle.
+        let weight = if pocket {
+            weight
+        } else {
+            weight * self.visible(u, v, depth)
+        };
         if weight <= 0.01 {
             return;
         }
@@ -720,9 +740,12 @@ impl Frame {
         };
         let shoulder = matches!(id, 4 | 5 | 22..=25);
         let paddle_button = matches!(id, 15..=18);
-        // Fade the extra grain when its 1/12 mm cells are smaller than a pixel.
-        let grain = if matches!(id, SHELL | 28 | 29 | 15..=18) {
-            smooth(0.2, 1., self.width as f32 / (170. * 12.))
+        // The paddle faces need grain even at normal size. Elsewhere the
+        // photograph carries the fine detail once 1/12 mm cells are subpixel.
+        let grain = if paddle_button {
+            0.00073
+        } else if matches!(id, SHELL | 28 | 29) {
+            0.00047 * smooth(0.2, 1., self.width as f32 / (170. * 12.))
         } else {
             0.
         };
@@ -797,25 +820,13 @@ impl Frame {
                         light = 3.;
                     } else {
                         rear.weight = smooth(0.12, 0.59, rear.weight) * mask;
-                        if id == SHELL
-                            && p[2] < 0.
-                            && (28. ..62.).contains(&p[0].abs())
-                            && (-11. ..40.).contains(&p[1])
-                        {
-                            let r = rim_distance(p, true).min(rim_distance(p, false));
-                            if r < 14. {
-                                // The lower cap hides more of the shell on the inside of the grip.
-                                let inner = 2.
-                                    * smooth(10., 18., p[1])
-                                    * (1. - smooth(45., 50., p[0].abs()));
-                                pocket = true;
-                                rear.weight *= smooth(9.6, 12., r - inner);
-                                let edge = smooth(8.65, 9.13, r);
-                                light =
-                                    13. + edge * (14. + (light - 27.) * smooth(9., 12. + inner, r));
-                            }
+                        if let Some((coverage, shade)) = grip_pocket(id, p, light) {
+                            pocket = true;
+                            rear.weight *= coverage;
+                            light = shade;
                         }
                     }
+                    let grain = if pocket { 0.00060 } else { grain };
                     if grain > 0. {
                         // Offset the bounded coordinates to get floor with one truncation.
                         let [x, y, z] = p.map(|s| ((s * 12. + 2048.) as u32).wrapping_sub(2048));
@@ -823,7 +834,7 @@ impl Frame {
                             ^ y.wrapping_mul(0x85ebca6b)
                             ^ z.wrapping_mul(0xc2b2ae35);
                         let noise = (h.wrapping_mul(0x27d4eb2d) >> 24) as f32 - 127.5;
-                        light *= 1. + noise * 0.00047 * grain;
+                        light *= 1. + noise * grain;
                     }
                     let light = if id == JOINT { 5 } else { light as u8 };
                     let mut rgb = if id == INSERT && light > 90 {
@@ -1104,6 +1115,20 @@ mod tests {
         photo.depth = &[128];
         photo.sample(uv, 0., SHELL, false, &mut pixel);
         assert_eq!(pixel, [12, 32, 56]);
+    }
+
+    #[test]
+    fn grip_texture_reaches_the_outer_lip_on_both_sides() {
+        for side in [-1., 1.] {
+            for p in [[49. * side, 4., -21.5], [54. * side, 24.6, -29.]] {
+                assert_eq!(grip_pocket(SHELL, p, 42.), Some((1., 42.)));
+                assert_eq!(grip_pocket(15, p, 42.), None);
+            }
+            // This part of the shell is behind the photographed lower button.
+            let (photo, shade) = grip_pocket(SHELL, [44.8 * side, 23.4, -13.3], 42.).unwrap();
+            assert_eq!(photo, 0.);
+            assert!(shade > 29. && shade < 42.);
+        }
     }
 
     #[test]
