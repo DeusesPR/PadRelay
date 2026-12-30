@@ -1,5 +1,14 @@
 # Steam Controller exterior
 
+## Model sources and licenses, checked 2026-12-30
+
+- **Valve originals.** The [CAD release](https://github.com/DeusesPR/PadRelay/releases/tag/controller-2026-v1) contains the STL, STEP, two-sheet PDF, README and license from [Valve’s April 2026 files](https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533). All five match the archived source files byte for byte. The ZIP adds a source note and omits the puck. The site’s `docs/controller/model/drawing.pdf` is the same PDF. The raw GitLab endpoint returned 403 during this check, so the comparison used the archived copy.
+- **PadRelay display model.** `tools/controller_mesh.py` verifies the source STL’s SHA-256 before simplifying it. The web viewer’s decompressed `scene.gz` starts with the exact `controller.mesh` from `PadRelay-3D.zip` and adds two depth maps. The top, sticks and side images are renders of this model. The front and rear WebP textures come from the supplied 2D artwork in `standalone/art`. Their use as textures does not make the geometry independent.
+- **Earlier Blender study.** The optional `padrelay3d` code estimates the body from photo outlines. The stick and shoulder profiles reference Valve’s exterior measurements, and `tools/blender/hardware.py` checks fittings against the drawing. Keep this study under the same model license. It is a development export, separate from the downloadable display model.
+- **Distribution.** Under [Valve’s notice](https://deusespr.github.io/PadRelay/controller/model/license.txt) and [CC BY-NC-SA 4.0, sections 2 and 3](https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.en#s3), keep use noncommercial, credit Valve Corporation, identify changes, retain the terms, share adaptations under the same license and avoid implying endorsement. The viewer and conversion code retain their software licenses. Both Git archive exports and the 2.3.2 source package exclude `docs/controller/model/`.
+
+## Dimensions and geometry
+
 [Valve’s specifications](https://store.steampowered.com/hardware/steamcontroller/techspecs) list 111 × 159 × 57 mm. The unmodified STL from the same CAD revision spans 158.75514 × 64.67316 × 110.75784 mm in its native X, Y and Z axes. Show both, with the axes identified. The two [drawing sheets](https://deusespr.github.io/PadRelay/controller/model/drawing.pdf) give the antenna, connector, mounting and fastener details.
 
 Checked 2026-12-29. [Valve’s source](https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533) supplies a single exterior solid. The April 2026 STL contains 1,577,352 triangles. The editor can identify most controls by surface creases. Grip sensors, D-pad directions and trigger stages need separate selection regions.

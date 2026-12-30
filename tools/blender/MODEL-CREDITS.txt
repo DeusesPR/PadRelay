@@ -1,0 +1,19 @@
+PadRelay Steam Controller study
+
+Steam Controller exterior CAD and drawings © 2026 Valve Corporation
+https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533
+
+PadRelay contributors built this study from photo outlines and estimated
+the housing depth and moving parts. The stick and shoulder dimensions
+reference Valve's CAD. The fittings use Valve's drawing as a reference.
+This study is separate from the simplified STL in the app and web viewer.
+
+The model, including its Blender scene and exported geometry, is licensed
+under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International (CC BY-NC-SA 4.0).
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+For noncommercial use only. Keep the attribution and license information,
+describe any changes and share adaptations under the same license.
+Valve does not sponsor or endorse PadRelay.
+PadRelay's GPL applies to its exporter code.

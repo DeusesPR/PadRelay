@@ -1,3 +1,11 @@
+# Controller file licensing
+
+Keep GPL software terms separate from Valve’s CC BY-NC-SA 4.0 controller files. Preserve the model geometry and download paths.
+
+- [x] Trace the CAD archive, site, app mesh and earlier Blender study in [the asset audit](RESEARCH.md#model-sources-and-licenses-checked-2026-12-30). Compare the PDF and mesh bytes.
+- [x] Check the website, viewer and guides for distinct download labels and attribution. Inspect mobile and desktop layouts.
+- [x] Verify that Blender exports carry the study credits and that the existing downloadable files and checksums are unchanged.
+
 # PadRelay 2.3.2
 
 1. Match the rear grip texture in the desktop and web viewers. Compare the outer grip and the four button edges at the same camera angle and exposure.

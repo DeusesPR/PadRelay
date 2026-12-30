@@ -1,6 +1,7 @@
 """Render the native editor assembly with separate studio materials and hardware."""
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from hardware import Fittings
 
 args = sys.argv[sys.argv.index("--") + 1:]
 dest = Path(args[0])
+credits = Path(__file__).with_name("MODEL-CREDITS.txt")
+shutil.copyfile(credits, dest / credits.name)
 draft = "--draft" in args
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -261,5 +264,6 @@ else:
     scene.frame_set(1)
     scene.render.filepath = "//frames/"
     scene.cycles.device = "CPU"
+    bpy.data.texts.new(credits.name).write(credits.read_text(encoding="utf-8"))
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=str(dest / "PadRelay.blend"), compress=True)

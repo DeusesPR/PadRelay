@@ -15,7 +15,7 @@ Remap every button, aim with gyro and give each game its own controls. Free for 
 | **Fedora** x86-64 | [RPM package](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.rpm) |
 | **Other Linux** x86-64 | [Portable archive](https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-linux-x86_64.tar.gz) · [How to set it up](rust/packaging/linux/PLAYER-GUIDE.md) |
 
-In **PadRelay 2.3.2**, the grip texture follows the curve around all four rear buttons in the 3D view. Already have the model? Update the app to see the change. [Try the 3D controller, download the free model and see dimensions](https://deusespr.github.io/PadRelay/#controller).
+**Optional 3D files · [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** — [Try the viewer](https://deusespr.github.io/PadRelay/#controller), [download the simplified PadRelay model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [get Valve’s original STL, STEP and drawing](https://github.com/DeusesPR/PadRelay/releases/tag/controller-2026-v1). Both downloads are for noncommercial use. Already have the model? Update the app to see the improved grip texture in 2.3.2.
 
 Already have it? Open **Settings → App & updates → Check now**. In 2.2, look under **Settings → PadRelay**. In 2.1 the button is right under **Settings**, in 2.0 under **Tools → Updates & startup**. Your controls stay in place.
 
@@ -63,6 +63,8 @@ The first Windows and Linux editions are still here. Quit Legacy before you use 
 
 ## License
 
-[GNU GPL version 3 or later](LICENSE.txt). The Rust edition ships under GPL version 3 with Slint. See the [Windows](rust/packaging/windows/THIRD-PARTY-NOTICES.txt) and [Linux](rust/packaging/linux/NOTICE-LINUX.md) notices.
+**Software.** PadRelay’s code is licensed under the [GNU GPL version 3 or later](LICENSE.txt) (GPL-3.0-or-later). The Rust app ships under GPL-3.0-only with Slint. See the [Windows](rust/packaging/windows/THIRD-PARTY-NOTICES.txt) and [Linux](rust/packaging/linux/NOTICE-LINUX.md) notices.
+
+**3D controller files.** [Original CAD and drawings](https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533) © 2026 Valve Corporation. These files, [PadRelay’s adapted app and web model](https://deusespr.github.io/PadRelay/controller/model/CREDITS.txt) and the earlier [Blender study](tools/blender/MODEL-CREDITS.txt) are separately licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Use them only for noncommercial purposes. Keep the credits and license, identify changes and share adaptations under the same terms. Valve does not sponsor or endorse PadRelay.
 
 Based on [SISR](https://github.com/Alia5/SISR) and [VIIPER](https://github.com/Alia5/VIIPER) by Peter Repukat. See [credits and third-party notices](NOTICE.md). PadRelay is independent of Valve and Microsoft.

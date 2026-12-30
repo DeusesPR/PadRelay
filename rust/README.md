@@ -14,11 +14,13 @@ Click any button on the picture, or press it on the controller, and choose what 
 
 ## Optional 3D controller
 
-[Download the free PadRelay model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [view it online with dimensions and original CAD files](https://deusespr.github.io/PadRelay/#controller). Quit PadRelay from the tray. Extract the archive and copy the whole `controller-3d` folder to `%APPDATA%\PadRelay-Next` on Windows or `~/.config/PadRelay-Next` on Linux (`$XDG_CONFIG_HOME/PadRelay-Next` for custom settings). Reopen PadRelay.
+[Download the free PadRelay display model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [view it online](https://deusespr.github.io/PadRelay/#controller). For measurements or printing, use [Valve’s original STL, STEP and drawing](https://github.com/DeusesPR/PadRelay/releases/tag/controller-2026-v1). Both downloads use [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+Quit PadRelay from the tray. Extract `PadRelay-3D.zip` and copy the whole `controller-3d` folder to `%APPDATA%\PadRelay-Next` on Windows or `~/.config/PadRelay-Next` on Linux (`$XDG_CONFIG_HOME/PadRelay-Next` for custom settings). Reopen PadRelay.
 
 With the local model installed, **Controls** opens in 3D. Drag to rotate. Choose **3D front** or **3D back** to reset the camera, then click a control to edit it. **Photos** returns to the original pictures. You can also select controls from **All buttons** or with the controller.
 
-The GPL build contains the viewer. The model uses [Valve’s exterior CAD](https://gitlab.steamos.cloud/SteamHardware/SteamController), copyright 2026 Valve Corporation, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Only use the model for noncommercial purposes. Keep its credits and license with any copy. Valve does not sponsor or endorse this project.
+The GPL-3.0-only desktop app includes the viewer code. The optional model is a separate adaptation of [Valve’s exterior CAD](https://gitlab.steamos.cloud/SteamHardware/SteamController), © 2026 Valve Corporation. The model is for noncommercial use. Keep its credits and license, identify changes and share adaptations under the same license. Valve does not sponsor or endorse this project.
 
 For a personal build, download Valve’s `sc_solid_stl_20260429.stl` and `license.txt` into a separate directory. From the repository root, run the following command with [uv](https://docs.astral.sh/uv/), replacing both paths.
 

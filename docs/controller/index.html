@@ -19,7 +19,7 @@ button:focus-visible,summary:focus-visible,#stage:focus-visible{outline:2px soli
 button:disabled{opacity:.4;cursor:default}
 button svg,span svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #panel{position:relative;isolation:isolate;border-radius:var(--radius,15px);overflow:hidden;background:radial-gradient(ellipse at 50% 39%,#3a3e47 0%,#23262e 57%,#171a20 96%);color:#f2f5fa}
-#stage{position:relative;overflow:hidden;height:calc(100svh - 184px);min-height:285px;max-height:760px;cursor:grab;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;outline-offset:-2px}
+#stage{position:relative;overflow:hidden;height:calc(100svh - 220px);min-height:285px;max-height:760px;cursor:grab;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;outline-offset:-2px}
 #stage:active{cursor:grabbing}
 canvas,#still{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 #still{object-fit:contain;transform-origin:50% 50%}
@@ -43,7 +43,7 @@ details>div{max-height:145px;overflow:auto}
 @media(max-width:385px){#controls{margin:0 9px 10px;gap:4px}#controls button{font-size:13px;padding:0 8px;gap:5px}#meter button{width:37px}nav{gap:4px}nav button{font-size:13px}#tips{font-size:12px}}
 @media(max-width:314px){.action{display:none}nav button{font-size:12px}#controls button{min-width:35px}}
 @media(display-mode:standalone){main{margin-top:env(safe-area-inset-top)}}
-.credit{margin:6px 0 0;font-size:12px;text-align:center;color:#b7bfd2}.credit a{color:inherit}
+.credit{margin:6px 6px 0;font-size:12px;text-align:center;text-wrap:balance;color:#b7bfd2}.credit a{color:inherit}
 </style>
 </head>
 <body>
@@ -349,7 +349,9 @@ void main() {
 }</script>
 <script src="navigation.js"></script>
 <script src="viewer.js"></script>
-<p class="credit">© Valve Corporation · <a href="model/CREDITS.txt">Adapted model</a> · <a href="model/license.txt">CC BY-NC-SA 4.0</a></p>
+<p class="credit"><a href="model/CREDITS.txt" target="_blank" rel="noopener">3D model credits</a> · <a href="model/license.txt" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a><br>
+Adapted from CAD © 2026 Valve Corporation<br>
+<a href="https://github.com/DeusesPR/PadRelay#license" target="_blank" rel="noopener">GPL-3.0 viewer code</a> · No Valve endorsement</p>
 </main>
 </body>
 </html>

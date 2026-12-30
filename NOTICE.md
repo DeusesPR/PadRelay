@@ -78,6 +78,12 @@ The source archive also carries packages for other platforms, including purego, 
 
 Kong includes code from camelcase and go-algs. gopsutil includes code from ntgo and [mackerel-agent](https://github.com/mackerelio/mackerel-agent/blob/master/LICENSE) (Apache-2.0). The YAML library includes code from mgo/bson. The Apache-2.0 text is included with systray. Further notices follow below.
 
+## 3D controller files
+
+The GPL-3.0 software includes the viewer code. The optional controller files have a separate license. The [Steam Controller exterior CAD and drawings](https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533) are © 2026 Valve Corporation. PadRelay contributors simplified and shaded the exterior for the app and web viewer. The older Blender study combines photo outlines with dimensions from Valve’s references.
+
+The CAD, drawings and both models are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) for noncommercial use. Retain attribution and license information, describe changes and share adaptations under the same terms. Valve does not sponsor or endorse PadRelay. See [Valve’s terms](https://deusespr.github.io/PadRelay/controller/model/license.txt) and the [display model credits](https://deusespr.github.io/PadRelay/controller/model/CREDITS.txt).
+
 ## Artwork and names
 
 The controller illustrations were supplied for use in this project. The demo uses PadRelay’s own interface, simulated input, fictional sample games and an original synthesized soundtrack. The demo and its music are provided under the same GPL-3.0-or-later terms as PadRelay. Steam and Steam Controller are Valve products. Steam is installed separately. Trademarks belong to their respective owners. PadRelay is an independent project.

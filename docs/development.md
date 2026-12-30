@@ -126,6 +126,8 @@ Gameplay uses the saved mapping. The editor owns a draft. Test maps real and on-
 
 The player build embeds the HD front and rear PNGs. The optional `padrelay3d` build tag supports geometry tests and an alternate Blender study. After a developer build, use `tools/blender/Render.ps1 -Blender "C:\path\to\blender.exe" -Draft` to regenerate comparison renders in `dist/dev/blender`. Blender is optional and excluded from the application.
 
+The GPL covers the exporter code. The Blender study uses Valve reference dimensions and shares the display model’s [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) terms. Keep [MODEL-CREDITS.txt](../tools/blender/MODEL-CREDITS.txt) with the exported geometry. The exporter copies it to the output folder and embeds it in the saved Blender file.
+
 ### Hardware checks
 
 Automated tests cover SDL virtual pads, the mapper, editor, virtual Xbox endpoint and authenticated control streams. A physical test also needs a suitable Windows PC and a local multiplayer game.
