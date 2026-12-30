@@ -1,0 +1,121 @@
+import { Ink } from "common.slint";
+import { Point, Cap, Highlight } from "photo.slint";
+import { Position } from "test.slint";
+
+export struct Camera {
+    front-photo: image, rear-photo: image,
+    pixels: int, yaw: float, pitch: float, moving: bool,
+    chosen: int, secondary: int, near: int, stages: bool,
+    main: color, accent: color, live: color,
+}
+export struct Scene { picture: image, areas: [Cap] }
+export global Controller3D {
+    in property <bool> available;
+    in-out property <bool> photos;
+    in-out property <float> yaw: 0;
+    in-out property <float> pitch: -17.15;
+    pure callback draw(Camera, [Point], [Point], [Position]) -> Scene;
+    // Track the rendered picture so the ID buffer is current even under a stationary pointer.
+    pure callback hit(image, float, float) -> int;
+    public function show(side: int) {
+        self.photos = side == 2;
+        self.yaw = side == 1 ? 180 : 0;
+        self.pitch = side == 1 ? 9.8 : -17.15;
+    }
+}
+
+component Target inherits Rectangle {
+    in property <Point> point;
+    in property <Cap> area;
+    callback pick(int);
+    callback look(int);
+    in property <length> stage-width;
+    in property <length> stage-height;
+    x: stage-width * area.left; y: stage-height * area.top;
+    width: stage-width * area.wide; height: stage-height * area.tall;
+    visible: area.wide > 0;
+    accessible-role: button;
+    accessible-label: point.description;
+    accessible-action-default => { root.pick(point.id); }
+    forward-focus: keys;
+    keys := FocusScope {
+        width: 0px; enabled: root.visible;
+        focus-changed-event => { root.look(self.has-focus ? root.point.id : -1); }
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return { root.pick(root.point.id); return accept; }
+            return reject;
+        }
+    }
+}
+
+export component ModelStage inherits Rectangle {
+    in property <image> front-photo;
+    in property <image> rear-photo;
+    in property <[Point]> front;
+    in property <[Point]> rear;
+    in property <[Position]> pose;
+    in property <int> chosen;
+    in property <int> secondary;
+    in property <int> near;
+    in property <bool> stages;
+    callback pick(int);
+    callback look(int);
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-height: 120px;
+    clip: true;
+    if !Ink.high && !Ink.oled : Image {
+        width: parent.width; height: parent.height; image-fit: fill;
+        source: Highlight.spotlight; accessible-role: none;
+    }
+    stage := Rectangle {
+        width: min(parent.width, parent.height * 1.5);
+        height: self.width / 1.5;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        private property <Scene> scene: Controller3D.draw({
+            front-photo: root.front-photo, rear-photo: root.rear-photo,
+            pixels: round(self.width / 1phx), yaw: Controller3D.yaw, pitch: Controller3D.pitch,
+            moving: touch.pressed && touch.turned, chosen: root.chosen, secondary: root.secondary,
+            near: root.near, stages: root.stages, main: Ink.main, accent: Ink.coral, live: Ink.mint,
+        }, root.front, root.rear, root.pose);
+        Image { width: 100%; height: 100%; image-fit: fill; source: stage.scene.picture; accessible-role: none; }
+        for p in root.front : Target {
+            stage-width: stage.width; stage-height: stage.height;
+            point: p; area: stage.scene.areas[p.id];
+            look(id) => { root.look(id); } pick(id) => { root.pick(id); }
+        }
+        for p in root.rear : Target {
+            stage-width: stage.width; stage-height: stage.height;
+            point: p; area: stage.scene.areas[p.id];
+            visible: self.area.wide > 0 && p.id > 5 && (root.stages || (p.id != 24 && p.id != 25));
+            look(id) => { root.look(id); } pick(id) => { root.pick(id); }
+        }
+        touch := TouchArea {
+            property <float> start-yaw;
+            property <float> start-pitch;
+            property <bool> turned;
+            property <int> over: self.has-hover && !(self.pressed && self.turned) ?
+                Controller3D.hit(stage.scene.picture, self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)) : -1;
+            changed over => { root.look(self.over); }
+            mouse-cursor: self.pressed && self.turned ? grabbing : self.over >= 0 ? pointer : grab;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.turned = false;
+                    self.start-yaw = Controller3D.yaw;
+                    self.start-pitch = Controller3D.pitch;
+                }
+            }
+            moved => {
+                if self.pressed && (self.turned || Math.abs(self.mouse-x - self.pressed-x) + Math.abs(self.mouse-y - self.pressed-y) > 4px) {
+                    self.turned = true;
+                    Controller3D.yaw = self.start-yaw + (self.mouse-x - self.pressed-x) * 280 / max(1px, self.width);
+                    Controller3D.pitch = clamp(self.start-pitch + (self.mouse-y - self.pressed-y) * 145 / max(1px, self.height), -86, 86);
+                }
+            }
+            clicked => {
+                if !self.turned && self.over >= 0 { root.pick(self.over); }
+            }
+        }
+    }
+}

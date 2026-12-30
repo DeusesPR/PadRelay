@@ -4,6 +4,7 @@ import { Ink, ContrastStyle, Nav, Heading, KeyButton, Choice, Divider, ScrollVie
 import { TopBar, Pad } from "shell.slint";
 import { Cap, Point, Highlight, Pen, Overlay, Paddles } from "photo.slint";
 import { ControlsPage, Control, Found, Message } from "controls.slint";
+export { Controller3D, Camera, Scene } from "controller3d.slint";
 import { Position, Press } from "test.slint";
 import { Settings } from "settings.slint";
 import { GamesList, GameRow, OneGame, GameFile, GamePicker, GameInfo, ReadyMade } from "games.slint";
@@ -66,6 +67,7 @@ export component App inherits Window {
     in property <string> strip-text;
     in property <int> strip-tone;
     in property <bool> strip-retry;
+    in property <[bool]> xbox-only;
     in property <int> view;
     in property <string> trouble;
     in property <[Pad]> pads;
@@ -376,7 +378,7 @@ export component App inherits Window {
             }
             if root.on-map : ControlsPage {
                 x: 0px; y: top.height; width: 100%; height: parent.height - self.y;
-                off: root.can-switch && !root.on; state-text: root.strip-text; state-tone: root.strip-tone; state-retry: root.strip-retry;
+                off: root.can-switch && !root.on; state-text: root.strip-text; state-tone: root.strip-tone; state-retry: root.strip-retry; xbox-only: root.xbox-only;
                 pads: root.pads; behind: root.behind; done: root.done; hint: root.hint != "" ? root.hint : root.unsaved;
                 trouble: root.view; trouble-text: root.trouble; fixing: root.fixing; fix-progress: root.fix-progress; has-pad: root.has-pad; pad-count: root.pads.length;
                 games: root.profiles; game: root.profile; sets: root.sets; layer: root.layer; can-undo: root.can-undo; can-redo: root.can-redo;
@@ -505,6 +507,8 @@ export component App inherits Window {
                         }
                         if root.page == "players" : PlayerControls {
                             compact: root.height < 555px; pins: root.pins; choices: root.pin-choices; status: root.pad-status;
+                            xbox-only: root.xbox-only; on: root.on;
+                            toggle(i) => { root.change("xbox-only", i); }
                             choose(i, n) => { root.change("pin", i * 1000 + n); }
                         }
                         if root.page == "backups" : EarlierControls { rows: root.backup-rows; restore(i) => { root.change("restore", i); } }

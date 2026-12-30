@@ -67,6 +67,8 @@ log/
 *.pem
 *.blend
 *.blend[0-9]*
+controller-3d/
+sc_solid_stl_*.stl
 
 # Python bytecode from the optional Blender scripts
 __pycache__/

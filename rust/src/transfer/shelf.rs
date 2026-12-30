@@ -32,12 +32,12 @@ impl CopyFile {
     }
 
     pub fn remove(&self, store: &Store) -> Result<(), String> {
-        let dir = store.directory().join("layouts");
-        if !regular_folder(&dir)
-            || self.path.parent() != Some(dir.as_path())
+        let dir = self.path.parent().ok_or("Missing layout folder.")?;
+        if (dir != store.directory().join("layouts") && dir != store.directory().join("favorites"))
+            || !regular_folder(dir)
             || self.path.extension().is_none_or(|s| s != "json")
         {
-            return Err("Only saved copies can be removed.".into());
+            return Err("Only saved copies and favorites can be removed.".into());
         }
         platform::verify_regular_save_target(&self.path)?;
         fs::remove_file(&self.path).map_err(|e| e.to_string())
@@ -54,7 +54,14 @@ pub(super) fn newest_first(files: &mut [CopyFile]) {
 }
 
 pub fn list_copies(dir: &Path) -> Result<Vec<CopyFile>, String> {
-    let dir = dir.join("layouts");
+    list_saved(dir.join("layouts"), "Local copy")
+}
+
+pub fn list_favorites(dir: &Path) -> Result<Vec<CopyFile>, String> {
+    list_saved(dir.join("favorites"), "Favorite")
+}
+
+fn list_saved(dir: PathBuf, label: &str) -> Result<Vec<CopyFile>, String> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
@@ -80,7 +87,7 @@ pub fn list_copies(dir: &Path) -> Result<Vec<CopyFile>, String> {
         if !meta.is_file() || meta.len() > 8 * MIB {
             continue;
         }
-        let detail = format!("Local copy   ·   {} KB", meta.len().div_ceil(1024));
+        let detail = format!("{label}   ·   {} KB", meta.len().div_ceil(1024));
         let name = stem.to_owned();
         copies.push(CopyFile::at(path, name, detail, &meta));
     }
@@ -137,13 +144,32 @@ pub fn save_copy(
     item: &Proposal,
     include_sounds: bool,
 ) -> Result<PathBuf, String> {
+    save_in(store, "layouts", name, item, include_sounds)
+}
+
+pub fn save_favorite(
+    store: &Store,
+    name: &str,
+    item: &Proposal,
+    include_sounds: bool,
+) -> Result<PathBuf, String> {
+    save_in(store, "favorites", name, item, include_sounds)
+}
+
+fn save_in(
+    store: &Store,
+    folder: &str,
+    name: &str,
+    item: &Proposal,
+    include_sounds: bool,
+) -> Result<PathBuf, String> {
     let filename = copy_filename(name.trim())?;
     let mut dir = store.directory().to_owned();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if !regular_folder(&dir) {
         return Err("Choose a local settings folder.".into());
     }
-    dir.push("layouts");
+    dir.push(folder);
     if let Err(e) = fs::create_dir(&dir)
         && e.kind() != std::io::ErrorKind::AlreadyExists
     {

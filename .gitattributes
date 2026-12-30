@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.png binary
+docs/controller/model/** -text export-ignore
 *.ico binary
 *.mp4 binary
 *.wav binary

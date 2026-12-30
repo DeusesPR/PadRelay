@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artwork;
+mod controller3d;
 mod display;
 mod editor;
 mod launch;

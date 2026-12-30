@@ -1,0 +1,13 @@
+Steam Controller exterior, copyright 2026 Valve Corporation.
+Source https://gitlab.steamos.cloud/SteamHardware/SteamController
+sc_solid_stl_20260429.stl at e10919b4b86249817aaca1160aa136ef5622c533
+PadRelay adaptation: decimated, reoriented and segmented for display.
+Added normals, ambient shading and control zones. Extended the exposed
+stick curvature into estimated recessed sockets for animated views.
+Display details based on Valve's April 2026 reference drawing include
+the joint, USB-C opening, estimated inserts and non-unique model markings.
+Original and adaptation licensed under CC BY-NC-SA 4.0.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Noncommercial use only. Keep these credits and the license with the model.
+This optional asset is separate from the GPL application.
+No association with or endorsement by Valve. For display, not manufacture.

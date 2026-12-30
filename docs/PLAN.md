@@ -1,3 +1,23 @@
+# PadRelay 2.3.1
+
+1. Ship the reconnect, favorites and 3D viewer changes with the existing updater filenames. Check both platforms and older clients against the staged feed.
+2. Keep the optional model, drawing and display assets in the website’s separately licensed directory. Offer the original CAD separately and distinguish its extents from the listed dimensions.
+3. Check both shoulder seams, the mobile viewer, ZIP contents and download paths. Verify the published release digests, updater and site.
+
+# Restore game input after reconnecting
+
+1. Treat “Preparing Xbox input” as an endpoint still connecting. Check recovery after a failed attach, give an actionable status if it stays unavailable and keep a healthy Xbox device connected.
+2. Give players an explicit, reversible Xbox-only choice in Controls. Use plain gamepad mapping in memory, including after reconnect or Windows unlock. Leave saved controls, calibration, sign-in settings and other players intact.
+3. Test Quick opening the keyboard, gamepad output after switching, reconnect, restoring the layout, delayed Xbox startup and the real Windows UI in isolation.
+
+# Optional 3D controller
+
+1. Convert Valve’s 2026 exterior STL locally into a smaller mesh with control IDs, shading and a separate credit and license. Keep the asset outside GPL builds.
+2. Use that mesh in Controls for rotation, front and back views, live input and click-to-edit. Keep the existing pictures and accessible lists available. Fall back to pictures if the pack fails validation.
+3. Check the original dimensions, picking and bad files, run the Rust suite and exercise the portable build on an isolated Windows desktop.
+4. Correct how the renderer shades surfaces hidden in both photos, especially the sockets under the sticks. Compare native crops at the reported angle, around the case and with moving controls. Recheck photo alignment, picking and frame cost.
+5. Checked the black 2026 unit against Valve’s drawing and close photographs. The preview adds a recessed USB-C port, shell joint, screw heads and verified model-wide print. Checked 18 views, moving controls, legacy packs and fallback on Windows. Keep the software and model in separate archives.
+
 # Experimental couch startup
 
 - [x] Match connected Steam Controller hardware, offer one-click Windows sleep wake setup and verify the result. Test the filter and the read-only CLI. Explain shutdown limits.

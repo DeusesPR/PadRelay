@@ -1,3 +1,21 @@
+# Steam Controller exterior
+
+[Valve’s specifications](https://store.steampowered.com/hardware/steamcontroller/techspecs) list 111 × 159 × 57 mm. The unmodified STL from the same CAD revision spans 158.75514 × 64.67316 × 110.75784 mm in its native X, Y and Z axes. Show both, with the axes identified. The two [drawing sheets](https://deusespr.github.io/PadRelay/controller/model/drawing.pdf) give the antenna, connector, mounting and fastener details.
+
+Checked 2026-12-29. [Valve’s source](https://gitlab.steamos.cloud/SteamHardware/SteamController/-/tree/e10919b4b86249817aaca1160aa136ef5622c533) supplies a single exterior solid. The April 2026 STL contains 1,577,352 triangles. The editor can identify most controls by surface creases. Grip sensors, D-pad directions and trigger stages need separate selection regions.
+
+Calibrate each photo against the control centres, screw holes, contacts and outside edges. Bind the photos to the rest pose and depth-test each projection so the stick faces do not reappear in the sockets during movement.
+
+The STL fills the space between each stick cover and its housing with a flat annulus. [iFixit’s photos of the removed covers, step 14](https://www.ifixit.com/Guide/Steam+Controller+(2nd+Generation)+Thumbstick+Covers+Replacement/217236) show the curved black surface underneath. Fitting the exposed arc in Valve’s mesh gives a radius of about 12.4 mm with the centre 10.6 mm below the annulus. Use that centre for rotation. The hidden skirt, inner wall, click travel and reflections are estimates for display. The reference photos from the repair guide are not included in the app.
+
+Valve’s `license.txt` applies [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) to the CAD. Generate a separate credited asset locally. Leave the STL, adapted mesh and converter dependencies out of the app packages.
+
+## Black retail controller, checked 2026-12-29
+
+- Valve’s `steam_controller_reference_20260429.pdf` sheet 2 gives a 9.6 × 3.8 mm USB-C opening and seven M2×9 T6 fasteners. The side profile on sheet 1 locates the joint along each handle. The solid exterior fills the port and leaves blind screw bores. Use the drawing to size the opening and fit display inserts to the measured bore floors.
+- [GameStar’s top view](https://www.gamestar.de/artikel/steam-controller-2026-test%2C3452051.html) and [GIGAZINE’s hands-on gallery](https://gigazine.net/gsc_news/en/20260518-steam-controller) show the metal lip, inner tab, seam, smooth shoulders and matte case. These views establish appearance, not connector depth or material reflectance.
+- [iFixit’s retail back cover photos](https://www.ifixit.com/Guide/Steam+Controller+(2nd+Gen+2026)+Back+Cover+Replacement/214782) show the marking layout, three contacts and four rear buttons. [Valve’s manual, page 6](https://steamcdn-a.akamaihd.net/steamcommunity/public/images/steamworks_docs/english/steam_controller_2026_manual.pdf#page=6) confirms model 1011 and its FCC and IC numbers. Use only verified model-wide text. Omit individual serials and codes. Do not distribute these photos.
+
 # Couch startup on Windows
 
 Checked 2026-12-25 for the Rust editor.

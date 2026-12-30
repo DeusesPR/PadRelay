@@ -93,6 +93,8 @@ pub(super) struct Presence {
     ticket: u32,
     /// Controllers that games could not see.
     pub blind: [bool; 4],
+    pub xbox_only: [bool; 4],
+    last_output_alert: Option<Instant>,
     serial: u32,
     watch: Option<u32>,
 }
@@ -113,6 +115,8 @@ impl Presence {
             check: None,
             ticket: 0x4000_0000,
             blind: [false; 4],
+            xbox_only: [false; 4],
+            last_output_alert: None,
             serial: 0,
             watch: None,
         }
@@ -132,6 +136,25 @@ impl Presence {
         self.retry = None;
         self.told = false;
     }
+    pub(super) fn retry_output(&mut self) {
+        self.forgive();
+        self.ticket = self.ticket.wrapping_add(1);
+        // An attempt is not confirmation that Windows has a controller.
+        if self.blind.contains(&true) {
+            self.check = Some(Instant::now() + Duration::from_millis(300));
+        }
+    }
+    pub(super) fn controllers_changed(&mut self, previous: &Snapshot, current: &Snapshot) {
+        self.forgive();
+        self.ticket = self.ticket.wrapping_add(1);
+        for (i, blind) in self.blind.iter_mut().enumerate() {
+            if previous.ids[i] != current.ids[i] {
+                *blind = false;
+            }
+        }
+        self.check = (self.playing && current.ids.iter().any(Option::is_some))
+            .then(|| Instant::now() + OUTPUT);
+    }
     /// Setup or a closed relay ended everything that was going on.
     pub fn stopped(&mut self) {
         self.playing = false;
@@ -141,10 +164,23 @@ impl Presence {
         self.retry = Some(Instant::now() + RETRY);
     }
     fn output(&mut self, ticket: u32, report: &OutputReport) {
-        if ticket == self.ticket && report.playing {
+        if ticket != self.ticket {
+            return;
+        }
+        if report.playing {
             self.blind = std::array::from_fn(|i| {
                 report.connected[i] && (!report.ready[i] || report.pads[i].retrying)
             });
+        } else if self.check.is_some() {
+            // While editing, only confirm recovery of a previously missing pad.
+            for (i, blind) in self.blind.iter_mut().enumerate() {
+                if report.connected[i] && report.ready[i] && !report.pads[i].retrying {
+                    *blind = false;
+                }
+            }
+            if !self.blind.contains(&true) {
+                self.check = None;
+            }
         }
     }
 }
@@ -186,13 +222,14 @@ impl Editor {
             .unwrap_or(0)
     }
 
-    fn play(&mut self, w: &App) -> Result<(), String> {
+    pub(super) fn play(&mut self, w: &App) -> Result<(), String> {
         // If saving fails, the game gets the last controls that were saved.
         self.save_now(w);
         self.presence.played = self.book.saved.clone();
         self.send(Request::PlayWithEditor(
             self.choices(),
             self.book.store.revision(),
+            self.presence.xbox_only,
         ))?;
         let game = self
             .presence
@@ -244,8 +281,15 @@ impl Editor {
             if let Err(e) = sent {
                 self.play_failed(w, e);
             }
-        } else if self.presence.playing && self.presence.check.is_some_and(|at| now >= at) {
-            self.presence.check = None;
+        } else if self.presence.check.is_some_and(|at| now >= at) {
+            // A slow attach can finish after the first check. A driver can
+            // also drop and recover without the physical controller changing.
+            self.presence.check = self
+                .snapshot
+                .ids
+                .iter()
+                .any(Option::is_some)
+                .then_some(now + OUTPUT);
             self.presence.ticket = self.presence.ticket.wrapping_add(1);
             let _ = self.send(Request::CheckOutput(self.presence.ticket));
         }
@@ -490,7 +534,26 @@ impl Editor {
     }
 
     pub(super) fn output_seen(&mut self, w: &App, ticket: u32, report: &OutputReport) {
+        let missing = self.presence.blind.contains(&true);
         self.presence.output(ticket, report);
+        if report.playing
+            && !self.presence.here()
+            && !missing
+            && self.presence.blind.contains(&true)
+            && self
+                .presence
+                .last_output_alert
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+        {
+            self.presence.last_output_alert = Some(Instant::now());
+            self.notify(
+                "PadRelay · Xbox input unavailable",
+                "Open Controls and choose Try again",
+                0,
+                CARD_MS,
+                false,
+            );
+        }
         self.status(w);
     }
 
@@ -515,7 +578,8 @@ impl Editor {
             }
             // A start that failed has already said so.
             InputStatus::Paused => return,
-            InputStatus::Starting => ("PadRelay · Connecting", "Preparing Xbox input"),
+            // The first press often arrives during a normal attach. Only alert if it stays missing.
+            InputStatus::Starting => return,
             InputStatus::Unavailable => (
                 "PadRelay · Games can't see your controller",
                 "Open PadRelay to fix it",
@@ -580,6 +644,45 @@ mod tests {
         assert_eq!(returning(0, 1, ago(400), now), 1);
         assert_eq!(returning(0, 1, ago(9000), now), 0);
         assert_eq!(returning(0, 0, None, now), 0);
+    }
+
+    #[test]
+    fn a_pad_powered_on_in_game_gets_a_fresh_output_check() {
+        let mut p = Presence::new(false);
+        p.playing = true;
+        let empty = Snapshot::default();
+        let mut pad = empty;
+        pad.ids[0] = Some(11);
+        p.controllers_changed(&empty, &pad);
+        assert!(p.check.is_some());
+        let ticket = p.ticket;
+        let report = OutputReport {
+            playing: true,
+            connected: [true, false, false, false],
+            ..Default::default()
+        };
+        p.output(ticket, &report);
+        assert!(p.blind[0]);
+        p.playing = false;
+        p.retry_output();
+        let recovered = OutputReport {
+            connected: report.connected,
+            ready: [true, false, false, false],
+            ..Default::default()
+        };
+        p.output(ticket, &recovered);
+        assert!(p.blind[0]);
+        p.output(p.ticket, &recovered);
+        assert!(!p.blind[0] && p.check.is_none());
+        p.playing = true;
+        let ticket = p.ticket;
+        p.output(ticket, &report);
+        assert!(p.blind[0]);
+        p.controllers_changed(&pad, &empty);
+        assert!(p.check.is_none());
+        p.controllers_changed(&empty, &pad);
+        p.output(ticket, &report);
+        assert!(!p.blind[0]);
     }
 
     #[test]

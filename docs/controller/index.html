@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Steam Controller • PadRelay</title>
+<style>
+:root {color-scheme:dark;--foreground:#f5f6fb;--muted-foreground:#b7bfd2;--border:#444956}
+html {background:#0f1116}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 var(--font-sans,system-ui,sans-serif);color:var(--foreground,CanvasText);color-scheme:dark}
+main{max-width:1080px;margin:auto}
+button,output{font:inherit;color:inherit}
+button,summary{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button{border:1px solid var(--border,#85899544);background:transparent;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;font-weight:530;padding:0 10px}
+button:hover{background:var(--secondary,#80889022)}
+button:active{opacity:.78}
+button:focus-visible,summary:focus-visible,#stage:focus-visible{outline:2px solid var(--ring,#43b6a2);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+button svg,span svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#panel{position:relative;isolation:isolate;border-radius:var(--radius,15px);overflow:hidden;background:radial-gradient(ellipse at 50% 39%,#3a3e47 0%,#23262e 57%,#171a20 96%);color:#f2f5fa}
+#stage{position:relative;overflow:hidden;height:calc(100svh - 184px);min-height:285px;max-height:760px;cursor:grab;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;outline-offset:-2px}
+#stage:active{cursor:grabbing}
+canvas,#still{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+#still{object-fit:contain;transform-origin:50% 50%}
+[hidden]{display:none!important}
+#mode{pointer-events:none;display:flex;align-items:center;gap:6px;position:absolute;top:14px;left:16px;font-size:12px;font-weight:570;color:#e3e7ed;text-shadow:0 1px 4px #15171e}
+#mode svg{width:16px;height:16px;stroke:#8ce7ce}
+#controls{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:0 12px 12px}
+#controls button{background:#16181d99;border-color:#ffffff26;white-space:nowrap}
+#controls button:hover{background:#343941}
+#controls button[aria-pressed=true]{color:#98f1d5;background:#203c38;border-color:#92ead480}
+#meter{display:flex;align-items:center;border:1px solid #ffffff26;border-radius:11px;background:#16181d99}
+#meter button{border:0;background:transparent;min-height:40px;width:42px;padding:0}
+output{min-width:48px;text-align:center;font-variant-numeric:tabular-nums;font-size:13px;font-weight:600}
+nav{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:12px 0 0}
+nav button{font-size:14px;padding:0 3px;border-color:color-mix(in srgb,currentColor 22%,transparent)}
+nav button[aria-pressed=true]{background:#98edd2;color:#122a27;border-color:transparent;font-weight:650}
+#tips{margin:10px 0 0;font-size:13px;text-align:center;color:var(--muted-foreground,inherit);text-wrap:balance}
+details{font-size:12px;color:var(--muted-foreground,inherit);margin:7px 0 0;text-align:center}
+pre{font:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+details>div{max-height:145px;overflow:auto}
+@media(max-width:385px){#controls{margin:0 9px 10px;gap:4px}#controls button{font-size:13px;padding:0 8px;gap:5px}#meter button{width:37px}nav{gap:4px}nav button{font-size:13px}#tips{font-size:12px}}
+@media(max-width:314px){.action{display:none}nav button{font-size:12px}#controls button{min-width:35px}}
+@media(display-mode:standalone){main{margin-top:env(safe-area-inset-top)}}
+.credit{margin:6px 0 0;font-size:12px;text-align:center;color:#b7bfd2}.credit a{color:inherit}
+</style>
+</head>
+<body>
+<main aria-label="Steam Controller inspection">
+<div id="panel">
+<div id="stage" tabindex="0" aria-label="Steam Controller. Drag to turn. Use plus or minus to zoom and the arrow keys to move." aria-describedby="tips">
+<img src="model/front.webp" id="still" draggable="false" alt="Steam Controller">
+<canvas id="modelView" hidden></canvas>
+<span id="mode"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><span id="status">Loading 3D…</span></span>
+</div>
+<div id="controls">
+<button id="pan" aria-label="Pan with one finger" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3"/></svg><span class="action">Pan</span></button>
+<div id="meter">
+<button id="minus" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+<output id="amount" aria-live="off">1×</output>
+<button id="plus" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg></button>
+</div>
+<button id="reset" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg><span class="action">Reset</span></button>
+</div>
+</div>
+<nav aria-label="View presets">
+<button data-view="front" aria-pressed="true">Front</button>
+<button data-view="rear">Back</button>
+<button data-view="sticks">Sticks</button>
+<button data-view="top">Top</button>
+<button data-view="side">Grip</button>
+</nav>
+<p id="tips">Drag to rotate · Pinch to zoom · Slide two fingers to pan</p>
+<div hidden>
+<img id="front" alt="" src="model/front.webp">
+<img id="rear" alt="" src="model/rear.webp">
+<template id="fallback"><img id="top" alt="" src="model/top.webp"><img id="sticks" alt="" src="model/sticks.webp"><img id="side" alt="" src="model/side.webp"></template>
+</div>
+<script type="text/plain" id="vertex">#version 300 es
+precision highp float;
+
+layout(location=0) in vec3 pos;
+layout(location=1) in vec3 normal;
+layout(location=2) in float ambient;
+layout(location=3) in float piece;
+uniform vec4 rotation;
+uniform vec2 scale, shift;
+out vec4 front, rear;
+out vec3 surface;
+out vec4 normalAO;
+out float light;
+
+vec3 turn(vec3 p) {
+    float z=rotation.y*p.z-rotation.x*p.x;
+    return vec3(rotation.y*p.x+rotation.x*p.z,rotation.w*p.y+rotation.z*z,rotation.w*z-rotation.z*p.y);
+}
+float positive(float x) {return max(x,0.0);}
+void main(){
+    vec3 p=turn(pos), n=turn(normal);
+    float back=(1.0-rotation.y)*.5;
+    float lens=1.0-(.000735+.000434*back)*p.z+.000044*p.y;
+    gl_Position=vec4(p.xy*vec2(1.,.982+.008*back)/lens*scale+shift,-p.z*.009,1.);
+    surface=pos;
+    normalAO=vec4(n,ambient);
+    bool stick=piece==6. || piece==7.;
+    front=vec4(vec2(1360.,765.)+vec2(11.420*pos.x,10.701*pos.y-3.304*pos.z+12.53)/(1.-.000173*pos.y-.000716*pos.z),
+               pos.z+.309*pos.y,normal.z+.30*normal.y);
+    rear=vec4(vec2(1360.,765.)+vec2(-12.011*pos.x,11.710*pos.y-2.022*pos.z-5.62)/(1.+.000221*pos.y+.001147*pos.z),
+              -pos.z-.173*pos.y,-normal.z-.17*normal.y);
+    float key=positive(.74*n.z-.35*n.x-.57*n.y);
+    float gloss=positive(.89*n.z-.16*n.x-.427*n.y);
+    float rim=positive(1.-abs(n.z));
+    float spec=75.*pow(gloss,16.);
+    if(piece<=3. || (piece>=11. && piece<=14.)) spec=320.*pow(gloss,60.);
+    if(stick || piece==20. || piece==21.) spec=38.*pow(gloss,14.);
+    light=(16.+40.*key+spec*.55+46.*rim*rim*rim+17.*positive(n.x))*(.12+.88*ambient);
+    if(piece==124.) light=ambient*(115.+90.*positive(n.z)+60.*key);
+    if(stick && pos.z<28.) {
+        float glint=positive(n.z*.835-.48*n.y+.27*abs(n.x));
+        light=(6.+13.*key+122.*pow(glint,34.)+18.*rim*rim*rim)*clamp((pos.z-20.9)*.24,.05,1.);
+    }
+}</script>
+<script type="text/plain" id="fragment">#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D frontArt,rearArt,frontDepth,rearDepth,ink;
+uniform int part;
+uniform vec4 rotation;
+in vec4 front,rear;
+in vec3 surface;
+in vec4 normalAO;
+in float light;
+out vec4 color;
+
+float limit(float x){return clamp(x,0.,1.);}
+float plastic(float x,float y) {return texelFetch(rearArt,ivec2(x,y),0).g;}
+// Compare each tap before blending. Interpolating the depth itself
+// projects the far surface through the edge of a nearby button.
+float visible(sampler2D depths,vec3 uv) {
+    vec2 p=clamp(uv.xy*.5-.5,vec2(0.),vec2(textureSize(depths,0))-2.);
+    ivec2 i=ivec2(p);
+    vec4 samples=vec4(texelFetch(depths,i,0).r,texelFetch(depths,i+ivec2(1,0),0).r,
+                      texelFetch(depths,i+ivec2(0,1),0).r,texelFetch(depths,i+ivec2(1),0).r);
+    vec4 weights=1.-smoothstep(.6,3.7,samples*127.5-64.-uv.z);
+    vec2 k=fract(p);
+    return mix(mix(weights.x,weights.y,k.x),mix(weights.z,weights.w,k.x),k.y);
+}
+vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back) {
+    vec2 coord=uv.xy/vec2(2720.,1530.);
+    // The photograph puts the three-dot button's bevel 4.3 texels
+    // above its CAD rim. Align the highlights without shifting the dots.
+    if(!back && (part==127 || part==19 || part==20 || part==21)){
+        vec2 xy=vec2(abs(uv.x-1360.),uv.y);
+        float dots=(1.-smoothstep(80.,112.,xy.x))*(1.-smoothstep(8.,34.,abs(xy.y-822.)));
+        float pad=smoothstep(126.,154.,xy.x)*(1.-smoothstep(546.,579.,xy.x))*(1.-smoothstep(24.,73.,abs(xy.y-711.+.14*xy.x)));
+        coord.y-=(4.3*dots+3.9*pad)/1530.;
+    }
+    vec2 dx=dFdx(coord),dy=dFdy(coord);
+    if(uv.w<=0. || min(coord.x,coord.y)<0. || max(coord.x,coord.y)>1.)return base;
+    vec4 c=textureGrad(art,coord,dx,dy);
+    float visibility=visible(depths,uv.xyz);
+    // Widen only the visibility filter around the steep paddle pockets.
+    if(back && part==127 && abs(surface.x)>30. && abs(surface.x)<56. && surface.y>-10. && surface.y<38.) {
+        vec3 stepX=vec3(2.,0.,0.),stepY=vec3(0.,2.,0.);
+        visibility=(visibility*2.+visible(depths,uv.xyz+stepX)+visible(depths,uv.xyz-stepX)
+                      +visible(depths,uv.xyz+stepY)+visible(depths,uv.xyz-stepY))/6.;
+    }
+    float coverage=uv.w*visibility*limit((c.a*255.-30.)/215.);
+    if(back) {
+        float offset=abs(uv.x-1360.)-405.-.05*(uv.y-177.);
+        float gap=smoothstep(-1.8,.7,offset)*(1.-smoothstep(11.,14.,offset))*
+                  smoothstep(140.,153.,uv.y)*(1.-smoothstep(191.,203.,uv.y));
+        c.rgb-=gap*max(c.rgb-19./255.,vec3(0.));
+        vec2 pix=uv.xy-vec2(1104.,963.);
+        if(pix.x>=0. && pix.x<512. && pix.y>=0. && pix.y<80.) {
+            float shade=mix(plastic(uv.x,956.+mod(pix.y,10.)),plastic(uv.x,1041.+mod(pix.y,9.)),pow(pix.y/80.,2.));
+            vec2 at=clamp(pix,vec2(.5),vec2(511.5,79.5));
+            c.rgb=vec3(shade*(1.-texture(ink,at/vec2(512.,160.)).r));
+        }
+    }
+    return mix(base,c.rgb,coverage);
+}
+float rimDistance(vec3 p,bool upper){
+    return length(p-(upper?vec3(42.,3.94,-14.15):vec3(47.6,24.8,-22.1)));
+}
+// Match the native renderer's studio lights and filter subpixel reflections.
+float stripLight(float d,float across,float width){
+    float blur=length(vec2(.043,width*.65));
+    return (1.-smoothstep(.16,.39,abs(across)))*
+        (203.*(.043/blur)*(1.-smoothstep(0.,blur,d))+31.*(1.-smoothstep(.01,.107,d)));
+}
+void main() {
+    bool shoulder=part==4 || part==5 || (part>=22 && part<=25);
+    float c=light;
+    if(part<=3 || (part>=11 && part<=14))c*=.57;
+    else if(part==6 || part==7)c*=.69;
+    else if(part==20 || part==21)c*=.82;
+    else if(part==8 || part==9 || (part>=15 && part<=19))c*=.76;
+    if(shoulder){
+        bool bump=part<6;
+        vec3 n=normalize(normalAO.xyz);
+        vec2 footprint=fwidth(normalAO.xy);
+        float top=n.y<0. ? stripLight(abs(n.y+.70),n.x,footprint.y)
+                         : .46*smoothstep(.48,.92,normalAO.w)*stripLight(abs(n.y-.56)*.55,n.x,.55*footprint.y);
+        float side=stripLight(abs(abs(n.x)-.69)*.55,n.y,.55*footprint.x)*(.75-.68*smoothstep(-.24,.04,n.y));
+        float ao=smoothstep(.04,bump ? .66 : .88,normalAO.w);
+        float rim=max(0.,1.-abs(n.z));
+        c=(3.+4.*max(n.z,0.)+3.*pow(max(0.,-n.y),4.)+18.*rim*rim*rim+top+side)*(.46+.54*ao);
+        float x=abs(surface.x)-(bump?39.7:40.5);
+        vec2 q=vec2(64.-x*sign(surface.x)*20.,40.-(surface.z-(bump?6.9:-3.)+x*.1)*20.);
+        if(q.x>=0. && q.x<128. && q.y>=0. && q.y<80.){
+            vec2 tile=vec2(float((bump?0:2)+part%2)*128.,80.);
+            vec2 at=tile+clamp(q,vec2(.5),vec2(127.5,79.5));
+            float a=texture(ink,at/vec2(512.,160.)).r;
+            at.y=max(80.5,at.y-2.);
+            float edge=max(0.,texture(ink,at/vec2(512.,160.)).r-a);
+            c=mix(c,max(41.,c*.2),a)+edge*45.9;
+        }
+    }
+    if(part==123)c=5.;
+    vec3 local=vec3(abs(surface.x),surface.yz);
+    float pocket=1.;
+    if(part==127 && local.z<0. && local.x>28. && local.x<62. && local.y>-11. && local.y<40.) {
+        float r=min(rimDistance(local,true),rimDistance(local,false));
+        pocket=smoothstep(9.9,12.9,r);
+        c=13.+smoothstep(8.65,9.13,r)*(23.+(c-36.)*smoothstep(11.9,13.,r));
+    }
+    // Light the actual raised wall. The photo includes a second rim and a
+    // shadow that don't follow the outline when the grip rotates.
+    bool paddle=part>=15 && part<=18;
+    bool upper=part<=16;
+    vec3 centre=upper?vec3(41.5,4.4,-13.5):vec3(47.6,25.1,-22.1);
+    vec3 axis=upper?vec3(-.79,.05,-.61):vec3(-.90,.01,-.435);
+    float rim=0.;
+    if(paddle) {
+        rim=rimDistance(local,upper);
+        float key=dot(local-centre,vec3(-axis.z,-.55,axis.x))*.12;
+        float glint=smoothstep(7.59,8.13,rim)*(7.+21.*max(key,0.));
+        vec3 n=axis*vec3(sign(surface.x),1.,1.);
+        float z=rotation.y*n.z-rotation.x*n.x;
+        vec3 turned=vec3(rotation.y*n.x+rotation.x*n.z,rotation.w*n.y+rotation.z*z,rotation.w*z-rotation.z*n.y);
+        float edge=smoothstep(7.97,8.60,rim)*(1.-smoothstep(.12,.81,dot(normalAO.xyz,turned)));
+        c=4.+((upper?31.:28.)+glint)*(1.-smoothstep(8.08,8.71,rim))*(1.-edge);
+    }
+    if(part==127 || part==28 || part==29 || paddle) {
+        uvec3 xyz=uvec3(ivec3(floor(surface*12.)));
+        uint h=(xyz.x*0x9e3779b9u)^(xyz.y*0x85ebca6bu)^(xyz.z*0xc2b2ae35u);
+        float grain=1.-smoothstep(1.,5.,12.*max(length(dFdx(surface)),length(dFdy(surface))));
+        c*=1.+(float((h*0x27d4eb2du)>>24)-127.5)*.00047*grain;
+    }
+    vec3 rgb=(shoulder?vec3(c):vec3(c,c,c+1.))/255.;
+    if(part==124 && c>90.)rgb=vec3(c,c*.9375,c*.8333)/255.;
+    if(!shoulder && part!=124 && part!=123){
+        float mask=1.;
+        if(part==6 || part==7) mask=smoothstep(28.1,29.6,surface.z);
+        else if(surface.z>15.) {
+            vec2 p=vec2(abs(surface.x)-23.,surface.y+18.1);
+            float edge=9.15+1.4*limit(-p.y*.13);
+            mask=smoothstep(edge,edge+1.,length(p));
+        }
+        float a=smoothstep(.12,.59,front.w)*mask;
+        float b=smoothstep(.12,.59,rear.w)*mask*pocket;
+        if(part>=19 && part<=21) {
+            a=smoothstep(.04,.25,front.w);
+            b=0.;
+            rgb=vec3(.012);
+        }
+        vec3 backing=rear.xyz;
+        if(paddle) {
+            // Intersect the viewing ray with the paddle face. Otherwise
+            // the lettering prints twice on opposite walls of each recess.
+            vec3 p=local;
+            float radius=length(p-centre);
+            vec3 ray=vec3(-rotation.x*rotation.w*sign(surface.x),-rotation.z,rotation.y*rotation.w);
+            vec3 dir=mix(axis,ray,smoothstep(.12,.34,dot(ray,axis)));
+            p+=dir/max(.12,dot(axis,dir))*((part<=16?0.:.8)-dot(axis,p-centre))*(1.-smoothstep(3.,5.,radius));
+            p.x*=sign(surface.x);
+            backing.xy=vec2(1360.,765.)+vec2(-12.011*p.x,11.710*p.y-2.022*p.z-5.62)/(1.+.000221*p.y+.001147*p.z);
+            b=1.-smoothstep(4.,6.85,rim);
+            a=0.;
+        }
+        rgb=projectPhoto(rgb,vec4(front.xyz,a),frontArt,frontDepth,false);
+        rgb=projectPhoto(rgb,vec4(backing,b),rearArt,rearDepth,true);
+        if(paddle && b>0.) {
+            rgb=vec3(rgb.g+b*(15./255.-(upper?.45:.70)*rgb.g));
+        } else if((part==6 || part==7) && mask>0.) {
+            vec2 d=vec2(abs(surface.x)-23.,surface.y+18.1);
+            float disc=1.-smoothstep(36.,49.,dot(d,d));
+            float matte=.63*rgb.g+7./255.+disc*(19./255.-.24*rgb.g);
+            rgb=vec3(mix(rgb.g,matte,mask));
+        }
+    }
+    if(part==127 && local.x>54. && local.y< -30.) {
+        float lip=smoothstep(54.,59.,local.x)*(1.-smoothstep(62.,66.,local.x))
+            *(1.-smoothstep(-38.5,-32.,local.y+.28*max(local.z,-3.)))*(1.-smoothstep(14.,18.,local.z));
+        float wall=8.+46.*smoothstep(60.35,62.5,local.x)+6.*normalAO.w;
+        rgb=mix(rgb,vec3(wall/255.),lip);
+    }
+    color=vec4(rgb,1.);
+}</script>
+<script src="navigation.js"></script>
+<script src="viewer.js"></script>
+<p class="credit">© Valve Corporation · <a href="model/CREDITS.txt">Adapted model</a> · <a href="model/license.txt">CC BY-NC-SA 4.0</a></p>
+</main>
+</body>
+</html>

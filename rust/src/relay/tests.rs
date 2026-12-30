@@ -920,6 +920,61 @@ fn osk_and_big_picture_fire_once_on_rising_edge_and_preserve_held_keys() {
     assert_eq!(d.keys.last(), Some(&held_a));
 }
 
+#[test]
+fn xbox_recovery_is_per_player_and_survives_hotplug_and_game_changes() {
+    let mut lib = mock_lib();
+    lib.default.layout.set_binding(
+        0,
+        19,
+        Binding {
+            output: TOGGLE_OSK,
+            ..Default::default()
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    lib.add("Game", dir.path().join("Game.exe"), Some(0))
+        .unwrap();
+    let original = lib.clone();
+    let mut play = Play {
+        xbox_only: [true, false, false, false],
+        ..Default::default()
+    };
+    let mut d = Mock::default();
+    let neutral = [Some(frame(0)); 4];
+    play.select(&mut d, &lib, [0; 4], &neutral, [true; 4])
+        .unwrap();
+    for step in 0..4 {
+        match step {
+            1 => {
+                play.disconnect(&mut d, 0).unwrap();
+                play.sample(&mut d, &lib, 0, frame(0), 10).unwrap();
+            }
+            2 => play
+                .select(&mut d, &lib, [1, 0, 0, 0], &neutral, [false; 4])
+                .unwrap(),
+            #[cfg(windows)]
+            3 => play.reset_players_after_lock(&lib, &neutral),
+            _ => (),
+        }
+        let now = 10 * step + 1;
+        let presses = d.keys.len();
+        play.sample(&mut d, &lib, 0, frame(1 | (1 << 19)), now)
+            .unwrap();
+        assert_eq!(d.buttons[0], 1 << index("a").unwrap());
+        assert_eq!(d.keys.len(), presses);
+        play.sample(&mut d, &lib, 0, frame(0), now + 1).unwrap();
+        assert_eq!(d.buttons[0], 0);
+    }
+    play.sample(&mut d, &lib, 1, frame(1), 40).unwrap();
+    assert_eq!(d.keys.last().unwrap().mouse, 1);
+    play.pause(&mut d).unwrap();
+    play.select(&mut d, &lib, [0; 4], &neutral, [true; 4])
+        .unwrap();
+    play.sample(&mut d, &lib, 0, frame(1), 50).unwrap();
+    assert_eq!(d.keys.last().unwrap().mouse, 1);
+    assert_eq!(lib, original);
+}
+
 #[cfg(windows)]
 #[test]
 fn locked_profile_switch_cannot_create_a_gamepad() {
@@ -930,6 +985,23 @@ fn locked_profile_switch_cannot_create_a_gamepad() {
     };
     devices.send(0, 0, [0; 6]).unwrap();
     assert!(devices.pads.iter().all(Option::is_none));
+}
+
+#[cfg(all(windows, not(feature = "legacy-bridge")))]
+#[test]
+fn xbox_recovery_keeps_a_single_failed_attach_in_play() {
+    let mut devices = Native {
+        private_endpoints: true,
+        ..Default::default()
+    };
+    let ids = [Some(7), None, None, None];
+    devices.faults[0].fail(0, "temporary attach error".into(), 2000);
+    assert!(devices.faults[0].take_warning().is_some());
+    devices.check(&ids, true).unwrap();
+    let report = devices.report(100, ids, true);
+    assert_eq!(InputStatus::for_pad(&report, 0), InputStatus::Unavailable);
+    assert!(devices.faults[0].waiting(100));
+    assert!(!devices.faults[0].waiting(2000));
 }
 
 /// Where the pointer is, and whether PadRelay is in front and below it.

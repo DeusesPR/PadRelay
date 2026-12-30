@@ -1,11 +1,15 @@
-PadRelay 2.3.0 - First-Use Guide
+PadRelay 2.3.1 - First-Use Guide
 ===================================================
 
 Start playing
 -------------
 1. Open PadRelay from Start. Quit PadRelay Legacy if it is running.
 2. Connect your 2026 Steam Controller by USB-C, paired puck or Bluetooth.
-3. When PadRelay says Working, open your game. Steam can stay closed.
+3. Switch to your game. Steam can stay closed.
+
+With PadRelay on in the tray, you can turn on the controller mid-game.
+It connects automatically. If a game only checks for controllers at startup,
+connect the controller before opening that game.
 
 The switch at the top turns PadRelay on or off. If something is wrong, the
 line under the tabs says what. Settings > Fix a problem > Check everything
@@ -22,6 +26,10 @@ Games > Add a game gives one game its own controls. A button set is a second
 group of controls that you switch to with a button. Find it under the ...
 button next to Test controls, with ready-made controls and sharing.
 
+In Share or copy controls, pick a layout and choose Add to favorites.
+Name it and choose Save favorite. The Favorites tab keeps a local copy
+even if the original changes. Choose Use these controls to apply it.
+
 Use the controller in PadRelay
 ------------------------------
 With PadRelay in front, the D-pad moves between buttons, A selects and B goes
@@ -35,6 +43,13 @@ While you play
 Your controls pause while PadRelay is in front and continue when you go back
 to the game. A game you added gets its own controls. Every other game gets
 the ones for All games.
+
+If the controller moves the mouse, choose Use Xbox controls in Controls
+and switch back to the game. With several controllers, open Settings >
+Players and choose the pad. Use my layout restores your saved controls.
+Xbox only also ends when you quit, turn PadRelay off or switch input sources.
+If games cannot see the pad, choose Try again and return to the game.
+Quick (...) may open the keyboard, depending on your layout and sign-in.
 
 PadRelay tries to keep the game from reading the original button as well as
 the mapped one. If another app already has the controller, close that app

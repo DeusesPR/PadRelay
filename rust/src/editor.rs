@@ -498,6 +498,30 @@ impl Editor {
             "maximize" | "theme" | "reduce-motion" | "protect-input" | "pad-pointer" => {
                 return crate::display::change(w, &self.book.store, key, n);
             }
+            "xbox-only" => {
+                if n >= 4 || self.shell.offline || !self.route.on() {
+                    return Ok(());
+                }
+                self.presence.xbox_only[n] = !self.presence.xbox_only[n];
+                self.status(w);
+                if self.presence.playing {
+                    self.play(w)?;
+                }
+                if self.presence.xbox_only[n] && self.presence.blind[n] {
+                    self.send(Request::RetryOutput(Some(n)))?;
+                    self.presence.retry_output();
+                }
+                w.set_hint("".into());
+                w.set_done(
+                    if self.presence.xbox_only[n] {
+                        "Switch back to your game. Your layout is saved."
+                    } else {
+                        "Your layout is back. Switch back to your game."
+                    }
+                    .into(),
+                );
+                return Ok(());
+            }
             "update-format" => {
                 self.version.choose(w, n);
                 return Ok(());
@@ -774,8 +798,11 @@ impl Editor {
             // Something was wrong. Try again now instead of a little later.
             "retry" => {
                 self.save_now(w);
-                self.presence.forgive();
-                self.presence.blind = [false; 4];
+                if self.client.is_some() {
+                    self.send(Request::RetryOutput(None))?;
+                }
+                self.presence.retry_output();
+                w.set_hint("".into());
                 w.set_trouble("".into());
                 self.settling = Some(Instant::now() + SETTLING);
                 self.check_setup(w)?;
@@ -1052,6 +1079,16 @@ impl Editor {
                 1,
             ),
             _ if !connected => ("Getting ready…".into(), 0),
+            _ if self.snapshot.ids.iter().flatten().count() == 1
+                && self
+                    .presence
+                    .xbox_only
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &on)| on && self.snapshot.ids[i].is_some()) =>
+            {
+                ("Xbox only".into(), 0)
+            }
             _ => ("Working".into(), 0),
         };
         w.set_view(view);
@@ -1059,6 +1096,10 @@ impl Editor {
         w.set_can_switch(!self.shell.offline);
         w.set_strip_text(SharedString::from(text));
         w.set_strip_tone(tone);
+        w.set_xbox_only(map::keep_rows(
+            w.get_xbox_only(),
+            self.presence.xbox_only.to_vec(),
+        ));
         w.set_strip_retry(view == 0 && (unsaved || !blind.is_empty()));
         w.set_unsaved(self.book.trouble.as_deref().unwrap_or("").into());
         w.set_behind(self.presence.behind().into());
@@ -1192,7 +1233,7 @@ impl Editor {
         let changed_ids = previous.ids != self.snapshot.ids;
         self.way_back = (self.way_back).filter(|&(n, id, _)| self.snapshot.ids[n] == Some(id));
         if changed_ids && self.client.is_some() {
-            self.presence.forgive();
+            self.presence.controllers_changed(&previous, &self.snapshot);
             self.connection_notice(&previous);
         }
         if changed_ids

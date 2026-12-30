@@ -23,6 +23,7 @@
     <a class="brand" href="./" aria-label="PadRelay home"><img src="media/padrelay.svg" width="34" height="34" alt="">PadRelay</a>
     <nav aria-label="Main">
       <a href="#features">Features</a>
+      <a href="#controller">3D model</a>
       <a href="https://github.com/DeusesPR/PadRelay/tree/main/rust#readme">Guide</a>
       <a href="https://github.com/DeusesPR/PadRelay">GitHub</a>
       <a class="small-button" href="#download">Download</a>
@@ -37,8 +38,50 @@
         <a class="button" id="get" href="https://github.com/DeusesPR/PadRelay/releases/latest/download/PadRelay-Next-Setup-x64.exe">Download for Windows</a>
         <a class="button plain" href="#download">All downloads</a>
       </div>
-      <p class="note">PadRelay 2.3.0 · Free and open source · Windows and Linux</p>
+      <p class="note">PadRelay 2.3.1 · Free and open source · Windows and Linux</p>
       <img class="shot" src="media/app-controls.webp" width="2720" height="1620" fetchpriority="high" alt="PadRelay Controls with the L4 paddle selected on the back of the controller and set to repeat X.">
+    </section>
+
+    <section class="wrap model" id="controller" aria-labelledby="model-title">
+      <div class="model-preview">
+        <iframe title="Rotate and zoom the 2026 Steam Controller" src="controller/index.html" loading="lazy" allowfullscreen></iframe>
+        <a href="controller/index.html">Open full viewer ↗</a>
+      </div>
+      <div class="model-copy">
+        <h2 id="model-title">Steam Controller in 3D</h2>
+        <p>Turn the 2026 controller around and zoom in on any button. Add the model to PadRelay to pick and remap controls in 3D.</p>
+        <div class="model-actions">
+          <a class="button" href="controller/model/PadRelay-3D.zip" download>Free 3D download <small>PadRelay · ZIP</small></a>
+          <a class="button plain" href="https://github.com/DeusesPR/PadRelay/releases/download/controller-2026-v1/Steam-Controller-2026-CAD.zip">Download CAD <small>STL + STEP · ZIP</small></a>
+        </div>
+        <h3>Controller dimensions</h3>
+        <dl class="measurements">
+          <div><dt>Width</dt><dd>159 mm</dd></div>
+          <div><dt>Height</dt><dd>111 mm</dd></div>
+          <div><dt>Depth</dt><dd>57 mm</dd></div>
+        </dl>
+        <p class="note">Valve lists a weight of 292 g. Each trackpad measures 34.5 × 34.5 mm. <a href="https://store.steampowered.com/hardware/steamcontroller/techspecs">Valve specs</a></p>
+        <details>
+          <summary>CAD measurements and mounting details</summary>
+          <p>The original STL spans 158.76 × 110.76 × 64.67 mm along its width, height and depth axes. Its depth differs from the listed 57 mm. Use the original CAD for fit checks. The PadRelay model is simplified for display.</p>
+          <dl class="hardware">
+            <div><dt>USB-C opening</dt><dd>9.6 × 3.8 mm. Leave room for the plug.</dd></div>
+            <div><dt>Antenna</dt><dd>Keep metal away from the top center, 20 mm to each side. Leave the status LED visible.</dd></div>
+            <div><dt>Charging puck</dt><dd>50 × 28 × 9 mm, 16 g. Keep the rear mating area clear for 25 mm on each side of center and 20 mm below the contact line.</dd></div>
+            <div><dt>Magnet centers</dt><dd>13.3 mm either side of center, 26.6 mm apart and 2.7 mm below the contacts. Viewed from behind, north faces out on the left and south on the right. Keep strong magnets away from the sticks.</dd></div>
+            <div><dt>Case screws</dt><dd>7 × M2 × 9 mm Delta PT, T6 drive</dd></div>
+          </dl>
+          <a href="controller/model/drawing.pdf">Valve’s two-sheet engineering drawing (PDF)</a>
+        </details>
+        <details>
+          <summary>How to add the model to PadRelay</summary>
+          <p>Update to 2.3.1 or later and quit PadRelay from the tray. Extract the ZIP and put the <code>controller-3d</code> folder beside the app. Restart PadRelay and open <strong>Controls</strong>.</p>
+          <p>On Windows, press Win + R and enter <code>%LOCALAPPDATA%\PadRelay-Next</code> for the default install folder.</p>
+          <p>On Linux, use the portable app’s <code>lib</code> folder. For DEB and RPM installs, the app folder is <code>/usr/lib/padrelay-next</code> and requires administrator access.</p>
+          <a href="controller/model/SHA256SUMS.txt">Check the model download</a>
+        </details>
+        <p class="note">Exterior CAD and drawing © 2026 Valve Corporation. PadRelay simplified and shaded the <a href="https://gitlab.steamos.cloud/SteamHardware/SteamController">original model</a>. Model and CAD downloads are for noncommercial use under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Valve doesn’t endorse PadRelay.</p>
+      </div>
     </section>
 
     <section class="wrap steps" aria-labelledby="start">

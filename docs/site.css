@@ -78,9 +78,37 @@ footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:18px 4
 footer p { max-width:38em }
 footer nav { display:flex; flex-wrap:wrap; gap:8px 22px }
 
+.model { display:grid; grid-template-columns:1.14fr 1fr; gap:clamp(24px,4vw,56px); align-items:start }
+.model-preview { text-align:center; font-size:15px; color:var(--muted) }
+.model iframe { width:100%; display:block; border:0; height:640px; margin-bottom:8px }
+.model-copy { min-width:0; overflow-wrap:anywhere }
+.model-copy p { margin:14px 0; color:var(--muted) }
+.model-actions { display:flex; flex-wrap:wrap; gap:12px; margin:24px 0 32px }
+.model-actions .button { flex:1 1 168px; padding:12px 8px; flex-direction:column; font-size:16px }
+.model-actions small { font-size:13px; font-weight:500 }
+.model dl, .model dd { margin:0 }
+.model .measurements { display:flex; justify-content:space-between; gap:8px; margin-top:14px }
+.measurements dt { font-size:14px; color:var(--muted) }
+.measurements dd { font-size:clamp(18px,2vw,24px); font-weight:650 }
+.model details { border-block-start:1px solid var(--line); padding-block:14px; font-size:16px }
+.model summary { font-weight:630; cursor:pointer }
+.hardware dt { margin-top:12px; font-weight:610 }
+.hardware dd { color:var(--muted); margin-bottom:12px }
+.model .hardware { margin-bottom:16px }
+.model a:not(.button) { color:var(--text) }
+@media (max-width:920px) {
+  .model { grid-template-columns:100% }
+  .model-copy { display:contents }
+  .model-copy h2 { grid-row:1 }
+  .model-preview { grid-row:2 }
+  .model-copy p,.model-actions,.model .measurements { margin:0 }
+  .model { gap:16px }
+  .model iframe { height:clamp(512px,calc(86vw + 126px),640px) }
+}
+
 @media (max-width:560px) {
   .top nav a:not(.small-button) { font-size:15px }
-  .top nav a[href="#features"] { display:none }
+  .top nav a[href="#features"],.top nav a[href$="/PadRelay"] { display:none }
   .button { width:100% }
 }
 @media (max-width:420px) { .top { justify-content:center } }

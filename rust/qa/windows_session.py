@@ -609,6 +609,15 @@ def run(exe, home, arguments, *, panel=None, reader=None):
             p1.conn.close()
             recovered = Xbox(stack, home, 1, 1)
             recovered.expect(buttons_b)
+            # A second driver drop must not cause rapid USB reimports. The
+            # other player keeps playing and Pad 1 recovers without a restart.
+            if arguments == ("--play",):
+                recovered.conn.close()
+                time.sleep(0.4)
+                assert sum(bus == b"1-1" for _, bus in rows(home / "attached")) == 2
+                replacement.expect(buttons_b)
+                recovered = Xbox(stack, home, 1, 2)
+                recovered.expect(buttons_b)
             step(15)
             recovered.expect()
             replacement.expect(buttons_b)

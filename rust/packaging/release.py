@@ -80,6 +80,9 @@ def blobs(repo: Path, revision: str, pin: str):
                 continue
             meta, raw = entry.split(b"\t", 1)
             mode, kind, oid = meta.split()
+            # The optional Valve assets on the website are distributed separately.
+            if repo == ROOT and raw.startswith(b"docs/controller/model/"):
+                continue
             if repo == ROOT and raw == b"deps/SDL" and kind == b"commit" and oid.decode() == pin:
                 continue
             if kind != b"blob" or mode not in (b"100644", b"100755"):

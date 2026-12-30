@@ -53,10 +53,11 @@ pub enum Request {
     Locate(Find),
     StopLocator,
     CheckOutput(u32),
+    RetryOutput(Option<usize>),
     Play(Choices, [u8; 32]),
     /// The desktop editor confirms focus with Pause. A terminal session
     /// instead stops immediately to hand off to a separate editor process.
-    PlayWithEditor(Choices, [u8; 32]),
+    PlayWithEditor(Choices, [u8; 32], [bool; SLOTS]),
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
@@ -329,6 +330,7 @@ struct Player {
 struct Play {
     running: bool,
     editor_attached: bool,
+    xbox_only: [bool; SLOTS],
     players: [Player; SLOTS],
     merge: DesktopMerge,
 }
@@ -344,6 +346,18 @@ impl SampleEvents {
     #[cfg(test)]
     const fn is_none(self) -> bool {
         !self.open_editor && !self.open_big_picture && self.app_presses == 0 && self.set.is_none()
+    }
+}
+
+// The relay may add pointer controls to a shared layout at sign-in. Resolve the
+// override per slot, including when a mapper is recreated after reconnect.
+fn play_profile(lib: &Library, index: usize, xbox_only: bool) -> &crate::profiles::Profile {
+    static XBOX: std::sync::LazyLock<crate::profiles::Profile> =
+        std::sync::LazyLock::new(Default::default);
+    if xbox_only {
+        &XBOX
+    } else {
+        lib.profile(index).expect("validated profile")
     }
 }
 
@@ -383,7 +397,7 @@ impl Play {
                     devices.send(slot, 0, [0; 6])?;
                 }
             }
-            let data = lib.profile(profile).unwrap();
+            let data = play_profile(lib, profile, self.xbox_only[slot]);
             self.merge.settling[slot] = DesktopButtons::default();
             *p = Player {
                 block_goodbye: crate::sounds::Settings::blocked_by(&data.layout),
@@ -428,7 +442,7 @@ impl Play {
         let f = lib.calibration[slot].for_mapping(&f);
         let mapper = p.mapper.get_or_insert_with(|| {
             self.merge.settling[slot] = DesktopButtons::default();
-            let data = lib.profile(p.profile).expect("validated profile");
+            let data = play_profile(lib, p.profile, self.xbox_only[slot]);
             p.gate = Gate::at(&f);
             Mapper::new(&data.layout, data.tuning.clone())
         });
@@ -494,9 +508,8 @@ impl Play {
             p.big_picture_down = false;
             p.layer = 0;
             p.gyro_keys = GyroKeys::default();
-            if let Some(data) = lib.profile(p.profile)
-                && p.mapper.is_some()
-            {
+            if p.mapper.is_some() {
+                let data = play_profile(lib, p.profile, self.xbox_only[slot]);
                 p.mapper = Some(Mapper::new(&data.layout, data.tuning.clone()));
                 p.gate = frames[slot].as_ref().map_or_else(Gate::default, |f| {
                     Gate::at(&lib.calibration[slot].for_mapping(f))
@@ -544,23 +557,9 @@ impl Devices for Native {
                     }
                 }
             }
-            let pad = self.pads[slot].as_mut().unwrap();
-            if let Err(e) = pad.submit(buttons, axes) {
+            if let Err(error) = self.submit_pad(slot, buttons, axes, false) {
                 self.pads[slot] = None;
-                fault.fail(self.now, e, 2000);
-                return Ok(());
-            }
-            #[cfg(windows)]
-            {
-                if let Some(reason) = pad.failure().map(str::to_owned) {
-                    // Its own retry timer would count this failure twice.
-                    self.pads[slot] = None;
-                    fault.fail(self.now, reason, 2000);
-                    return Ok(());
-                }
-            }
-            if fault.needs_recovery() && pad.ready() {
-                fault.success();
+                self.faults[slot].fail(self.now, error, 2000);
             }
             Ok(())
         }
@@ -594,11 +593,9 @@ impl Devices for Native {
                 self.unplug(slot);
                 continue;
             }
-            if self.faults[slot].blocked() {
+            if self.faults[slot].blocked() && self.pads[slot].is_none() {
                 self.unplug(slot);
-            } else if let Some(pad) = self.pads[slot].as_mut()
-                && let Err(error) = pad.submit(0, [0; 6])
-            {
+            } else if let Err(error) = self.submit_pad(slot, 0, [0; 6], true) {
                 self.faults[slot].fail(self.now, error, 0);
                 self.unplug(slot);
             }
@@ -608,6 +605,45 @@ impl Devices for Native {
 }
 
 impl Native {
+    #[cfg(any(windows, target_os = "linux"))]
+    fn submit_pad(
+        &mut self,
+        slot: usize,
+        buttons: u64,
+        axes: [i16; 6],
+        _editing: bool,
+    ) -> Result<(), String> {
+        let Some(pad) = &mut self.pads[slot] else {
+            return Ok(());
+        };
+        #[cfg(all(windows, not(feature = "legacy-bridge")))]
+        let waiting = pad.reconnecting();
+        // Keep a healthy pad neutral, but leave repeated USB retries to Play or Try again.
+        #[cfg(all(windows, not(feature = "legacy-bridge")))]
+        if _editing && waiting {
+            return Ok(());
+        }
+        pad.submit(buttons, axes)?;
+        #[cfg(windows)]
+        if let Some(reason) = pad.failure() {
+            return Err(reason.to_owned());
+        }
+        let fault = &mut self.faults[slot];
+        #[cfg(all(windows, not(feature = "legacy-bridge")))]
+        if !waiting && pad.reconnecting() {
+            // The endpoint owns the timer. Count each loss once and release the read lock.
+            fault.fail(
+                self.now,
+                "Windows disconnected the Xbox controller.".into(),
+                0,
+            );
+        }
+        if fault.needs_recovery() && pad.ready() {
+            fault.success();
+        }
+        Ok(())
+    }
+
     fn ready(&self) -> [bool; SLOTS] {
         #[cfg(any(windows, target_os = "linux"))]
         let ready = self
@@ -673,13 +709,17 @@ impl Native {
         }
     }
     fn check(&mut self, ids: &Ids, playing: bool) -> Result<(), String> {
-        if playing && let Some(reason) = delivery::all_unavailable(&self.faults, ids) {
+        // Windows retries failed attaches per slot, even when the only pad is missing.
+        if !cfg!(all(windows, not(feature = "legacy-bridge")))
+            && playing
+            && let Some(reason) = delivery::all_unavailable(&self.faults, ids)
+        {
             return Err(reason);
         }
         for (i, fault) in self.faults.iter_mut().enumerate() {
             if let Some(error) = fault.take_warning() {
                 notify(Notice::Warning(format!(
-                    "Pad {} Xbox output paused. Retrying. {error}",
+                    "Pad {} Xbox output was interrupted. {error}",
                     i + 1
                 )))?;
             }
@@ -710,7 +750,8 @@ enum Control {
     Locate(finder::Search),
     StopLocator,
     CheckOutput(u32),
-    Play(Box<Library>, Choices, bool, bool),
+    RetryOutput(Option<usize>),
+    Play(Box<Library>, Choices, Option<[bool; SLOTS]>, bool),
     Switch(Choices),
     Monitor(Option<usize>),
     Signal(Option<(usize, u32)>, bool),
@@ -748,9 +789,12 @@ fn listen() -> Receiver<Control> {
                 Ok(Request::StopLocator) => Control::StopLocator,
                 Ok(
                     request @ (Request::Play(choices, revision)
-                    | Request::PlayWithEditor(choices, revision)),
+                    | Request::PlayWithEditor(choices, revision, _)),
                 ) => {
-                    let editor_attached = matches!(request, Request::PlayWithEditor(..));
+                    let editor = match request {
+                        Request::PlayWithEditor(_, _, overrides) => Some(overrides),
+                        _ => None,
+                    };
                     match root().and_then(|dir| {
                         let store = Store::open(&dir)?;
                         let lib = store.load_reviewed(revision)?;
@@ -760,7 +804,7 @@ fn listen() -> Receiver<Control> {
                         Ok((lib, protect))
                     }) {
                         Ok((lib, protect)) => {
-                            Control::Play(Box::new(lib), choices, editor_attached, protect)
+                            Control::Play(Box::new(lib), choices, editor, protect)
                         }
                         Err(e) => Control::Invalid(e),
                     }
@@ -769,6 +813,7 @@ fn listen() -> Receiver<Control> {
                 Ok(Request::Navigate(reach)) => Control::Navigate(reach),
                 Ok(Request::Pause) => Control::Pause,
                 Ok(Request::CheckOutput(ticket)) => Control::CheckOutput(ticket),
+                Ok(Request::RetryOutput(slot)) => Control::RetryOutput(slot),
                 Ok(Request::Signal(pad, reset)) if pad.is_none_or(|(i, _)| i < SLOTS) => {
                     Control::Signal(pad, reset)
                 }
@@ -983,7 +1028,7 @@ impl Session {
                 }
                 Ok(())
             }
-            Control::Play(mut lib, choices, editor_attached, protect) => {
+            Control::Play(mut lib, choices, editor, protect) => {
                 self.pointer.stop(&mut self.devices)?;
                 #[cfg(windows)]
                 {
@@ -1015,7 +1060,12 @@ impl Session {
                 if input.source() == Source::Steam {
                     lib.calibration = Default::default();
                 }
-                let reset = self.play.changed_slots(&self.library, &lib, choices);
+                let mut reset = self.play.changed_slots(&self.library, &lib, choices);
+                let overrides = editor.unwrap_or_default();
+                for (slot, changed) in reset.iter_mut().enumerate() {
+                    *changed |= self.play.xbox_only[slot] != overrides[slot];
+                }
+                self.play.xbox_only = overrides;
                 self.play.select(
                     &mut self.devices,
                     &lib,
@@ -1023,7 +1073,7 @@ impl Session {
                     &self.current.frames,
                     reset,
                 )?;
-                self.play.editor_attached = editor_attached;
+                self.play.editor_attached = editor.is_some();
                 self.library = *lib;
                 for (h, changed) in self.haptics.iter_mut().zip(reset) {
                     if changed {
@@ -1079,6 +1129,24 @@ impl Session {
                 Ok(())
             }
             Control::Switch(_) => Ok(()),
+            Control::RetryOutput(_target) => {
+                #[cfg(all(windows, not(feature = "legacy-bridge")))]
+                for slot in 0..SLOTS {
+                    if _target.is_some_and(|i| i != slot)
+                        || self.current.ids[slot].is_none()
+                        || self.devices.game_suspended
+                    {
+                        continue;
+                    }
+                    match self.devices.pads[slot].as_mut() {
+                        Some(pad) if pad.reconnecting() => pad.retry_now(),
+                        Some(_) => continue,
+                        None => self.devices.faults[slot].clear(),
+                    }
+                    self.devices.send(slot, 0, [0; 6])?;
+                }
+                Ok(())
+            }
             Control::CheckOutput(ticket) => notify(Notice::Output(
                 ticket,
                 Box::new(
@@ -1131,7 +1199,8 @@ impl Session {
         }
         if events.app_presses != 0 && self.play.editor_attached {
             let pad = &self.play.players[slot];
-            let layout = &self.library.profile(pad.profile).unwrap().layout;
+            let layout =
+                &play_profile(&self.library, pad.profile, self.play.xbox_only[slot]).layout;
             let mut keys = events.app_presses;
             while keys != 0 {
                 let source = keys.trailing_zeros() as usize;
@@ -1153,10 +1222,7 @@ impl Session {
             let profile = self.play.players[slot].profile;
             // Apply the pulse here so it begins on the same sample as the
             // new mapping. Audio and pop-ups stay on the UI side.
-            if let Some(cue) = self
-                .library
-                .profile(profile)
-                .unwrap()
+            if let Some(cue) = play_profile(&self.library, profile, self.play.xbox_only[slot])
                 .layout
                 .cue(if layer == 0 { previous } else { layer })
             {
@@ -1431,30 +1497,22 @@ impl Session {
                 h.game = (0, 0);
             }
             #[cfg(any(windows, target_os = "linux"))]
-            if let Some(pad) = &mut self.devices.pads[slot] {
-                // Keep the endpoint alive during editing. Service force feedback
-                // requests without leaking game rumble into the editor.
-                if !self.play.running {
-                    if let Err(error) = pad.submit(0, [0; 6]) {
-                        self.devices.faults[slot].fail(ms, error.clone(), 0);
-                        self.devices.unplug(slot);
-                        notify(Notice::Warning(error))?;
-                        continue;
-                    }
-                    #[cfg(windows)]
-                    if let Some(error) = pad.failure() {
-                        self.devices.faults[slot].fail(ms, error.to_owned(), 0);
-                        self.devices.unplug(slot);
-                        continue;
-                    }
-                }
-                if let Some(motors) = pad.feedback()
-                    && self.play.running
-                    && normal_route
-                    && !self.devices.faults[slot].blocked()
-                {
-                    h.game = motors;
-                }
+            if !self.play.running
+                && let Err(error) = self.devices.submit_pad(slot, 0, [0; 6], true)
+            {
+                self.devices.faults[slot].fail(ms, error.clone(), 0);
+                self.devices.unplug(slot);
+                notify(Notice::Warning(error))?;
+                continue;
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(pad) = &mut self.devices.pads[slot]
+                && let Some(motors) = pad.feedback()
+                && self.play.running
+                && normal_route
+                && !self.devices.faults[slot].blocked()
+            {
+                h.game = motors;
             }
             if let Some((low, high)) = h.update(ms) {
                 if (low, high) != (0, 0) && self.sounds.busy(slot) {

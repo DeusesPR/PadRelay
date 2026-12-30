@@ -4,6 +4,29 @@ use serde_json::json;
 use std::fs;
 
 #[test]
+fn favorite_survives_restart_and_keeps_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let item = Proposal::copy("Skyrim", &preset_by_name("desktop").unwrap().layout);
+    let copy = save_copy(&store, "My setup", &item, false).unwrap();
+    let favorite = save_favorite(&store, "My setup", &item, false).unwrap();
+    assert_ne!(favorite, copy);
+    assert!(save_favorite(&store, "My setup", &item, false).is_err());
+    assert!(save_favorite(&store, "../bad", &item, false).is_err());
+    drop(store);
+
+    let store = Store::open(dir.path()).unwrap();
+    let files = list_favorites(dir.path()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].title, "My setup");
+    assert_eq!(from_file(&files[0].path).unwrap()[0].layout, item.layout);
+    files[0].remove(&store).unwrap();
+    assert!(list_favorites(dir.path()).unwrap().is_empty());
+    assert_eq!(list_copies(dir.path()).unwrap()[0].path, copy);
+    assert_eq!(from_file(&copy).unwrap()[0].layout, item.layout);
+}
+
+#[test]
 fn named_copy_can_move_to_another_machine_without_source_paths() {
     let local = tempfile::tempdir().unwrap();
     let dest = tempfile::tempdir().unwrap();

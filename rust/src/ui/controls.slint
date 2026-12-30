@@ -1,6 +1,7 @@
 import { Line, Choice, Ink, Nav, Label, Muted, Heading, KeyButton, Divider, Segments, ScrollView, TextField, Card } from "common.slint";
 import { Pad, PadKey, Battery } from "shell.slint";
 import { Photo, Point, Highlight, Paddles } from "photo.slint";
+import { ModelStage, Controller3D } from "controller3d.slint";
 import { Position, TestPanel, Press } from "test.slint";
 import { ButtonPanel } from "binding.slint";
 import { AxisTabs, MovePanel } from "tuning.slint";
@@ -45,6 +46,8 @@ component Strip inherits Rectangle {
     in property <string> text;
     in property <int> tone;
     in property <bool> retry;
+    in property <[bool]> xbox-only;
+    callback toggle(int);
     in property <[Pad]> pads;
     in property <string> behind;
     in property <string> done;
@@ -63,7 +66,15 @@ component Strip inherits Rectangle {
             alignment: center; horizontal-stretch: 0;
             KeyButton { height: 32px; title: "Try again"; type-size: 13.5px; hit => { root.command("retry"); } }
         }
-        if root.tone == 0 && root.pads.length == 1 : Muted { text: "Pad " + root.pads[0].number + ", " + root.pads[0].link; min-width: self.preferred-width; }
+        if root.tone == 0 && root.pads.length == 1 && root.width >= 800px : Muted { text: "Pad " + root.pads[0].number + ", " + root.pads[0].link; min-width: self.preferred-width; }
+        if root.pads.length == 1 && root.tone != 2 : VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            KeyButton {
+                height: 32px; type-size: 13.5px;
+                title: root.xbox-only[root.pads[0].number - 1] ? "Use my layout" : "Use Xbox controls";
+                hit => { root.toggle(root.pads[0].number - 1); }
+            }
+        }
         if root.pads.length == 1 && root.tone != 2 : VerticalLayout {
             alignment: center; horizontal-stretch: 0;
             KeyButton { height: 32px; title: "Find it"; type-size: 13.5px; icon: @image-url("icons/ring.svg"); icon-size: 15px; hit => { root.command("locator"); } }
@@ -78,7 +89,7 @@ component Strip inherits Rectangle {
                     forward-focus: keys;
                     HorizontalLayout {
                         padding-left: 10px; padding-right: 10px; spacing: 7px;
-                        Label { text: "Pad " + pad.number; font-size: 13.5px; font-weight: 600; accessible-role: none; }
+                        Label { text: (root.xbox-only[pad.number - 1] ? "Xbox " : "Pad ") + pad.number; font-size: 13.5px; font-weight: 600; accessible-role: none; }
                         if pad.battery >= 0 : Battery { level: pad.battery; charging: pad.charging; }
                         if pad.battery >= 0 && root.width >= 900px : Label { text: pad.battery + "%"; font-size: 13.5px; font-weight: 600; accessible-role: none; }
                     }
@@ -210,6 +221,7 @@ export component ControlsPage inherits Rectangle {
     in property <string> state-text;
     in property <int> state-tone;
     in property <bool> state-retry;
+    in property <[bool]> xbox-only;
     in property <[Pad]> pads;
     in property <string> behind;
     in property <string> done;
@@ -331,6 +343,7 @@ export component ControlsPage inherits Rectangle {
     private property <bool> short: self.height < 560px;
     private property <bool> low: self.height < 470px;
     private property <bool> both: self.width >= 1040px;
+    private property <bool> model-view: Controller3D.available && !Controller3D.photos;
     // Only one picture fits. 0 is the front.
     private property <int> face;
     private property <int> near: -1;
@@ -341,10 +354,13 @@ export component ControlsPage inherits Rectangle {
     private property <bool> working: testing || asking || creating || details;
     private property <string> say: testing ? "Games don’t get these presses" : asking ? "Listening…" :
         creating ? "Press the button that turns the set on, or choose it here" : gyro-setup ? "Press a button for the gyro, or choose it here" :
-        "Choose a control on the picture";
+        model-view ? "Drag to rotate or click a control" : "Choose a control on the picture";
     changed picked => {
         if picked >= 0 && picked < 32 && picked != 4 && picked != 5 {
             self.face = (picked >= 15 && picked <= 18) || (picked >= 22 && picked <= 25) || picked == 28 || picked == 29 ? 1 : 0;
+            if self.model-view && (Math.cos(Controller3D.yaw * 1deg) < 0) != (self.face == 1) {
+                Controller3D.show(self.face);
+            }
         }
     }
     function open(id: int) {
@@ -356,6 +372,7 @@ export component ControlsPage inherits Rectangle {
 
     strip := Strip {
         x: 0px; y: 0px; width: 100%; height: root.low ? 38px : 46px;
+        xbox-only: root.xbox-only; toggle(i) => { root.change("xbox-only", i); }
         text: root.state-text; tone: root.state-tone; retry: root.state-retry; pads: root.pads; behind: root.behind;
         done: root.done; hint: root.hint; command(k) => { root.command(k); }
     }
@@ -409,7 +426,21 @@ export component ControlsPage inherits Rectangle {
             vertical-stretch: 1; kind: root.trouble; why: root.trouble-text; pads: root.pads; short: root.short;
             fixing: root.fixing; fix-progress: root.fix-progress; command(k) => { root.command(k); }
         }
-        if root.trouble == 0 || root.testing : HorizontalLayout {
+        if Controller3D.available && (root.trouble == 0 || root.testing) : HorizontalLayout {
+            height: root.low ? 32px : 40px; alignment: center; padding-top: root.low ? 0px : 5px;
+            Segments {
+                dense: true; items: ["3D front", "3D back", "Photos"];
+                current: Controller3D.photos ? 2 : Math.cos(Controller3D.yaw * 1deg) < 0 ? 1 : 0;
+                picked(i) => { root.look(-1); Controller3D.show(i); }
+            }
+        }
+        if root.model-view && (root.trouble == 0 || root.testing) : ModelStage {
+            front-photo: root.front-photo; rear-photo: root.rear-photo;
+            front: root.front; rear: root.rear; pose: root.pose;
+            chosen: root.picked; secondary: root.creating ? root.second : -1; near: root.near; stages: root.stages;
+            look(id) => { root.look(id); } pick(id) => { root.open(id); }
+        }
+        if !root.model-view && (root.trouble == 0 || root.testing) : HorizontalLayout {
             vertical-stretch: 1; padding-left: 12px; padding-right: 12px; padding-top: root.short ? 2px : 6px; spacing: 6px;
             if root.both || root.face == 0 : Photo {
                 front: true; title: root.both && !root.short ? "Front" : ""; photo: root.front-photo; points: root.front; pose: root.pose;
@@ -443,7 +474,7 @@ export component ControlsPage inherits Rectangle {
         if root.trouble == 0 || root.testing : HorizontalLayout {
             height: (root.low ? 34px : root.short ? 38px : 44px) + self.padding-bottom; padding-bottom: root.low ? 6px : root.short ? 9px : 16px;
             alignment: center; spacing: 10px;
-            if !root.both : Segments {
+            if !root.both && !root.model-view : Segments {
                 height: parent.height - parent.padding-bottom; items: ["Front", "Back"]; current: root.face; picked(i) => { root.face = i; }
             }
             if !root.testing && !root.creating && !root.gyro-setup : KeyButton {

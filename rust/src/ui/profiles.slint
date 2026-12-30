@@ -6,6 +6,9 @@ export component PlayerControls inherits VerticalLayout {
     in property <[string]> choices;
     in property <[string]> status;
     in property <bool> compact;
+    in property <[bool]> xbox-only;
+    in property <bool> on;
+    callback toggle(int);
     callback choose(int, int);
     spacing: root.compact ? 9px : 14px; alignment: start;
     Muted { text: "Every controller follows the game that is open. Pick a game’s controls here to give one player something else, until you quit PadRelay."; wrap: word-wrap; }
@@ -16,8 +19,12 @@ export component PlayerControls inherits VerticalLayout {
             if i > 0 : Divider {}
             SettingRow {
                 title: "Pad " + (i + 1); detail: root.status[i];
+                if root.on : KeyButton {
+                    title: root.xbox-only[i] ? "Use my layout" : "Use Xbox controls";
+                    hit => { root.toggle(i); }
+                }
                 Choice {
-                    width: 280px; field-label: "Controls for Pad " + (i + 1); model: root.choices; selection: choice;
+                    enabled: !root.xbox-only[i]; width: 240px; field-label: "Controls for Pad " + (i + 1); model: root.choices; selection: choice;
                     chosen(index) => { root.choose(i, index); }
                 }
             }

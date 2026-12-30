@@ -14,6 +14,7 @@ const COPIES: usize = 1;
 const PROFILES: usize = 2;
 const STEAM: usize = 3;
 const EARLIER: usize = 4;
+const FAVORITES: usize = 5;
 const IMPORT: usize = 6;
 
 enum Load {
@@ -52,6 +53,7 @@ fn filter(title: &str, detail: &str, text: &str) -> bool {
 fn instructions(tab: usize) -> &'static str {
     match tab {
         COPIES => "Copies you saved on this computer.",
+        FAVORITES => "Your favorite layouts, saved on this computer.",
         PROFILES => "Copy the controls of another game. That game keeps its own.",
         STEAM => "Read the notes first. Some Steam controls work differently here.",
         EARLIER => "Add your old games, or copy just the controls of one.",
@@ -74,7 +76,7 @@ impl Sharing {
         }
     }
     fn reads_disk(&self) -> bool {
-        matches!(self.tab, COPIES | STEAM)
+        matches!(self.tab, COPIES | STEAM | FAVORITES)
     }
     fn begin(&mut self, w: &App, tab: usize, book: &Workspace) {
         *self = Self {
@@ -169,9 +171,14 @@ impl Sharing {
                     .collect();
                 self.search(w, "");
             }
-            COPIES => {
+            COPIES | FAVORITES => {
                 let dir = book.store.directory().to_owned();
-                self.load(w, move || transfer::list_copies(&dir).map(Load::List));
+                let list = if tab == FAVORITES {
+                    transfer::list_favorites
+                } else {
+                    transfer::list_copies
+                };
+                self.load(w, move || list(&dir).map(Load::List));
             }
             STEAM => self.load(w, move || Ok(Load::List(transfer::steam_files()))),
             EARLIER => {
@@ -229,6 +236,7 @@ impl Sharing {
             } else {
                 match self.tab {
                     COPIES => "Nothing saved yet. Open Your controls to save a copy here.",
+                    FAVORITES => "Choose a layout in another tab and select Add to favorites.",
                     PROFILES => "Add another game first. Its controls show up here.",
                     STEAM => "No Steam layouts found on this PC. You can still open a .vdf file.",
                     _ => "No controls found in this file.",
@@ -258,6 +266,7 @@ impl Sharing {
             data.message = "".into();
         }
         data.copying = false;
+        data.favoriting = false;
         data.ready = false;
         data.has_audio = false;
         data.extended = false;
@@ -309,7 +318,12 @@ impl Sharing {
                 LineKind::Note => 2,
             },
         }));
-        data.title = p.title.as_str().into();
+        data.title = if matches!(self.tab, COPIES | FAVORITES) {
+            self.files[self.selected.unwrap()].title.as_str()
+        } else {
+            p.title.as_str()
+        }
+        .into();
         data.has_audio = p.has_audio();
         data.extended = !p.layout.earlier_changes().is_empty();
         data.ready = true;
@@ -338,7 +352,7 @@ impl Editor {
             return;
         }
         match key {
-            "share-tab" if n <= EARLIER => self.sharing.tab(w, &self.book, n),
+            "share-tab" if n <= FAVORITES => self.sharing.tab(w, &self.book, n),
             "share-pick" if n < self.sharing.visible.len() => self.sharing.pick(w, n),
             "share-view" if self.sharing.tab != SAVE => {
                 self.sharing.report(w, n != 0, w.get_use_audio())
@@ -401,12 +415,16 @@ impl Editor {
                 cmd == "share-older",
                 w,
             )?,
-            "share-name" | "share-cancel" if self.sharing.tab != SAVE => {
+            "share-name" | "share-favorite" | "share-cancel" if self.sharing.tab != SAVE => {
                 let mut data = w.get_share_data();
-                data.copying = cmd == "share-name";
+                data.copying = cmd != "share-cancel";
+                data.favoriting = cmd == "share-favorite";
                 if data.copying {
-                    let name =
-                        transfer::suggested_name(&selected()?.title, self.sharing.tab == COPIES);
+                    selected()?;
+                    let name = transfer::suggested_name(
+                        &data.title,
+                        self.sharing.tab == COPIES && !data.favoriting,
+                    );
                     w.set_copy_name(name.into());
                     w.set_hint("".into());
                 } else {
@@ -414,7 +432,9 @@ impl Editor {
                 }
                 w.set_share_data(data);
             }
-            "share-save" if self.sharing.tab == SAVE || w.get_share_data().copying => {
+            "share-save" | "share-save-favorite"
+                if self.sharing.tab == SAVE || w.get_share_data().copying =>
+            {
                 let item = selected()?;
                 if !item.warnings.is_empty()
                     && !confirm(
@@ -427,6 +447,13 @@ impl Editor {
                 // Preserve the owner's own sounds for local copies. For
                 // incoming layouts include audio only after an explicit choice.
                 let sounds = self.sharing.tab == SAVE || w.get_use_audio();
+                if cmd == "share-save-favorite" || w.get_share_data().favoriting {
+                    let path = transfer::save_favorite(store, &w.get_copy_name(), item, sounds)?;
+                    self.sharing.tab(w, &self.book, FAVORITES);
+                    self.sharing.just_saved = Some(path);
+                    w.set_done("Saved to Favorites".into());
+                    return Ok(());
+                }
                 let path = transfer::save_copy(store, &w.get_copy_name(), item, sounds)?;
                 if matches!(self.sharing.tab, SAVE | COPIES) {
                     self.sharing.tab(w, &self.book, COPIES);
@@ -441,19 +468,31 @@ impl Editor {
                 w.set_hint("".into());
                 w.set_done("Copy saved".into());
             }
-            "share-remove" if self.sharing.tab == COPIES => {
-                let index = self.sharing.selected.ok_or("Choose a copy first.")?;
+            "share-remove" if matches!(self.sharing.tab, COPIES | FAVORITES) => {
+                let tab = self.sharing.tab;
+                let index = self.sharing.selected.ok_or("Choose a layout first.")?;
                 let file = &self.sharing.files[index];
                 if confirm(
-                    "Delete this saved copy?",
+                    if tab == FAVORITES {
+                        "Remove from Favorites?"
+                    } else {
+                        "Delete this saved copy?"
+                    },
                     &format!(
                         "“{}” goes away for good. The controls of your games stay as they are.",
                         file.title
                     ),
                 ) {
                     file.remove(store)?;
-                    self.sharing.tab(w, &self.book, COPIES);
-                    w.set_done("Copy deleted".into());
+                    self.sharing.tab(w, &self.book, tab);
+                    w.set_done(
+                        if tab == FAVORITES {
+                            "Removed from Favorites"
+                        } else {
+                            "Copy deleted"
+                        }
+                        .into(),
+                    );
                 }
             }
             "share-games" => self.add_earlier(w)?,

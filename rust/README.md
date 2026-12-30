@@ -2,7 +2,7 @@
 
 One Rust and Slint editor for the 2026 Steam Controller on Windows and Linux. Use the same controls, saved layouts and mapping engine on either system.
 
-[**Stable PadRelay 2.3.0**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.3.0) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
+[**Stable PadRelay 2.3.1**](https://github.com/DeusesPR/PadRelay/releases/tag/padrelay-next-v2.3.1) · [Build for Windows or Linux](#build-from-source) · [PadRelay Legacy downloads](https://github.com/DeusesPR/PadRelay#padrelay-legacy)
 
 Quit any running copy before installing. The Windows installer is unsigned. Look for **PadRelay** in Start or your application menu. Upgrading from RC1 or RC2 keeps your saved controls. The file names, profile folder and package IDs still use `PadRelay-Next` or `padrelay-next` for compatibility with earlier installations.
 
@@ -12,9 +12,29 @@ The original Windows and Linux editions are called **PadRelay Legacy** on GitHub
 
 Click any button on the picture, or press it on the controller, and choose what it should do. Buttons you changed have a coral outline and a label. **Changed** lists them, and **All buttons** lists the rest.
 
+## Optional 3D controller
+
+[Download the free PadRelay model](https://deusespr.github.io/PadRelay/controller/model/PadRelay-3D.zip) or [view it online with dimensions and original CAD files](https://deusespr.github.io/PadRelay/#controller). Quit PadRelay from the tray. Extract the archive and copy the whole `controller-3d` folder next to the executable. On Windows, the default folder is `%LOCALAPPDATA%\PadRelay-Next`. On Linux, use the portable archive’s `lib` directory or the system package’s `/usr/lib/padrelay-next` directory. Reopen PadRelay.
+
+With the local model installed, **Controls** opens in 3D. Drag to rotate. Choose **3D front** or **3D back** to reset the camera, then click a control to edit it. **Photos** returns to the original pictures. You can also select controls from **All buttons** or with the controller.
+
+The GPL build contains the viewer. The model uses [Valve’s exterior CAD](https://gitlab.steamos.cloud/SteamHardware/SteamController), copyright 2026 Valve Corporation, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Only use the model for noncommercial purposes. Keep its credits and license with any copy. Valve does not sponsor or endorse this project.
+
+For a personal build, download Valve’s `sc_solid_stl_20260429.stl` and `license.txt` into a separate directory. From the repository root, run the following command with [uv](https://docs.astral.sh/uv/), replacing both paths.
+
+```text
+uv run --no-project --python 3.12 tools/controller_mesh.py "path/to/Valve" "path/to/desktop-executable-folder"
+```
+
+The viewer projects PadRelay’s original 2720 × 1530 front and back images onto the simplified exterior. Each stick turns inside a fixed rim. A curved cover continues below the rim so the case stays still. The converter also adds the shell joint, a recessed USB-C port, seven screw heads and model-wide markings. It uses the bundled Inter font for the small print. The hidden surfaces, port interior, screw profiles and finish are estimates for display. Keep Valve’s originals for measurements.
+
+The current viewer can still read earlier packs. Rerun the converter to generate the new geometry and markings. An older viewer will show the regular pictures if it cannot read the new pack.
+
+The editor reads `controller-3d/controller.mesh` next to its executable. If the file is missing or invalid, the original pictures still work. To uninstall the model, move the folder away and reopen PadRelay.
+
 ## Play without Steam
 
-Open **PadRelay** and connect your 2026 Steam Controller. When it says **Working**, start your game. Steam can stay closed.
+Leave **PadRelay** on in the tray. You can turn on your 2026 Steam Controller while playing. PadRelay connects it automatically. For games that only look for controllers at startup, connect the controller before opening the game. Steam can stay closed.
 
 One switch at the top turns PadRelay **On** or **Off**. While it’s on, your controls work in every game and app. They pause while PadRelay itself is in front and continue as soon as you go back. **Off** gives the controller back to Steam and other apps.
 
@@ -27,7 +47,7 @@ If one press does two things, open **Settings → Fix a problem → One press do
 - **Windows** uses the bundled controller reader. If another app already has the controller open, close that app and turn PadRelay off and on again.
 - **Linux** uses a small on-demand service installed by the desktop packages or the portable setup script. It requires systemd and the cgroup v2 device controller. On connection and reconnection, PadRelay checks access before announcing the new Xbox controller to games. If the service is unavailable, you can still play with shared access. The rule covers new device opens for your account, including other games and controller tools. Existing readers keep their handles.
 
-If your game was already open, close it and start it again. If that isn’t enough, choose only **Xbox 360 Controller** in the game’s own settings. The same page has two more ways to start a game.
+If one press still does two things, choose only **Xbox 360 Controller** in the game’s own settings. A game that already has the physical controller open may need to restart to release it. The same page has two more ways to start a game.
 
 - **A game without Steam.** Choose the game’s file, then **Start the game**. Do this each time you play. Adding a game under **Games** only gives it its own controls.
 - **A Steam game.** Choose **Copy the text** and paste it into that game’s **Properties → General → Launch Options** in Steam. Keep a copy of any options that are already there. Leave Steam Input off for this game. Remove the text before you move or uninstall PadRelay.
@@ -69,6 +89,12 @@ In **Controls**, check the game at the top. Pick **Steam button** under **Quick 
 Leave PadRelay on and switch back to your game to try it. **Test controls** will not launch an app. Choose **Reset** to restore Xbox Guide.
 
 When a controller connects while you play, a corner message such as **Pad 1 connected** appears. If something is wrong, the bar under the tabs says what, with a button to fix it.
+
+## If the controller moves the mouse in a game
+
+In **Controls**, choose **Use Xbox controls** and return to your game. If several controllers are connected, open **Settings → Controller → Players** to choose a pad. **Use my layout** restores its usual controls. Turning PadRelay off, switching input sources or quitting also clears the override. Your saved layouts stay intact.
+
+If you see **Games can’t see Pad 1**, choose **Try again**. PadRelay retries failed Windows connections automatically. Quick (•••) switches modes only in layouts that assign it to that action. With controller sign-in enabled it can open the keyboard instead.
 
 ## Make it yours
 
@@ -132,6 +158,10 @@ Open **Settings → Controller → Sounds**. All three start off. Choose one, pi
 **Import audio…** accepts local WAV, MP3, FLAC, Ogg Vorbis, M4A (AAC or ALAC) and AIFF files up to 64 MiB. Choose mono or stereo, up to 10 minutes at 48 kHz or 5 minutes at 96 kHz stereo. Click the waveform to set a start point, adjust **Length** and choose **Save clip**. The library holds up to 24 clips of up to 30 seconds each. You can also open a recording with `--review-sound "recording.mp3"`. Opening it starts a review without playing or saving the file.
 
 Melodies and recordings use the controller’s haptic motors. Playback is experimental. Simple notes work best. Try USB-C first, especially if wireless playback sounds rough. The original file stays intact. Controller sounds, Find preferences and clip names stay on this computer and out of shared layouts. The controller's firmware and factory power sounds stay unchanged. **Vibration and alerts** has separate short WAV cues for button sets.
+
+## Keep a favorite layout
+
+Under **Controls → … → Share or copy controls**, select a layout and choose **Add to favorites**. Give it a name and choose **Save favorite**. For your current controls, enter the name first. The **Favorites** tab keeps that copy on this computer even if its source changes. Choose **Use these controls** to apply a favorite. **Remove…** deletes just the favorite.
 
 ## Switch computers or bring over a layout
 
@@ -224,12 +254,12 @@ On Windows, PadRelay 2's installer automatically detects an older **PadRelay Leg
 
 ## Build from source
 
-Use a current stable Rust toolchain. The [2.3.0 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.3.0/PadRelay-v2.3.0-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
+Use a current stable Rust toolchain. The [2.3.1 source ZIP](https://github.com/DeusesPR/PadRelay/releases/download/padrelay-next-v2.3.1/PadRelay-v2.3.1-source.zip) includes the pinned SDL source. Extract it and skip to the Windows or Linux steps below. For a Git checkout, use the commands here. The [development workspace](../tools/PadRelay.code-workspace) includes build, test and packaging tasks.
 
 The ZIP also includes the locked Windows and Linux crate archives in `dependency-sources/`. Cargo uses its own registry cache by default. For an offline build, you need the crates.io index metadata already cached. Copy the `.crate` files to the matching crates.io directory under `$CARGO_HOME/registry/cache/` and set `CARGO_NET_OFFLINE=true`. The default Cargo home is `.cargo` in your home directory.
 
 ```sh
-git clone --branch padrelay-next-v2.3.0 https://github.com/DeusesPR/PadRelay.git
+git clone --branch padrelay-next-v2.3.1 https://github.com/DeusesPR/PadRelay.git
 cd PadRelay
 git submodule update --init deps/SDL
 cargo test --manifest-path rust/Cargo.toml --locked --no-default-features

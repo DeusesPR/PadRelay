@@ -12,7 +12,7 @@ mod steam;
 mod tests;
 pub use earlier::earlier_profiles;
 pub use presets::{preset_by_name, preset_catalog, presets};
-pub use shelf::{CopyFile, list_copies, save_copy, suggested_name};
+pub use shelf::{CopyFile, list_copies, list_favorites, save_copy, save_favorite, suggested_name};
 pub use steam::steam_files;
 
 use crate::{

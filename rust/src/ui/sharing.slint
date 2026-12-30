@@ -3,7 +3,7 @@ import { Check, TextField, Ink, KeyButton, Label, Muted, Field, Divider, Heading
 export struct ShareRow { title:string, detail:string, before:string, kind:int, }
 export struct ShareData {
     tab:int, list:[ShareRow], selected:int, report:[ShareRow], title:string,
-    full:bool, copying:bool, loading:bool, ready:bool, has-audio:bool, extended:bool, can-add:bool, message:string,
+    full:bool, copying:bool, favoriting:bool, loading:bool, ready:bool, has-audio:bool, extended:bool, can-add:bool, message:string,
 }
 
 component LayoutChoice inherits Rectangle {
@@ -142,13 +142,16 @@ export component Sharing inherits VerticalLayout {
     HorizontalLayout {
         height:38px;spacing:6px;
         Segments {
-            dense:root.slim; current:root.data.tab==6 ? 5 : root.data.tab;
-            items:root.data.tab==6 ? ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy", "The file"] :
-                ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy"];
-            picked(i)=>{if i<5 {root.change("share-tab",i);}}
+            dense:root.width<940px; current:root.data.tab;
+            items:root.width<820px ?
+                (root.data.tab==6 ? ["Yours", "Copies", "Games", "Steam", "Legacy", "Favorites", "File"] :
+                    ["Yours", "Copies", "Games", "Steam", "Legacy", "Favorites"]) :
+                (root.data.tab==6 ? ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy", "Favorites", "The file"] :
+                    ["Your controls", "Saved copies", "Other games", "Steam layouts", "PadRelay Legacy", "Favorites"]);
+            picked(i)=>{if i<6 {root.change("share-tab",i);}}
         }
         Rectangle {horizontal-stretch:1;}
-        if root.data.tab>0 && root.data.tab<5 : KeyButton {dense:root.slim;
+        if root.data.tab>0 && root.data.tab<6 : KeyButton {dense:root.slim;
             title:"Look again"; icon:@image-url("icons/update.svg"); quiet:true;
             enabled:!root.data.loading;
             hit=>{root.change("share-tab",root.data.tab);}
@@ -175,7 +178,7 @@ export component Sharing inherits VerticalLayout {
                     HorizontalLayout {
                         height:40px;spacing:8px;
                         KeyButton {dense:root.slim;
-                            title:"Save a copy"; primary:true; icon:@image-url("icons/save.svg");
+                            title:root.data.favoriting ? "Save favorite" : "Save a copy"; primary:true; icon:@image-url("icons/save.svg");
                             horizontal-stretch:1;
                             enabled:root.copy-name!="" && root.data.ready;
                             hit=>{root.command("share-save");}
@@ -183,6 +186,11 @@ export component Sharing inherits VerticalLayout {
                         if root.short && root.data.copying : KeyButton {dense:root.slim;
                             title:"Cancel";hit=>{root.command("share-cancel");}
                         }
+                    }
+                    if root.save : KeyButton {
+                        title:"Add to favorites"; dense:root.slim;
+                        enabled:root.copy-name!="" && root.data.ready;
+                        hit=>{root.command("share-save-favorite");}
                     }
                     if !root.short && root.data.copying : KeyButton {dense:root.slim;
                         title:"Cancel";quiet:true;
@@ -224,8 +232,8 @@ export component Sharing inherits VerticalLayout {
                         horizontal-stretch:1;
                         hit=>{root.command("share-name");}
                     }
-                    if root.data.tab==1 && root.data.selected>=0 : KeyButton {dense:root.slim;
-                        title:"Delete…";quiet:true;
+                    if (root.data.tab==1 || root.data.tab==5) && root.data.selected>=0 : KeyButton {dense:root.slim;
+                        title:root.data.tab==5 ? "Remove…" : "Delete…";quiet:true;
                         hit=>{root.command("share-remove");}
                     }
                     if root.data.can-add : KeyButton {dense:root.slim;
@@ -262,7 +270,11 @@ export component Sharing inherits VerticalLayout {
                 if !root.save && root.data.ready && !root.data.copying : Divider {}
                 if !root.save && root.data.ready && !root.data.copying : HorizontalLayout {
                     spacing:8px;height:39px;
-                    Muted {text:"For "+root.profile;horizontal-stretch:1;}
+                    Muted {text:"For "+root.profile;horizontal-stretch:1;min-width:0px;}
+                    if root.data.tab!=5 : KeyButton {
+                        dense:root.slim; title:"Add to favorites";
+                        hit=>{root.command("share-favorite");}
+                    }
                     KeyButton {dense:root.slim;title:"Use these controls";primary:true;hit=>{root.command("share-use");}}
                 }
             }

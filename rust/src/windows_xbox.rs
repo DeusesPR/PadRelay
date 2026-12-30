@@ -159,6 +159,7 @@ enum Connection {
         cancel: Arc<CancelToken>,
     },
     Live(LocalEndpoint),
+    Reconnecting(Instant),
     Backoff(Instant, String),
 }
 
@@ -168,6 +169,8 @@ struct OutputCore {
     slot: usize,
     state: Connection,
     stop_motors: bool,
+    live_since: Instant,
+    retry_delay: Duration,
 }
 
 impl OutputCore {
@@ -186,6 +189,8 @@ impl OutputCore {
             slot,
             state,
             stop_motors: false,
+            live_since: Instant::now(),
+            retry_delay: Duration::ZERO,
         })
     }
 
@@ -231,10 +236,19 @@ impl OutputCore {
         }
     }
 
+    fn retry_now(&mut self) {
+        if let Connection::Reconnecting(at) = &mut self.state {
+            *at = Instant::now();
+        }
+    }
+
     fn submit(&mut self, buttons: u64, axes: [i16; 6]) -> Result<(), String> {
         match &self.state {
             Connection::Attaching { rx, .. } => match rx.try_recv() {
-                Ok(Ok(ep)) => self.state = Connection::Live(ep),
+                Ok(Ok(ep)) => {
+                    self.live_since = Instant::now();
+                    self.state = Connection::Live(ep);
+                }
                 Err(TryRecvError::Empty) => return Ok(()),
                 Err(TryRecvError::Disconnected) => return Err("Xbox attach worker stopped".into()),
                 Ok(Err(err)) => {
@@ -243,7 +257,7 @@ impl OutputCore {
                     return Ok(());
                 }
             },
-            Connection::Backoff(at, _) => {
+            Connection::Reconnecting(at) | Connection::Backoff(at, _) => {
                 if Instant::now() >= *at {
                     self.state = Self::open(
                         Arc::clone(&self.backend),
@@ -271,12 +285,24 @@ impl OutputCore {
         else {
             unreachable!()
         };
-        self.state = Self::open(
-            Arc::clone(&self.backend),
-            Arc::clone(&self.registry),
-            self.slot,
-            Some(stale),
-        )?;
+        // Recover a single drop immediately. Repeated imports while Windows
+        // is still tearing down the device cause a loop of USB chimes.
+        if self.live_since.elapsed() >= DEFAULT_ATTACH_TIMEOUT {
+            self.retry_delay = Duration::ZERO;
+        }
+        if self.retry_delay.is_zero() {
+            self.retry_delay = self.backend.backoff_duration();
+            self.state = Self::open(
+                Arc::clone(&self.backend),
+                Arc::clone(&self.registry),
+                self.slot,
+                Some(stale),
+            )?;
+        } else {
+            self.registry.retire(self.slot, stale);
+            self.state = Connection::Reconnecting(Instant::now() + self.retry_delay);
+            self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
+        }
         Ok(())
     }
 
@@ -297,7 +323,7 @@ impl OutputCore {
                 cancel.cancel();
             }
             Connection::Live(ep) => self.registry.retire(self.slot, ep),
-            Connection::Backoff(_, _) | Connection::Retiring => {}
+            Connection::Backoff(_, _) | Connection::Reconnecting(_) | Connection::Retiring => {}
         }
     }
 }
@@ -699,6 +725,14 @@ impl Output {
 
     pub fn failure(&self) -> Option<&str> {
         self.inner.failure()
+    }
+
+    pub fn retry_now(&mut self) {
+        self.inner.retry_now();
+    }
+
+    pub fn reconnecting(&self) -> bool {
+        matches!(self.inner.state, Connection::Reconnecting(_))
     }
 
     /// Submits Xbox output button bits (`1..=17`, bit `0` unused) and SDL-ordered

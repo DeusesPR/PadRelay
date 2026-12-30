@@ -64,6 +64,7 @@ struct Ready {
     buffer: SharedPixelBuffer<Rgba8Pixel>,
 }
 pub struct Art {
+    scene: Option<crate::controller3d::Cache>,
     sides: [Side; 2],
     request: Sender<[u32; 2]>,
     ready: Receiver<Ready>,
@@ -82,6 +83,7 @@ fn show(app: &App, side: usize, image: Image) {
 
 impl Art {
     pub fn new(app: &App) -> Self {
+        let scene = crate::controller3d::bind(app);
         let (request, work) = mpsc::channel::<[u32; 2]>();
         let (done, ready) = mpsc::sync_channel(2);
         // If the worker cannot start, the embedded previews still work.
@@ -113,6 +115,7 @@ impl Art {
                 }
             });
         let mut art = Self {
+            scene,
             sides: Default::default(),
             request,
             ready,
@@ -136,6 +139,11 @@ impl Art {
         let guide = matches!(app.get_page().as_str(), "connect" | "locator");
         let desired = if hidden {
             [0; 2]
+        } else if self.scene.is_some()
+            && app.get_page().is_empty()
+            && !app.global::<crate::ui::Controller3D>().get_photos()
+        {
+            [MASTER; 2]
         } else if guide {
             [app.get_guide_width().clamp(0, MASTER as i32) as u32, 0]
         } else {
@@ -143,6 +151,9 @@ impl Art {
         };
         if hidden {
             if self.sides.iter().any(|s| s.current != 0) {
+                if let Some(scene) = &self.scene {
+                    scene.clear();
+                }
                 self.sides = Default::default();
                 for i in 0..2 {
                     show(app, i, Image::default());

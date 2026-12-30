@@ -311,6 +311,7 @@ impl Editor {
         self.presence.stopped();
         self.presence.forgive();
         self.presence.blind = [false; 4];
+        self.presence.xbox_only = [false; 4];
         self.players.matcher = None;
         self.opening = false;
         w.set_trouble("".into());

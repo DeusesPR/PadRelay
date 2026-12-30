@@ -190,17 +190,55 @@ fn peek_title(path: &Path) -> Option<String> {
     }
     // Only the title is for display. Do not interpret a partial KeyValues tree
     // as a valid configuration or cache a partial conversion.
-    let title = raw.lines().find_map(|line| {
-        let key = line.trim_start().strip_prefix("\"title\"")?.trim_start();
-        let value = key.strip_prefix('"')?.split('"').next()?.trim();
-        (!value.is_empty()).then(|| value.to_string())
-    });
-    title.or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
+    fn title(text: &str) -> Option<String> {
+        text.lines().find_map(|line| {
+            let key = line.trim_start().strip_prefix("\"title\"")?.trim_start();
+            let value = key.strip_prefix('"')?.split_once('"')?.0.trim();
+            (!value.is_empty() && !value.starts_with('#')).then(|| value.to_owned())
+        })
+    }
+    let header = raw
+        .split_once("\"title\"")
+        .map(|(_, tail)| tail.trim_start());
+    let name = if header.is_some_and(|s| s.starts_with("\"#")) {
+        raw.split_once("\"localization\"")
+            .and_then(|(_, locales)| locales.split_once("\"english\""))
+            .and_then(|(_, english)| title(english.split('}').next()?))
+    } else {
+        title(&raw)
+    };
+    name.or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn favorite_source_shows_the_localized_layout_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("123.vdf");
+        fs::write(
+            &path,
+            r##""controller_mappings"
+{
+    "title" "#Title"
+    "actions" { "Default" { "title" "Action set" } }
+    "localization"
+    {
+        "english"
+        {
+            "title" "Gamepad with Joystick Trackpad"
+        }
+    }
+}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            peek_title(&path).as_deref(),
+            Some("Gamepad with Joystick Trackpad")
+        );
+    }
+
     #[test]
     fn only_controller_vdfs_are_listed_across_library_and_cloud_folders() {
         let dir = tempfile::tempdir().unwrap();

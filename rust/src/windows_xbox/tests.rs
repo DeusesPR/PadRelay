@@ -584,6 +584,44 @@ fn disconnect_stops_motors_reconnects_and_replays_live_state() {
 }
 
 #[test]
+fn rapid_usb_drops_wait_for_windows_then_resume_current_input() {
+    let backend =
+        MockLoopbackBackend::with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
+    let mut out = OutputCore::new(backend.clone(), SessionRegistry::new(), 0).unwrap();
+    for _ in 0..2 {
+        wait_until(Duration::from_secs(2), || {
+            out.submit(0, [0; 6]).unwrap();
+            out.ready()
+        });
+        backend.take_client(0).unwrap().shutdown();
+        wait_until(Duration::from_secs(2), || {
+            out.submit(0, [0; 6]).unwrap();
+            !out.ready()
+        });
+        assert_eq!(out.feedback(), Some((0, 0)));
+    }
+    for _ in 0..100 {
+        out.submit(BIT_XBOX_A, [0; 6]).unwrap();
+    }
+    assert_eq!(backend.attach_calls.load(Ordering::SeqCst), 2);
+    assert!(matches!(out.state, super::Connection::Reconnecting(_)));
+    out.retry_now();
+    wait_until(Duration::from_secs(2), || {
+        out.submit(BIT_XBOX_B, [0; 6]).unwrap();
+        out.ready()
+    });
+    let mut recovered = backend.take_client(0).unwrap();
+    assert_eq!(
+        recovered.poll_ep1_in().unwrap(),
+        InputState::NEUTRAL.build_report()
+    );
+    assert_eq!(
+        recovered.poll_ep1_in().unwrap(),
+        InputState::from_padrelay(BIT_XBOX_B, [0; 6]).build_report()
+    );
+}
+
+#[test]
 fn drop_drains_neutral_report_before_closing() {
     let backend = MockLoopbackBackend::new();
     let registry = SessionRegistry::new();
