@@ -212,6 +212,37 @@ pub(super) struct Texture<'a> {
 }
 
 impl Texture<'_> {
+    // Carry the grain of the unmarked strip above the rear logo across both sloping grips.
+    fn shell_detail(&self, [x, y, z]: Vec3, photo: f32, level: f32) -> f32 {
+        let across = 0.8 * x.abs() - 0.6 * z;
+        if self.width < 64 || !(26. ..60.).contains(&across) {
+            return 0.;
+        }
+        let fade = smooth(26., 32., across)
+            * (1. - smooth(48., 60., across))
+            * smooth(-14., -7., y)
+            * (1. - smooth(35., 46., y))
+            * smooth(0., 5., -z);
+        let scale = self.width as f32 / 2720.;
+        let u = (1360. + (y - 16.) * 12.) * scale - 0.5;
+        let v = (517. + (across - 43.) * 10.) * scale - 0.5;
+        let i = (u as usize + v as usize * self.width) * 4 + 1;
+        let offset = 4 * ((3. * scale).round() as usize).max(1);
+        let stride = 4 * self.width;
+        let Some(rows) = self.pixels.get(i - offset..i + stride + offset + 5) else {
+            return 0.;
+        };
+        let (du, dv) = (u.fract(), v.fract());
+        let row = |j: usize| rows[j] as f32 * (1. - du) + rows[j + 4] as f32 * du;
+        let sample = |j| row(j) * (1. - dv) + row(j + stride) * dv;
+
+        // Remove the strip's own lighting and ease off where the photo already supplies grain.
+        let mean = (sample(0) + sample(2 * offset)) * 0.5;
+        let relief = (sample(offset) - mean) / (mean + 8.);
+        let strength = (1. - 0.65 * photo * photo).sqrt();
+        fade * strength * relief * (21. + 0.17 * level).min(29.) * smooth(2., 7., level)
+    }
+
     // Sample within one atlas tile so that nearby labels never bleed into it.
     fn print(&self, offset: usize, width: usize, x: f32, y: f32) -> f32 {
         let axis = |at: f32, size: usize| {
@@ -849,8 +880,7 @@ impl Frame {
                             light = shade;
                         }
                     }
-                    let grain = if pocket { 0.00060 } else { grain };
-                    if grain > 0. {
+                    if grain > 0. && !pocket {
                         // Offset the bounded coordinates to get floor with one truncation.
                         let [x, y, z] = p.map(|s| ((s * 12. + 2048.) as u32).wrapping_sub(2048));
                         let h = x.wrapping_mul(0x9e3779b9)
@@ -904,6 +934,10 @@ impl Frame {
                         for c in &mut rgb {
                             *c = (*c as f32 + (wall - *c as f32) * rim) as u8;
                         }
+                    }
+                    if id == SHELL && p[2] < 0. && p[1] > -14. && p[1] < 46. {
+                        let detail = textures[1].shell_detail(p, rear.weight, rgb[1] as f32);
+                        rgb = rgb.map(|v| (v as f32 + detail + 0.5) as u8);
                     }
                     *pixel = (depth, id, rgb);
                 }
@@ -1138,6 +1172,28 @@ mod tests {
         photo.depth = &[128];
         photo.sample(uv, 0., SHELL, false, &mut pixel);
         assert_eq!(pixel, [12, 32, 56]);
+    }
+
+    #[test]
+    fn grip_grain_uses_photo_detail_without_copying_its_brightness() {
+        let mut pixels = vec![100; 272 * 153 * 4];
+        fn rear(pixels: &[u8]) -> Texture<'_> {
+            Texture {
+                width: 272,
+                pixels,
+                ..Default::default()
+            }
+        }
+        let p = [41., 16., -17.];
+        assert_eq!(rear(&pixels).shell_detail(p, 0., 40.), 0.);
+        // A bright fleck in the centre of the sampled strip, at 1/10 scale.
+        pixels[(51 * 272 + 136) * 4 + 1] = 150;
+        let photo = rear(&pixels);
+        let grain = photo.shell_detail(p, 0., 40.);
+        assert!(grain > 0.);
+        assert_eq!(photo.shell_detail([-41., 16., -17.], 0., 40.), grain);
+        assert!(photo.shell_detail(p, 1., 40.) < grain);
+        assert_eq!(photo.shell_detail(p, 0., 2.), 0.);
     }
 
     #[test]

@@ -183,6 +183,20 @@ vec3 projectPhoto(vec3 base, vec4 uv, sampler2D art, sampler2D depths,bool back,
     }
     return mix(base,c.rgb,coverage);
 }
+// Match Texture::shell_detail. Sample unmarked plastic above the logo, without its lighting.
+float shellDetail(vec3 p,float photo,float level){
+    float across=.8*p.x-.6*p.z;
+    vec2 uv=vec2(1360.+(p.y-16.)*12.,517.+(across-43.)*10.)/vec2(2720.,1530.);
+    vec2 dx=dFdx(uv),dy=dFdy(uv);
+    if(across<=26. || across>=60. || p.z>=0. || p.y<=-14. || p.y>=46.)return 0.;
+    float fade=smoothstep(26.,32.,across)*(1.-smoothstep(48.,60.,across))
+        *smoothstep(-14.,-7.,p.y)*(1.-smoothstep(35.,46.,p.y))*smoothstep(0.,5.,-p.z);
+    vec2 delta=vec2(3./2720.,0.);
+    float mean=.5*(textureGrad(rearArt,uv-delta,dx,dy).g+textureGrad(rearArt,uv+delta,dx,dy).g);
+    float relief=(textureGrad(rearArt,uv,dx,dy).g-mean)/(mean+8./255.);
+    float strength=sqrt(1.-.65*photo*photo);
+    return fade*strength*relief*min(21.+.17*level,29.)*smoothstep(2.,7.,level);
+}
 float rimDistance(vec3 p,bool upper){
     return length(p-(upper?vec3(42.,3.94,-14.15):vec3(47.6,24.8,-22.1)));
 }
@@ -268,11 +282,11 @@ void main() {
         float face=(upper?32.:31.+1.52*(local.y-centre.y))+7.*key;
         c=4.+(face+glint)*(1.-smoothstep(8.08,8.71,rim))*(1.-edge);
     }
-    if(part==127 || part==28 || part==29 || paddle) {
+    if((part==127 && !pocket) || part==28 || part==29 || paddle) {
         uvec3 xyz=uvec3(ivec3(floor(surface*12.)));
         uint h=(xyz.x*0x9e3779b9u)^(xyz.y*0x85ebca6bu)^(xyz.z*0xc2b2ae35u);
         float grain=1.-smoothstep(1.,5.,12.*max(length(dFdx(surface)),length(dFdy(surface))));
-        float strength=paddle?.00073:(pocket?.00060:.00047*grain);
+        float strength=paddle?.00073:.00047*grain;
         c*=1.+(float((h*0x27d4eb2du)>>24)-127.5)*strength;
     }
     vec3 rgb=(shoulder?vec3(c):vec3(c,c,c+1.))/255.;
@@ -320,6 +334,9 @@ void main() {
             *(1.-smoothstep(-38.5,-32.,local.y+.28*max(local.z,-3.)))*(1.-smoothstep(14.,18.,local.z));
         float wall=8.+46.*smoothstep(60.35,62.5,local.x)+6.*normalAO.w;
         rgb=mix(rgb,vec3(wall/255.),lip);
+    }
+    if(part==127) {
+        rgb+=vec3(shellDetail(local,rearWeight,rgb.g*255.)/255.);
     }
     color=vec4(rgb,1.);
 }</script>
