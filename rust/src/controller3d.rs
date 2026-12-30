@@ -62,6 +62,14 @@ fn draw(
     rear: ModelRc<Point>,
     positions: ModelRc<Position>,
 ) -> Scene {
+    // Clearing the photos on minimize invalidates the scene binding too.
+    // Do not allocate another depth buffer for the now-hidden controller.
+    if camera.front_photo.size().width == 0 || camera.rear_photo.size().width == 0 {
+        return Scene {
+            picture: Image::default(),
+            areas: ModelRc::from(vec![Cap::default(); 30].as_slice()),
+        };
+    }
     let mut pose = Pose::default();
     let mut colors = [None; 30];
     let mut outline = [false; 30];
@@ -173,7 +181,7 @@ fn draw(
 fn frame_size(pixels: i32, rotating: bool, preview: bool) -> (usize, bool) {
     let width = pixels.clamp(90, 1080) as usize;
     if rotating {
-        (width.min(600), false)
+        (width.min(540), false)
     } else if preview {
         (width.min(840), false)
     } else {
@@ -183,7 +191,7 @@ fn frame_size(pixels: i32, rotating: bool, preview: bool) -> (usize, bool) {
 
 #[test]
 fn rotation_and_loading_only_reduce_temporary_frames() {
-    assert_eq!(frame_size(1200, true, false), (600, false));
+    assert_eq!(frame_size(1200, true, false), (540, false));
     assert_eq!(frame_size(1200, false, true), (840, false));
     assert_eq!(frame_size(1200, false, false), (2160, true));
     assert_eq!(frame_size(420, false, false), (840, true));
